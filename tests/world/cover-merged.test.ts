@@ -192,7 +192,7 @@ describe('merged ground cover draw', () => {
       expect(group.visible).toBe(true)
       expect(plantsOf(batches())).toEqual(plantsOf(once.batches))
     } finally { cover.dispose(); once.cover.dispose() }
-  }, 30_000)
+  })
 
   // The camera jumps to the spawn pad behind the entry cover. Layers still empty at the covered draw
   // grew in during play, and the first to need a shader had it built in view (#1045).

@@ -97,7 +97,9 @@ export class FarStandingBuilder {
 
   face(a: number, b: number, c: number): void { this.idx.push(a, b, c) }
 
-  // The first five are the drawing methods the garden roofs are written against (`BaseDetail`).
+  // The drawing methods base detail and shard/sail emitters are written against (`BaseDetail`).
+  readonly buildCollider = false
+  addRoad(): void {}
 
   addTri(role: ArchMaterialRole | FarTint, a: V3, b: V3, c: V3, _collide = false, normals?: readonly [V3, V3, V3]): void {
     if (a === b || b === c || a === c) return

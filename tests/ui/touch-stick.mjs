@@ -1,4 +1,4 @@
-// The floating thumb stick, in WebKit on a phone, a phone on its side and a tablet. Bugs caught:
+// The floating thumb stick on a phone, a phone on its side and a tablet. Bugs caught:
 // the stick not appearing under the thumb, not driving, or the page or console erroring on a phone.
 //   /Users/vtn/dev/Syn3h/tools/heavy.sh node tools/browser-checks.mjs touch-stick
 // (It needs a room server: without one the page logs failed WebSocket connections, which this
@@ -6,9 +6,10 @@
 //
 // Drags are synthetic PointerEvents dispatched in the page (Playwright's WebKit has no touch
 // drag), sent to whatever element is under the point as a real touch would be. Taps are also
-// made with the real page.touchscreen, which goes through WebKit's own touch handling.
+// made with the real page.touchscreen, which goes through the browser's own touch handling.
 import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
-import { webkit, devices } from 'playwright-core'
+import { devices } from 'playwright-core'
+import { launchCoreBrowser } from '../../tools/lib/core-browser.mjs'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { serverUrl } from './lib/server.mjs'
@@ -17,7 +18,7 @@ const base = serverUrl('touch-stick')
 const out = 'tests/ui/artifacts/touch-stick'
 await mkdir(out, { recursive: true })
 const views = [['phone', 'iPhone 14'], ['landscape', 'iPhone 14 landscape'], ['tablet', 'iPad (gen 7)']]
-const browser = await webkit.launch()
+const browser = await launchCoreBrowser()
 const near = (a, b, tolerance, message) => assert.ok(Math.abs(a - b) <= tolerance, `${message}: ${a} vs ${b}`)
 const overlaps = (a, b) => a.x < b.x + b.width - 1 && a.x + a.width > b.x + 1 && a.y < b.y + b.height - 1 && a.y + a.height > b.y + 1
 

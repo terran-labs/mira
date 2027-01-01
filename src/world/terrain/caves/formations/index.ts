@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../../core/physics'
 import { defineParam } from '../../../../../shared/params'
+import { drain } from '../../../../core/sliced'
 import { qualityLevel, resolvedQualityProfile } from '../../../../core/quality'
 import { freezeMatrix } from '../../../staticMatrix'
 import type { TerrainData } from '../../generate'
@@ -8,9 +9,10 @@ import type { CavernPlacement } from '../cavernShape'
 import type { WorkerCaves } from '../caveWorkerClient'
 import { isSubmergedCavern } from '../seaCaveLayout'
 import { buildFindGeometry, type CaveFind, type FindGeometryData } from '../caveFinds'
-import { mineralSpring } from '../mineralSpring'
+import { mineralSpring, wetSpring } from '../mineralSpring'
+import { registerAcrossWater, unregisterAcrossWater } from '../../../water/acrossSurface'
 import { WonderBuilder, paletteForCavern, type WonderLod } from './types'
-import { buildSpeleothems } from './speleothems'
+import { speleothemSteps } from './speleothems'
 import { HallArrival } from './hallArrival'
 import { shadeSand } from './hallSand'
 import { canGrowHall, planStone, type CavernWondersPlan, type HallStone, type HallVolume } from './hallStone'
@@ -66,17 +68,40 @@ export function planCavernWonders(
   return plan
 }
 
-export function buildCavernWondersGeometry(
+export function buildCavernWondersGeometry(...args: Parameters<typeof wondersGeometrySteps>): BuiltCavernWondersGeometry {
+  return drain(wondersGeometrySteps(...args))
+}
+
+function* wondersGeometrySteps(
   plan: CavernWondersPlan,
   lod: WonderLod,
   builder = new WonderBuilder(),
-): BuiltCavernWondersGeometry {
+): Generator<void, BuiltCavernWondersGeometry> {
   const bd = builder
   const c = plan.placement
   const pal = plan.palette
 
-  const speleothems = buildSpeleothems(bd, c, plan.speleothems, pal, lod, plan.rock, plan.ground)
+  const speleothems = yield* speleothemSteps(bd, c, plan.speleothems, pal, lod, plan.rock, plan.ground)
+  yield
   return { ...bd.data(), counts: { speleothems } }
+}
+
+/** A cave's own stone, made before its object. */
+interface MadeStone { builder: WonderBuilder; local: BuiltCavernWondersGeometry }
+
+/** `new CavernWondersObject` in pieces (#1477). Until the last one nothing is made that has to be put away. */
+export function* cavernWondersSteps(
+  plan: CavernWondersPlan, material: THREE.Material, wx: number, wz: number, visible: boolean,
+  finds: CaveFind[], volume: HallVolume, host: THREE.Mesh, worker?: WorkerCaves | null,
+): Generator<void, CavernWondersObject> {
+  const lod = wonderLodForCurrentQuality()
+  let made: MadeStone | undefined
+  if (!plan.ready) {
+    const builder = new WonderBuilder()
+    made = { builder, local: yield* wondersGeometrySteps(plan, lod, builder) }
+    yield
+  }
+  return new CavernWondersObject(plan, material, wx, wz, visible, lod, finds, volume, host, worker, made)
 }
 
 function geometryOf(g: FindGeometryData | HallStone, name: string): THREE.BufferGeometry {
@@ -136,15 +161,18 @@ export class CavernWondersObject extends THREE.Group {
     volume?: HallVolume,
     host?: THREE.Mesh,
     worker?: WorkerCaves | null,
+    made?: MadeStone,
   ) {
     super()
     this.name = 'cavern-wonders'
     this.level = lod
     const ready = host && plan.ready
     this.solid = ready?.solid
-    if (ready && host) this.restoreSand = shadeSand(host.geometry, ready.sand)
-    const builder = new WonderBuilder()
-    const local = ready ? undefined : buildCavernWondersGeometry(plan, lod, builder)
+    const dry = host && volume?.rock.springWet
+      ? wetSpring(host.geometry, volume.rock.springWet) : (sand: Float32Array) => sand
+    if (ready && host) this.restoreSand = shadeSand(host.geometry, dry(ready.sand))
+    const builder = made?.builder ?? new WonderBuilder()
+    const local = ready ? undefined : made?.local ?? buildCavernWondersGeometry(plan, lod, builder)
     this.hangingRoots = ready?.hangingRoots ?? builder.hangingRoots
     this.counts = { speleothems: ready?.speleothems ?? local!.counts.speleothems }
     const stoneTris = ready ? ready.indices.length / 3 : local!.triangles
@@ -169,6 +197,7 @@ export class CavernWondersObject extends THREE.Group {
     const g = finds.length ? buildFindGeometry(finds, lod === 0 ? 0 : 1, host ? undefined : local) : host ? null : local
     if (volume && plan.placement.mineralPool) {
       this.spring = mineralSpring(plan.placement, volume)
+      registerAcrossWater(this.spring, 'above')
       this.add(this.spring)
     }
     this.triangles = (g?.triangles ?? 0) + (host ? stoneTris : 0)
@@ -183,7 +212,7 @@ export class CavernWondersObject extends THREE.Group {
         const old = mesh.geometry
         this.solid = stone.solid
         this.restoreSand?.()
-        this.restoreSand = shadeSand(host.geometry, stone.sand)
+        this.restoreSand = shadeSand(host.geometry, dry(stone.sand))
         if (this.world) this.attachStone(this.world, this.tileX, this.tileZ)
         mesh.name = `cavern-dripstone-lod${stone.lod}`
         mesh.geometry = geometryOf(stone, mesh.name)
@@ -229,6 +258,7 @@ export class CavernWondersObject extends THREE.Group {
     this.hall?.dispose()
     this.restoreSand?.()
     this.restoreSand = undefined
+    if (this.spring) unregisterAcrossWater(this.spring)
     this.spring?.geometry.dispose()
     for (const m of this.levelMeshes) m.geometry.dispose()
   }

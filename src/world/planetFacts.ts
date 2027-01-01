@@ -25,7 +25,7 @@ export interface PlanetFact {
   key: PlanetFactKey
   /** The card's small heading, e.g. "Gravity". */
   label: string
-  /** The figure, e.g. "1.62 m/s² · 0.17 g". */
+  /** The figure, e.g. "3.72 m/s² · 0.38 g". */
   value: string
   /** A line under it, e.g. "655 h local day". */
   detail: string
@@ -88,15 +88,15 @@ export const PLANET_LORE: Readonly<Record<string, Lore>> = {
     temperature: [4, 41], weather: ['Dust storms', 'Ochre, by the hour'],
   },
   moon: {
-    history: 'Alpine knocked this moon loose ages ago, and it still refuses to offer wind, weather, or sensible gravity. Pick any crater rim, floor it, and see how much of the horizon you can clear before physics notices.',
-    temperature: [-173, 127], weather: ['None', 'No air to carry any'],
+    history: 'Alpine knocked this moon loose ages ago, and it still refuses to offer wind or weather. Pick any crater rim, floor it, and see how much of the horizon you can clear before physics notices.',
+    temperature: [-173, 127], weather: ['None', 'No wind or rain'],
   },
   swamp: {
     history: 'Thick green air softens the mesas and reed flats while murky shallows hold a quiet chorus of night light. Park near a mushroom grotto at dusk and watch the whole marsh come alive in slow colour.',
     temperature: [24, 38], weather: ['Spore mist', 'Green, low and all day'],
   },
   ares: {
-    history: 'The fourth world out is small, cold and rusted through, and it kept its canyons as a receipt for the rivers it once had. Probes were landing here long before anyone drove it, and two captured rocks still hurry across its sky as if late for something.',
+    history: 'The third world out is small, cold and rusted through, and it kept its canyons as a receipt for the rivers it once had. Probes were landing here long before anyone drove it, and two captured rocks still hurry across its sky as if late for something.',
     temperature: [-125, 20], weather: ['Ochre dust', 'Thin air, butterscotch days, blue sunsets'],
   },
 }
@@ -106,7 +106,7 @@ const num = (recipe: PlanetRecipe, id: string, fallback: number): number => {
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback
 }
 
-/** "1.62 m/s² · 0.17 g". */
+/** "3.72 m/s² · 0.38 g". */
 export function formatGravity(metresPerSecondSquared: number): string {
   return `${metresPerSecondSquared.toFixed(2)} m/s² · ${(metresPerSecondSquared / EARTH_GRAVITY).toFixed(2)} g`
 }
@@ -177,7 +177,7 @@ export function formatDayNight(day: number, night: number, total: number = day +
 function airFact(recipe: PlanetRecipe): PlanetFact {
   const air = num(recipe, 'world.atmosphere', 1), aurora = Math.round(num(recipe, 'sky.aurora', 0) * 100)
   const value = !(air > 0) ? 'Vacuum' : air >= 1.5 ? `Dense, ${air.toFixed(2)} atm` : air > 1.05 ? `Thick, ${air.toFixed(2)} atm` : `${air.toFixed(2)} atm`
-  return { key: 'air', label: 'Atmosphere', value, detail: !(air > 0) ? 'Black sky, sharp stars' : aurora > 0 ? `Aurora ${aurora}%` : 'No aurora' }
+  return { key: 'air', label: 'Atmosphere', value, detail: recipe.id === 'moon' || !(air > 0) ? 'Black sky, sharp stars' : aurora > 0 ? `Aurora ${aurora}%` : 'No aurora' }
 }
 
 function surfaceFact(recipe: PlanetRecipe): PlanetFact {

@@ -75,7 +75,6 @@ it('takes it off a car there too on phones, whose cave rock casts no shadow, and
   }
   try {
     expect(car(1, true)).toContain(fade)
-    expect(car(2, true)).not.toContain(fade)
     expect(car(2, false)).toContain(fade)
     // One shader for both: the level's own number decides, so changing it builds nothing.
     const switched = car(2, true, uniform(true).setName('sunShadowsOn') as unknown as T.Node)

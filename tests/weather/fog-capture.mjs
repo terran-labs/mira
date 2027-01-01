@@ -2,10 +2,11 @@
 // fog and with it off, at the default roundness and at noon.
 //   MIRA_NO_ROOM_SERVER=1 npx vite --port 5317 --strictPort
 //   node tests/weather/fog-capture.mjs [url] [outdir] [planet,planet]
+import { tmpdir } from 'node:os'
 import { chromium } from 'playwright-core'
 import { mkdir } from 'node:fs/promises'
 const base = process.argv[2] ?? 'http://localhost:5317/'
-const out = process.argv[3] ?? '/tmp/syn3h-weather/fog'
+const out = process.argv[3] ?? `${tmpdir()}/syn3h-weather/fog`
 const only = process.argv[4]?.split(',')
 await mkdir(out, { recursive: true })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--ignore-gpu-blocklist'] })

@@ -20,7 +20,7 @@ import { isKey, keycap, shortcut } from '../keycap'
 export interface GearAction {
   readonly id: string
   readonly label: string
-  /** Display strings, such as "Click", "Hold click", "V", "Wheel down". */
+  /** Display strings, such as "Click", "Hold click", "X". */
   readonly keys: readonly string[]
   /** Held actions run from start() until stop(); others are a single start(). */
   readonly hold: boolean

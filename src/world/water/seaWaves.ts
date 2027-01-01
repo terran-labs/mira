@@ -5,6 +5,7 @@
  */
 import { worldGravity, worldSeed } from '../../../shared/params'
 import { WAVE_COUNT, buildWaves, shoalFactor, wavePhases, waveOffset, waveSlope, waveVerticalSpeed, type WaveComponent, type WaveSet } from '../../../shared/water/waves'
+import { registerWorldClock } from '../../core/clock'
 import { prevailingWindHeading, prevailingWindStrength, weatherTime, windDirection } from '../weather'
 import { waterWaveHeight, waterWaveLength, waterWaveTurn } from './params'
 
@@ -44,6 +45,7 @@ const COMPONENT_CALM_FLOOR = [0.22, 0.105, 0.062, 0.034, 0.018] as const
  * shows the same crest at the same moment (`setWaterClock`).
  */
 let clock: () => number = () => 0
+let frozenWater: number | null = null
 let previous: (() => number) | null = null
 let switchedAt = -Infinity
 /** Seconds to calm the sea before a clock change and to raise it after: half each. */
@@ -52,6 +54,21 @@ const HALF_CLOCK_SWITCH = CLOCK_SWITCH_SECONDS * 0.5
 const INV_HALF_CLOCK_SWITCH = 1 / HALF_CLOCK_SWITCH
 const HAS_PERF = typeof performance !== 'undefined'
 const wall = () => (HAS_PERF ? performance.now() : Date.now()) * 0.001
+
+function liveWaterTime(): number {
+  if (!previous) return clock()
+  const since = wall() - switchedAt
+  if (since >= HALF_CLOCK_SWITCH) {
+    previous = null
+    return clock()
+  }
+  return previous()
+}
+registerWorldClock(liveWaterTime, (at) => {
+  const prev = frozenWater
+  frozenWater = at !== null && Number.isFinite(at) ? at : null
+  return prev
+})
 
 /**
  * Change the clock the sea follows. The two clocks disagree by however long this client has
@@ -65,13 +82,8 @@ export function setWaterClock(fn: () => number): void {
   switchedAt = wall()
 }
 export function waterTime(): number {
-  if (!previous) return clock()
-  const since = wall() - switchedAt
-  if (since >= HALF_CLOCK_SWITCH) {
-    previous = null
-    return clock()
-  }
-  return previous()
+  if (frozenWater !== null) return frozenWater
+  return liveWaterTime()
 }
 /** 1 normally; eases to 0 and back to 1 across a clock change. Smoothstep each way. */
 export function waveScale(): number {

@@ -21,6 +21,7 @@
  *               (ids start again at 1), which only the alarm can have done.
  *  6. off       with `game.rejoin` off a dropout is a leave and a new player.
  */
+import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
 import { readFileSync, rmSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -32,7 +33,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const version = Number(readFileSync(`${dir}/shared/protocol.ts`, 'utf8').match(/export const PROTOCOL_VERSION = (\d+)/)[1])
 const wrangler = `${process.cwd()}/node_modules/wrangler/bin/wrangler.js`
 // A clean local state, so rooms from an earlier run cannot leak in.
-const persist = `/tmp/syn3h-rejoin-runtime-${Date.now()}`
+const persist = `${tmpdir()}/syn3h-rejoin-runtime-${Date.now()}`
 let logs = ''
 const start = async () => {
   const child = spawn(process.execPath, [wrangler, 'dev', '--local', '--port', String(port), '--ip', '127.0.0.1', '--persist-to', persist], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] })

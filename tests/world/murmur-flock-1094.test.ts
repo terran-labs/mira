@@ -6,7 +6,7 @@
  * bird from the frame alone, so two clients with equal frames draw equal flocks.
  */
 import { expect, it } from 'vitest'
-import { BoxGeometry, Mesh, MeshBasicMaterial, Scene, Vector3 } from 'three/webgpu'
+import { BoxGeometry, Mesh, MeshBasicMaterial, Scene, Vector3, type InstancedBufferAttribute } from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { CREATURE_SOURCES } from '../../src/world/guide/creatures'
 import { creatureFinds } from '../../src/world/guide/worldIndex'
@@ -131,8 +131,15 @@ it('loads just one flock on Mars, tracks it in Search and on the map, and leaves
     expect(scene.children).toHaveLength(0)
     data = terrain(LOOK_MARS)
     const [mesh] = [...flock.precompileMeshes!()]
+    const buffers = ['murmur0', 'murmur1', 'murmur2', 'murmur3', 'wingPhase'].map(name =>
+      (mesh as Mesh).geometry.getAttribute(name) as InstancedBufferAttribute)
+    const versions = buffers.map(a => a.version)
+    const seeded = buffers.map(a => a.array.slice())
+    expect(seeded.every(values => values.some(x => x !== 0))).toBe(true)
     await flock.warmCpuDuringBatch!(async () => {})
     flock.renderUpdate!(1 / 60, 0)
+    expect(buffers.map(a => a.version)).toEqual(versions)
+    expect(buffers.every((a, i) => a.array.every((x, j) => x === seeded[i][j]))).toBe(true)
     expect(scene.children).toEqual([mesh])
     expect(mesh.visible).toBe(true)
     expect(marks()).toHaveLength(1)

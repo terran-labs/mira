@@ -194,6 +194,7 @@ export function blueFootedBooby(ctx: Coat, root: Group, sex: Sex = 'male') {
   const steer = tail(ctx,body,plum)
   const [left,right] = sides.map(side => boobyFoot(ctx,body,side))
   const wanted = new Quaternion(), inverse = new Quaternion(), angles = new Euler(), origin = V(0,0)
+  const danceState = { balance: 0, left: 0, right: 0, parade: 0, point: 0, wings: 0 }
   const pose: BirdPose = {
     spread: 0, flex: 0, tuck: 0, flap: 0, dihedral: .83, tail: 0, tailTwist: 0, tailPitch: 0,
     headYaw: 0, headPitch: 0, legs: 1, grip: 1, level: 0, stride: 0, beak: 0,
@@ -206,7 +207,7 @@ export function blueFootedBooby(ctx: Coat, root: Group, sex: Sex = 'male') {
     pose(p: BoobyPose, t: number) {
       const sleep = p.sleep ?? 0
       const second = (p.display ?? -1) - (p.answer ? answerDelay : 0)
-      const dance = display(second)
+      const dance = display(second, danceState)
       const strength = (p.strength ?? 1)*(1-sleep)
       dance.left *= strength
       dance.right *= strength

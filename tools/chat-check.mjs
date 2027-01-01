@@ -15,11 +15,12 @@
  * phone with a stand-in on-screen keyboard (a shrunken visual viewport).
  * Exits non zero on any failure.
  */
+import { tmpdir } from 'node:os'
 import { chromium } from 'playwright-core'
 import { mkdirSync } from 'node:fs'
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5183/'
-const out = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : '/tmp/syn3h-chat-check'
+const out = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : `${tmpdir()}/syn3h-chat-check`
 const withBots = process.argv.includes('--bots')
 mkdirSync(out, { recursive: true })
 const room = `chat${Date.now().toString(36)}`

@@ -11,7 +11,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { pipeline } from 'node:stream/promises';
 
-const mime = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.mjs':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.json':'application/json', '.map':'application/json', '.wasm':'application/wasm', '.svg':'image/svg+xml', '.png':'image/png', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.webp':'image/webp', '.ico':'image/x-icon', '.mp3':'audio/mpeg', '.ogg':'audio/ogg', '.wav':'audio/wav', '.woff':'font/woff', '.woff2':'font/woff2', '.ttf':'font/ttf', '.glb':'model/gltf-binary', '.txt':'text/plain; charset=utf-8', '.webmanifest':'application/manifest+json' };
+const mime = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.mjs':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.json':'application/json', '.map':'application/json', '.wasm':'application/wasm', '.svg':'image/svg+xml', '.png':'image/png', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.webp':'image/webp', '.ico':'image/x-icon', '.mp3':'audio/mpeg', '.ogg':'audio/ogg', '.wav':'audio/wav', '.woff':'font/woff', '.woff2':'font/woff2', '.ttf':'font/ttf', '.glb':'model/gltf-binary', '.ktx2':'image/ktx2', '.txt':'text/plain; charset=utf-8', '.webmanifest':'application/manifest+json' };
 const inside = (root, file) => { const p = relative(root, file); return p !== '..' && !p.startsWith('../') && !isAbsolute(p); };
 
 async function exists(filePath) {
@@ -45,6 +45,7 @@ export async function serveStable({ dir, port, channel: namedChannel }) {
   const publicWorldCreationMod = await loadOptionalSnapshotModule('server/publicWorldCreation.ts');
   const sharedPublicRoomsMod = await loadOptionalSnapshotModule('shared/publicRooms.ts');
   const sharedPublicSearchMod = await loadOptionalSnapshotModule('shared/publicSearch.ts');
+  const sharedVanityAliasesMod = await loadOptionalSnapshotModule('shared/vanityAliases.ts');
   const { channelOf } = await tsImport(new URL('../shared/channel.ts', import.meta.url).href, options);
   // Load the shared Node HTTP/WS room wiring from the snapshot when available, falling back to
   // this repo's helper for snapshots frozen before server/nodeRoomServer.ts existed; every room,
@@ -97,14 +98,22 @@ export async function serveStable({ dir, port, channel: namedChannel }) {
       // not from another server that answered the same port on the other loopback address.
       if (pathname === '/__served') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify({ pid: process.pid, root })); return; }
       if (pathname.includes('\0') || pathname.includes('\\')) { res.writeHead(400).end(); return; }
-      const requested = resolve(root, '.' + (pathname === '/' ? '/index.html' : pathname));
+      const isVanity = Boolean(sharedVanityAliasesMod?.isVanityAliasPath?.(pathname));
+      const isForge = pathname === '/forge' || pathname === '/forge/';
+      const mappedPath = pathname === '/' || isVanity
+        ? '/index.html'
+        : isForge && await exists(join(root, 'forge.html'))
+          ? '/forge.html'
+          : pathname;
+      const requested = resolve(root, '.' + mappedPath);
       if (!inside(root, requested)) { res.writeHead(403).end(); return; }
       const file = await realpath(requested);
       if (!inside(root, file)) { res.writeHead(403).end(); return; }
       const info = await stat(file);
       if (!info.isFile()) { res.writeHead(404).end(); return; }
-      const fresh = ['index.html', 'build.json'].includes(relative(root, file));
-      const hashed = /^\/assets\/.*-[\w-]{8,}\.[\w.]+$/.test(pathname);
+      const fresh = ['index.html', 'forge.html', 'build.json'].includes(relative(root, file));
+      // Both hashed names the Worker marks immutable (isHashedPath, server/worker.ts): name-HASH.ext, and name.HASH.ktx2 or .glb.
+      const hashed = /^\/assets\/.*-[\w-]{8,}\.[\w.]+$/.test(pathname) || /^\/assets\/(?:vehicles|terrain)\/.*\.[\w-]{8,}\.(?:glb|ktx2)$/.test(pathname);
       res.writeHead(200, { 'Content-Type': mime[extname(file)] ?? 'application/octet-stream', 'Content-Length': info.size, 'Cache-Control': fresh ? 'no-store' : hashed ? 'public, max-age=31536000, immutable' : 'no-cache', 'X-Content-Type-Options': 'nosniff' });
       if (req.method === 'HEAD') res.end();
       else await pipeline(createReadStream(file), res);

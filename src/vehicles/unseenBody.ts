@@ -45,6 +45,27 @@ export function settled(work: Promise<unknown>, limitMs = limit()): Promise<void
   })
 }
 
+const TICK_MS = 1000
+
+/**
+ * Like `settled`, for files on their way. Counted a second at a time, so a page too busy to hear that they have
+ * arrived uses up one second of the limit and not all of it (#866).
+ */
+export function delivered(files: Promise<unknown>, limitMs = limit()): Promise<void> {
+  return new Promise(resolve => {
+    let left = limitMs, timer: ReturnType<typeof setTimeout>
+    const tick = () => {
+      if (left <= 0) { resolve(); return }
+      const step = Math.min(TICK_MS, left)
+      left -= step
+      timer = setTimeout(tick, step)
+    }
+    const finish = () => { clearTimeout(timer); resolve() }
+    tick()
+    files.then(finish, finish)
+  })
+}
+
 /** Resolves when every body registered so far has settled, or `limitMs` passes. Never rejects. */
 export function unseenBodiesSettled(limitMs = limit()): Promise<void> {
   if (pending.size === 0) return Promise.resolve()

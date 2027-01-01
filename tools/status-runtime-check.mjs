@@ -15,6 +15,7 @@
  *     silence (rooms asleep) without being woken.
  *  6. tools/production-occupied.mjs agrees: exit 1 while someone is connected, 0 after.
  */
+import { tmpdir } from 'node:os'
 import { spawn, spawnSync } from 'node:child_process'
 import { readFileSync, rmSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -27,7 +28,7 @@ const port = 8097
 const origin = `http://127.0.0.1:${port}`
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const wrangler = `${process.cwd()}/node_modules/wrangler/bin/wrangler.js`
-const persist = `/tmp/syn3h-status-runtime-${Date.now()}`
+const persist = `${tmpdir()}/syn3h-status-runtime-${Date.now()}`
 let logs = ''
 const start = async (dir) => {
   const child = spawn(process.execPath, [wrangler, 'dev', '--local', '--port', String(port), '--ip', '127.0.0.1', '--persist-to', persist], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] })

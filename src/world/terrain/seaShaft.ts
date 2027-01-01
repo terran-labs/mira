@@ -85,7 +85,7 @@ export function hullOf(body: RAPIER.RigidBody): Readonly<Hull> {
   if (known) return known
   let hx = 0, hy = 0, hz = 0
   try {
-    const bt = body.translation(), bq = body.rotation()
+    let bt: RAPIER.Vector | undefined, bq: RAPIER.Rotation | undefined
     for (let i = 0; i < body.numColliders(); i++) {
       const collider = body.collider(i)
       if (collider.isSensor()) continue
@@ -97,14 +97,26 @@ export function hullOf(body: RAPIER.RigidBody): Readonly<Hull> {
       else if (typeof shape?.radius === 'number') ex = ey = ez = shape.radius
       else if (shape?.vertices?.length >= 3) { for (let k = 0; k + 2 < shape.vertices.length; k += 3) { ex = Math.max(ex, Math.abs(shape.vertices[k])); ey = Math.max(ey, Math.abs(shape.vertices[k + 1])); ez = Math.max(ez, Math.abs(shape.vertices[k + 2])) } }
       else continue
-      // The collider's place and turn in the body's frame: conj(body) * collider.
-      const ct = collider.translation(), cq = collider.rotation()
-      const qx = -bq.x, qy = -bq.y, qz = -bq.z, qw = bq.w
-      const dx = ct.x - bt.x, dy = ct.y - bt.y, dz = ct.z - bt.z
-      const tx = 2 * (qy * dz - qz * dy), ty = 2 * (qz * dx - qx * dz), tz = 2 * (qx * dy - qy * dx)
-      const lx = dx + qw * tx + (qy * tz - qz * ty), ly = dy + qw * ty + (qz * tx - qx * tz), lz = dz + qw * tz + (qx * ty - qy * tx)
-      const rx = qw * cq.x + qx * cq.w + qy * cq.z - qz * cq.y, ry = qw * cq.y - qx * cq.z + qy * cq.w + qz * cq.x
-      const rz = qw * cq.z + qx * cq.y - qy * cq.x + qz * cq.w, rw = qw * cq.w - qx * cq.x - qy * cq.y - qz * cq.z
+      // The collider's place and turn in the body's frame.
+      // Read wrt-parent directly so a far body.setTranslation(...) before world.step()
+      // never reads a stale world-space collider.translation().
+      const lt = typeof collider.translationWrtParent === 'function' ? collider.translationWrtParent() : null
+      const lq = typeof collider.rotationWrtParent === 'function' ? collider.rotationWrtParent() : null
+      let lx: number, ly: number, lz: number, rx: number, ry: number, rz: number, rw: number
+      if (lt && lq) {
+        lx = lt.x; ly = lt.y; lz = lt.z
+        rx = lq.x; ry = lq.y; rz = lq.z; rw = lq.w
+      } else {
+        bt ??= body.translation()
+        bq ??= body.rotation()
+        const ct = collider.translation(), cq = collider.rotation()
+        const qx = -bq.x, qy = -bq.y, qz = -bq.z, qw = bq.w
+        const dx = ct.x - bt.x, dy = ct.y - bt.y, dz = ct.z - bt.z
+        const tx = 2 * (qy * dz - qz * dy), ty = 2 * (qz * dx - qx * dz), tz = 2 * (qx * dy - qy * dx)
+        lx = dx + qw * tx + (qy * tz - qz * ty); ly = dy + qw * ty + (qz * tx - qx * tz); lz = dz + qw * tz + (qx * ty - qy * tx)
+        rx = qw * cq.x + qx * cq.w + qy * cq.z - qz * cq.y; ry = qw * cq.y - qx * cq.z + qy * cq.w + qz * cq.x
+        rz = qw * cq.z + qx * cq.y - qy * cq.x + qz * cq.w; rw = qw * cq.w - qx * cq.x - qy * cq.y - qz * cq.z
+      }
       // The turned box's reach along each of the body's axes: the rows of |R| times the half extents.
       const ax = Math.abs(1 - 2 * (ry * ry + rz * rz)) * ex + Math.abs(2 * (rx * ry - rz * rw)) * ey + Math.abs(2 * (rx * rz + ry * rw)) * ez
       const ay = Math.abs(2 * (rx * ry + rz * rw)) * ex + Math.abs(1 - 2 * (rx * rx + rz * rz)) * ey + Math.abs(2 * (ry * rz - rx * rw)) * ez

@@ -39,7 +39,7 @@ import {
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { createCaveFindMaterial } from '../../src/world/terrain/caves/caveFinds'
-import { LAMP_POSES, lampAxis } from '../../src/vehicles/effects/lamps'
+import { LAMP_POSES, caveLampPose, lampAxis } from '../../src/vehicles/effects/lamps'
 import { CAVE_MOUTH_SHIFT, CAVE_MOUTH_SOFT, GroundPools, ICE_CLEAR, ICE_SOFT, POOL_CORE, POOL_PEAK, POOL_REFERENCE } from '../../src/vehicles/effects/pools'
 import { headlightDarkGround, lampGroundGain } from '../../src/vehicles/effects/lampDarkGround'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
@@ -436,17 +436,23 @@ describe('tunnel mouth seam and hanging fringe elimination (#1254)', () => {
     const caverns = new Caverns(new T.Scene(), physics, new HeightSampler({ ...data, caverns: [tunnel] }), undefined, terrain, rock, false, false, () => terrain.material)
     let finer: T.BufferGeometry | null = null
     const caves = new LampCaves({ data, mouthRock: (c) => finer ?? caverns.mouthRock(c) })
-    const shineFrom = (along: number, frames = 60) => {
+    const shineFrom = (along: number, frames = 60, inCave = 0) => {
       toWorld(tunnel, along, centreline(tunnel, along), worldPt)
       const object = new T.Object3D(), ground = along < tunnel.portal ? hill(worldPt.x, worldPt.z) : floorAt(tunnel, along) + FLOOR_LIFT
       object.position.set(worldPt.x, ground + pose.restHeight - pose.y, worldPt.z)
       object.rotation.y = Math.atan2(-tunnel.dirX, -tunnel.dirZ)
       object.updateMatrixWorld(true)
       // A new mouth is taken in over a few frames.
-      for (let frame = 0; frame < frames; frame++) pools.update([{ object, pose, size: 1, strength: 1, skipCaveFloor: true }], object.position, hill,
+      for (let frame = 0; frame < frames; frame++) pools.update([{ object, pose: caveLampPose(pose, inCave), size: 1, strength: 1, skipCaveFloor: true }], object.position, hill,
         (_x, _z, out, _beneath, inCave) => { out.r = 0.3; out.g = inCave ? 0.1 : 0.3; out.b = 0.1 }, data.cell, -data.size / 2, hill, (x, y, z, dx, dz, reach) => caves.find(x, y, z, dx, dz, reach))
     }
     try {
+      // Where hill paint fades, the rock supplies the remaining fraction of the beam.
+      const lip = caverns.mouthRock(tunnel)!
+      expect(caverns.mouthRock(tunnel)).toBe(lip)
+      const shares = lip.getAttribute('lampShare').array
+      expect(shares.some(v => v > 0 && v < 1)).toBe(true)
+      expect(shares.some(v => v === 0)).toBe(true)
       for (const back of [-12, -5]) {
         shineFrom(tunnel.portal + back)
         const g = pools.mesh.geometry, index = g.index!
@@ -467,7 +473,8 @@ describe('tunnel mouth seam and hanging fringe elimination (#1254)', () => {
         // so both carry light and depth picks the one on top.
         for (let s = Math.max(tunnel.portal + back + 4, tunnel.portal - 8); s < tunnel.portal + 6; s += 0.23) {
           toWorld(tunnel, s, centreline(tunnel, s) + 0.013, worldPt)
-          const road = Math.min(hill(worldPt.x, worldPt.z), floorAt(tunnel, s) + FLOOR_LIFT)
+          const bank = hill(worldPt.x, worldPt.z), floor = floorAt(tunnel, s) + FLOOR_LIFT
+          const road = Math.min(bank, floor)
           let sum = 0, most = 0
           for (let k = 0; k < g.drawRange.count; k += 3) {
             const [a, b, c] = [index.getX(k), index.getX(k + 1), index.getX(k + 2)]
@@ -482,7 +489,9 @@ describe('tunnel mouth seam and hanging fringe elimination (#1254)', () => {
             most = Math.max(most, light)
           }
           expect(most, `light on the road ${(s - tunnel.portal).toFixed(1)} m past the portal, from ${back} m`).toBeGreaterThan(0.9)
-          if (Math.abs(s - tunnel.portal + 2) > 1) expect(sum, `light laid twice ${(s - tunnel.portal).toFixed(1)} m past the portal`).toBeLessThan(1.1)
+          // Before the cut, only the bank should carry the beam. A second lit
+          // face peeking through the bank makes its triangle edges visible.
+          if (bank < floor || Math.abs(s - tunnel.portal + 2) > 1) expect(sum, `light laid twice ${(s - tunnel.portal).toFixed(1)} m past the portal`).toBeLessThan(1.1)
         }
       }
       // Driving in, the light on the rock stays with the car on every frame, as the hill's own sheet does.
@@ -492,6 +501,13 @@ describe('tunnel mouth seam and hanging fringe elimination (#1254)', () => {
         let behind = 0
         for (let k = g.drawRange.start; k < g.drawRange.start + g.drawRange.count; k++) behind = Math.max(behind, Math.hypot(lamp.getX(index.getX(k)) - lamp.getX(last), lamp.getZ(index.getX(k)) - lamp.getZ(last)))
         expect(behind, `metres the light lags at ${along.toFixed(2)} m`).toBeLessThan(0.01)
+      }
+      // Past the line the lamps open wider: the light on the mouth opens with them on every frame, and covers all it reaches.
+      for (let along = tunnel.portal - 4, inCave = 0; along < tunnel.portal + 2; along += 0.25, inCave += 0.04) {
+        shineFrom(along, 1, inCave)
+        const g = pools.mesh.geometry, index = g.index!, lamp = g.getAttribute('poolLamp'), cos = Math.cos(caveLampPose(pose, inCave).spread)
+        expect(g.drawRange.count, `the mouth is lit at ${along.toFixed(2)} m`).toBeGreaterThan(3)
+        for (let k = g.drawRange.start; k < g.drawRange.start + g.drawRange.count; k++) expect(lamp.getW(index.getX(k)), `width of the light at ${along.toFixed(2)} m`).toBeCloseTo(cos, 6)
       }
       // A mouth with more corners than one patch has room for is lit whole: the same rock `k` times over is lit `k` times.
       const lit = (k: number) => {

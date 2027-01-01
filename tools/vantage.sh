@@ -17,7 +17,7 @@ set -u
 cd "$(dirname "$0")/.."
 CALVER="${1:-}"; URL="${2:-https://mira.cc/}"
 case "$CALVER" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "usage: tools/vantage.sh <version tag, e.g. v26.11.2300> [url]" >&2; exit 2 ;; esac
-LOG="/tmp/mira-vantage-$CALVER"
+LOG="${TMPDIR:-/tmp}/mira-vantage-$CALVER"
 vantage() {
   [ -z "${MIRA_SKIP_VANTAGE:-}" ] || { echo "VANTAGE: skipped (MIRA_SKIP_VANTAGE)"; return 0; }
   command -v gh >/dev/null 2>&1 || { echo "VANTAGE: skipped (gh is not installed)"; return 0; }

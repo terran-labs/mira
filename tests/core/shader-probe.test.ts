@@ -74,7 +74,12 @@ function entry() {
     frame()
     if (reject) fail(new Error('failed compilation'))
     else resolve()
-    while (list.building) await list.finished()
+    while (list.building) {
+      await list.finished()
+      frame(); list.presented(false)
+      frame(); list.presented(false)
+      frame(); list.pump()
+    }
     frame(); frame()
     return shaderReport(page.__shaderProbe.snapshot(), { before: 1, after: 1, cores: 8 })
   }

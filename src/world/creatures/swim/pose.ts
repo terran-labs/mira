@@ -180,30 +180,63 @@ const HEADING_REACH = 6
 const CORNER_REACH = 1.5
 const p0 = { x: 0, z: 0 }, p1 = { x: 0, z: 0 }, p2 = { x: 0, z: 0 }
 
-function podSpot(plan: PodPlan, sea: SwimSea, m: number, t: number, out: Spot): void {
-  const member = plan.members[m], o = plan.options
+// Tiny 4-slot ring cache for pod-level path lookups shared across all members of a pod
+// at the same timestamp (`t - STEP`, `t`, `t + STEP`), avoiding 6x redundant binary searches.
+interface PodTimeCache {
+  plan: PodPlan | null
+  sea: SwimSea | null
+  t: number
+  tc: number
+  vertex: number
+  hold: number
+  rest: number
+  kind: number
+  swum: number
+  milling: boolean
+  lengths: Float64Array | null
+}
+const podCache: PodTimeCache[] = Array.from({ length: 4 }, () => ({
+  plan: null, sea: null, t: NaN, tc: 0, vertex: 0, hold: 0, rest: 0, kind: 0, swum: 0, milling: false, lengths: null,
+}))
+let podCacheNext = 0
+
+function podAtTime(plan: PodPlan, sea: SwimSea, t: number): PodTimeCache {
+  for (let i = 0; i < 4; i++) {
+    const c = podCache[i]
+    if (c.plan === plan && c.sea === sea && c.t === t) return c
+  }
+  const slot = podCache[podCacheNext]
+  podCacheNext = (podCacheNext + 1) & 3
   const path = plan.path, period = path.period
   const tc = t - Math.floor(t / period) * period
-  podCentreAt(plan, t, centre)
   const vertex = pathVertexAt(path, t)
-  // How far the plan's heading has taken over from the member's own motion: wholly through a
-  // rest, easing in over the last seconds of the swim up to it and out over the first after.
   const stretch = Math.min(REST_TURN, (path.at[vertex + 1] - path.at[vertex]) * 0.5)
-  out.hold = plan.resting[vertex] > 0 ? 1
+  const hold = plan.resting[vertex] > 0 ? 1
     : plan.resting[vertex + 1] > 0 ? smooth(1 - (path.at[vertex + 1] - tc) / stretch)
       : vertex > 0 && plan.resting[vertex - 1] > 0 ? 1 - smooth((tc - path.at[vertex]) / stretch) : 0
-  // A rest: how settled it is, by how long it has been on the bed and how long it has left.
   let rest = 0
   const kind = plan.resting[vertex]
   if (kind > 0) {
+    podCentreAt(plan, t, centre)
     const from = path.at[vertex], to = path.at[vertex + 1]
-    // The further down the bed is, the longer the settle takes, so it sinks at a glide's pace
-    // and never dives. The settle takes at most three tenths of the rest, so it always lies still
-    // for a good share of it.
-    const drop = kind === 2 ? 0 : Math.max(0, sea.oceanDepthAt(centre.x, centre.z) - o.cruiseDepth)
+    const drop = kind === 2 ? 0 : Math.max(0, sea.oceanDepthAt(centre.x, centre.z) - plan.options.cruiseDepth)
     const ease = Math.min((to - from) * 0.3, Math.max(REST_EASE, drop * 1.5 / REST_SINK))
     rest = smooth((tc - from) / ease) * smooth((to - tc) / ease)
   }
+  const lengths = lengthsOf(path)
+  const swum = (distanceAt(path, lengths, t - 1.6) + 2 * distanceAt(path, lengths, t) + distanceAt(path, lengths, t + 1.6)) / 4
+  slot.plan = plan; slot.sea = sea; slot.t = t
+  slot.tc = tc; slot.vertex = vertex; slot.hold = hold; slot.rest = rest; slot.kind = kind
+  slot.swum = swum; slot.milling = plan.milling[vertex] === 1; slot.lengths = lengths
+  return slot
+}
+
+function podSpot(plan: PodPlan, sea: SwimSea, m: number, t: number, out: Spot): void {
+  const member = plan.members[m], o = plan.options, path = plan.path
+  const cached = podAtTime(plan, sea, t)
+  const { tc, hold, rest, kind, swum, milling } = cached
+  const lengths = cached.lengths!
+  out.hold = hold
   // A settled animal lies still: the drift within the pod dies away with the rest.
   const sway = Math.sin(TAU * (member.sway + member.swayRate * t)) * (1 - rest)
   const right = member.right + MEMBER_DRIFT * sway, back = member.back + MEMBER_DRIFT * 0.8 * Math.cos(TAU * (member.sway + member.swayRate * 0.7 * t)) * (1 - rest)
@@ -211,8 +244,6 @@ function podSpot(plan: PodPlan, sea: SwimSea, m: number, t: number, out: Spot): 
   // and not straight back: round a corner the pod bends like a line of swimmers and nobody is
   // swung through the water on the end of a rigid arm. The middle's speed changes are eased
   // (the same 1.6 s the middle's corners are rounded by) and the spacing holds at any speed.
-  const lengths = lengthsOf(path)
-  const swum = (distanceAt(path, lengths, t - 1.6) + 2 * distanceAt(path, lengths, t) + distanceAt(path, lengths, t + 1.6)) / 4
   const q = swum - back
   pointAlong(path, lengths, q - CORNER_REACH, p0); pointAlong(path, lengths, q, p1); pointAlong(path, lengths, q + CORNER_REACH, p2)
   const cx = (p0.x + 2 * p1.x + p2.x) / 4, cz = (p0.z + 2 * p1.z + p2.z) / 4
@@ -228,7 +259,6 @@ function podSpot(plan: PodPlan, sea: SwimSea, m: number, t: number, out: Spot): 
   // Right of a heading (hx, hz) is (-hz, hx) with +X forward and +Z to the right at zero yaw.
   let x = cx - hz * right * open
   let z = cz + hx * right * open
-  const milling = plan.milling[vertex] === 1
   let mood: SwimMood = milling ? 'milling' : 'travelling'
 
   const top = sea.sea - SURFACE_CLEAR

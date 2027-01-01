@@ -252,10 +252,28 @@ describe('the entry', () => {
     return { scene, asked, done, backend, renderer, mesh, game, batch: CoveredPipelines.forRenderer(renderer, scene)! }
   }
 
+  it('waits for every target of the wildlife shield before a first contact can happen (#1130)', async () => {
+    const e = entry(), object = e.mesh('zorb-shield')
+    object.name = 'creature-zorb-shield'
+    object.visible = false
+    e.scene.add(object)
+    e.batch.hold = e.game.lateByName()
+    for (const pipeline of [{}, {}, {}]) {
+      e.batch.run(true, () => e.backend.createRenderPipeline({
+        scene: e.scene, object, material: object.material, pipeline,
+      } as never, null))
+      expect(e.batch.answered).toBe(false)
+      e.done.get('zorb-shield')!()
+      await settle()
+    }
+    expect(e.asked).toHaveLength(3)
+    expect(await e.batch.ready()).toBe(true)
+  })
+
   it('asks for gear first of all that is late, and waits for what came near meanwhile', async () => {
     const e = entry(), meshes = ['ground', 'glass showroom 2', 'gear bungee tether', 'spark-batch-additive'].map(e.mesh)
     e.batch.hold = e.game.lateByName()
-    e.batch.run(true, () => { for (const object of meshes) e.backend.createRenderPipeline({ scene: e.scene, object, material: object.material } as never, null) })
+    e.batch.run(true, () => { for (const object of meshes) e.backend.createRenderPipeline({ scene: e.scene, object, material: object.material, pipeline: {} } as never, null) })
     expect(e.asked).toEqual(['ground'])
     e.game.systems.push({ nearGear: () => ['bungee'] })
     e.done.get('ground')!()

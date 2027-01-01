@@ -212,26 +212,23 @@ describe('drawn surface', () => {
         }
       }
 
-      // 3. +1 corner bounds: bounds cover [floor((cam-r)/cell)-ox .. min(8, ceil((cam+r)/cell)-ox + 1)].
-      const expectedBounds = (fov: number, aspect: number): [number, number, number, number] => {
-        const invCell = 1 / cell
-        const ox = Math.floor(cam.position.x * invCell) - 4
-        const oz = Math.floor(cam.position.z * invCell) - 4
-        const tanHalf = Math.tan((fov * Math.PI) / 360)
-        const r = cam.near * Math.sqrt(1 + tanHalf * tanHalf * (1 + aspect * aspect))
-        const minX = Math.max(0, Math.floor((cam.position.x - r) * invCell) - ox)
-        const maxX = Math.min(8, Math.ceil((cam.position.x + r) * invCell) - ox)
-        const minZ = Math.max(0, Math.floor((cam.position.z - r) * invCell) - oz)
-        const maxZ = Math.min(8, Math.ceil((cam.position.z + r) * invCell) - oz)
-        return [minX, minZ, Math.min(8, maxX + 1), Math.min(8, maxZ + 1)]
+      // 3. Every near-plane corner must have a full enclosing triangle.
+      function coversLens(patch: typeof shallow) {
+      const t = Math.tan(cam.fov * Math.PI / 360) / cam.zoom
+      const r = cam.near * Math.hypot(1, t, t * cam.aspect)
+      for (const axis of [0, 1]) {
+        const center = axis ? cam.position.z : cam.position.x
+        expect((patch.origin[axis] + patch.bounds[axis]) * cell).toBeLessThanOrEqual(center - r)
+        expect((patch.origin[axis] + patch.bounds[axis + 2]) * cell).toBeGreaterThanOrEqual(center + r)
       }
-      expect(shallow.bounds).toEqual(expectedBounds(45, 1.0))
+    }
+    coversLens(shallow)
 
       // 4. Changing fov and aspect on a stationary camera with the same frame/time re-bakes bounds and band.
       cam.fov = 95
       cam.aspect = 2.4
       const wider = syncLensPatchForTest({ frameId: 3, camera: cam })
-      expect(wider.bounds).toEqual(expectedBounds(95, 2.4))
+      coversLens(wider)
       expect(wider.bounds[2] - wider.bounds[0]).toBeGreaterThan(shallow.bounds[2] - shallow.bounds[0])
       expect(wider.band[1] - wider.band[0]).toBeGreaterThan(shallow.band[1] - shallow.band[0])
     } finally {

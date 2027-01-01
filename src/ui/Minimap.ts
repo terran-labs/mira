@@ -553,9 +553,7 @@ export class Minimap {
     'C6 -4.4 4.6 1 7.2 3.6 Q8.7 5.7 5 5 Q1.8 4.3 1 5.4 Q-.6 6.7 -2.5 5.4 Q-3.4 4.5 -5 5 Q-8.7 5.7 -7.2 3.6 ' +
     'C-4.6 1 -6 -4.4 -1.95 -6Z M-.5 -1.7 A1.67 1.4 0 1 0 -3.84 -1.7 A1.67 1.4 0 1 0 -.5 -1.7Z ' +
     'M1.4 -1.6 A1.43 1.3 0 1 0 4.26 -1.6 A1.43 1.3 0 1 0 1.4 -1.6Z')
-  // Mars. The wing tips sweep behind the skimmer's brow. The tumbler has a plated back and a short brush tail.
-  private readonly skimmer = typeof Path2D === 'undefined' ? null : new Path2D(
-    'M0 -5 C3 -5 6 -3 10 2 Q10 3.5 8 3 Q4 1 2 2 L.7 4 Q1 7 -1 9 L-.9 4 L-2 2 Q-4 1 -8 3 Q-10 3.5 -10 2 C-6 -3 -3 -5 0 -5Z')
+  // Mars. The tumbler has a plated back and a short brush tail.
   private readonly tumbler = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-9 3 L-7 1 Q-6 -4 -2 -4 Q2 -5 5 -2 L7 -2 L9 0 Q10 2 6 2 L4 5 L2 5 L1 3 L-3 3 L-4 5 L-6 5 L-6 3Z')
   // The Murmur (#1094): one spiral of dots for the whole flock. Drawn by `murmurMarkPath` in world/murmur/mark.ts.
@@ -1735,14 +1733,14 @@ export class Minimap {
       ctx.restore()
       return
     }
-    if (kind === 'gecko' || kind === 'chime' || kind === 'waft' || kind === 'rust-tumbler' || kind === 'dust-skimmer') {
-      const icon = kind === 'gecko' ? this.gecko : kind === 'chime' ? this.chime : kind === 'waft' ? this.waft : kind === 'dust-skimmer' ? this.skimmer : this.tumbler
+    if (kind === 'gecko' || kind === 'chime' || kind === 'waft' || kind === 'rust-tumbler') {
+      const icon = kind === 'gecko' ? this.gecko : kind === 'chime' ? this.chime : kind === 'waft' ? this.waft : this.tumbler
       if (icon) {
         ctx.scale(m, m)
         ctx.strokeStyle = 'rgba(20, 28, 40, .9)'
         ctx.lineWidth = 2.4
         ctx.stroke(icon)
-        ctx.fillStyle = kind === 'gecko' ? '#64ffd7' : kind === 'chime' ? '#ffce68' : kind === 'waft' ? '#dff0c0' : kind === 'dust-skimmer' ? '#8be5dc' : '#ffbd75'
+        ctx.fillStyle = kind === 'gecko' ? '#64ffd7' : kind === 'chime' ? '#ffce68' : kind === 'waft' ? '#dff0c0' : '#ffbd75'
         ctx.fill(icon)
       }
       ctx.restore()

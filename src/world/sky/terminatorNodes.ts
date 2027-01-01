@@ -21,10 +21,10 @@ import {
 } from 'three/tsl'
 import { MOON_RISE } from './skyMath'
 import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIGHT, terminatorLive } from './terminator'
-import { landShadeHere, landSkylightHere } from '../weather/terrainShade'
+import { landShadeHere, landSkylightHere, landSunlightHere } from '../weather/terrainShade'
 import { caveInside, caveMinimumRadiance, caveSkySample, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
 import { CAVE_FOG_FAR, CAVE_FOG_NEAR, CAVE_MIN_EDGE, CAVE_SUN_FULL, CAVE_SUN_GONE } from '../terrain/caves/skyAccessParams'
-import { dimGainHere, dimMinimumLight, followsDimLight } from './dimLightNodes'
+import { dimGainHere, dimMinimumLight, followsDimLight, moonlitPaint } from './dimLightNodes'
 import { isSelfLit } from './selfLit'
 import { resolvedQualityProfile } from '../../core/quality'
 
@@ -107,6 +107,11 @@ export function flatFrame(world: N): N {
   return flatFrameFn(world.xz, terminatorU.frame)
 }
 
+/** Orbit needs the drawn sphere's latitude even while ground twilight is stretched. */
+export function orbitalFrame(worldXZ: N, inverseRadius: N): N {
+  return flatFrameFn(worldXZ, (vec4 as N)(terminatorU.frame.xy, inverseRadius, 1))
+}
+
 /** A camera-frame sky direction's height over the place `frame` turns to (terminator.localSunHeight). */
 export const heightIn = (frame: N, v: N): N => clamp((dot(v.xz, frame.xy) as N).mul(frame.z).add(v.y.mul(frame.w)), -1, 1)
 
@@ -164,9 +169,6 @@ export function ambientScaleAt(h: N): N {
 /** terminator.nightAt as nodes via native WGSL smoothstep. */
 export const nightAtNode = (h: N): N => float(1).sub(smoothstep(-0.2, 0, softened(h)))
 
-/** True where a place's direct light is the sun's (terminator.sunLit). */
-export const sunLitNode = (h: N): N => softened(h).greaterThan(SUN_SET_HEIGHT)
-
 /**
  * The sun's height over a point of the drawn picture (the sky, a cloud shell): `up` is the unit
  * vector from the planet's centre to the point.
@@ -196,6 +198,17 @@ export function spreadUp(up: N): N {
   })()
 }
 
+const brightness = (c: N): N => dot(c, (vec3 as N)(0.2126, 0.7152, 0.0722))
+
+/**
+ * From direction `a` to direction `b` as `t` goes 0 to 1, by way of straight up: the sun and the moon can
+ * stand opposite each other, and a plain mix of those two passes through no direction at all.
+ */
+const turned = (a: N, b: N, t: N): N => {
+  const apart = (float(1).sub(dot(a, b)) as N).mul((float(1).sub(t) as N).mul(t)).mul(2)
+  return normalize((mix(a, b, t) as N).add((vec3 as N)(0, apart, 0)))
+}
+
 /**
  * A cloud's light at a place in the drawn picture where the sun's height is `h`, given the
  * light the camera's own place has (`sunlight` from `toward`). Off, both come back unchanged.
@@ -203,12 +216,15 @@ export function spreadUp(up: N): N {
  * and means something only with the gate on: a caller selects between it and its own.
  */
 export function placeLight(h: N, sunlight: N, toward: N, fullNightMoon?: N): { sunlight: N; toward: N; ambient: N; night: N } {
+  // rgb is the light, and w the share of it that is the camera's own.
   const light = Fn(() => {
-    const out = vec3(sunlight).toVar()
+    const out = (vec4 as N)(sunlight, 1).toVar()
     If(terminatorOn, () => {
-      const hv = h.toVar()
-      // Round the camera the layer keeps its own light (the cirrus holds the sunset longest).
-      const remote = vec3(lightAt(hv)).toVar()
+      const hv = h.toVar(), n = near(hv).toVar(), away = float(1).sub(n).toVar()
+      // Round the camera the layer keeps its own light (the cirrus holds the sunset longest). lightAt already
+      // mixes in the ground's light at the camera by the same share: that part is taken out again, so what is
+      // left is the place's own light, which is nothing where the sun hands over to the moon.
+      const remote = (max as N)(lightAt(hv).sub(terminatorU.camLight.mul(n)), 0).mul(away).toVar()
       // The lookup describes light on the ground. A distant cloud scatters only a
       // fraction of the moonlight, just like the cloud beside the camera.
       if (fullNightMoon !== undefined) {
@@ -217,16 +233,20 @@ export function placeLight(h: N, sunlight: N, toward: N, fullNightMoon?: N): { s
           remote.mulAssign(mix(float(1), fullNightMoon, float(1).sub(smoothstep(-0.2, 0, hs))))
         })
       }
-      out.assign(mix(remote, sunlight, near(hv)))
+      const own = vec3(sunlight).mul(float(1).sub(away.mul(away))).toVar(), ownBright = brightness(own).toVar()
+      out.assign((vec4 as N)(remote.add(own), ownBright.div(max(ownBright.add(brightness(remote)), 1e-9))))
     })
     return out
-  })()
+  })().toVar()
   const dir = Fn(() => {
     const out = vec3(toward).toVar()
     If(terminatorOn, () => {
-      const hv = h.toVar()
-      If(near(hv).lessThan(0.5), () => {
-        out.assign(select(sunLitNode(hv), terminatorU.sun, terminatorU.night))
+      // The direction goes with the light: as much the camera's own as the light is. Choosing one or the
+      // other drew a bright line across the clouds at dawn, where the sun hands over to the moon (#1835).
+      // That hand-over stands where neither gives any light, so nothing is left to jump there.
+      If(light.w.lessThan(1), () => {
+        const remote = vec3(select(softened(h).greaterThan(SUN_SET_HEIGHT), terminatorU.sun, terminatorU.night)).toVar()
+        out.assign(turned(remote, toward, light.w))
       })
     })
     return out
@@ -241,7 +261,7 @@ export function placeLight(h: N, sunlight: N, toward: N, fullNightMoon?: N): { s
     If(terminatorOn, () => { out.assign(nightAtNode(h)) })
     return out
   })()
-  return { sunlight: light, toward: dir, ambient, night }
+  return { sunlight: light.xyz, toward: dir, ambient, night }
 }
 
 const daylightAtFn = Fn(([worldXZ, cameraValue, frameVec, sunVec, shapeVec]: [N, N, N, N, N]) => {
@@ -422,8 +442,13 @@ function caveAccessHere(builder: NodeBuilder, world: N): N {
   return caveSampleHere(builder, world).x
 }
 
+// Without a roof shadow map (including phones), admit the key only at
+// open cells. The existing sample's y is negative metres to an opening.
+// The hemisphere and reflections keep their gradual passage falloff (#1857).
+const openToMoon = (sample: N): N => smoothstep(-1, 0, sample.y)
+
 /** A world light's colour under the dim-light rule (#1156, dimLight.ts); unchanged by day and on vehicles, water and glass. */
-const inDimLight = (builder: NodeBuilder, light: N): N => followsDimLight(builder.material) ? light.mul(dimGainHere(builder)) : light
+const inDimLight = (builder: NodeBuilder, light: N): N => followsDimLight(builder.material) ? light.mul(dimGainHere(builder)).mul(moonlitPaint()) : light
 
 /**
  * The sun or the moon as one directional light whose colour and direction are each place's
@@ -483,8 +508,7 @@ class TerminatorSunLightNode extends DirectionalLightNode {
     const plain = self.baseColorNode ?? self.colorNode
     const shadowed = self.colorNode !== plain
     if (!builder || (shadowed && self.shadowNode === null)) {
-      // The night's starlight key is sky light: caves darken it with depth (#715). The sun is untouched.
-      const keyed = builder ? base.lightColor.mul(mix(float(1), caveAccessHere(builder, litWorld(builder)), keyIsSkyU)) : base.lightColor
+      const keyed = builder ? base.lightColor.mul(mix(float(1), openToMoon(caveSampleHere(builder, litWorld(builder))), keyIsSkyU)) : base.lightColor
       const share = builder ? sunOnWall(builder, this.viewDirNode) : null
       return { lightDirection: this.viewDirNode, lightColor: builder ? inDimLight(builder, share ? keyed.mul(share) : keyed) : keyed }
     }
@@ -519,19 +543,19 @@ class TerminatorSunLightNode extends DirectionalLightNode {
       })
       return out
     })()
-    const access = caveAccessHere(builder, world)
+    const cave = caveSampleHere(builder, world)
+    const maps = (this.light as DirectionalLight | null)?.shadow as { shadowNode?: { enabled?: N } } | undefined
+    // On phones cave rock casts no shadow (Caverns.ts). On computers the quality level turns the shadows on and off by a number.
+    const roofMaps = shadowed && resolvedQualityProfile() !== 'mobile' && maps?.shadowNode?.enabled
     const colour = Fn(() => {
       const out = vec3(plain).toVar()
       If(terminatorOn, () => { out.assign(lightFromSoftNear(terms.z, terms.y)) })
-      // The night's starlight key is sky light: caves darken it with depth (#715). The sun keeps its shadows,
-      // and where the rock throws none on this surface, the distance to an opening stands in for them (caveSunShare,
-      // #1028): a surface that takes no shadows, and on phones every surface, because cave rock casts none there
-      // (Caverns.ts). A car deep in a phone's cave stood in the noon sun (#1551). On a computer the quality level turns
-      // the shadows on and off by a number (Environment.ts, QualitySunShadow.enabled), and this goes by the same one.
-      const fade = smoothstep(float(CAVE_SUN_GONE), float(CAVE_SUN_FULL), access)
-      const shadowsOn = (self.shadowNode as { enabled?: N } | null)?.enabled
-      const sun = !shadowed || resolvedQualityProfile() === 'mobile' ? fade : shadowsOn ? select(shadowsOn, float(1), fade) : float(1)
-      return out.mul(mix(sun, access, keyIsSkyU))
+      // Where the rock throws its shadow, that resolves angled shafts through a mouth or skylight. Everywhere else the
+      // distance to an opening stands in for it (caveSunShare, #1028), or the noon sun lights a car deep in a cave (#1551).
+      const fade = smoothstep(float(CAVE_SUN_GONE), float(CAVE_SUN_FULL), cave.x)
+      const sun = roofMaps ? select(roofMaps, float(1), fade) : fade
+      const moon = roofMaps ? select(roofMaps, cave.x, openToMoon(cave)) : openToMoon(cave)
+      return out.mul(mix(sun, moon, keyIsSkyU))
     })()
     const dirVar = direction.toVar()
     const onWall = sunOnWall(builder, dirVar)?.toVar() ?? null
@@ -615,7 +639,7 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     // So is the dim-light rule (#1156), and with it the night's minimum light for what stands on the ground.
     if (followsDimLight(builder.material)) {
       const land = (this as unknown as { light: TerminatorSkyLight | null }).light?.land
-      const least = irradiance && builder.material ? dimMinimumLight(builder.material, land ? landSkylightHere : null) : null
+      const least = irradiance && builder.material ? dimMinimumLight(builder.material, land ? landSkylightHere : null, land ? landSunlightHere : null) : null
       if (least) irradiance.addAssign(least)
       occlusion.mulAssign(dimGainHere(builder))
     }

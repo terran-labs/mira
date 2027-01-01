@@ -67,6 +67,30 @@ function makeTestGalaxy(width = 1440, height = 900) {
 }
 
 describe('lobby Mira wordmark single monotonic downward-pan wipe (#1320)', () => {
+  it.each([[1440, 900], [1920, 1080], [390, 844]])('keeps the automatic view solid and centered at %i by %i', (width, height) => {
+    const { galaxy, orbits, arrival } = makeTestGalaxy(width, height)
+    const top = 12, limb = height * 0.3
+    galaxy['wordmarkDiscs'] = () => [{ x: width / 2, y: limb + 18, radius: 18 }]
+    const draw = () => {
+      const view = poseView({ yaw: 0.35, pitch: galaxy['pitch'], reach: 16.3, target: [0, 0, 0] }, 0.62)
+      return galaxy['stepMark'](1 / 60, true, view, top, orbits, arrival, true)
+    }
+    expect(draw().wipe).toBe(1)
+    galaxy['selectedBiome'] = 'ice'
+    galaxy['pitch'] = 0.06
+    const { box, wipe } = draw()
+    expect(wipe).toBe(1)
+    expect(box!.y + box!.height / 2).toBeCloseTo((top + limb) / 2, 0)
+    expect(box!.y).toBeGreaterThan(top)
+    expect(box!.y + box!.height).toBeLessThan(limb)
+    galaxy['drag'] = { id: 1, x: 40, y: 80, moved: false }
+    expect(draw().wipe).toBe(1)
+    galaxy['drag'].moved = true
+    expect(draw().wipe).toBeLessThan(1)
+    galaxy['drag'] = null
+    expect(draw().wipe).toBe(1)
+  })
+
   it('reproduces the pre-7-deg planet-clearance rebound scenario in Galaxy.stepMark with zero upward reversals and clean upward recovery', () => {
     const { galaxy, orbits, arrival } = makeTestGalaxy(1440, 900)
     const dt = 1 / 60

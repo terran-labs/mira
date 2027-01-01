@@ -62,7 +62,7 @@
  */
 import { BASE_DIP, BASE_LIFT, OROGRAPHIC_DIP, TOWER_RISE } from '../../fx/post/cloudColumns'
 import { COVER_MOST, KIND_TOP, LIFT_COVER, MOIST_TOP } from '../../fx/post/cloudLook'
-import { CLOUD_STORM_SPEEDUP } from './clouds'
+import { type CloudLaw, type CloudMotion, TURN_RATE, cloudPlaceAt, driftSpeed } from '../../../shared/cloudMotion'
 import type { MovingWeather } from './movingWeather'
 import { sharedWeather } from './params'
 import type { WeatherMap } from './weatherMap'
@@ -260,20 +260,13 @@ export function wetnessUnder(rain: number): number {
 // Cloud drift from the clock
 // ---------------------------------------------------------------------------------------
 
-export interface DriftLaw {
-  /** weather.cloudSpeed and weather.storminess. */
-  speed: number; storminess: number
-  /** The seed's steady wind heading, radians, 0 toward +x. */
-  heading: number
-  seed: number
+export interface DriftLaw extends CloudLaw {
   /** Lattice cells across the world: the noise repeats over them, so the drift comes round after a whole number of worlds. */
   cells: number
 }
 
-/** The sway across the wind: periods in seconds, and the most it turns the drift, as a slope. */
-const SWAY = [{ period: 540, slope: 0.2 }, { period: 1270, slope: 0.15 }] as const
-/** The cloud noise turns over at this many units a second per unit of cloud speed, and repeats after this many. */
-const TURN_RATE = 300, TURN_REPEAT = 250
+/** The cloud noise repeats after turning over by this many units. */
+const TURN_REPEAT = 250
 /**
  * The dome's noise turns over as fast and repeats nowhere, so each time its turn comes round every cloud of the lowest levels
  * is another at once. Every 1,024 that is about every five days at the usual speed, where TURN_REPEAT would be every 29 hours.
@@ -293,32 +286,26 @@ const DRIFT_MOST = 4096
 
 const wrapTo = (v: number, size: number) => v - Math.floor(v / size) * size
 
-/** How fast the deck drifts, in lattice cells a second. */
-export function driftSpeed(law: DriftLaw): number {
-  return Math.SQRT2 * 1000 * law.speed * (1 + CLOUD_STORM_SPEEDUP * Math.max(0, law.storminess))
-}
+const _place = { x: 0, z: 0, turn: 0 }
 
-/** Cloud drift at room second `t`, in lattice cells from 0 to DRIFT_MOST, downwind of `heading` with a slow sway. Added to the noise's place, as clouds.offset is. */
-export function cloudDriftAt(law: DriftLaw, t: number, out = { x: 0, z: 0 }): { x: number; z: number } {
-  const cells = law.cells > 0 && Number.isFinite(law.cells) ? law.cells : 1, round = cells * Math.max(1, Math.floor(DRIFT_MOST / cells))
-  const rate = driftSpeed(law)
-  if (!Number.isFinite(rate) || !Number.isFinite(t) || !Number.isFinite(law.heading)) { out.x = 0; out.z = 0; return out }
-  let sway = 0
-  for (let i = 0; i < SWAY.length; i++) {
-    const w = 2 * Math.PI / SWAY[i].period
-    sway += rate * SWAY[i].slope / w * Math.sin(wrapTo(t, SWAY[i].period) * w + (law.seed % 997) * (1.7 + i))
-  }
-  const cos = Math.cos(law.heading), sin = Math.sin(law.heading), along = rate * t
-  // The lookup moves against the wind, so the pattern is carried down it.
-  out.x = wrapTo(-(cos * along - sin * sway), round)
-  out.z = wrapTo(-(sin * along + cos * sway), round)
+function wrapDrift(place: { x: number; z: number }, cells: number, out: { x: number; z: number }): { x: number; z: number } {
+  const round = !(cells > 0 && Number.isFinite(cells)) ? DRIFT_MOST : cells * Math.max(1, Math.floor(DRIFT_MOST / cells))
+  const real = Number.isFinite(place.x) && Number.isFinite(place.z)
+  out.x = real ? wrapTo(place.x, round) : 0
+  out.z = real ? wrapTo(place.z, round) : 0
   return out
 }
 
+/** Cloud drift at room second `t`, in lattice cells from 0 to DRIFT_MOST, downwind with a slow sway. Added to the noise's place, as clouds.offset is. */
+export function cloudDriftAt(law: CloudMotion & { cells: number }, t: number, out = { x: 0, z: 0 }): { x: number; z: number } {
+  return wrapDrift(cloudPlaceAt(law, t, _place), law.cells, out)
+}
+
+const turnWithin = (v: number, round: number): number => Number.isFinite(v) ? wrapTo(v, round) : 0
+
 /** How far the cloud noise has turned over at room second `t`: `time * speed * 300`, kept within the turn both baked volumes repeat on, or within `round`. */
 export function cloudTurnAt(speed: number, t: number, round = TURN_REPEAT): number {
-  const v = speed * TURN_RATE * t
-  return Number.isFinite(v) ? wrapTo(v, round) : 0
+  return turnWithin(speed * TURN_RATE * t, round)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -397,6 +384,12 @@ export interface WeatherSource {
   /** Fills in the frame for now. Called once an update. */
   frame(): WeatherFrame
   law(): DriftLaw
+  /**
+   * What moves the clouds at room second `t` with the sliders at `law`: the room's record of them, or a law from the start of
+   * time (roomClouds.ts). Asked only while they come from the clock, and `fresh` on the first time of each such while. Absent,
+   * the sliders themselves.
+   */
+  motion?(law: DriftLaw, t: number, fresh: boolean): CloudMotion
   /** Room seconds. */
   now(): number
   /** The cloud map's own counters (weatherMap.ts). */
@@ -445,7 +438,7 @@ export function activeWeather(): WeatherState | null { return active }
 export function createWeatherState(source: WeatherSource): WeatherState {
   let version = 1, frame = source.frame(), turn = 0, domeTurn = 0, clock = source.now()
   const drift = { x: 0, z: 0 }
-  const seen = { layout: source.weatherMap.layout, fog: frame.fog, air: frame.air > 0, clock: NaN, law: { ...source.law() }, on: sharedWeather() }
+  const seen = { layout: source.weatherMap.layout, fog: frame.fog, air: frame.air > 0, clock: NaN, law: { ...source.law() }, on: sharedWeather(), motion: null as CloudMotion | null }
   const update = (now = source.now(), hold = false): boolean => {
     const budget = frameBudget(now - clock)
     clock = now
@@ -458,15 +451,24 @@ export function createWeatherState(source: WeatherSource): WeatherState {
     if (seen.air !== frame.air > 0) jumped = true
     const was = seen.law
     if (on !== seen.on || law.cells !== was.cells) jumped = true
-    if (on && (law.seed !== was.seed || law.speed !== was.speed || law.storminess !== was.storminess || law.heading !== was.heading)) jumped = true
-    if (on && driftSpeed(law) * Math.abs(clock - seen.clock) > JUMP_CELLS) jumped = true
+    if (on && law.seed !== was.seed) jumped = true
+    const motion = on ? source.motion?.(law, clock, !seen.motion) ?? law : law
+    // A change carried on from where the clouds are is none to look at. Without a record every cloud is elsewhere at once.
+    if (on && seen.motion && seen.motion !== motion) {
+      const from = cloudPlaceAt(seen.motion, clock), to = cloudPlaceAt(motion, clock)
+      if (!(Math.hypot(from.x - to.x, from.z - to.z) <= JUMP_CELLS && Math.abs(from.turn - to.turn) <= JUMP_CELLS)) jumped = true
+    }
+    if (on && driftSpeed(motion) * Math.abs(clock - seen.clock) > JUMP_CELLS) jumped = true
+    // The sliders' own object is filled in again each frame, so what it said is kept as a copy.
+    seen.motion = !on ? null : motion === law ? { ...law } : motion
     seen.layout = map.layout; seen.fog = frame.fog; seen.air = frame.air > 0; seen.clock = clock
     was.seed = law.seed; was.speed = law.speed; was.storminess = law.storminess; was.heading = law.heading; was.cells = law.cells
     seen.on = on
     if (jumped) version++
-    cloudDriftAt(law, clock, drift)
-    turn = cloudTurnAt(law.speed, clock)
-    domeTurn = cloudTurnAt(law.speed, clock, DOME_TURN_REPEAT)
+    const { turn: turned } = cloudPlaceAt(motion, clock, _place)
+    turn = turnWithin(turned, TURN_REPEAT)
+    domeTurn = turnWithin(turned, DOME_TURN_REPEAT)
+    wrapDrift(_place, law.cells, drift)
     source.show?.(state)
     return placed
   }

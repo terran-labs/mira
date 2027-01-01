@@ -1,7 +1,7 @@
 /**
  * Ares IV (issue 449), what must stay true:
  *
- *  - It is the tenth world, with Badlands gravity, thin air and frost on its heights.
+ *  - It is the tenth world, with Badlands gravity, Earth density and frost on its heights.
  *  - Its sunsets are blue and every other world's are as they were.
  *  - Two quick moonlets cross its sky.
  */
@@ -35,21 +35,21 @@ const sky = (preset: Record<string, unknown>): SkyParams => ({
 })
 
 describe('the tenth world', () => {
-  it('is Mars (recipe id ares), last in the list, with the numbers before it unchanged', () => {
+  it('is Rift (recipe id ares), last in the list, with the numbers before it unchanged', () => {
     expect(RECIPE_IDS).toHaveLength(10)
     expect(RECIPE_IDS[9]).toBe('ares'); expect(LOOK_NAMES[9]).toBe('ares'); expect(recipeIdForLook(9)).toBe('ares')
     expect(RECIPE_IDS.slice(0, 9)).toEqual(['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'obsidian', 'badlands', 'moon', 'swamp'])
     expect(PLANETS[9]).toBe(ares)
     expect(ares.values['terrain.look']).toBe(9)
-    expect(BIOME_NAMES[9]).toBe('Mars')
+    expect(BIOME_NAMES[9]).toBe('Rift')
     expect(ares.label).toBe(BIOME_NAMES[9])
     expect(PLANET_LORE.ares.temperature).toEqual([-125, 20])
   })
 
-  it('uses Badlands gravity and has thin air, barren ground and no cumulus clouds', () => {
+  it('uses Badlands gravity and has Earth density, barren ground and no cumulus clouds', () => {
     const badlandsGravity = planetById('badlands')?.values['world.gravity'] ?? worldGravity.def.default
     expect(ares.values['world.gravity']).toBe(badlandsGravity)
-    expect(ares.values['world.atmosphere']).toBeGreaterThan(0.2); expect(ares.values['world.atmosphere']).toBeLessThan(0.45)
+    expect(ares.values['world.atmosphere']).toBe(1)
     expect(ares.values['world.seaKind']).toBe(1)
     expect(ares.values['terrain.dry']).toBe(0)
     expect(ares.values['terrain.marsOceans']).toBe(1)
@@ -90,10 +90,12 @@ describe('the tenth world', () => {
 })
 
 describe('its name', () => {
-  it('is Mars on the public world, and other public worlds keep the names they had', () => {
-    expect(worldName(canonicalNameSeed('ares'), canonicalSeed('ares'))).toBe('Mars')
-    expect(generatedWorldName(canonicalNameSeed('ares'))).toBe('Mars')
-    for (const id of RECIPE_IDS) if (id !== 'ares') expect(generatedWorldName(canonicalNameSeed(id)), id).not.toBe('Mars')
+  it('rolls an invented proper name on the public world, distinct from its Rift kind and other worlds', () => {
+    const canonical = worldName(canonicalNameSeed('ares'), canonicalSeed('ares'))
+    expect(canonical).toBe(generatedWorldName(canonicalNameSeed('ares')))
+    expect(canonical).not.toBe('Rift')
+    expect(canonical).not.toBe('Mars')
+    for (const id of RECIPE_IDS) if (id !== 'ares') expect(generatedWorldName(canonicalNameSeed(id)), id).not.toBe(canonical)
     // A player's own world of the biome is named like any other.
     expect(generatedWorldName(12345)).not.toBe('Mars')
   })

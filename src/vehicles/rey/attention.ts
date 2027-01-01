@@ -1,8 +1,19 @@
-import { Quaternion, Vector3 } from 'three/webgpu'
+import { MathUtils, Quaternion, Vector3 } from 'three/webgpu'
 import { wrapDelta } from '../../../shared/wrap'
 import { forEachWildlifeNear } from '../../world/wildlifeRegistry'
 import type { Vehicle } from '../Vehicle'
 import { reyLookRange } from './params'
+
+const YETI_ID = 'glacial-yeti'
+
+/** Estimate true face/eye world Y for a wildlife visitor from its registry ground Y and shield radius. */
+export function wildlifeFaceY(y: number, radius: number, id?: string): number {
+  if (id === YETI_ID) {
+    // Yeti registry positions sit at ground height; adult eyes sit ~1.85 m up, young ~1.05 m up.
+    return y + MathUtils.clamp(radius * 1.85, 1.05, 1.98)
+  }
+  return y
+}
 
 /** Look from eye height. Keep the point in world space between searches so
  * a turning rider can still follow a visitor without scanning every frame. */
@@ -18,6 +29,10 @@ export class ReyAttention {
   private away = 0
   private returning = false
   private near = false
+  private candidateId: string | undefined
+  subjectId: string | undefined
+  subjectDistance = Infinity
+  readonly subjectPoint = new Vector3()
   greet = false
   right = 0
   up = 0
@@ -28,20 +43,27 @@ export class ReyAttention {
       this.wrap ? wrapDelta(eye.z, z, this.wrap) : z - eye.z).applyQuaternion(this.inverse)
   }
 
-  private consider(x: number, y: number, z: number, waving = false) {
+  private consider(x: number, y: number, z: number, waving = false, id?: string) {
     const v = this.direction(x, y, z)
     const d2 = v.lengthSq()
-    if (!(d2 > .04 && d2 < reyLookRange.value ** 2) || v.z > .52 * Math.sqrt(d2)) return
+    const isYeti = id === YETI_ID
+    const maxRange = isYeti ? Math.max(reyLookRange.value, 14) : reyLookRange.value
+    const dist = Math.sqrt(d2)
+    // Allow wider peripheral notice for nearby Yetis so Rey catches approaching companions instead of staring past them.
+    const backLimit = isYeti && dist < 10 ? .82 : .52
+    if (!(d2 > .04 && d2 < maxRange * maxRange) || v.z > backLimit * dist) return
     // Prefer the current subject over another crossing its path. A wave wins.
     const same = this.near && (this.point.x - x) ** 2 + (this.point.y - y) ** 2 + (this.point.z - z) ** 2 < 1
-    const score = (1 + d2) * (same ? .66 : 1) * (waving ? .001 : 1)
+    const score = (1 + d2) * (same ? .66 : 1) * (waving ? .001 : isYeti ? .45 : 1)
     if (score >= this.score) return
     this.score = score
     this.candidate.set(x, y, z)
+    this.candidateId = id
   }
 
   private readonly candidate = new Vector3()
-  private readonly animal = (x: number, y: number, z: number) => this.consider(x, y, z)
+  private readonly animal = (x: number, y: number, z: number, radius: number, _buffer?: number, id?: string) =>
+    this.consider(x, wildlifeFaceY(y, radius, id), z, false, id)
 
   update(dt: number, rider: Vehicle, vehicles: Iterable<Vehicle>, wrap: number, reset: boolean) {
     this.greet = false
@@ -54,25 +76,36 @@ export class ReyAttention {
       this.returning = rider.waving
       this.wait = .125
       this.score = Infinity
+      this.candidateId = undefined
       for (const other of vehicles) {
-        if (other === rider || other.object.parent !== rider.object.parent || !other.object.visible) continue
+        if (other === rider || other.object.parent !== rider.object.parent || !other.object.visible || (other.body && !other.body.isEnabled())) continue
         const at = other.object.position
         this.consider(at.x, at.y + (other.kind === 'rey' ? .83 : .32), at.z, other.waving)
       }
-      forEachWildlifeNear(position.x, position.z, reyLookRange.value, this.animal, wrap)
+      forEachWildlifeNear(position.x, position.z, Math.max(reyLookRange.value, 14), this.animal, wrap)
       const found = this.score < Infinity
       if (reset || !found || !this.near || this.point.distanceToSquared(this.candidate) > 4) this.focusTime = 0
       this.greet = found && !this.near && this.away > 3 && !reset
-      if (found) this.point.copy(this.candidate)
+      if (found) {
+        this.point.copy(this.candidate)
+        this.subjectId = this.candidateId
+        this.subjectPoint.copy(this.candidate)
+      } else {
+        this.subjectId = undefined
+        this.subjectDistance = Infinity
+      }
       this.near = found
     }
     this.away = this.near || reset ? 0 : this.away + dt
     if (!this.near) return
-    // Release the stare periodically. Keep eye contact through a deliberate reply.
-    this.focusTime = (this.focusTime + dt) % 5.4
-    if (!rider.waving && this.focusTime > 3.25) return
     const v = this.direction(this.point.x, this.point.y, this.point.z)
-    if (v.z > .55 * v.length()) return
+    const dist = v.length()
+    this.subjectDistance = dist
+    const closeYeti = this.subjectId === YETI_ID && dist < 8
+    // Hold steady eye contact with a greeting Yeti; release the stare periodically for distant/other subjects.
+    this.focusTime = (this.focusTime + dt) % 5.4
+    if (!rider.waving && !closeYeti && this.focusTime > 3.25) return
+    if (v.z > (closeYeti ? .85 : .55) * dist) return
     this.right = Math.atan2(v.x, -v.z)
     this.up = Math.atan2(v.y, Math.hypot(v.x, v.z))
     return this

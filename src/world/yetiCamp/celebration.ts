@@ -32,16 +32,16 @@ import { createFestiveKnitMaterial } from '../creatures/festiveKnit'
 import { keepsake } from '../creatures/keepsakes'
 import { useAnimalLight } from '../creatures/worldFauna/coatLight'
 import { randomStream, scenery, type Ground } from '../creatures/worldFauna/sculpt'
-import { railX, railZ, shelterFront, sleds, stakes, stoneX, stoneZ } from './layout'
+import { railX, railZ, shelterFront, signHeight, sleds, stakes, stoneX, stoneZ } from './layout'
 import { ash, bark, cord, cos, PI, sin, V } from './objects/surface'
 
 /** Single source of truth shared by festive visuals (`celebration.ts`) and solid colliders (`solids.ts`). */
 export const FESTIVE_CAMP_LAYOUT = {
-  presentHut: { x: -6.72, z: 4.12, angle: .86, halfW: 1.15, halfD: .88, height: 1.72 },
+  presentHut: { x: 7.12, z: 1.75, angle: -1.35, halfW: 1.15, halfD: .88, height: 1.72 },
   leftTent: { x: -4.85, z: -7.25, doorYaw: .62, radius: 1.30, height: 2.35 },
   rightTent: { x: 6.95, z: -5.25, doorYaw: -.95, radius: 1.30, height: 2.35 },
-  starTree: { x: -6.18, z: -.65, radius: .52, height: 1.66 },
-  snowYeti: { x: 6.37, z: 1.81, facing: -2.15, radius: .42, height: 1.50 },
+  starTree: { x: 7.05, z: 4.65, radius: .52, height: 1.66 },
+  snowYeti: { x: 8.92, z: -4.24, facing: -2.15, radius: .42, height: 1.50 },
 } as const
 
 export type FestiveSolidKind = keyof typeof FESTIVE_CAMP_LAYOUT
@@ -211,6 +211,18 @@ function addParcel(
       return to(s * bowSize * sin(q) * .85, h + .02 + bowSize * .68 * sin(q) * (1 - .3 * t), s * bowSize * .28 * cos(q))
     }), ribW * .95, ribbonCol, 4, lit * .5)
   }
+}
+
+/** A hand-held version of the hut's parcel. Keep the ribbon and bow in the same draw. */
+export function solsticeParcel() {
+  const box = new MergedBucket()
+  addParcel(box, box, 0, 0, 0, .78, .56, .58, 0, new THREE.Color(0xb92336), new THREE.Color(0xffce52), 0, true)
+  const geometry = box.geometry()
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .84, side: THREE.DoubleSide })
+  const mesh = new THREE.Mesh(geometry, material)
+  mesh.name = 'Solstice gift'
+  mesh.castShadow = mesh.receiveShadow = true
+  return { mesh, dispose() { geometry.dispose(); material.dispose() } }
 }
 
 /** Add a tied fabric gift sack (bulbous body, cinched neck, flared collar, ribbon tie). */
@@ -829,8 +841,8 @@ function* festiveShapeSteps({ seed, mobile, ground }: Pick<CampCelebrationOption
       addGarlandSpan(knit, frame, glow, sRight, rStone, .28, 4, cycle, phase + 3.2)
       addGarlandSpan(knit, frame, glow, rStone, rTent, .26, 4, cycle, phase + 4.3)
       // Visitor sign welcome bunting!
-      const signL = new V(railX(-.84), ground(railX(-.84), railZ(-.84)) + 2.26, railZ(-.84))
-      const signR = new V(railX(.84), ground(railX(.84), railZ(.84)) + 2.26, railZ(.84))
+      const signL = new V(railX(-.84), ground(railX(-.84), railZ(-.84)) + signHeight - .02, railZ(-.84))
+      const signR = new V(railX(.84), ground(railX(.84), railZ(.84)) + signHeight - .02, railZ(.84))
       addGarlandSpan(knit, frame, glow, signL, signR, .18, 5, cycle, phase + 5.1)
     }
   }
@@ -843,9 +855,9 @@ function* festiveShapeSteps({ seed, mobile, ground }: Pick<CampCelebrationOption
       ? [[-4.98, 5.94], [4.98, 5.94], [-3.15, -5.92], [3.15, -5.92]]
       : [
         [-4.98, 5.94], [4.98, 5.94],
-        ...(activeSet.has('presentHut') ? [[-5.95, 2.86], [-7.56, 5.14]] as [number, number][] : []),
+        ...(activeSet.has('presentHut') ? [[6.25, .45], [6.50, 3.05]] as [number, number][] : []),
         [-3.15, -5.92], [3.15, -5.92],
-        [6.45, .65], [-6.28, .84],
+        [5.45, -1.85], [-5.95, 2.85],
       ]
     for (let i = 0; i < lampSpots.length; i++) {
       addCulturalLamp(frame, glow, ground, lampSpots[i][0], lampSpots[i][1], cycle, phase + i * 1.7)

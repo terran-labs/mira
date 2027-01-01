@@ -4,10 +4,10 @@
  *  - AO fades cleanly to 0 when the camera is submerged in molten lava (and fades in deep turbid
  *    water), and `BilateralAONode` skips drawing while inactive.
  *  - Air `heatShimmer` is strictly disabled when the lens is submerged in lava or under liquid.
- *  - `scatteredWater` emits clean medium tint without static `0.012` linear screen-locked IGN.
+ *  - `openWaterLight` emits clean medium light without static `0.012` linear screen-locked IGN.
  *  - Temporal IGN dither offset advances cleanly across a 64-frame cycle with finite bounds and
  *    stays zero for world PCF shadow rotation when TAAU is inactive.
- *  - `BilateralAONode`, `bilateralAoSample`, and `scatteredWater` pass full WGSL & GLSL shader
+ *  - `BilateralAONode`, `bilateralAoSample`, and `openWaterLight` pass full WGSL & GLSL shader
  *    validation and disable mipmaps on the AO filter target.
  */
 import { afterEach, describe, expect, it } from 'vitest'
@@ -28,7 +28,7 @@ import {
   submergedAoFactor,
   temporalDitherOffset,
 } from '../../src/fx/post/aoFilter'
-import { scatteredWater } from '../../src/world/water/underwater'
+import { openWaterLight } from '../../src/world/water/underwater'
 import { buildStages, validateShaderMesh } from '../lib/shaderScope'
 
 describe('under-lava AO suppression and heat-shimmer gating (#667)', () => {
@@ -99,12 +99,12 @@ describe('under-lava AO suppression and heat-shimmer gating (#667)', () => {
   })
 })
 
-describe('bilateral AO filter and clean scatteredWater shaders (#667)', () => {
-  it('removes static screen-locked IGN from scatteredWater in WGSL and GLSL', () => {
+describe('bilateral AO filter and clean water shaders (#667)', () => {
+  it('removes static screen-locked IGN from open water in WGSL and GLSL', () => {
     const geom = new PlaneGeometry(2, 2)
     const mat = new MeshBasicNodeMaterial()
     try {
-      mat.colorNode = scatteredWater(uniform(new Vector3(0.1, 0.3, 0.5)), uniform(0.25))
+      mat.colorNode = uniform(new Vector3(0.1, 0.3, 0.5)).mul(openWaterLight(uniform(0), uniform(1), uniform(0.25)))
       const mesh = new Mesh(geom, mat)
       expect(validateShaderMesh(mesh)).toEqual([])
 

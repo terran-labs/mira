@@ -6,7 +6,7 @@
  * remote vehicles are played back from snapshot buffers and stay physical near us so ramming
  * works. Lasers, identity and the tag game ride on rare JSON messages.
  */
-import { clientFacts, reportCrash, reportEvent } from './analytics'
+import { clientFacts, reportCrash, reportEvent, reportRoomEvent } from './analytics'
 import { whaleSharkMovers } from '../world/water/whaleSharks/movers'
 import { deviceFacts } from './deviceFacts'
 import { longFrames } from '../core/longFrames'
@@ -20,17 +20,18 @@ import { roomLabel, canonicalRoom, isDefaultRoom } from '../core/roomAddress'
 import { noteAlpineRoom } from '../core/alpineRooms'
 import { resumesLegacyAlpineHost } from '../core/startWorld'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
-import { alpineRevisionParam } from '../../shared/previewParams'
+import { alpineRevisionParam, weatherShared } from '../../shared/previewParams'
 /** The highest terrain generation revision this client builds for its world's biome (Alpine only so far, #762). */
 const TERRAIN_REVISION = alpineRevisionParam.def.max ?? 0
 import { publicRecipeOf } from '../../shared/publicWorldIdentity'
 import { createdPublicRoom, exactPublicBase, exactPublicRoom } from '../../shared/publicRooms'
 import { clearPublicWorldClaim, publicOffer, publicWorldClaim, reopenPublicWorld } from './publicWorlds'
 import { type ParamValue, params, worldNameSeed, worldSeed } from '../../shared/params'
+import { fleetPaint } from '../bots/fleet'
 import {
   BOT_ID_BASE,
   type BotPlayState,
-  CLOSE_BUSY, CLOSE_ROOM_UNAVAILABLE,
+  CLOSE_BUSY, CLOSE_FULL, CLOSE_RELEASE, CLOSE_ROOM_UNAVAILABLE,
   type ClientMessage,
   type DropReport,
   DEFAULT_COLORS,
@@ -121,6 +122,7 @@ import type { ParamWireValue } from '../../shared/protocol'
 import { VehicleNameplates as NameTags, type NameplateInfo as TagInfo } from '../ui/nameplates/VehicleNameplates'
 import { terrainOcclusion } from '../ui/nameplates/terrain'
 import { planetDayLength } from '../world/sky/dayCycle'
+import { cloudsAlone, cloudsOfRoom, forgetClouds, takeRoomClouds } from '../world/weather/roomClouds'
 import { currentPlanet } from '../world/planets'
 import { applyRoomWorld, netExtrapolate, netInterpDelay, netMaxDelay, netProxyBlend, netProxyRadius, netSendRate } from './params'
 import { createWorldEntry, reseatPosition, seatAfterRebuild, settleAfterReshape, worldIdentity } from '../core/worldEntry'
@@ -194,7 +196,7 @@ export interface NetBots extends RaceBots {
   /** Target bot count after room and quality caps; used to avoid shedding bots mid-rebuild. */
   readonly requested?: number
   remote?: boolean
-  acquireBotVehicle?(kind: VehicleKind, position: THREE.Vector3, heading: number): Vehicle
+  acquireBotVehicle?(kind: VehicleKind, position: THREE.Vector3, heading: number, config?: number): Vehicle
   releaseBotVehicle?(vehicle: Vehicle): boolean
   /** Tell the bots what game is on (the host's manager acts on it). Null is free play. */
   setMatch?(match: BotMatchInfo<Vehicle> | null): void
@@ -283,7 +285,7 @@ export interface NetContext {
    * from since it was first asked, and nobody has seen the world yet; undefined then keeps the first answer, and null takes
    * it back for the pad. 'lifting': the same, as the cover lifts.
    */
-  arrivalStart?(others: readonly { x: number; y: number; z: number }[], again?: boolean | 'lifting'): { position: THREE.Vector3; heading: number; beside?: readonly { x: number; z: number }[] } | null | undefined
+  arrivalStart?(others: readonly { x: number; y: number; z: number }[], again?: boolean | 'lifting'): { position: THREE.Vector3; heading: number; deckY?: number; beside?: readonly { x: number; z: number }[] } | null | undefined
   /** Look in pieces for the start `arrivalStart` is about to be asked for. Undefined where there is none to look for. */
   arrivalLook?(others: readonly { x: number; y: number; z: number }[], again?: boolean | 'lifting'): Promise<void> | undefined
   /**
@@ -615,6 +617,8 @@ export class NetClient implements System {
     if (++this.oversizedMessages === 1) console.warn(`Dropped oversized room message (${length} characters). See Copy diagnostics for the session count.`)
   }
   private sessionDrops = 0
+  private roomDecisions?: string[]
+  private interruptedBy?: number
   private sessionRejoins = 0
   private everWelcomed = false
   private arrivalSpawnNeeded = true
@@ -1025,6 +1029,7 @@ export class NetClient implements System {
     this.conn.onFailedAttempt = (inARow) => {
       if (!this.connected && !this.outsideWorld && !this.localOffline) {
         this.localOffline = true
+        cloudsAlone()
         this.updateBotRole()
         this.syncBotPlayerCount()
         this.uiDirty = true
@@ -1047,6 +1052,10 @@ export class NetClient implements System {
     // Ejected or banished: the 'ejected' message normally stops the connection first (onEjected).
     // Should that message never be handled, the close code alone still stops it, never a retry loop.
     this.conn.onClose = (code) => {
+      if (this.welcomed && code !== CLOSE_REPLACED && code !== CLOSE_EJECTED && code !== CLOSE_ROOM_UNAVAILABLE) {
+        this.interruptedBy = code
+        reportRoomEvent('room_drop', code)
+      }
       if (code === CLOSE_REPLACED) this.onReplaced()
       else if (code === CLOSE_EJECTED || code === CLOSE_ROOM_UNAVAILABLE) this.onRoomRefused(code)
       else if (code === CLOSE_BUSY) {
@@ -1104,10 +1113,28 @@ export class NetClient implements System {
     this.conn.open()
   }
 
+  /** Fixed descriptions only. A socket's reason string can contain arbitrary text. */
+  private roomDecision(action: 'stop' | 'move', reason: string, code?: number): void {
+    const recent = this.roomDecisions ??= []
+    recent.push(`${action} (${reason}, ${code ?? 'no close'})`)
+    if (recent.length > 3) recent.shift()
+    reportRoomEvent(action === 'stop' ? 'room_stop' : 'room_move', code)
+  }
+
   diagnosticLine(): string {
     const state = this.connected ? 'connected' : this.conn.state === 'open' ? 'awaiting welcome' : this.conn.state
     const rtt = this.connected && this.clock.synced ? Math.round(1000 * this.clock.rtt) + ' ms' : 'unavailable'
+    const retry = this.conn.waitingForOnline ? 'waiting for network' : this.conn.retryPending
+      ? `in ${Math.max(0, Math.ceil(this.conn.retryAt - performance.now()))} ms` : 'none'
+    const page = typeof document === 'undefined' ? '' : `, visible ${!document.hidden}, focus ${document.hasFocus?.() ?? 'unknown'}`
+    const closes = this.conn.closes.slice(-5).map(({ code, wasOpen }) => {
+      const detail = code === CLOSE_BUSY ? ' busy' : code === CLOSE_RELEASE ? ' release' : ''
+      return `${code}${detail}${wasOpen ? '' : ' before open'}`
+    })
     return `Room connection: ${state}, drops ${this.sessionDrops}, rejoins ${this.sessionRejoins}, RTT ${rtt}, oversized messages dropped ${this.oversizedMessages}`
+      + `, host ${this.isHost}, retry ${retry}${page}`
+      + (this.disconnectedAt ? `, disconnected ${Math.max(0, Math.round((Date.now() - this.disconnectedAt) / 1000))} s` : '')
+      + `, recent closes ${closes.join(', ') || 'none'}, room decisions ${this.roomDecisions?.join(', ') ?? 'none'}`
   }
 
   get room(): string {
@@ -1123,6 +1150,7 @@ export class NetClient implements System {
   private resumeAfterPageHide = false
 
   private closeRoom(deliberate = true): void {
+    this.interruptedBy = undefined
     this.roomRecovery?.abort()
     this.roomRecovery = undefined
     this.roomCanReport = false
@@ -1330,19 +1358,25 @@ export class NetClient implements System {
 
   private onRoomRefused(code: typeof CLOSE_EJECTED | typeof CLOSE_ROOM_UNAVAILABLE): void {
     if (code === CLOSE_EJECTED) {
+      this.roomDecision('stop', 'ejected', code)
       this.stopExactJoin('You were ejected from this world.')
       return
     }
-    if (this.fallbackMeetExactJoin()) return
+    if (this.fallbackMeetExactJoin()) {
+      this.roomDecision('move', 'meet room unavailable', code)
+      return
+    }
     const room = this.ctx.room
     const base = exactPublicBase(room)
     if (!base || !exactPublicRoom(room)) {
+      this.roomDecision('stop', 'room unavailable', code)
       this.stopExactJoin('This room could not be opened.')
       return
     }
     // Connection scheduled a retry before delivering the close. Stop it while reserving.
     // Only replace a previously confirmed room once. A failed first hello goes to assignment.
     const created = this.assignedRoom === room ? createdPublicRoom(room) : null
+    this.roomDecision('move', created ? 'player-made world unavailable' : 'room unavailable', code)
     this.conn.close()
     clearPublicWorldClaim(room)
     this.assignedRoom = null
@@ -1417,6 +1451,7 @@ export class NetClient implements System {
   enterOfflineSolo(): void {
     if (this.connected || this.outsideWorld) return
     this.localOffline = true
+    cloudsAlone()
     this.updateBotRole()
     this.syncBotPlayerCount()
     this.uiDirty = true
@@ -1509,13 +1544,13 @@ export class NetClient implements System {
    * anchor or a shot belongs to the old world. The player's own cord and carry are reported
    * off on the existing wires, and so are the bots' when we host them.
    *
-   * Returning to the pad releases the player's gear. A vehicle swap keeps their attached
-   * grapple because its owner and world anchor survive the switch.
+   * A vehicle swap releases the player's gear and cancels held grapple input.
+   * Other players' cords still belong to the same world.
    */
   resetGear(scope: 'all' | 'own' | 'swap' = 'all', options: { keepPortals?: boolean } = {}): void {
     if (scope !== 'all') {
-      // An attached cord resolves its hitch from the current player each step.
-      if (scope !== 'swap' || !this.bungee.attached) this.bungee.letGo('released')
+      if (scope === 'swap') this.bungee.cancel()
+      else this.bungee.letGo('released')
       this.yoink.drop()
       this.bigRed.reset()
       this.reportCharges()
@@ -1571,7 +1606,7 @@ export class NetClient implements System {
    * The player switched vehicle in play: `vehicle` replaces the one networking was started
    * with. Call it after the new vehicle is in the game and the old one is about to be (or has
    * been) removed, in the same frame. It:
-   *  - keeps an attached cord and releases carried gear;
+   *  - releases the player’s cord and carried gear;
    *  - points everything that reads the local vehicle at the new one (states sent, rams,
    *    tools, the "it" marker), and rebuilds the pad guard and lava rescue around it;
    *  - forgets the old vehicle's contact and velocity history, so the swap is not felt as a
@@ -2434,8 +2469,8 @@ export class NetClient implements System {
     if (id === this.id) return this.ctx.player
     const r = this.remotes.get(id)
     if (r) return this.shown(id) ? r.vehicle : undefined
-    if (isBotId(id) && this.isHost) {
-      const bot = this.bots?.vehicles[id - BOT_ID_BASE]
+    if (isBotId(id) && this.bots && !this.bots.remote) {
+      const bot = this.bots.vehicles[id - BOT_ID_BASE]
       return bot && bodyAlive(this.ctx.game.world, bot) ? bot : undefined
     }
     return undefined
@@ -2464,7 +2499,11 @@ export class NetClient implements System {
     const terrain = this.ctx.terrain
     const at = (id: number, v: Vehicle) => { const p = v.object.position; return { id, x: p.x, y: p.y, z: p.z, clearance: p.y - terrain.heightAt(p.x, p.z) } }
     if (!materializing(this.ctx.player)) yield at(this.id, this.ctx.player)
-    if (this.isHost && this.bots) for (const [id, bot] of liveBots(this.bots.vehicles, this.ctx.game.world)) if (!materializing(bot)) yield at(id, bot)
+    if (this.bots && !this.bots.remote) {
+      for (const [id, bot] of liveBots(this.bots.vehicles, this.ctx.game.world)) {
+        if (!this.remotes?.has(id) && !materializing(bot)) yield at(id, bot)
+      }
+    }
   }
 
   /** Flares on the map, newest last: where Plasma Thunder burst, in the shooter's colour, until `until` (game time). */
@@ -2549,8 +2588,10 @@ export class NetClient implements System {
 
   private judgedId(handle: number): number | null {
     if (handle === this.ctx.player.body.handle) return materializing(this.ctx.player) ? null : this.id
-    if (this.isHost && this.bots) {
-      for (const [id, bot] of liveBots(this.bots.vehicles, this.ctx.game.world)) if (bot.body.handle === handle && !materializing(bot)) return id
+    if (this.bots && !this.bots.remote) {
+      for (const [id, bot] of liveBots(this.bots.vehicles, this.ctx.game.world)) {
+        if (!this.remotes?.has(id) && bot.body.handle === handle && !materializing(bot)) return id
+      }
     }
     return null
   }
@@ -2743,11 +2784,12 @@ export class NetClient implements System {
     const t = this.clock.now()
     // Say which vehicle it is before its first state, and again if the slot changes kind
     // (a mixed fleet), so guests build the same one.
-    if (this.botKinds.get(id) !== bot.kind) {
-      this.botKinds.set(id, bot.kind)
+    const build = bot.config ? bot.kind + ':' + bot.config : bot.kind
+    if (this.botKinds.get(id) !== build) {
+      this.botKinds.set(id, build)
       // With its personality, so every screen can show it (only this host can know it: the seed is local).
       const traits = this.bots?.traitsOf?.(id - BOT_ID_BASE)
-      this.send({ type: 'bot', id, kind: bot.kind, ...(traits ? { traits } : {}) })
+      this.send({ type: 'bot', id, kind: bot.kind, ...(bot.config ? { vcfg: bot.config } : {}), ...(traits ? { traits } : {}) })
     }
     const seq = bot.teleportSeq ?? 0
     const seqMap = this.lastBotTeleportSeq ??= new WeakMap()
@@ -2990,7 +3032,7 @@ export class NetClient implements System {
 
   private makeReplica(info: PlayerInfo, position: THREE.Vector3): Vehicle {
     const kind = info.kind as VehicleKind
-    const prepared = isBotId(info.id) ? this.bots?.acquireBotVehicle?.(kind, position, 0) : undefined
+    const prepared = isBotId(info.id) ? this.bots?.acquireBotVehicle?.(kind, position, 0, info.vcfg ?? 0) : undefined
     return prepared ?? createVehicle(this.ctx.game, this.ctx.terrain, kind, position, 0, info.vcfg ?? 0)
   }
 
@@ -3010,8 +3052,7 @@ export class NetClient implements System {
     vehicle.isLocal = false
     vehicle.body.setRotation({ x: s.q[0], y: s.q[1], z: s.q[2], w: s.q[3] }, true)
     this.ctx.game.add(vehicle)
-    const [body, accent] = isBotId(info.id) ? botColors(info.id - BOT_ID_BASE) : info.colors
-    ;(vehicle as VehicleExtras).setColors?.(body, accent, info.trim ?? DEFAULT_TRIM, info.skin ?? DEFAULT_SKIN)
+    paintReplica(vehicle, info)
     const r = new RemotePlayer(info, vehicle)
     r.wrapSize = wrap
     r.groundAt = this.groundAt
@@ -3218,8 +3259,7 @@ export class NetClient implements System {
     next.buffer.copyTimingFrom(r.buffer as never)
     this.remoteTints?.delete(info.id)
     this.remotes.set(info.id, next)
-    const [body, accent] = isBotId(info.id) ? botColors(info.id - BOT_ID_BASE) : info.colors
-    ;(v as VehicleExtras).setColors?.(body, accent, info.trim ?? DEFAULT_TRIM, info.skin ?? DEFAULT_SKIN)
+    paintReplica(v, info)
     // Still waiting its turn to be shown: the new vehicle waits in its place, unseen.
     if (this.arrivals?.replace(info.id, v)) return
     try {
@@ -3290,8 +3330,9 @@ export class NetClient implements System {
       // liquid. A teleport would also stop the vehicle and turn it upright.
       this.offlineArrival = null
       const v = this.ctx.player, at = v.body.translation()
-      const floor = reseatPosition(at, this.ctx.terrain, v.restHeight())
-      if (floor.y > at.y) v.snapPose(floor, new THREE.Quaternion().copy(v.body.rotation()))
+      const turn = new THREE.Quaternion().copy(v.body.rotation())
+      const floor = reseatPosition(at, this.ctx.terrain, v.restHeight(), v, turn)
+      if (floor.y > at.y) v.snapPose(floor, turn)
       this.announcePose()
     } else if (hadPendingArrival && this.connected) {
       // Do not drop an in-flight arrival wait on terrain rebuild and strand the newcomer on Pad 0 (#1197).
@@ -3383,6 +3424,10 @@ export class NetClient implements System {
   private probePlayerMaterialization(x: number, z: number, underwater = false): MaterializationSurface | null {
     const terrain = this.ctx.terrain
     if (!terrain.wrapSize && (Math.abs(x) > terrain.size / 2 - 3 || Math.abs(z) > terrain.size / 2 - 3)) return null
+    const deck = this.arrivalDeck
+    if (deck && deck.x === x && deck.z === z) {
+      return { surfaceY: deck.y, baseY: deck.y + this.ctx.player.restHeight() }
+    }
     const ground = terrain.heightAt(x, z)
     if (!Number.isFinite(ground)) return null
     const floats = !underwater && (this.kind === 'hovercraft' || this.kind === 'jet')
@@ -3400,9 +3445,16 @@ export class NetClient implements System {
 
   /** The places round a start the visit asked for: the pad's own are across the world from it. */
   private besideStart?: readonly { x: number; z: number }[]
+  private arrivalDeck?: { x: number; y: number; z: number }
   private askedStart(occupants: readonly MaterializationOccupant[], again: boolean | 'lifting' = false) {
     const start = this.ctx.arrivalStart?.(occupants.filter(o => o.human), again)
-    if (start !== undefined || !again) this.besideStart = start ? start.beside ?? [] : undefined
+    if (start !== undefined || !again) {
+      this.besideStart = start ? start.beside ?? [] : undefined
+      // Only a world generated start can supply a deck. The ground below
+      // stays usable, including for saved positions and neighbouring arrivals.
+      this.arrivalDeck = start?.deckY !== undefined && Number.isFinite(start.deckY)
+        ? { x: start.position.x, y: start.deckY, z: start.position.z } : undefined
+    }
     return start === null ? this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0) : start
   }
 
@@ -3746,10 +3798,16 @@ export class NetClient implements System {
         const sierraWelcome = msg.params['terrain.kind'] === KIND_ALPINE && msg.params['terrain.alpineAscent'] === 1
           && msg.params['terrain.alpineRelief'] === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
         if (this.offeredSierra && msg.alpineRelief4 !== true && !sierraWelcome) {
+          this.roomDecision('stop', 'Alpine update required')
           this.stopExactJoin('This server needs an update to open this Alpine world.')
           reloadForNewProtocol()
           break
         }
+        // Assignment can silently move a returning player from a numbered planet back to the first.
+        if (this.assignedRoom && typeof msg.room === 'string' && msg.room !== this.assignedRoom && isDefaultRoom(room)) {
+          this.roomDecision('move', 'public seat reassigned', this.interruptedBy)
+        }
+        this.interruptedBy = undefined
         if (createdPublicRoom(room)) clearPublicWorldClaim(room)
         this.hostTerm++
         longFrames.event('network.welcome')
@@ -3833,6 +3891,8 @@ export class NetClient implements System {
         // spawns, and onTerrainRegenerated seats us on the new ground.
         // The room's world replaces ours entirely, gaps included; see applyRoomWorld.
         applyRoomWorld(msg.params)
+        // After the world it belongs to: a record of another seed is dropped.
+        cloudsOfRoom(msg.clouds)
         noteAlpineRoom(msg.room)
         // Terrain queues its rebuild while applying the snapshot. A matching snapshot must
         // not exempt the next deliberate world change from ordinary arrival placement.
@@ -3929,6 +3989,8 @@ export class NetClient implements System {
         }
         params.set(msg.id, msg.value, 'remote')
         if (msg.id.startsWith('map.')) this.mapTimer = 0
+        // The room forgets its record with the setting.
+        if (msg.id === weatherShared.def.id && !msg.value) forgetClouds()
         if (msg.from === 0) this.event(BUILDER_PARAMS.has(msg.id) ? 'Only the player who started this world can change who builds in it' : `Shared sliders are locked by the host`)
         // Co-arriving `?meet=` guest in a fresh overflow room: if the room opener sets the camp hour
         // before we have revealed the world, re-evaluate our start so we arrive at the campfire too (#1274).
@@ -3945,6 +4007,9 @@ export class NetClient implements System {
             })
           }
         }
+        break
+      case 'clouds':
+        takeRoomClouds(msg.record)
         break
       case 'fire':
         if (this.players.has(msg.from)) {
@@ -4059,6 +4124,7 @@ export class NetClient implements System {
         longFrames.event('network.reset')
         // Defaults for whatever the server does not know, then the room's values.
         applyRoomWorld(msg.params)
+        forgetClouds()
         roomBuild.onReset()
         this.portals?.clearAll()
         this.portalGroundKey = terrainGroundKey()
@@ -4119,8 +4185,11 @@ export class NetClient implements System {
       case 'error':
         if (msg.message === 'busy' || msg.message === 'room unavailable') break
         if (msg.message === 'room is full') {
+          // The error and ejection messages arrive before close. Deliberately closing here
+          // detaches that callback, so use the server's matching protocol code once.
           const maxRetries = this.ctx.meet ? MEET_OVERFLOW_RETRIES : 2
           if (isDefaultRoom(this.ctx.room) && this.overflowRetries < maxRetries) {
+            this.roomDecision('move', 'room full', CLOSE_FULL)
             const base = canonicalRoom(this.ctx.room)
             // Overflow rooms always include msg.room (server/room.ts); an omitted room means the base room refused.
             this.refusedRoom = (msg as { room?: string }).room ?? base
@@ -4131,7 +4200,11 @@ export class NetClient implements System {
             this.conn.reconnectSoon(delay)
             break
           }
-          if (this.fallbackMeetExactJoin((msg as { room?: string }).room)) break
+          if (this.fallbackMeetExactJoin((msg as { room?: string }).room)) {
+            this.roomDecision('move', 'meet room full', CLOSE_FULL)
+            break
+          }
+          this.roomDecision('stop', 'room full', CLOSE_FULL)
           if (exactPublicBase(this.ctx.room)) this.stopExactJoin('This public planet is full. Choose another planet in the galaxy.')
           else this.onRoomFull()
           break
@@ -4257,6 +4330,7 @@ export class NetClient implements System {
   }
   /** Ejected, or turned away as banished: no reconnecting, and the UI takes it from here. */
   private onEjected(msg: Extract<ServerMessage, { type: 'ejected' }>): void {
+    this.roomDecision('stop', msg.banish === 'none' ? 'ejected' : 'banished', CLOSE_EJECTED)
     const by = msg.by ? this.displayName(msg.by) : 'the host'
     this.stopExactJoin(msg.banish === 'none' ? 'You were ejected from this world. You may rejoin when you like.' : 'You were ejected from this world.')
     this.ctx.onEjected?.({ by, banish: msg.banish, seconds: msg.seconds })
@@ -4510,6 +4584,7 @@ export class NetClient implements System {
 
   /** Our place continued on another connection: stop here, as for a full room, and say so. */
   private onReplaced(): void {
+    this.roomDecision('stop', 'replaced', CLOSE_REPLACED)
     this.conn.close()
     try { this.onDisconnect(false) } finally { this.stoppedHere('This game continued in another tab.') }
   }
@@ -4740,7 +4815,13 @@ export class NetClient implements System {
   }
 }
 
-/** The bot manager's colours (BotManager.spawn), so a replica looks like the host's bot. */
+function paintReplica(vehicle: Vehicle, info: PlayerInfo): void {
+  const extras = vehicle as VehicleExtras
+  if (isBotId(info.id)) extras.setColors?.(...fleetPaint(info.id - BOT_ID_BASE, info.kind), DEFAULT_SKIN)
+  else extras.setColors?.(...info.colors, info.trim ?? DEFAULT_TRIM, info.skin ?? DEFAULT_SKIN)
+}
+
+/** Default colours before a bot's profile arrives. */
 export function botColors(index: number): [string, string] {
   return [`hsl(${(index * 137.508 + 15) % 360}, 85%, 55%)`, '#ffffff']
 }

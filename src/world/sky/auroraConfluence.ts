@@ -3,7 +3,7 @@ import { smoothstep } from './skyMath'
 
 // Minimum storm activity and peak brightness, indexed by terrain.look.
 const FIELDS = [
-  [0.55, 0.52], [0.85, 0.40], [0.10, 1.00],
+  [0.48, 0.98], [0.85, 0.40], [0.10, 1.00],
   [0.60, 0.48], [0.06, 1.16], [0.14, 1.05],
   [0.88, 0.36], [1.00, 0.00], [0.52, 0.55],
   // 9 Ares IV: thin air and no magnetic field to speak of: rare, and faint when it comes.
@@ -26,12 +26,15 @@ export function spaceWeather(seconds: number, seed: number, frequency: number): 
 }
 
 /** Local visibility of that shared event. Latitude is relative to the world's polar limit. */
-export function auroraConfluence(look: number, activity: number, latitude: number, sunY: number, cover: number): number {
-  if (sunY >= -0.07 || cover >= 1) return 0
+export function auroraConfluence(look: number, activity: number, latitude: number, sunY: number, cover: number, eclipseDarkness = 0): number {
+  const eclDark = Number.isFinite(eclipseDarkness) ? Math.max(0, Math.min(1, eclipseDarkness)) : 0
+  if ((sunY >= -0.07 && !(eclDark > 0)) || cover >= 1) return 0
   const field = FIELDS[look] ?? FIELDS[2]
   const threshold = field[0]
   if (!(field[1] > 0) || activity <= threshold) return 0
-  const darkness = 1 - smoothstep(-0.24, -0.07, sunY)
+  const nightDarkness = sunY >= -0.07 ? 0 : 1 - smoothstep(-0.24, -0.07, sunY)
+  const darkness = Math.max(nightDarkness, eclDark)
+  if (!(darkness > 0)) return 0
   const clarity = 1 - smoothstep(0.23, 1, cover)
   const pole = latitude < 0 ? -latitude : latitude
   const oval = (0.09 + 0.91 * smoothstep(0.1, 0.82, pole)) * (1 - 0.23 * smoothstep(0.88, 1, pole))

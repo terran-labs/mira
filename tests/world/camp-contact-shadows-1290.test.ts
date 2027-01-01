@@ -10,6 +10,7 @@ import { CAST, paintCamp, SIDE, SPAN } from '../../src/world/yetiCamp/contactMap
 import { createContactShadows } from '../../src/world/yetiCamp/contactShadows'
 import { createCampFire } from '../../src/world/yetiCamp/fire'
 import { yetiGlyph } from '../../src/world/yetiCamp/language/words'
+import { rackEnds, rackX } from '../../src/world/yetiCamp/layout'
 import { createCampObjects } from '../../src/world/yetiCamp/objects'
 
 const pixel = (x: number) => Math.floor((.5 + x / SPAN) * SIDE)
@@ -49,7 +50,7 @@ describe('Glacial camp contact shadows', () => {
       paint()
       const hut = FESTIVE_CAMP_LAYOUT.presentHut
       expect(touched(hut.x, hut.z, .8)).toBe(false)
-      for (const [x, z] of [[1, 0], [0, -8.5], [-6.88, 1.8], [6.57, -2.08]]) expect(touched(x, z, .75)).toBe(true)
+      for (const [x, z] of [[1, 0], [0, -8.5], [rackX, rackEnds[1]], [6.57, -2.08]]) expect(touched(x, z, .75)).toBe(true)
     } finally { fire.dispose(); camp.dispose(); holiday.dispose() }
   })
 

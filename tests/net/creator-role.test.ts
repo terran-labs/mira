@@ -106,16 +106,25 @@ describe('creator role', () => {
     expect(room.info(player.peer)?.role).toBeUndefined()
   })
 
-  it('updates the same seat and all observers, releasing Rey and the reserved name on close', () => {
+  it('lets guests choose Rey without granting a reserved name or creator role', () => {
+    const guest = join('Aubrey', { kind: 'rey' })
+    expect(room.info(guest.peer)).toMatchObject({ kind: 'rey', name: `Player ${guest.id}` })
+    send(guest.peer, { type: 'profile', kind: 'buggy' })
+    expect(room.info(guest.peer)?.kind).toBe('buggy')
+    send(guest.peer, { type: 'profile', name: 'Aubrey', kind: 'rey' })
+    expect(room.info(guest.peer)).toMatchObject({ kind: 'rey', name: `Player ${guest.id}` })
+    expect(room.info(guest.peer)?.role).toBeUndefined()
+  })
+
+  it('keeps Rey but releases the reserved name and badge for all observers on sign-out', () => {
     const player = join('Guest'), other = join('Observer')
     send(player.peer, { type: 'creator-key', request: 1, creator: KEY })
     expect(player.peer.last('profile')?.creatorRequest).toBe(1)
     send(player.peer, { type: 'profile', name: 'Aubrey', kind: 'rey' })
     expect(seen(other.peer, player.id)).toMatchObject({ role: 'creator', name: 'Aubrey', kind: 'rey' })
     send(player.peer, { type: 'creator-key', request: 2 })
-    send(player.peer, { type: 'profile', kind: 'rey' })
     for (const viewer of [player, other]) {
-      expect(seen(viewer.peer, player.id)).toMatchObject({ kind: 'buggy', name: `Player ${player.id}` })
+      expect(seen(viewer.peer, player.id)).toMatchObject({ kind: 'rey', name: `Player ${player.id}` })
       expect(seen(viewer.peer, player.id)?.role).toBeUndefined()
       expect(viewer.peer.raw.join('')).not.toContain(KEY)
     }
@@ -242,7 +251,7 @@ describe('creator role', () => {
     expect(thief.id).toBe(c.id)
     const now = seen(other.peer, c.id)!
     expect(now.role).toBeUndefined()
-    expect(now.kind).toBe('buggy')
+    expect(now.kind).toBe('rey')
     expect(now.name).toBe(`Player ${c.id}`)
   })
 

@@ -16,6 +16,9 @@ export const REDWOOD_SPECIES = {
 const tau = 2 * Math.PI
 const radial = (a: number) => v3(Math.cos(a), 0, Math.sin(a))
 
+/** How far a young trunk swells at its foot, as a share of a giant's. */
+const YOUNG_FLARE = 0.19
+
 // A rib follows its own path and peters out at its own height. Two ribs
 // converge into one buttress above the ground.
 export function redwoodTrunk(seed: number, young: boolean, broken: boolean) {
@@ -51,7 +54,7 @@ export function redwoodTrunk(seed: number, young: boolean, broken: boolean) {
     const crest = 0.38 * taper + skirt
     const depth = 0.4 + 0.26 * Math.exp(-h * 0.94)
     const recess = depth * (1 - buttress) - grooves - 0.11 * burl
-    const r = radius(y) + (young ? 0.19 : 1) * Math.min(1.1, crest - recess * taper)
+    const r = radius(y) + (young ? YOUNG_FLARE : 1) * Math.min(1.1, crest - recess * taper)
     return add(axis(y), radial(a + 0.009 * y), r)
   }
   return { axis, radius, surface, phase, top, young }
@@ -66,7 +69,7 @@ function column(out: MeshOut, tree: ReturnType<typeof redwoodTrunk>, look: Redwo
     [8.5, 11, 16, 22], [22, 30, 37], [37, 44, 50], [50, 56, tree.top],
   ]
   const sectors = far ? 1 : tree.young ? 3 : 6
-  const steps = 8
+  const steps = 8, flare = tree.young ? YOUNG_FLARE : 1
   // Split only at tile seams. Compute the same smooth normal on either side.
   for (const heights of bands) for (let sector = 0; sector < sectors; sector++) {
     const first = out.position.length / 3
@@ -74,7 +77,7 @@ function column(out: MeshOut, tree: ReturnType<typeof redwoodTrunk>, look: Redwo
       const a = (steps * sector + j) * tau / (sectors * steps)
       const surface = tree.surface(y, a)
       const p = far && y <= 8.5
-        ? add(tree.axis(y), radial(a + 0.009 * y), tree.radius(y) + (y <= 0 ? 0.31 : y <= 1 ? 0.05 : y <= 3 ? -0.09 : -0.03))
+        ? add(tree.axis(y), radial(a + 0.009 * y), tree.radius(y) + flare * (y <= 0 ? 0.31 : y <= 1 ? 0.05 : y <= 3 ? -0.09 : -0.03))
         : surface
       const dy = sub(tree.surface(y + 0.01, a), tree.surface(y - 0.01, a))
       const da = sub(tree.surface(y, a + 0.045), tree.surface(y, a - 0.045))

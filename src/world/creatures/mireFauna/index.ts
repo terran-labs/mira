@@ -1,5 +1,5 @@
 import { geckoVisit } from '../../terrain/mireFlora/geckoMeet'
-import { Group, SkinnedMesh, type Mesh } from 'three/webgpu'
+import { Group, SkinnedMesh, Vector3, type Mesh } from 'three/webgpu'
 import { faunaDetail, faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import { nearestImage, wrapDelta, wrapDistance } from '../../../../shared/wrap'
 import { FarGroup } from '../../../core/farGroup'
@@ -9,6 +9,7 @@ import { orTakenBack, type SliceStep } from '../../../core/sliced'
 import { markStaticCurveTree, setCurveOwner } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { deflectVehicle, worldPeople, worldVehicles } from '../../people'
+import { waterStep } from '../../water/splash'
 import { dayNow } from '../../sky/dayCycle'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import type { TerrainData } from '../../terrain/generate'
@@ -239,6 +240,20 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   // The family is moved to the viewer as one piece, by whichever of its two grounds is the nearer: the other is then either near
   // it as well or out of sight.
   const off = (p: {x: number; z: number}, eye: {x: number; z: number}) => wrapDelta(p.x,eye.x,data.size)**2+wrapDelta(p.z,eye.z,data.size)**2
+  // One splash per leading hind paw landing in the shallows. Read the
+  // planted foot, not the centre of the animal or the bottom of the pool.
+  const lifted = new Float32Array(family.length), paw = new Vector3()
+  function footfall(i: number) {
+    const {root,stance} = family[i], print = stance.prints![2]
+    const lastLift = lifted[i]
+    lifted[i] = print.lift
+    if (!stance.gallop || lastLift<=.001 || print.lift>.001 || dt<=0 || dt>.1 || stance.float>.5) return
+    paw.copy(print.at).multiplyScalar(root.scale.x).applyQuaternion(root.quaternion).add(root.position)
+    const y = frame.surface?.(paw.x,paw.z) ?? plan!.water
+    if (!(paw.y<=y && paw.y>y-.19)) return
+    paw.set(nearestImage(paw.x,camera.position.x,data.size),y,nearestImage(paw.z,camera.position.z,data.size))
+    waterStep(game,paw,root.rotation.y,-1,false,2.4)
+  }
   const drawOrder = residents.slice()
   const nearest = (a: typeof residents[number], b: typeof residents[number]) => a.distance-b.distance
   function update(seconds: number) {
@@ -252,7 +267,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       dt = initial ? 0 : seconds-last
       last = seconds
       frame.now = dayNow()
-      frame.t = mod(frame.now+plan!.offset,ROUND)
+      frame.t = mod(frame.now+plan!.offset,2*ROUND)
       frame.night = chorus(frame.now,plan!.bank.x,data.size)
       frame.surface = ctx.liquidHeightAt
       frame.visitors = worldPeople()
@@ -274,6 +289,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
           continue
         }
         animals[i].pose(frame,pad)
+        if (i<family.length) footfall(i)
         const {root,actor,bounds,open} = residents[i]
         open?.()
         actor.x = root.position.x + bounds.offsetX*Math.cos(root.rotation.y)
@@ -365,7 +381,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     if (!disposed && animal==='mire-gecko') return visit()
     const which = memberOf(animal,'capybara')
     if (disposed || which===undefined || !places[which] || worldSeaKind.value!==1) return undefined
-    const second = (at: number) => mod(at+plan!.offset,ROUND), herd = [0,1,2].filter(i => i!==which).map(i => {
+    const second = (at: number) => mod(at+plan!.offset,2*ROUND), herd = [0,1,2].filter(i => i!==which).map(i => {
       const p = {x:0,z:0}
       places[i](second(t),p)
       return p

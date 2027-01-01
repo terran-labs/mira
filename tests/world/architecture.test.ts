@@ -176,7 +176,9 @@ describe('procedural secondary monolith architecture and ramps', () => {
         // Volcanic 17 burrow).
         // What this holds is that the architecture pass itself touches nothing outside its footprints.
         const noCaves = { ...settings, caves: 0, spaceBases: 0 }
-        const withArch = generateTerrain(17, noCaves)
+        // Glass also chooses and grades its sites around structures. Keep it
+        // off on both sides, as with caves, to isolate the architecture pass.
+        const withArch = generateTerrain(17, noCaves, { passes: defaultPasses() })
         const without = generateTerrain(17, noCaves, {
           passes: defaultPasses().filter(p => p.name !== 'architecture'),
         })

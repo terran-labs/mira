@@ -1,6 +1,7 @@
 /** Summarize the existing soak JSON without running another browser. */
+import { tmpdir } from 'node:os'
 import { readFile, writeFile } from 'node:fs/promises';
-const dir=process.argv[2]??'/tmp/syn3h-phone-soak';
+const dir=process.argv[2]??`${tmpdir()}/syn3h-phone-soak`;
 const results=JSON.parse(await readFile(`${dir}/summary.json`,'utf8'));
 const mb=n=>Number.isFinite(n)?(n/1048576).toFixed(1):'unavailable';
 const summary=[];

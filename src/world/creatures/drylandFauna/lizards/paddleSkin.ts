@@ -1,7 +1,7 @@
 import * as T from 'three/webgpu'
 import {
   attribute, cameraViewMatrix, diffuseColor, float, Fn, If, mix, normalLocal, normalView, positionGeometry, positionLocal, positionView,
-  renderGroup, smoothstep, uniform, uv, varying, vec3, vec4,
+  renderGroup, smoothstep, uniform, varying, vec3, vec4,
 } from 'three/tsl'
 import { applyCurve } from '../../../curve'
 import { outdoorMinimum } from '../../../terrain/alpineCliffs/surface'
@@ -38,13 +38,13 @@ export function sheathGrid(g:T.BufferGeometry,rings:number,across:number) {
     const along=sheathVertex(a,Math.min(1,b+eps)).sub(sheathVertex(a,Math.max(0,b-eps)))
     const n=along.cross(around).normalize()
     p.sub(base.fromBufferAttribute(g.getAttribute('position'),i*(across+1)+j))
-    values.push(p.x,p.y,p.z,n.x,n.y,n.z,.5-.5*Math.cos(Math.PI*a),2*b-1)
+    values.push(p.x,p.y,p.z,.5-.5*Math.cos(Math.PI*a),n.x,n.y,n.z,2*b-1)
   }
-  // One vertex buffer for the three extra attributes on a phone.
+  // Pack U and V into the two W channels. At six geometry attributes plus
+  // matrix and tint, Three can share the two distant levels' shader build.
   const data=new T.InterleavedBuffer(new Float32Array(values),8)
-  g.setAttribute('stockDelta',new T.InterleavedBufferAttribute(data,3,0))
-  g.setAttribute('stockNormal',new T.InterleavedBufferAttribute(data,3,3))
-  g.setAttribute('uv',new T.InterleavedBufferAttribute(data,2,6))
+  g.setAttribute('stockDelta',new T.InterleavedBufferAttribute(data,4,0))
+  g.setAttribute('stockNormal',new T.InterleavedBufferAttribute(data,4,4))
 }
 
 const daylight=uniform(1).setGroup(renderGroup).onRenderUpdate(desertDaylight)
@@ -57,11 +57,11 @@ export function paddleSkin(near:boolean,mobile:boolean) {
   // The blades carry attachment, wear and vein offset. The stock has
   // x = -1, then uniform size and the local sand grade along both axes.
   const state=attribute('paddle','vec4')
+  const stock=attribute('stockDelta','vec4'), face=attribute('stockNormal','vec4')
   mat.positionNode=Fn(()=>{
     const p=positionLocal.toVar()
     If(state.x.lessThan(0),()=>{
-      const delta=attribute('stockDelta','vec3')
-      const n=attribute('stockNormal','vec3')
+      const delta=stock.xyz, n=face.xyz
       const slope=state.zw
       const foot=positionGeometry.add(delta)
       p.addAssign(delta.add(vec3(0,foot.xz.dot(slope),0)).mul(state.y))
@@ -70,7 +70,7 @@ export function paddleSkin(near:boolean,mobile:boolean) {
     return p
   })()
   const season=varying(state)
-  const t=uv().x, side=uv().y.abs()
+  const t=stock.w, across=face.w, side=across.abs()
   const blade=smoothstep(.13,.39,t).mul(smoothstep(0,.01,season.x.add(1)))
   const rim=smoothstep(.76,1,side).mul(blade)
   const worn=smoothstep(.51,1,t).mul(season.y).mul(blade)
@@ -115,11 +115,11 @@ export function paddleSkin(near:boolean,mobile:boolean) {
     const lit=rooted.call(this,builder) as T.Node<'vec3'>
     return Fn(()=>{
       const out=lit.toVar()
-      If(season.x.lessThan(0).and(uv().y.lessThan(0)).and(daylight.lessThan(1)),()=>{
+      If(season.x.lessThan(0).and(across.lessThan(0)).and(daylight.lessThan(1)),()=>{
         const normal=cameraViewMatrix.mul(vec4(season.z.negate(),1,season.w.negate(),0)).xyz.normalize()
         const shown=out.dot(vec3(.2126,.7152,.0722))
         const sand=outdoorMinimum(normal,diffuseColor.rgb,shown)
-        out.addAssign(sand.floor.mul(smoothstep(-.48,0,uv().y).oneMinus()))
+        out.addAssign(sand.floor.mul(smoothstep(-.48,0,across).oneMinus()))
       })
       return out
     })()

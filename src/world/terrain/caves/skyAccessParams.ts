@@ -150,8 +150,21 @@ export function nightLightOnFace(up: number, toKey: number, sky: number, bounce:
   return Math.max(0, (sky + bounce) / 2 + up * (sky - bounce) / 2) + key * Math.max(0, toKey)
 }
 
+/** Linear blue light shared by Glacial hall rock, hanging crystals and frozen pools (#1606, #1555). */
+export const ICE_HALL_BASE_RGB = [0.013, 0.022, 0.035] as const
+
 /** Cool tint of the minimum (about unit luminance): moonlit rather than warm, so it never reads as a lamp. */
 export const CAVE_MIN_TINT: readonly [number, number, number] = [0.86, 0.98, 1.16]
+/**
+ * The same minimum outdoors on a moonlit night (#1844): cobalt, and as bright. The cool grey, half mixed with the
+ * ground's own colour, made Alpine's shaded mountains muddy brown under a blue sky. The owner had approved "cobalt
+ * zenith fill instead of muddy grey-brown ambient".
+ */
+export const MOONLIT_MIN_TINT: readonly [number, number, number] = [0.69, 0.985, 1.62]
+/** How much of `light.nightGroundOwnColour` that minimum keeps in moonlight. */
+export const MOONLIT_OWN_COLOUR = 0.6
+/** The open ground's minimum's tint, channel `c`, with the moon this far up. */
+export const openMinimumTint = (c: 0 | 1 | 2, moonUp: number): number => CAVE_MIN_TINT[c] + (MOONLIT_MIN_TINT[c] - CAVE_MIN_TINT[c]) * Math.max(0, Math.min(1, moonUp))
 /** Share of the facing-on minimum that rock seen edge-on gets, as radiance; edge-on is the one held to the setting. */
 export const CAVE_MIN_EDGE = 0.55
 

@@ -15,11 +15,11 @@ Two things do not move:
 
 ## Vehicles are already decided
 
-**Every vehicle that is fully generated today stays generated** (owner, 24 December 2026, #1065). Players are to build their own vehicles from scratch one day, and customise the ones we have. A vehicle made from parameters can take part in that. A prepared file cannot.
+**Generated vehicles stay generated except for Cyber (#1833)** (owner, 24 December 2026, #1065). Players are to build their own vehicles from scratch one day, and customise the ones we have. A vehicle made from parameters can take part in that. A prepared file cannot.
 
 - The head to head below does not apply to these vehicles. Do not recommend a loaded mesh for one.
 - Put the effort into the shared vehicle skin system (`src/vehicles/skins/`) and its parameters wherever you can, so that the next vehicle, and later a player's own, gains from it too.
-- Omega keeps the loaded parts already approved by name, and gains no more.
+- Omega keeps its five approved parts. Cyber has approval for a prepared body, staged outside the build until visual review.
 
 ## What each route buys and what it costs
 
@@ -101,7 +101,7 @@ You do not need permission to run the test. You do need the coordinator to give 
 Today's build allows very little, on purpose. The gate stops a release that breaks any of these:
 
 - The whole deployed build stays within 23.5 MiB, and 10 MiB compressed.
-- The only model files allowed are Omega's five: geometry with no pictures inside, compressed, at most 250 KiB each and 1.2 MiB together. One source file may load them (`MODEL_LOADERS` in `tools/build-size-check.mjs`).
+- Only Omega and Cyber have approval. Use texture-free Meshopt GLBs up to 250 KiB gzip and 400 KiB raw each, 1.2 MiB total. Follow `src/vehicles/AGENTS.md` for delivery and Studio inspection.
 - The only packed textures allowed are the two Alpine terrain packs (`tools/check-shipped-assets.mjs`).
 - The start page names no model file, and the lobby asks for none (`tools/runtime-assets-check.mjs`).
 

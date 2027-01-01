@@ -3,7 +3,7 @@ import * as THREE from 'three/webgpu'
 import { TERRAIN_LOD_RADII } from '../../shared/terrainLod'
 import { AlpineIceGround } from '../../src/world/terrain/alpineIce'
 import { bakeCavity, sampleCavity, unpackCavity } from '../../src/world/terrain/cavity'
-import { bedCoord, geologyRoughness, geologyShade, geologyStyle, ribExposure } from '../../src/world/terrain/cliffGeology'
+import { bedCoord, bedExposure, geologyRoughness, geologyShade, geologyStyle } from '../../src/world/terrain/cliffGeology'
 import { refineCliffs } from '../../src/world/terrain/cliffSubdivision'
 import { createClipmap } from '../../src/world/terrain/clipmap'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
@@ -138,7 +138,7 @@ describe('Terrain clipmap, materials, landforms, cavity, and noise edge guards',
     expect(Number.isFinite(bedCoord(0, 0, 0, 0, 0, Number.NaN))).toBe(true)
     expect(Number.isFinite(geologyShade(Number.NaN, 0.1, 0.2, st, 1))).toBe(true)
     expect(Number.isFinite(geologyRoughness(Number.NaN, 0.1, 0.2, 0, 0))).toBe(true)
-    expect(Number.isFinite(ribExposure(Number.NaN, 0.8, st))).toBe(true)
+    expect(Number.isFinite(bedExposure(Number.NaN))).toBe(true)
     expect(Number.isFinite(wetColour(Number.NaN, 0.5))).toBe(true)
     expect(Number.isFinite(wetRoughness(Number.NaN, 0.5, 0))).toBe(true)
 

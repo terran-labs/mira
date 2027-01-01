@@ -19,11 +19,15 @@ import { type TerrainData, defaultPasses, generateTerrain } from '../../src/worl
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { LONG_SWEEPS, sweepName } from '../longSweeps'
 
 const WORLDS: Record<string, readonly number[]> = {
   volcanic: [1, 7, 417], desert: [1, 2, 7, 17], alpine: [856324, 349433, 894493, 1, 7, 28, 42], archipelago: [751482, 1, 17], ice: [12, 7, 1],
   obsidian: [1], badlands: [1, 7, 17], moon: [], swamp: [1, 2, 7, 17], ares: [],
 }
+// Passes after connectRampRoads that never alter terrain heights or rivers (vents only places emitters,
+// forest only places trees). Skipping them saves ~25% per world while preserving every height pass.
+const NON_HEIGHT_PASSES = new Set(['vents', 'forest'])
 
 afterAll(() => { applyPlanet('volcanic', 1) })
 
@@ -47,30 +51,38 @@ const banked = (ground: HeightSampler, q: Place, side: number, reach: number) =>
 }
 
 describe('no road of the last road pass buries a stream (#1325)', () => {
-  for (const [id, seeds] of Object.entries(WORLDS)) for (const seed of [canonicalSeed(id), ...seeds]) {
-    it(`${id} ${seed}`, () => {
-      applyPlanet(id, seed, { fresh: true, resetWorld: true })
-      const open: { x: number; z: number; y: number; river: number }[] = []
-      const held: (Place & { side: number })[] = []
-      const passes = defaultPasses().map(p => p.name !== 'connectRampRoads' ? p : { ...p, run(d: TerrainData) {
-        const before = played(d)
-        for (const [river, r] of d.lava.rivers.entries()) for (const q of [...r.points, ...(r.source ? [{ ...r.source, y: r.source.surface }] : [])]) {
-          if (before.heightAt(q.x, q.z) < q.y) open.push({ x: q.x, z: q.z, y: q.y, river })
+  // All 10 canonical public worlds plus the first extra seed of each river biome block every run;
+  // the remaining 16 extra seeds run under `npm run test:sweeps` (#1570).
+  for (const [id, seeds] of Object.entries(WORLDS)) {
+    const canonical = canonicalSeed(id)
+    for (const [idx, seed] of [canonical, ...seeds].entries()) {
+      const inSweep = idx > 1
+      it.runIf(LONG_SWEEPS || !inSweep)(sweepName(inSweep, `${id} ${seed}`), () => {
+        applyPlanet(id, seed, { fresh: true, resetWorld: true })
+        const open: { x: number; z: number; y: number; river: number }[] = []
+        const held: (Place & { side: number })[] = []
+        const passes = defaultPasses()
+          .filter(p => !NON_HEIGHT_PASSES.has(p.name))
+          .map(p => p.name !== 'connectRampRoads' ? p : { ...p, run(d: TerrainData) {
+            const before = played(d)
+            for (const [river, r] of d.lava.rivers.entries()) for (const q of [...r.points, ...(r.source ? [{ ...r.source, y: r.source.surface }] : [])]) {
+              if (before.heightAt(q.x, q.z) < q.y) open.push({ x: q.x, z: q.z, y: q.y, river })
+            }
+            for (const [river, r] of d.lava.rivers.entries()) for (let i = 1; i + 1 < r.points.length; i++) {
+              const q = r.points[i], dx = r.points[i + 1].x - r.points[i - 1].x, dz = r.points[i + 1].z - r.points[i - 1].z, l = Math.hypot(dx, dz) || 1
+              const place = { x: q.x, z: q.z, y: q.y, river, wide: r.width * 0.5, sx: -dz / l, sz: dx / l }
+              for (const side of [-1, 1]) if (banked(before, place, side, 2)) held.push({ ...place, side })
+            }
+            p.run(d)
+          } })
+        const ground = played(generateTerrain(seed, currentTerrainSettings(), { passes }))
+        for (const q of open) {
+          expect(ground.heightAt(q.x, q.z), `river ${q.river} is filled in at ${q.x.toFixed(0)}, ${q.z.toFixed(0)}`).toBeLessThanOrEqual(q.y)
         }
-        for (const [river, r] of d.lava.rivers.entries()) for (let i = 1; i + 1 < r.points.length; i++) {
-          const q = r.points[i], dx = r.points[i + 1].x - r.points[i - 1].x, dz = r.points[i + 1].z - r.points[i - 1].z, l = Math.hypot(dx, dz) || 1
-          const place = { x: q.x, z: q.z, y: q.y, river, wide: r.width * 0.5, sx: -dz / l, sz: dx / l }
-          for (const side of [-1, 1]) if (banked(before, place, side, 2)) held.push({ ...place, side })
+        for (const q of held) {
+          expect(banked(ground, q, q.side, 5), `river ${q.river} lost its bank at ${q.x.toFixed(0)}, ${q.z.toFixed(0)}`).toBe(true)
         }
-        p.run(d)
-      } })
-      const ground = played(generateTerrain(seed, currentTerrainSettings(), { passes }))
-      for (const q of open) {
-        expect(ground.heightAt(q.x, q.z), `river ${q.river} is filled in at ${q.x.toFixed(0)}, ${q.z.toFixed(0)}`).toBeLessThanOrEqual(q.y)
-      }
-      for (const q of held) {
-        expect(banked(ground, q, q.side, 5), `river ${q.river} lost its bank at ${q.x.toFixed(0)}, ${q.z.toFixed(0)}`).toBe(true)
-      }
-    })
+      })
+    }
   }
 })

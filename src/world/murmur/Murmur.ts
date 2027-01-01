@@ -1,40 +1,10 @@
-/**
- * The Murmur (issue #1094): Mars's people, one mind made of thousands of small fliers.
- *
- * Owner, 24 December 2026: "One mind, the mirror." A single bird is just a bird; only the
- * flock thinks. It greets a visitor by drawing the visitor's vehicle in the sky, flies it
- * alongside, and draws an arrow toward the nearest sea.
- *
- * This first study draws the flock. Every bird is moved in the vertex shader by a closed
- * formula of its own number, the world seed and the frame `score.ts` computes from the room
- * clock. There is no simulation step and nothing stored between frames, so every player, a
- * late joiner included, sees the same drawing, and WebGPU and WebGL 2 run the same code.
- * The price: birds do not react to one another. The flocking is choreographed, with shared
- * waves and each bird's own lag, not emergent.
- *
- * How it reads as alive and never as points snapping to a mesh:
- * - Loose flight is the resting state and never stops: the flock trails along one wandering
- *   path, each bird a little behind the last, so the mass stretches into a ribbon.
- * - A gather leaves in a wave. Each bird flies a bowed path and overshoots its station a little.
- * - About one bird in twenty is late, and one in eighty never joins and keeps circling.
- * - Held, the drawing breathes, a ripple runs along it, and each bird circles its station.
- * - Loosening peels away gradually. Nothing appears or vanishes: far birds and birds within a
- *   twenty metres of the camera shrink to nothing, so a jet flying up to the flock sees it thin
- *   around the windscreen instead of paper triangles filling it.
- * - It never flees. The drawing keeps its place in its driver's view whatever the driver does, and
- *   comes nearer, smaller, when a hill or a mesa would hide it.
- *
- * Cost (docs/PERFORMANCE-STANDARDS.md): one instanced draw of two triangles a bird, no texture
- * and no shadow. It is drawn with the transparent things but is solid. The count comes from `murmur.birds`, set per graphics
- * level, and only changes the instance count of the one mesh built at construction. Frame
- * cost not yet measured.
- */
+/** Vehicle drawing exhibit in the laboratory (#1094). The game uses flight.ts. */
 import * as THREE from 'three/webgpu'
 import {
-  abs, attribute, cameraPosition, clamp, cos, cross, exp, float, length, max, mix, normalize, positionGeometry,
+  attribute, clamp, cos, exp, float, max, mix,
   sin, smoothstep, step, uniform, vec3,
 } from 'three/tsl'
-import { applyCurve } from '../curve'
+import { birdGeometry, setWings, wingspan } from './wings'
 import { rng } from '../terrain/noise'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { MURMUR_CAPACITY, murmurBirdSize, murmurBirds, murmurDrawingLength } from './params'
@@ -50,23 +20,8 @@ type N = any
 const TAU = Math.PI * 2
 /** Seconds between the two points a bird's heading is taken from. */
 const HEADING_STEP = 0.12
-/** Birds shrink to nothing between these distances from the camera, metres. */
-const NEAR_FROM = 5, NEAR_TO = 20
-/**
- * With fewer birds than this each is drawn wider, up to `WIDEST` times, so a drawing is about as
- * dark on a phone as on a desktop.
- */
-const FULL_FLOCK = 4000, WIDEST = 1.9
-/**
- * A bird on station spreads its wings and tail: this much wider, and this long for its span against
- * `SLIM` in flight. Outlines must be a few pixels deep. The temporal upscaler (src/fx/post/TAAUNode.ts)
- * takes the flock for sky, and as the driver turns it mixes any thinner line away with the sky beside it.
- */
-const SPREAD = 1.4, BROAD = 0.8, SLIM = 0.55
 /** Loose flight rides this far above its centre, metres, so its lowest birds stay clear of the ground. */
 const LIFT = 16
-/** The flock is drawn out to this distance, metres, shrinking over the last fifth. */
-const FAR = 900
 
 export interface MurmurHooks {
   /** World seed and where the flock flies when nobody is near. */
@@ -115,12 +70,7 @@ export class Murmur {
   private drawn: MurmurShape | null = null
 
   constructor(private readonly scene: THREE.Object3D, private readonly hooks: MurmurHooks) {
-    const g = new THREE.InstancedBufferGeometry()
-    // One bird: two triangles hinged on its spine. x is across the wings, z along the body.
-    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
-      0, 0, 0.5, 0, 0, -0.35, -1, 0, -0.1,
-      0, 0, 0.5, 1, 0, -0.1, 0, 0, -0.35,
-    ]), 3))
+    const g = birdGeometry()
     g.setAttribute('murmurA', new THREE.InstancedBufferAttribute(new Float32Array(MURMUR_CAPACITY * 4), 4))
     g.setAttribute('murmurB', new THREE.InstancedBufferAttribute(new Float32Array(MURMUR_CAPACITY * 4), 4))
     this.vehicle = new THREE.InstancedBufferAttribute(new Float32Array(MURMUR_CAPACITY * 3), 3)
@@ -128,6 +78,9 @@ export class Murmur {
     g.setAttribute('murmurArrow', new THREE.InstancedBufferAttribute(new Float32Array(MURMUR_CAPACITY * 3), 3))
     g.instanceCount = 0
     this.mesh = new THREE.Mesh(g, this.material())
+    // Seed before the covered draw uploads the buffers. Direct links can stay
+    // paused until play, so waiting for update uploaded 440,000 bytes twice.
+    this.reseed(hooks.home().seed)
     this.mesh.name = 'murmur'
     // For captures and diagnosis: what the flock is doing, read from the scene.
     this.mesh.userData.frame = this.frame
@@ -229,31 +182,7 @@ export class Murmur {
       .add(flutter0.sub(flutter(back1)).mul(held.mul(0.5)))
       .add((this.velocity as N).mul((this.come as N).mul(HEADING_STEP)))
       .add(vec3(1e-4, 0, 0))
-    const forward: N = normalize(heading)
-    const right: N = normalize(cross(forward, vec3(0, 1, 0)).add(vec3(0, 0, 1e-4)))
-    const up: N = cross(right, forward)
-    // Holding its station a bird rears up on its wings. Level, a flock ahead of the driver would show
-    // them nothing but wing edges.
-    const rear = held.mul(b.z.mul(0.5).add(0.65))
-    const nose: N = forward.mul(cos(rear)).add(up.mul(sin(rear)))
-    const top: N = up.mul(cos(rear)).sub(forward.mul(sin(rear)))
-
-    const beat = wave(mix((this.flap as N).x, (this.flap as N).y, step(0.5, b.z)).add(b.z.mul(7.3)))
-    // A drawing close by is a small one of small birds: to its driver it looks the same.
-    const span: N = (this.span as N).mul(mix(1, (this.scale as N).mul(SPREAD), held)), own: N = positionGeometry
-    const wing = right.mul(own.x.mul(span).mul(0.5))
-      .add(nose.mul(own.z.mul(span).mul(mix(SLIM, BROAD, held))))
-      .add(top.mul(abs(own.x).mul(beat).mul(span).mul(0.3)))
-
-    const away = length(at.sub(cameraPosition))
-    const shown = smoothstep(NEAR_FROM, NEAR_TO, away).mul(float(1).sub(smoothstep(FAR * 0.8, FAR, away)))
-    mat.positionNode = at.add(wing.mul(shown))
-
-    // A dark bird against the sky, its wingtips a shade lighter than its body.
-    const feather = mix(vec3(0.05, 0.045, 0.045), vec3(0.11, 0.095, 0.085), abs(own.x))
-    // The scene's fog node puts the shared air on it, as on every opaque world mesh.
-    mat.colorNode = feather
-    applyCurve(mat)
+    setWings(mat, at, heading, held, b.z, this.flap, this.span, this.scale)
     return mat
   }
 
@@ -303,7 +232,7 @@ export class Murmur {
     this.scale.value = f.scale
 
     const count = Math.max(0, Math.min(MURMUR_CAPACITY, Math.round(murmurBirds.value)))
-    this.span.value = murmurBirdSize.value * Math.min(WIDEST, Math.max(1, (FULL_FLOCK / Math.max(1, count)) ** 0.4))
+    this.span.value = wingspan(count)
     this.mesh.geometry.instanceCount = count
     this.mesh.visible = count > 0
   }

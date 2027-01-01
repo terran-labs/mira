@@ -26,6 +26,7 @@
  *
  * Pure TypeScript with no Three.js, DOM or Rapier imports, deterministic.
  */
+import { drain, type SliceStep } from '../../core/sliced'
 import type { TerrainData } from './generate'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import { wrapDelta } from '../../../shared/wrap'
@@ -67,7 +68,7 @@ export interface TerrainInset {
    * Height of the inset's rock surface over (x, z), or NaN where it has none. (x, z) must be the
    * image of the point nearest the inset (wrap first).
    */
-  roofAt(data: TerrainData, x: number, z: number): number
+  roofAt(data: TerrainData, x: number, z: number, cameraGround?: number): number
   /** Terrain cells the inset draws itself, or null where it draws none. Reads `data.heights` now. */
   ownSurface(data: TerrainData): InsetCells | null
   /** The placement the inset was made from. */
@@ -92,10 +93,17 @@ function cavernInset(c: CavernPlacement): TerrainInset {
       if (planDistance(c, roofLocal.s, roofLocal.t) >= margin) return false
       return roofLocal.s >= c.portal && (c.exitPortal === undefined || roofLocal.s <= c.exitPortal)
     },
-    roofAt(data, x, z) {
+    roofAt(data, x, z, cameraGround) {
+      // The lens ignores roofs within a metre of its support. Check the
+      // cheap height first, before measuring every branch in the plan.
+      let roof: number | undefined
+      if (cameraGround !== undefined) {
+        roof = cavernRoofAt(data, c, x, z)
+        if (roof - cameraGround <= 1) return NaN
+      }
       toLocal(c, x, z, roofLocal)
       if (planDistance(c, roofLocal.s, roofLocal.t) >= CAVERN_REACH) return NaN
-      return cavernRoofAt(data, c, x, z)
+      return roof ?? cavernRoofAt(data, c, x, z)
     },
     ownSurface: data => cavernOwnSurface(data, c),
   }
@@ -173,7 +181,7 @@ export function underInsetRoof(data: TerrainData, x: number, z: number, margin =
  * general roof query: a lens, a re-seated vehicle or a placed thing at (x, z) below this height is
  * inside an inset.
  */
-export function insetRoofAt(data: TerrainData, x: number, z: number): number {
+export function insetRoofAt(data: TerrainData, x: number, z: number, cameraGround?: number): number {
   const insets = terrainInsets(data)
   let roof = NaN
   for (let i = 0; i < insets.length; i++) {
@@ -181,7 +189,7 @@ export function insetRoofAt(data: TerrainData, x: number, z: number): number {
     const dx = wrapDelta(x, inset.x, data.size), dz = wrapDelta(z, inset.z, data.size)
     const r = inset.reach + CAVERN_REACH
     if (dx * dx + dz * dz > r * r) continue
-    const h = inset.roofAt(data, inset.x - dx, inset.z - dz)
+    const h = inset.roofAt(data, inset.x - dx, inset.z - dz, cameraGround)
     if (h === h && !(h <= roof)) roof = h
   }
   return roof
@@ -194,12 +202,18 @@ export function insetCarveTooNearRoad(data: TerrainData, gridIndex: number): boo
 
 /** Mask over the whole grid's cells ((resolution - 1)^2, row-major) of cells some inset draws itself; null where none does. */
 export function insetHoleCells(data: TerrainData): Uint8Array | null {
+  return drain(insetHoleCellsSteps(data))
+}
+
+/** `insetHoleCells`, an inset at a time: a brush stroke asks for it while the game goes on (#1557). */
+export function* insetHoleCellsSteps(data: TerrainData): Generator<SliceStep, Uint8Array | null> {
   const insets = terrainInsets(data)
   const n = data.resolution - 1
   let mask: Uint8Array | null = null
   for (const inset of insets) {
     const own = inset.ownSurface(data)
     if (!own) continue
+    yield
     for (let iz = 0; iz < own.cellsZ; iz++) {
       const gz = own.iz0 + iz
       if (gz < 0 || gz >= n) continue

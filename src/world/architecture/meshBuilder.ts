@@ -14,7 +14,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { emitSail } from './sail'
-import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, bankedSurfaces, groups, loopSurfaces } from '../../core/physics'
 import { drain, type SliceStep } from '../../core/sliced'
 import { RouteGuards } from './routeJoins'
 import { guardChains, type GuardChain } from './guardChains'
@@ -77,6 +77,10 @@ export interface GuardRail {
 }
 
 export interface ColliderMeshData extends TriangleMeshData {
+  /** A continuous driving surface through vertical, kept out of the wall split. */
+  readonly loop?: TriangleMeshData
+  /** Leading indices explicitly swept as road, including banks steeper than 45 degrees. */
+  readonly roadEnd?: number
   readonly guards?: TriangleMeshData
   /** Where each guard's top runs. Nothing is built from this; it only reports what was built. */
   readonly rails?: readonly GuardRail[]
@@ -145,6 +149,8 @@ function footingBottomY(
  * triangle from the middle to the edge of the largest plaza, the floor was drawn 0.36 m under the wheels halfway out (#1519).
  */
 const DRAWN_SIDE = 15
+/** Triangles the finishing and the merging of a shape take in one piece (#1511). */
+export const FINISH_PIECE = 1000
 
 class MeshCollector {
   private readonly pos: Record<ArchMaterialRole, number[]> = {
@@ -212,6 +218,20 @@ class MeshCollector {
   }
 
   constructor(readonly buildCollider = true, readonly clearanceOnly = false) {}
+
+  private loop?: TriangleMeshData
+  private roadEnd = 0
+  addRoad(mesh: TriangleMeshData, inverted = false): void {
+    if (!this.buildCollider) return
+    if (inverted) {
+      this.loop = mesh
+      return
+    }
+    if (this.colIdx.length) throw Error('Emit the road before its supports')
+    for (const p of mesh.vertices) this.colPos.push(p)
+    for (const i of mesh.indices) this.colIdx.push(i)
+    this.roadEnd = mesh.indices.length
+  }
 
   addGuard(
     from: V3, to: V3, height: number, curb: number, glow: boolean, outwardX: number, outwardZ: number,
@@ -692,7 +712,8 @@ class MeshCollector {
     }
   }
 
-  finish(plan: SpaceBasePlan, lod: SpaceBaseLod): BuiltSpaceBase {
+  /** The finished shape, FINISH_PIECE triangles at a time (#1511). */
+  *finish(plan: SpaceBasePlan, lod: SpaceBaseLod): Generator<SliceStep, BuiltSpaceBase> {
     const meshes = {} as Record<ArchMaterialRole, RoleMeshData>
     let triCount = 0
     const min: [number, number, number] = [Infinity, Infinity, Infinity]
@@ -702,6 +723,7 @@ class MeshCollector {
       const iArr = new Uint32Array(this.idx[role])
       const nArr = new Float32Array(pArr.length)
       for (let i = 0; i < pArr.length; i += 3) {
+        if (i % (9 * FINISH_PIECE) === 0) yield
         if (pArr[i] < min[0]) min[0] = pArr[i]
         if (pArr[i] > max[0]) max[0] = pArr[i]
         if (pArr[i + 1] < min[1]) min[1] = pArr[i + 1]
@@ -710,6 +732,7 @@ class MeshCollector {
         if (pArr[i + 2] > max[2]) max[2] = pArr[i + 2]
       }
       for (let i = 0; i < iArr.length; i += 3) {
+        if (i % (3 * FINISH_PIECE) === 0) yield
         const a = iArr[i] * 3, b = iArr[i + 1] * 3, c = iArr[i + 2] * 3
         const ux = pArr[b] - pArr[a], uy = pArr[b + 1] - pArr[a + 1], uz = pArr[b + 2] - pArr[a + 2]
         const vx = pArr[c] - pArr[a], vy = pArr[c + 1] - pArr[a + 1], vz = pArr[c + 2] - pArr[a + 2]
@@ -720,15 +743,21 @@ class MeshCollector {
         nArr[b] = nx; nArr[b + 1] = ny; nArr[b + 2] = nz
         nArr[c] = nx; nArr[c + 1] = ny; nArr[c + 2] = nz
       }
-      for (const [vertex, normal] of this.normalOverrides[role] ?? []) nArr.set(normal, vertex * 3)
+      let set = 0
+      for (const [vertex, normal] of this.normalOverrides[role] ?? []) {
+        if (set++ % (3 * FINISH_PIECE) === 0) yield
+        nArr.set(normal, vertex * 3)
+      }
       triCount += iArr.length / 3
       meshes[role] = { positions: pArr, normals: nArr, indices: iArr, avenueRanges: this.avenueRanges[role], ...(role === 'trim' && this.glassRanges.length ? { glassRanges: this.glassRanges } : {}) }
     }
+    yield
     return {
       plan,
       lod,
       meshes,
       collider: {
+        loop: this.loop, roadEnd: this.roadEnd,
         vertices: new Float32Array(this.colPos),
         indices: new Uint32Array(this.colIdx),
         guards: this.guardIdx.length ? { vertices: new Float32Array(this.guardPos), indices: new Uint32Array(this.guardIdx) } : undefined,
@@ -1149,10 +1178,10 @@ function addGroundApproach(
   }
 }
 
-/** Draw a terrain decal as one ribbon. Its inlays never enter the base collider. */
-function emitAvenue(
+/** Draw a terrain decal as one ribbon, a row of it at a time (#1511). Its inlays never enter the base collider. */
+function* emitAvenue(
   m: MeshCollector, avenue: AvenueSpec, ground?: LocalGround, grid?: AvenueTerrainGrid,
-): void {
+): Generator<SliceStep, void> {
   const { points, halfWidth } = avenue
   const { left, right } = ribbonEdges(points, halfWidth, false)
   const bands = [0, 0.025, 0.037, 0.07, 0.28, 0.496, 0.504, 0.72, 0.93, 0.963, 0.975, 1]
@@ -1164,14 +1193,16 @@ function emitAvenue(
     if (m.collectFaces) m.clearance.addFace(a, b, c, 0, true)
   }
   const triangle = ground && grid ? terrainAvenueSurface(grid, ground, emit) : emit
-  const rows = points.map((point, i) => bands.map((t): V3 => {
+  const row = (i: number) => bands.map((t): V3 => {
     const x = left[i][0] + (right[i][0] - left[i][0]) * t
     const z = left[i][2] + (right[i][2] - left[i][2]) * t
-    return [x, (ground?.(x, z) ?? point[1]) + 0.025, z]
-  }))
+    return [x, (ground?.(x, z) ?? points[i][1]) + 0.025, z]
+  })
   let distance = 0
-  for (let i = 1; i < rows.length; i++) {
-    const a = rows[i - 1], b = rows[i]
+  let b = row(0)
+  for (let i = 1; i < points.length; i++) {
+    const a = b
+    b = row(i)
     const step = Math.hypot(points[i][0] - points[i - 1][0], points[i][2] - points[i - 1][2])
     const laneDash = (distance + step * 0.5) % 12 < 5
     for (let j = 1; j < bands.length; j++) {
@@ -1181,6 +1212,7 @@ function emitAvenue(
       triangle(a[j - 1], b[j], b[j - 1])
     }
     distance += step
+    yield
   }
 }
 
@@ -2347,8 +2379,12 @@ function emitOasisPool(m: MeshCollector, p: OasisPoolSpec, lod: SpaceBaseLod): v
 type LocalGround = (x: number, z: number) => number
 
 /** Optional detailing stays in the caller's bundle and uses the same material batches. */
-export type BaseDetail = (mesh: Pick<MeshCollector, 'addTri' | 'addQuad' | 'addBeam' | 'addTorusRing' | 'addCylinder'>,
+export type BaseDetail = (mesh: Pick<MeshCollector, 'addTri' | 'addQuad' | 'addBeam' | 'addTorusRing' | 'addCylinder' | 'addRoad' | 'buildCollider'>,
   plan: SpaceBasePlan, lod: SpaceBaseLod) => void
+
+/** Only the full geometry builder can add walking surfaces and solid walls. */
+export type SolidDetail = (mesh: Parameters<BaseDetail>[0] & Pick<MeshCollector, 'addBox' | 'solid' | 'buildCollider' | 'addFloorCollider'>,
+  plan: SpaceBasePlan, lod: SpaceBaseLod) => void | Generator<SliceStep, void>
 
 const baseSupports = new WeakMap<SpaceBasePlan, { ground?: LocalGround; choices: readonly number[] }>()
 
@@ -2372,7 +2408,7 @@ export function* spaceBaseGeometrySteps(
   lod: SpaceBaseLod = 1,
   buildCollider = true,
   localGroundY?: (lx: number, lz: number) => number,
-  detail?: BaseDetail,
+  detail?: SolidDetail,
 ): Generator<SliceStep, BuiltSpaceBase> {
   const hasSupports = plan.primitives.some(p =>
     p.kind === 'overpass' || (p.kind === 'ramp' && (p.supportEvery ?? 4) > 0) ||
@@ -2400,9 +2436,10 @@ export function* spaceBaseGeometrySteps(
   }
   yield
   yield* m.emitGuards(lod)
-  detail?.(m, plan, lod)
+  const details = detail?.(m, plan, lod)
+  if (details) yield* details
   yield
-  return m.finish(plan, lod)
+  return yield* m.finish(plan, lod)
 }
 
 function* emitBasePrimitives(
@@ -2436,7 +2473,7 @@ function* emitBasePrimitives(
     switch (prim.kind) {
       case 'plinth': emitPlinth(m, prim, lod, localGroundY); break
       case 'deck': emitDeck(m, prim, lod, localGroundY, fused?.get(prim), plan.fuseDrawn !== false, floorUnder); break
-      case 'avenue': emitAvenue(m, prim, localGroundY, plan.avenueTerrainGrid); break
+      case 'avenue': yield* emitAvenue(m, prim, localGroundY, plan.avenueTerrainGrid); break
       case 'ramp': emitRamp(m, prim, lod, roads.get(index)!, localGroundY); break
       case 'overpass': emitOverpass(m, prim, lod, roads.get(index)!, localGroundY); break
       case 'skybridge': emitSkybridge(m, prim, lod, roads.get(index)!, localGroundY); break
@@ -2530,7 +2567,7 @@ export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeome
   return drain(mergedSolidBufferSteps(built))
 }
 
-/** `buildMergedSolidBuffer`, one material role at a time (#866). */
+/** `buildMergedSolidBuffer`, FINISH_PIECE triangles of one material role at a time (#866, #1511). */
 export function* mergedSolidBufferSteps(built: BuiltSpaceBase): Generator<SliceStep, THREE.BufferGeometry> {
   let totalVerts = 0
   let totalIdx = 0
@@ -2558,9 +2595,13 @@ export function* mergedSolidBufferSteps(built: BuiltSpaceBase): Generator<SliceS
     const vCount = d.positions.length / 3
     if (vCount === 0) continue
     positions.set(d.positions, vCursor * 3)
-    packedNormals(d.normals, normals, vCursor)
-    color.set(pal[role])
-    painted(vCursor, vCursor + vCount, parts[r].own)
+    for (let from = 0; from < vCount; from += 3 * FINISH_PIECE) {
+      const to = Math.min(vCount, from + 3 * FINISH_PIECE)
+      packedNormals(d.normals.subarray(from * 3, to * 3), normals, vCursor + from)
+      color.set(pal[role])
+      painted(vCursor + from, vCursor + to, parts[r].own)
+      yield
+    }
     for (const { start, end } of d.avenueRanges ?? []) {
       // The shoulder stays lighter than the lane. Both are rough pavement, not architectural trim.
       color.set(role === 'deck' ? pal.deck : pal.trim).multiplyScalar(role === 'deck' ? 0.58 : 0.86)
@@ -2571,6 +2612,7 @@ export function* mergedSolidBufferSteps(built: BuiltSpaceBase): Generator<SliceS
       painted(vCursor + start, vCursor + end, VOLCANIC_GLASS_PART)
     }
     for (let k = 0; k < d.indices.length; k++) {
+      if (k % (3 * FINISH_PIECE) === 0) yield
       indices[iCursor + k] = d.indices[k] + vCursor
     }
     vCursor += vCount
@@ -2649,7 +2691,7 @@ const solidOnes = new WeakMap<RAPIER.Collider, readonly RAPIER.Collider[]>()
  * A base's faces by how a vehicle meets them, over the same vertices: driven on, a thin wall, or part of a solid piece.
  * The flat top of a solid piece is driven on as well: a kerb, a step or a roof is ground to a wheel.
  */
-export function splitCollider({ vertices, indices, solids = [] }: ColliderMeshData): { road: Uint32Array; walls: Uint32Array; solids: Float32Array[] } {
+export function splitCollider({ vertices, indices, solids = [], roadEnd = 0 }: ColliderMeshData): { road: Uint32Array; walls: Uint32Array; solids: Float32Array[] } {
   const road: number[] = [], walls: number[] = [], height = (at: number) => vertices[indices[at] * 3 + 1]
   let piece = 0, middle = 0
   for (let i = 0; i < indices.length; i += 3) {
@@ -2665,7 +2707,7 @@ export function splitCollider({ vertices, indices, solids = [] }: ColliderMeshDa
     const ux = vertices[b] - vertices[a], uy = vertices[b + 1] - vertices[a + 1], uz = vertices[b + 2] - vertices[a + 2]
     const vx = vertices[c] - vertices[a], vy = vertices[c + 1] - vertices[a + 1], vz = vertices[c + 2] - vertices[a + 2]
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
-    const steep = ny < WALL_NORMAL_Y * Math.hypot(nx, ny, nz)
+    const steep = i >= roadEnd && ny < WALL_NORMAL_Y * Math.hypot(nx, ny, nz)
     if (solid && (steep || (height(i) + height(i + 1) + height(i + 2)) / 3 <= middle)) continue
     const list = steep ? walls : road
     list.push(indices[i], indices[i + 1], indices[i + 2])
@@ -2700,8 +2742,19 @@ export function attachSpaceBaseCollider(
   origin: { readonly x: number; readonly y: number; readonly z: number } = { x: 0, y: 0, z: 0 },
   yaw = 0,
 ): RAPIER.Collider {
+  return drain(spaceBaseColliderSteps(world, built, origin, yaw))
+}
+
+/** A large town can have hundreds of solid pieces. Its owner closes this
+ * iterator on a world change, including between two convex hulls. */
+export function* spaceBaseColliderSteps(
+  world: RAPIER.World, built: BuiltSpaceBase,
+  origin: { readonly x: number; readonly y: number; readonly z: number }, yaw: number,
+  enabled = true,
+): Generator<SliceStep, RAPIER.Collider> {
   const halfYaw = yaw * 0.5
   const place = (desc: RAPIER.ColliderDesc) => desc
+    .setEnabled(enabled)
     .setTranslation(origin.x, origin.y, origin.z)
     .setRotation({ x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) })
   const mesh = (vertices: Float32Array, indices: Uint32Array) =>
@@ -2718,31 +2771,48 @@ export function attachSpaceBaseCollider(
   const { vertices, indices, guards, solids: pieces = [] } = built.collider, split = splitCollider(built.collider)
   // A piece with nothing to drive on (a wall a player set on its own) is the base's one solid: there is no mesh of no faces.
   const { road, walls, solids } = split.road.length ? split : { road: indices, walls: new Uint32Array(0), solids: [] }
+  yield
   const surface = ground(mesh(vertices, road))
   const others: RAPIER.Collider[] = []
-  let thin = walls
-  solids.forEach((points, i) => {
-    try {
-      others.push(ground(place(RAPIER.ColliderDesc.convexHull(points)!)))
-    } catch {
-      // Too flat to be solid: it still stands there, as a thin wall.
-      thin = new Uint32Array([...thin, ...indices.subarray(...pieces[i])])
-    }
-  })
-  if (thin.length) others.push(slippery(mesh(vertices, thin), GROUP_TERRAIN))
-  solidOnes.set(surface, [surface, ...others])
-  if (guards) others.push(slippery(mesh(guards.vertices, guards.indices), GROUP_BASE_GUARD))
-  const shell = built.collider.shell
-  if (shell) {
-    // No internal-edge fixing: a plain trimesh pushes a body back to the side it came from.
-    others.push(world.createCollider(RAPIER.ColliderDesc.trimesh(shell.vertices, shell.indices)
-      .setTranslation(origin.x, origin.y, origin.z)
-      .setRotation({ x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) })
-      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-      .setFriction(0.3)))
-  }
   companions.set(surface, others)
-  return surface
+  let done = false
+  try {
+    const loop = built.collider.loop
+    if (loop) {
+      bankedSurfaces.add(surface)
+      const track = ground(mesh(loop.vertices, loop.indices))
+      loopSurfaces.add(track)
+      others.push(track)
+    }
+    let thin = walls
+    for (const [i, points] of solids.entries()) {
+      if (i % 16 === 0) yield
+      try {
+        others.push(ground(place(RAPIER.ColliderDesc.convexHull(points)!)))
+      } catch {
+        // Too flat to be solid: it still stands there, as a thin wall.
+        thin = new Uint32Array([...thin, ...indices.subarray(...pieces[i])])
+      }
+    }
+    yield
+    if (thin.length) others.push(slippery(mesh(vertices, thin), GROUP_TERRAIN))
+    solidOnes.set(surface, [surface, ...others])
+    if (guards) others.push(slippery(mesh(guards.vertices, guards.indices), GROUP_BASE_GUARD))
+    const shell = built.collider.shell
+    if (shell) {
+      // No internal-edge fixing: a plain trimesh pushes a body back to the side it came from.
+      others.push(world.createCollider(RAPIER.ColliderDesc.trimesh(shell.vertices, shell.indices)
+        .setEnabled(enabled)
+        .setTranslation(origin.x, origin.y, origin.z)
+        .setRotation({ x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) })
+        .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+        .setFriction(0.3)))
+    }
+    done = true
+    return surface
+  } finally {
+    if (!done) removeSpaceBaseCollider(world, surface)
+  }
 }
 
 /** The solid parts of a base by its road's collider, for asking what is in the way (build/builtSolid.ts). */
@@ -2759,7 +2829,11 @@ export function translateSpaceBaseCollider(
 
 /** Keep a base's solids for asking about, out of everybody's way. */
 export function sleepSpaceBaseCollider(surface: RAPIER.Collider): void {
-  for (const c of [surface, ...companions.get(surface) ?? []]) if (c.isValid()) c.setEnabled(false)
+  setSpaceBaseEnabled(surface, false)
+}
+
+export function setSpaceBaseEnabled(surface: RAPIER.Collider, enabled: boolean): void {
+  for (const c of [surface, ...companions.get(surface) ?? []]) if (c.isValid()) c.setEnabled(enabled)
 }
 
 /** Remove every solid of the base; the road's handle is the base's identity. */
@@ -2804,7 +2878,7 @@ export function exportSpaceBaseObj(built: BuiltSpaceBase, includeScaleVehicle = 
     }
     const [hx, hy, hz] = pt(0, 1.45, -LEVIATHAN_ENVELOPE.length * 0.49)
     vm.addBox('glow', hx, hy, hz, 0.9, 0.14, 0.08, pose.yaw)
-    const vBuilt = vm.finish(built.plan, 1)
+    const vBuilt = drain(vm.finish(built.plan, 1))
     for (const role of ALL_ARCH_ROLES) {
       const data = vBuilt.meshes[role]
       if (data.indices.length === 0) continue
