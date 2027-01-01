@@ -137,10 +137,14 @@ export const fogLighting = {
   /** The moon's light in a valley's mist (#1844), and how far the moon is up: 0 by day. */
   moonMist: new THREE.Vector3(), moonUp: 0,
 }
-/** The share of the moonlight (its irradiance) that valley mist sends on to the eye: white mist, scattering evenly all round. */
-export const MOON_MIST = 1 / (4 * Math.PI)
+/**
+ * The share of the moonlight (its irradiance) that valley mist sends on to the eye: three times what light scattered once and
+ * evenly would give, for what the droplets pass on between them. Once alone did not show in pictures (#1844). Under a white
+ * surface's 1 / pi.
+ */
+export const MOON_MIST = 3 / (4 * Math.PI)
 /** How much more of a valley the mist fills in moonlight. */
-export const MOON_MIST_THICKER = 0.6
+export const MOON_MIST_THICKER = 1.5
 /** Lights the valley mist by the moon: `key` its light on the land, `up` how far it is up. Environment calls it once the night's light is final. */
 export function lightValleyMist(key: { r: number; g: number; b: number }, up: number): void {
   const share = Number.isFinite(up) ? Math.max(0, Math.min(1, up)) : 0
