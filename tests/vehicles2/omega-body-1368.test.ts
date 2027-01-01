@@ -81,8 +81,9 @@ it('backs both sculpted lamp tops all the way around the corner to the D-post', 
     for (const z of [2.31, 2.35]) {
       expect(hits(rear, [side * 1.05, 0.495, z], [-side, 0, 0], 0.16)).toBe(true)
     }
-    // The two exposed corners of the sculpted quarter must sit behind the
+    // The exposed corners of the sculpted quarter must sit behind the
     // post. A short cap hides the gap at the lens but leaves paint above it.
+    expect(hits(rear, [side * 1, 0.527, 2.04], [-side, 0, 0], 1 - 0.908)).toBe(true)
     expect(hits(rear, [side * 1, 0.527, 2.17], [-side, 0, 0], 1 - 0.892)).toBe(true)
     expect(hits(rear, [side * 0.787, 0.53, 2.5], [0, 0, -1], 2.5 - 2.305)).toBe(true)
   }

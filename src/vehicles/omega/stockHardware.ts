@@ -649,7 +649,7 @@ function buildStockRear(hybrid: boolean) {
  * and the 530 mm painted belt must both land inside this same sweep. */
 const lampFoot = [
   // Flange X, forward of gate, pillar X, forward of gate
-  [0.898, 0.305, 0.897, 0.305],
+  [0.912, 0.344, 0.897, 0.305],
   [0.912, 0.193, 0.897, 0.208],
   [0.939, 0.087, 0.891, 0.171],
   [0.939, 0.028, 0.875, 0.134],
@@ -676,15 +676,23 @@ function rearPillar(
     return [...outer, ...inner.reverse()]
   }
   const front = quarter + 0.015
-  const topSide = stockCrown(quarter) - 0.091, topBack = stockCrown(spoiler) - 0.045
+  // Keep the whole upper bend below its flat cap, even at the spoiler
+  // where the deck falls away faster than the sides of the roof.
+  const capZ = fixedRoofZ(stockSpec, 0.74, spoiler) - 0.012
+  const topSide = stockCrown(quarter) - 0.091, topBack = capZ - 0.035
   // On sculpted bodies the lip, bevel and post share vertices. A separate
   // cap here leaves the quarter skin visible through the base of the post.
   const rings = browSeat ? [] : [
-    [0.445, 0.13], [0.482, 0], [0.489, 0.01], [0.493, 0.05],
-    [0.499, 0.19], [0.525, 0.83], [0.533, 0.97], [0.538, 1],
-  ].map(([z, t]) => section((j, angle) => {
+    // Height, roll into the post, reach along the window seat. The seat
+    // extends forward of the post on the six wheeler's longer quarter.
+    [0.445, 0.13, 0], [0.482, 0, 0], [0.489, 0.01, 0], [0.493, 0.05, 0.04],
+    [0.499, 0.19, 0.24], [0.525, 0.83, 1], [0.529, 0.91, 1],
+    [0.533, 0.97, 0.4], [0.538, 1, 0],
+  ].map(([z, t, reach]) => section((j, angle) => {
     const [lipX, lipY, postX, postY] = lampFoot[j]
-    const x = mix(lipX, postX, t), y = gate + mix(lipY, postY, t)
+    const toe = j === 0 ? reach : 0
+    const x = mix(mix(lipX, postX, t), 0.918, toe)
+    const y = gate + mix(mix(lipY, postY, t), 0.39, toe)
     return [[x, y, z], [x - 0.045 * Math.cos(angle), y + 0.045 * Math.sin(angle), z]]
   }))
   rings.push(...steps(7).slice(browSeat ? 0 : 1).map(t => section((j, angle) => {
@@ -713,13 +721,9 @@ function rearPillar(
     const co = Math.cos(angle), si = Math.sin(angle)
     const x = 0.711 + 0.055 * co
     const y = j === 0 ? front : mix(quarter - 0.012, spoiler + 0.003, si)
-    const z = fixedRoofZ(stockSpec, x, y) - 0.018
-    return [[x, y, z], [x - 0.024 * co, y + 0.016 * si, z - 0.005]]
+    return [[x, y, capZ], [x - 0.024 * co, y + 0.016 * si, capZ]]
   })
-  const top = rings[rings.length - 1]
-  rings.push(top.map(([x, y, z], j): Point => [
-    mix(x, cap[j][0], 0.5), mix(y, cap[j][1], 0.5), mix(z, cap[j][2], 0.5),
-  ]), cap)
+  rings.push(cap)
 
   // Keep the sculpted post's area-weighted normals and split the end caps.
   // The generated curved brow instead follows the outer surface tangents.
