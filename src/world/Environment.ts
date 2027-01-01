@@ -741,7 +741,7 @@ export function createEnvironment(
   // The sky's light. With land shadows on, a mountain's shadow takes a share of it as well as
   // the sun (weather/terrainShade.ts landSkylightHere, issue 357): the light's colour becomes a
   // node, so the light is made anew when the setting changes, as the sun's shadow node is.
-  // Three's own light with sky.orbitalTerminator off; with it on each place has its own share (issue 358).
+  // The hemisphere supplies diffuse fill only. With sky.orbitalTerminator on each place gets its own share (#358).
   const hemiSky = uniform(new THREE.Color()).setGroup(renderGroup).onRenderUpdate((_frame, self) => {
     (self.value as THREE.Color).copy(hemi.color).multiplyScalar(hemi.intensity)
   })
