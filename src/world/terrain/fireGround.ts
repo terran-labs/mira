@@ -73,7 +73,11 @@ export function fireFlowRelief(at: GroundNode, distance: GroundNode, fields: Gro
   // Leave gaps in the pressure ridges where the two currents diverge.
   // Preserve the broad swell and soften the narrow, polished shoulders.
   const run = glass ? smoothstep(-.49, -.13, fields.x.add(fields.y.mul(.51)).add(swell.mul(.26))).toVar() : float(1)
-  const tilted = lean.add(pressure.mul(away).mul(sand ? .26 : glass ? .51 : .72).mul(run))
+  // The exposed floor of a fracture is shallow. Its sides steepen at
+  // the lip. Apply the same profile to the inward normals in the pack
+  // and at the wheel, before the long pressure fronts turn the rock.
+  const face = glass ? lean.mul(lean.dot(lean).mul(10).min(1.04).add(.59)) : lean
+  const tilted = face.add(pressure.mul(away).mul(sand ? .26 : glass ? .51 : .72).mul(run))
   // Include the unresolved scatter between adjacent lobes. Only narrow
   // forward shoulders remain smooth enough to show an unbroken glint.
   const lipPolish = smoothstep(.05, .59, rise).mul(glass ? run.mul(.93) : run).toVar()

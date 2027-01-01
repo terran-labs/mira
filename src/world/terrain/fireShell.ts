@@ -7,15 +7,18 @@ import type { GroundNode } from './material'
 // The reach plus jitter is below one stride, so four sources per scale
 // suffice even at a crossing. No source can end at a search boundary.
 // Bend the lip independently of the straight fracture. Differentiate
-// the bent bowl before adding the small radial swells. The peak depth
+// the bent bowl before adding the small radial swells. A sixth of the
+// sources cleave along a plane, clipped by straight sides. Only the last
+// few millimetres at the meeting line roll into the lip. The peak depth
 // is 0.78 * pitch * aspect * radius, below 0.18 strides at every scale.
 function fractureSlope(layers: number) {
   const body = `
     vec3 face = vec3(0.0);
-    float blur = max(0.0006, pixel * 0.24);
+    float blur = max(0.0006, pixel * 0.49);
+    float bevel = 1.0 - smoothstep(0.008, 0.031, pixel);
     for (int layer = 0; layer < ${layers}; layer++) {
       float stride = 1.72 * pow(0.493, float(layer));
-      if (face.z > 0.18 * stride + blur) { break; }
+      if (face.z > 0.18 * stride + blur + 0.006) { break; }
       vec2 q = point / stride + vec2(7.73, 2.48) * float(layer);
       vec2 corner = floor(q);
       for (int i = 0; i < 4; i++) {
@@ -39,8 +42,10 @@ function fractureSlope(layers: number) {
           float depth = pitch * aspect * radius * stride;
           float bowl = (1.0 - d) * (0.78 + 0.22 * d);
           float cut = (uv.x + 0.68 + 1.34 * pick.y) * 1.6;
-          float score = min(bowl, cut) * depth;
-          if (score > face.z - blur) {
+          float planar = step(0.833333, fract((h.z + h.x) * h.x));
+          float plane = min(0.63 + 0.22 * uv.x, 2.2 * (0.7 - abs(uv.y + uv.x * 0.16)));
+          float score = min(mix(bowl, min(plane, bowl * 1.7), planar), cut) * depth;
+          if (score > face.z - blur - 0.006) {
             vec2 fromCut = vec2(uv.x + 0.66 + 0.18 * pick.y, uv.y * aspect);
             float reach = max(length(fromCut), 0.001);
             float phase = (16.0 + 18.0 * pick.z) * reach;
@@ -50,9 +55,13 @@ function fractureSlope(layers: number) {
             vec2 curve = -gradient * pitch * (1.12 + 0.88 * d) + fromCut * ((0.043 + 0.068 * pick.x) * aspect * swell / reach);
             float split = smoothstep(-blur, blur, (bowl - cut) * depth);
             vec2 slope = mix(curve, vec2(1.6 * pitch * aspect, 0.0), split);
-            vec2 lean = axis * slope.x + across * slope.y;
-            float share = smoothstep(-blur, blur, score - face.z);
-            face = vec3(mix(face.xy, lean, share), max(face.z, score));
+            vec2 flank = mix(slope, vec2(0.22 * pitch * aspect, 0.25 * (pick.z - 0.5)), planar);
+            vec2 lean = axis * flank.x + across * flank.y;
+            float gap = score - face.z;
+            float share = smoothstep(-blur, blur, gap);
+            float lip = bevel * (1.0 - smoothstep(0.0, 0.005 + blur, abs(gap)));
+            float crest = share + (share * 2.0 - 1.0) * lip * 0.27;
+            face = vec3(mix(face.xy, lean, crest), max(face.z, score));
           }
         }
       }
