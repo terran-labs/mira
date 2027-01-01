@@ -166,10 +166,11 @@ export function turtleDetail(material: Coat['palette']['fur']) {
     return result
   })()
   tintSeaSkin(material, detail.rgb)
-  // Surface gradient of the low scute lip, in metres. Only its slopes
-  // need the cross products. This keeps highlights tied to the real light.
+  // Surface gradient of the low scute lip, in metres. Chain onto any existing
+  // dermal normalNode on seaSkin so monk seals and dolphins keep their skin relief (#1738).
+  const priorNormal = (material.normalNode as THREE.Node<'vec3'> | null) ?? materialNormal
   material.normalNode = Fn(()=>{
-    const base = materialNormal.toVar(), out = vec3(base).toVar()
+    const base = vec3(priorNormal).toVar(), out = vec3(base).toVar()
     const dx = dFdx(detail.w).toVar(), dy = dFdy(detail.w).toVar()
     const sx = dFdx(positionView).toVar(), sy = dFdy(positionView).toVar()
     If(abs(dx).add(abs(dy)).greaterThan(1e-8),()=>{

@@ -3,7 +3,7 @@
  *
  * Eligible dry caverns (hillside caverns, through-tunnels, burrows, dry volcano chambers/lava tubes,
  * and Alpine cliff shelters) keep their hill uncarved in `data.heights` while owning whole 4 m
- * terrain cells where they open or collar the surface plus a 2-cell ring of plain cells round them.
+ * terrain cells where they open the surface plus a 2-cell ring of plain cells round them.
  * The terrain gives those cells up in drawing (via terrainInsets.ts -> clipmap ring index cuts,
  * far RTIN cell omission, and chunked fallback) and in collision (collider.ts chunked
  * heightfield/trimesh colliders), and each cavern draws its cut cells through the clipmap's own
@@ -26,7 +26,7 @@
  */
 import type { TerrainData } from '../generate'
 import { wrapDelta } from '../../../../shared/wrap'
-import { CAVERN_REACH, FLOOR_LIFT, type CavernPlacement, type RockSample, springBed, floorAt, planDistance, rockField, toLocal } from './cavernShape'
+import { CAVERN_REACH, FLOOR_LIFT, type CavernPlacement, type RockSample, springBed, floorAt, outsidePlanReach, planDistance, planReachBoxes, rockField, toLocal } from './cavernShape'
 import { isSeaCavern } from './seaCaveLayout'
 import type { InsetCells } from './cavernVolume'
 
@@ -177,7 +177,7 @@ function combinedSurfaceField(data: TerrainData, caverns: readonly CavernPlaceme
 const LATTICE = 4
 /** Sub-cell lattice divisions keeping a 1 m cave-lip bisection spacing across 4 m (4) and 2 m (2) cells. */
 const latticeFor = (cell: number): number => Math.max(2, Math.min(LATTICE, Math.round(cell)))
-/** How far above and below the surface a cell is probed for rock that stands proud or air that opens it. */
+/** Depth below the surface to probe for air. */
 const PROBE = 0.05
 /**
  * Plain-cell ring width around changed cells: 2 cells ensures every corner of every changed cell
@@ -194,6 +194,7 @@ function cellChanged(
   sample: RockSample,
   minCaveY: number,
   maxCaveY: number,
+  solidRow: Int32Array,
 ): boolean {
   const n = data.resolution, cell = data.cell, half = data.size / 2, h = data.heights
   const i0 = iz * n + ix
@@ -205,22 +206,37 @@ function cellChanged(
   toLocal(c, x0 + cell / 2, z0 + cell / 2, local)
   if (planDistance(c, local.s, local.t) > 14) return false
   const lattice = latticeFor(cell)
-  for (let j = 0; j <= lattice; j++) for (let i = 0; i <= lattice; i++) {
+  // Only a complete negative scan proves a shared edge solid. A cell
+  // rejected by its bounds or cut short on a hit leaves no such proof.
+  // Whole metre cells give identical coordinates from either neighbour.
+  const reuse = Number.isInteger(cell) && Number.isInteger(data.size)
+  const left = reuse && ix > 0 && solidRow[ix - 1] === iz + 1 ? 1 : 0
+  const top = reuse && iz > 0 && solidRow[ix] === iz ? 1 : 0
+  for (let j = top; j <= lattice; j++) for (let i = left; i <= lattice; i++) {
     const x = x0 + i * cell / lattice, z = z0 + j * cell / lattice
-    const under = surfaceField(data, c, x, z, -PROBE, sample)
+    // Since #1383 rockField ends with smoothMin(ground - y, cavity, ...).
+    // It can only cut the hill. Above it the result is always negative, and
+    // at or below the floor surfaceField clamps both tests to solid ground.
+    toLocal(c, x, z, local)
+    const h = terrainSurfaceAt(data, x, z)
+    const floor = floorAt(c, local.s) + FLOOR_LIFT
+    if (h <= floor) continue
+    const under = h - PROBE <= floor ? FLOOR_FIELD : rockField(c, local.s, local.t, h - PROBE, h, sample).value
     if (under < 0) return true // air under the surface: an opening
     // Land less than PROBE over the cave's floor reads as floor from there, and is cut all the same. Taken for untouched,
     // such a cell kept its edge beside a neighbour cut under, and the grass hung 5 to 7 cm over the floor of a mouth (#817).
-    if (under <= FLOOR_FIELD && surfaceField(data, c, x, z, 0, sample) < 0) return true
-    if (surfaceField(data, c, x, z, PROBE, sample) > 0) return true // rock over the surface: a collar
+    if (under <= FLOOR_FIELD && rockField(c, local.s, local.t, h, h, sample).value < 0) return true
   }
+  solidRow[ix] = iz + 1
   return false
 }
 
 function cavernYBounds(c: CavernPlacement): [number, number] {
   const yLo = Math.min(c.y, c.exitY ?? c.y) - 10
   let yHi = Math.max(c.y, c.exitY ?? c.y) + Math.max(c.tunnelHeight, c.chamberHeight) + 14
-  if (c.yetiSanctuary && c.skylights) {
+  // A chimney can reach well above the chamber. Skipping its high cells leaves
+  // an uncut terrain triangle over a shaft that shows open sky from below.
+  if (c.skylights) {
     for (let i = 0; i < c.skylights.length; i++) {
       const rim = c.skylights[i].rimY + 6
       if (rim > yHi) yHi = rim
@@ -430,10 +446,11 @@ export function buildHoleSkin(data: TerrainData, c: CavernPlacement, owned: Uint
   const sample: RockSample = { value: 0, skin: 0 }
   const [yLo, yHi] = cavernYBounds(c)
   const changed = new Uint8Array(cells * cells)
+  const solidRow = new Int32Array(cells)
   const ix0 = Math.max(0, g.ix0), iz0 = Math.max(0, g.iz0)
   const ix1 = Math.min(cells - 1, g.ix0 + g.nx - 2), iz1 = Math.min(cells - 1, g.iz0 + g.nz - 2)
   for (let iz = iz0; iz <= iz1; iz++) for (let ix = ix0; ix <= ix1; ix++) {
-    if (cellChanged(data, c, ix, iz, sample, yLo, yHi)) changed[iz * cells + ix] = 1
+    if (cellChanged(data, c, ix, iz, sample, yLo, yHi, solidRow)) changed[iz * cells + ix] = 1
   }
   const ring1 = new Uint8Array(cells * cells)
   const mine = new Uint8Array(cells * cells)
@@ -585,8 +602,9 @@ export function applyRealHoleOpenings(data: TerrainData): RealHoleState | null {
     const ix0 = Math.max(0, g.ix0), iz0 = Math.max(0, g.iz0)
     const ix1 = Math.min(cells - 1, g.ix0 + g.nx - 2), iz1 = Math.min(cells - 1, g.iz0 + g.nz - 2)
     let minX = cells, minZ = cells, maxX = -1, maxZ = -1
+    const solidRow = new Int32Array(cells)
     for (let iz = iz0; iz <= iz1; iz++) for (let ix = ix0; ix <= ix1; ix++) {
-      if (!cellChanged(data, c, ix, iz, sample, yLo, yHi)) continue
+      if (!cellChanged(data, c, ix, iz, sample, yLo, yHi, solidRow)) continue
       const idx = iz * cells + ix
       globalChanged[idx] = 1
       if (owner[idx] < 0) owner[idx] = ci
@@ -665,11 +683,21 @@ export function applyRealHoleTrial(data: TerrainData): RealHoleState | null {
   return applyRealHoleOpenings(data)
 }
 
+/**
+ * Where a cave stands in the list of this ground, or -1. A stroke far from a cave keeps the cave as it was built and its
+ * placement with it, while the new ground brings a fresh list: there the same cave is another object, and may have
+ * another place. So its seed and its centre tell it when the object does not (#1383).
+ */
+export function cavernIndex(data: TerrainData, c: CavernPlacement): number {
+  const list = data.caverns ?? [], own = list.indexOf(c)
+  return own >= 0 ? own : list.findIndex(o => o.seed === c.seed && o.centreX === c.centreX && o.centreZ === c.centreZ)
+}
+
 /** Per-cavern owned terrain cell mask for terrainInsets.ts -> clipmap / RTIN / mesh fallback. */
 export function realHoleOwnSurface(data: TerrainData, c: CavernPlacement): InsetCells | null {
   const state = states.get(data)
   if (!state || !data.caverns) return null
-  const idx = data.caverns.indexOf(c)
+  const idx = cavernIndex(data, c)
   if (idx < 0) return null
   const skin = state.skins.get(idx)
   return skin && skin.insetCells.cellsX > 0 ? skin.insetCells : null
@@ -679,7 +707,7 @@ export function realHoleOwnSurface(data: TerrainData, c: CavernPlacement): Inset
 export function realHoleSkinFor(data: TerrainData, c: CavernPlacement): HoleSkin | null {
   const state = states.get(data)
   if (!state || !data.caverns) return null
-  const idx = data.caverns.indexOf(c)
+  const idx = cavernIndex(data, c)
   if (idx < 0) return null
   return state.skins.get(idx) ?? null
 }
@@ -748,6 +776,10 @@ const supportSample: RockSample = { value: 0, skin: 0 }
  * open air or contactable wall skin inside a real-hole cavern (#705).
  */
 const CAVITY_WALL_REACH = 3.5
+const SURFACE_REACH = 14
+// The camera can make hundreds of probes on a single arm. Reuse the same
+// conservative plan boxes as the cutter. A new cave plan gets new bounds.
+const supportBoxes = new WeakMap<CavernPlacement, number[]>()
 /**
  * Signed-distance allowance (metres) on the 3D cavity `rockField` past `planDistance > 0`:
  * negative is open air inside a wall alcove or tunnel-to-chamber smooth-min join; the positive
@@ -755,6 +787,26 @@ const CAVITY_WALL_REACH = 3.5
  * so `Vehicle.guardGround` never teleports a wall-scraping vehicle onto the hill roof overhead.
  */
 const CAVITY_WALL_ROCK_TOL = 0.85
+
+// The camera tests the same shaft from several heights. The first ledge
+// depends on the cut and the column, never on the height of the observer.
+// Keep a bounded set per cut. A hash collision only costs another walk.
+interface Ledge { c: CavernPlacement; s: number; t: number; h: number; floor: number; y: number }
+const ledges = new WeakMap<RealHoleState, Ledge[]>()
+function shaftLedge(state: RealHoleState, c: CavernPlacement, s: number, t: number, h: number, floor: number): number {
+  let slots = ledges.get(state)
+  if (!slots) ledges.set(state, slots = [])
+  const index = (Math.floor(s * 113) ^ Math.floor(t * 193)) & 255
+  const old = slots[index]
+  if (old && old.c === c && old.s === s && old.t === t && old.h === h && old.floor === floor) return old.y
+  let y = h
+  while (y > floor) {
+    y = Math.max(floor, y - 0.5)
+    if (rockField(c, s, t, y, h, supportSample).value >= CAVITY_WALL_ROCK_TOL) break
+  }
+  slots[index] = { c, s, t, h, floor, y }
+  return y
+}
 
 /** On reload a floor beneath the saved point can belong to a tunnel
  * several metres below it. Check the point against every open cavity,
@@ -781,7 +833,7 @@ export function buriedInCaveRock(data: TerrainData, x: number, y: number, z: num
  * only where neither applies (the exterior's height is still returned, so callers keep their old
  * answer).
  */
-export function supportBelowAt(data: TerrainData, x: number, y: number, z: number, h: number): Support {
+export function supportBelowAt(data: TerrainData, x: number, y: number, z: number, h: number, filterDistant = false): Support {
   if (!Number.isFinite(x + y + z)) return { y: Number.isFinite(h) ? h : 0, kind: 'exterior' }
   const state = states.get(data)
   if (!state) return { y: h, kind: 'exterior' }
@@ -794,6 +846,14 @@ export function supportBelowAt(data: TerrainData, x: number, y: number, z: numbe
     const dx = wrapDelta(x, c.centreX, data.size), dz = wrapDelta(z, c.centreZ, data.size)
     const wx = c.centreX - dx, wz = c.centreZ - dz
     toLocal(c, wx, wz, supportLocal)
+    if (filterDistant) {
+      let boxes = supportBoxes.get(c)
+      if (!boxes) {
+        boxes = planReachBoxes(c, SURFACE_REACH)
+        supportBoxes.set(c, boxes)
+      }
+      if (outsidePlanReach(boxes, supportLocal.s, supportLocal.t)) continue
+    }
     const pd = planDistance(c, supportLocal.s, supportLocal.t)
     if (pd > c.clearRadius) continue
     const floor = springBed(c, wx, wz, floorAt(c, supportLocal.s) + FLOOR_LIFT)
@@ -817,7 +877,14 @@ export function supportBelowAt(data: TerrainData, x: number, y: number, z: numbe
       if (floor <= y + tol && floor > best) { best = floor; kind = 'cave' }
       else if (floor > y + tol && floor - y <= 3.5 && floor < nearestCaveFloor) nearestCaveFloor = floor
     }
-    if (pd < 14 && surfaceField(data, c, wx, wz) < 0) opened = true
+    if (pd >= SURFACE_REACH || surfaceField(data, c, wx, wz, 0, supportSample) >= 0) continue
+    opened = true
+    if (inCavity || floor > h) continue
+    // A flared shaft can cut through the hill beyond the plan of its
+    // chamber. Follow that cut down to the first solid ledge or the floor.
+    // Use the same allowance for contact with the meshed wall as above.
+    const ledge = shaftLedge(state, c, supportLocal.s, supportLocal.t, h, floor)
+    if (ledge > best && ledge <= y + tol) { best = ledge; kind = 'cave' }
   }
   if (!opened && h <= y + tol && h > best) { best = h; kind = 'exterior' }
   if (best > -Infinity) return { y: best, kind }

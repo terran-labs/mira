@@ -115,24 +115,31 @@ describe('painted plants', () => {
 
   it('plants no tree on a vehicle under the brush, and driving away afterwards changes nothing', () => {
     const site = treeSite(plain)
-    const parked = { x: site.x + 12.34, z: site.z - 8.76 }, far = { x: site.x + 400, z: site.z }
     const size = plain.size
+    const clear: ScatterStamp = { k: SCATTER.clear, x: site.x, z: site.z, r: 70, d: 1, s: 1 }
+    const freshTrees = (stroke: ScatterStamp) => {
+      const d = generateTerrain(SEED, settings(), { ...OPTS, scatter: [clear, { ...stroke, d: 1 }] })
+      const trees: { x: number; z: number }[] = []
+      for (let i = 0, j = 0; i < d.trees.length; i += TREE_STRIDE, j++) {
+        if (slotOf(d, j) >= 20000) trees.push({ x: d.trees[i], z: d.trees[i + 2] })
+      }
+      expect(trees.length).toBeGreaterThan(0)
+      return trees
+    }
+    // A fixed offset from the brush centre can miss every painted tree.
+    // Park beside a trunk the same stroke actually plants without protection.
+    const [bare] = parseScatter([scatterStamp(SCATTER.trees, site.x, site.z, 70, 777, [], size)])
+    const control = freshTrees(bare)
+    const parked = { x: control[0].x + VEHICLE_REACH / 2, z: control[0].z }
+    const far = { x: site.x + 400, z: site.z }
     // What build mode keeps for the stroke: the vehicle under the brush, not the one far off.
     const [stamp] = parseScatter([scatterStamp(SCATTER.trees, site.x, site.z, 70, 777, [far, parked], size)])
     expect(stamp.v).toEqual([Math.round(parked.x * 10) / 10, Math.round(parked.z * 10) / 10])
     expect(scatterStamp(SCATTER.clear, site.x, site.z, 70, 777, [parked], size).v).toBeUndefined()
     expect(scatterStamp(SCATTER.trees, site.x, site.z, 70, 777, [far], size).v).toBeUndefined()
-    const clear: ScatterStamp = { k: SCATTER.clear, x: site.x, z: site.z, r: 70, d: 1, s: 1 }
-    const dense = { ...stamp, d: 1 }, { v: _, ...bare } = dense
-    const gap = (stamps: ScatterStamp[]) => {
-      const d = generateTerrain(SEED, settings(), { ...OPTS, scatter: stamps })
-      let least = Infinity, fresh = 0
-      for (let i = 0, j = 0; i < d.trees.length; i += TREE_STRIDE, j++) if (slotOf(d, j) >= 20000) { fresh++; least = Math.min(least, near(d, d.trees[i], d.trees[i + 2], parked.x, parked.z)) }
-      expect(fresh).toBeGreaterThan(0)
-      return least
-    }
-    expect(gap([clear, bare])).toBeLessThan(VEHICLE_REACH)
-    expect(gap([clear, dense])).toBeGreaterThan(VEHICLE_REACH)
+    const gap = (trees: typeof control) => Math.min(...trees.map(p => near(plain, p.x, p.z, parked.x, parked.z)))
+    expect(gap(control)).toBeLessThan(VEHICLE_REACH)
+    expect(gap(freshTrees(stamp))).toBeGreaterThan(VEHICLE_REACH)
     // The world is named by its stamps and pieces alone: nothing about it follows a vehicle about.
     const world = globalThis as { mira?: unknown }, before = world.mira
     try {

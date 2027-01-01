@@ -1,14 +1,16 @@
 import * as THREE from 'three/webgpu'
-import { attribute, diffuseColor, mix, positionGeometry, smoothstep, uniform, vec3 } from 'three/tsl'
-import { keepsake } from '../../creatures/keepsakes'
+import { Fn, attribute, diffuseColor, mix, positionGeometry, smoothstep, uniform, vec3 } from 'three/tsl'
+import type { SliceStep } from '../../../core/sliced'
+import { keepsake, shapeSteps } from '../../creatures/keepsakes'
 import { scenery, type Ground } from '../../creatures/worldFauna/sculpt'
 import { FLOOR_LIFT, type CavernPlacement } from '../../terrain/caves/cavernShape'
 import { rng } from '../../terrain/noise'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
+import { airTo } from '../../weather/atmosphere'
 import { prevailingWindHeading, prevailingWindStrength } from '../../weather/wind'
 import { bark, Camp, cord, cos, fleece, path, PI, sin, V } from '../objects/surface'
 import { planApproachLamps, type ApproachLamp } from './approachLamps'
-import { cavernOffsetToHearthLocal } from './layout'
+import { caveAlone, cavernOffsetToHearthLocal } from './layout'
 
 const cedar = new THREE.Color(0x945638)
 const tar = new THREE.Color(0x482921)
@@ -175,20 +177,29 @@ function pendant(c: Camp, pivot: THREE.Vector3, lamp: ApproachLamp, far: boolean
 /** Project a unit disc onto the drift. Carry the two offsets to the pixel
  * so the small bright centre and the long tail need no extra rings. */
 function pool(c: Camp, lamp: ApproachLamp, centre: THREE.Vector3, base: THREE.Vector3, facing: number[]) {
-  const radius = lamp.li === 2 ? 4.6 : 3.1
+  const radius = lamp.li === 2 ? 9.2 : 6.2
+  // A short bank can put the last pair closer than the usual crest.
+  const crest = Math.min(6.5, -lamp.s)
   const dx = (centre.x - base.x) / radius, dz = (centre.z - base.z) / radius
   // The outer ring is buried. Allow for the wash sitting just above
   // the snow so it does not brighten the bottom edge of the stones.
   const rim = .91 * lamp.cairnRadius / radius
   const projection = 1 / (rim * Math.hypot(dx, dz))
-  c.frame.panel(20, 6, (u, v) => {
+  // Keep the rings close enough to follow the break in slope at the gate.
+  c.frame.panel(28, 12, (u, v) => {
     const x = centre.x + cos(tau * u) * v * radius
     const z = centre.z + sin(tau * u) * v * radius
-    return new V(x, c.ground(x, z) + .036, z)
+    const y = c.ground(x, z) + .036
+    // The height field climbs onto the roof at the cave mouth. Fade on
+    // the last stretch of snow so no lit triangles span the opening.
+    const approach = THREE.MathUtils.smoothstep(base.z - z - lamp.s, crest - 1.75, crest)
+    const below = THREE.MathUtils.smoothstep(centre.y - y, .2, 1)
+    // Signed distance along the arm, in cairn radii. The front edge is +1.
+    const along = ((x - base.x) * dx + (z - base.z) * dz) / radius
+    facing.push(approach * below, along * projection)
+    return new V(x, y, z)
   }, (u, v) => {
     const x = cos(tau * u) * v, z = sin(tau * u) * v
-    // Signed distance along the arm, in cairn radii. The front edge is +1.
-    facing.push(((x + dx) * dx + (z + dz) * dz) * projection)
     // The wash sits above the ground and crosses the lowest stones. Carry
     // the linear part of |offset + delta|² so the pixel can exclude the
     // entire cairn even when its edge falls between two rings of the pool.
@@ -199,14 +210,14 @@ function pool(c: Camp, lamp: ApproachLamp, centre: THREE.Vector3, base: THREE.Ve
 /** The posts and the light they throw on the snow. Neither hangs on the ground, so they outlive a brush stroke (keepsakes.ts). */
 function lanternPaint(mobile: boolean) {
   const motion = attribute('pendant', 'vec4')
-  const warmth = uniform(0)
+  const warmth = uniform(0), glow = uniform(1)
   const swing = uniform(new THREE.Vector2())
   const breeze = uniform(new V())
   const timber = scenery(new THREE.MeshStandardNodeMaterial({
     name: 'Yeti approach lanterns', vertexColors: true, side: THREE.DoubleSide, roughness: .88,
   }), mobile)
   timber.positionNode = positionGeometry.add(breeze.mul(motion.xy.dot(swing)))
-  timber.emissiveNode = vec3(1.48, .43, .048).mul(motion.z)
+  timber.emissiveNode = vec3(1.48, .43, .048).mul(motion.z).mul(glow)
     .add(diffuseColor.rgb.mul(vec3(1, .78, .48)).mul(motion.w).mul(warmth))
   const wash = scenery(new THREE.MeshBasicNodeMaterial({
     name: 'Lantern light on snow', transparent: true, depthWrite: false,
@@ -220,17 +231,30 @@ function lanternPaint(mobile: boolean) {
   const intensity = uniform(0)
   const patch = attribute('color', 'vec3')
   const r2 = patch.xy.dot(patch.xy)
-  const fade = r2.oneMinus().clamp().div(r2.mul(12).add(1))
+  // Spread the bounce along the trail, with a soft shoulder and zero
+  // slope at the edge. Only the rim term is squared.
+  const rim = r2.oneMinus().clamp()
+  const fade = rim.mul(rim).div(r2.mul(6).add(1))
   // Fade over a few centimetres on the lit side. Only the lee of the stones
   // casts a wider shadow. The unlit pool needs no surface normals.
-  const front = smoothstep(-.8, .05, attribute('facing', 'float'))
-  const contact = smoothstep(0, mix(.019, .0015, front), r2.add(patch.z))
-  wash.colorNode = vec3(50, 24, 6).mul(intensity).mul(fade.mul(fade)).mul(contact)
-  return { timber, wash, warmth, swing, breeze, intensity, dispose() { timber.dispose(); wash.dispose() } }
+  const facing = attribute('facing', 'vec2')
+  const front = smoothstep(-.8, .05, facing.y)
+  const contact = smoothstep(0, mix(.00475, .000375, front), r2.add(patch.z))
+  // DstColor + One adds light without replacing any of the snow or its air.
+  const spill = vec3(26, 9, 1.6).mul(intensity).mul(fade).mul(contact).mul(facing.x)
+  wash.colorNode = Fn((_: unknown[], builder: THREE.NodeBuilder & { fogNode?: unknown }) =>
+    spill.mul(airTo(builder.fogNode).transmit))()
+  return { timber, wash, warmth, glow, swing, breeze, intensity, dispose() { timber.dispose(); wash.dispose() } }
 }
 
-export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, seed: number,
-  mobile: boolean, heightAt: Ground) {
+interface ApproachShapes { posts: THREE.BufferGeometry; pools: THREE.BufferGeometry; split: number }
+
+/** The posts at both distances and the light under them, on the snow as it lies. A stroke that leaves this bank alone leaves them too. */
+export function approachShapeSteps(cave: CavernPlacement, seed: number, mobile: boolean, heightAt: Ground): Generator<SliceStep, ApproachShapes> {
+  return shapeSteps('approach light shapes', [caveAlone(cave), seed, mobile], heightAt, height => makeApproachShapes(cave, seed, mobile, height), ({ posts, pools }) => [posts, pools])
+}
+
+function* makeApproachShapes(cave: CavernPlacement, seed: number, mobile: boolean, heightAt: Ground): Generator<SliceStep, ApproachShapes> {
   const home = cave.yetiSanctuary!
   const { dirX, dirZ } = cave
   const ground = (x: number, z: number) =>
@@ -261,15 +285,15 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
     }
   }
   yield
-  const geometry = camp.frame.geometry()
-  const distantCount = geometry.index!.count - split
-  geometry.setDrawRange(0, split)
+  const geometry = yield* camp.frame.geometrySteps()
+  yield
   const positions = geometry.getAttribute('position')
   const normals = geometry.getAttribute('normal')
   // Resolve each pendant's phase into two weights once. Only the shared
   // clock changes in play. Both the cage and glass swing from the hook.
   const weights = new THREE.BufferAttribute(new Float32Array(positions.count * 4), 4)
   for (const p of pendants) {
+    yield
     const a = cos(p.phase), b = sin(p.phase)
     const vertex = new V(), normal = new V()
     for (let i = p.foot; i < p.end; i++) {
@@ -290,9 +314,23 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
       weights.setXYZW(i, drop * a, drop * b, glow, spill)
     }
   }
+  yield
   geometry.setAttribute('pendant', weights)
   geometry.computeBoundingSphere()
   geometry.boundingSphere!.radius += .2
+  yield
+  const surface = pools.frame.geometry()
+  surface.deleteAttribute('normal')
+  surface.setAttribute('facing', new THREE.Float32BufferAttribute(poolFacing, 2))
+  return { posts: geometry, pools: surface, split }
+}
+
+export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, seed: number,
+  mobile: boolean, heightAt: Ground) {
+  const { dirX, dirZ } = cave
+  const { posts: geometry, pools: surface, split } = yield* approachShapeSteps(cave, seed, mobile, heightAt)
+  const distantCount = geometry.index!.count - split
+  geometry.setDrawRange(0, split)
   const offset = geometry.boundingSphere!.center.clone().applyAxisAngle(new V(0, 1, 0), Math.atan2(dirX, dirZ))
   const centre = new V()
   const paint = keepsake('approach lights', () => lanternPaint(mobile)), { timber, wash, warmth, swing, breeze, intensity } = paint
@@ -300,9 +338,6 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
   posts.name = 'Lantern posts'
   posts.receiveShadow = !mobile
 
-  const surface = pools.frame.geometry()
-  surface.deleteAttribute('normal')
-  surface.setAttribute('facing', new THREE.Float32BufferAttribute(poolFacing, 1))
   const light = new THREE.Mesh(surface, wash)
   light.name = 'Lantern pools'
   light.renderOrder = -1
@@ -320,8 +355,13 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
       breeze.value.set(x * dirZ - z * dirX, 0, x * dirX + z * dirZ)
         .multiplyScalar(MAX_SWAY * prevailingWindStrength())
       swing.value.set(sin(3.2 * seconds), cos(3.2 * seconds))
-      warmth.value = .05 + .92 * night
-      intensity.value = night ** 4
+      // The parent follows the nearest wrapped image of the hearth. Keep the
+      // fade independent of the post LOD and leave the timber itself opaque.
+      const distance = eye && group.parent ? eye.distanceTo(group.parent.position) : 0
+      const climb = THREE.MathUtils.smoothstep(distance, 120, 800)
+      paint.glow.value = THREE.MathUtils.lerp(1, .28, climb)
+      warmth.value = (.05 + .92 * night) * paint.glow.value
+      intensity.value = night ** 4 * THREE.MathUtils.lerp(.85, .14, climb)
     },
     dispose() {
       unregisterAcrossWater(light)

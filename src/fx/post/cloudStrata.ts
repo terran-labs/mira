@@ -27,6 +27,7 @@
  *
  * No textures are downloaded. Everything adjustable is on the registry (params.ts).
  */
+import { iceLight } from '../../world/sky/glacialOrbitNodes'
 import { Vector2, Vector3, Vector4 } from 'three/webgpu'
 import {
   Fn, If, Loop, Break, abs, acos, clamp, dot, exp, float, floor, fract, getViewPosition,
@@ -1090,7 +1091,7 @@ export function cloudVolumeStrata(
 
   const origin = camera.camPos
   // The owner's cloud visibility for the camera's height (issue 646): from the ground, from space, smooth between.
-  const seenFrom = cloudVisibilityNode(fromGround, fromSpace, origin.y, cirrusAltitude)
+  const seenFrom = cloudVisibilityNode(fromGround, fromSpace, origin.y, cirrusAltitude).mul(iceLight.x.oneMinus())
 
   const hgNode = (cos: N, g: number): N => {
     const d = max(1e-4, float(1 + g * g).sub(cos.mul(2 * g)))

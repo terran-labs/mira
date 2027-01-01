@@ -32,7 +32,7 @@ export class FirstVisit {
   /** The side the room field stands for. */
   private side: World
 
-  constructor(previews: PublicPreviews) {
+  constructor(private readonly previews: PublicPreviews) {
     const { seed, nameSeed } = previews.get(publicRoomFor(this.planet))
     this.drawn = worldSeed.value !== seed || worldNameSeed.value !== nameSeed
     if (this.drawn) applyPlanet(this.planet, seed, { nameSeed, source: 'preset', resetWorld: true })
@@ -53,6 +53,15 @@ export class FirstVisit {
     // Another card already applied its own identity. Even equal name seeds belong to different planets.
     if (currentPlanet().id !== this.planet) return
     const to = this.sideOf(asked)
+    // The directory can replace the lobby draw while the world is being made. Restoring
+    // the old seed even briefly would queue a second terrain build at the end of the dive.
+    if (to === this.shared) {
+      const { seed, nameSeed } = this.previews.get(joinRoom(asked, this.planet).room)
+      if (seed !== to['world.seed'] || nameSeed !== to['world.nameSeed']) {
+        applyPlanet(this.planet, seed, { nameSeed, source: 'preset', resetWorld: true })
+        return
+      }
+    }
     this.move(this.side, to)
     if (to === this.shared && this.drawn) params.applySnapshot(to, 'preset')
   }

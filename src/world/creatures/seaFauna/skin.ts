@@ -14,7 +14,9 @@
  * or warmed, so the material never changes after its pipeline exists.
  */
 import type { MeshStandardNodeMaterial, Node } from 'three/webgpu'
-import { materialColor } from 'three/tsl'
+import { float, materialColor } from 'three/tsl'
+import { skipInNormalsPrePass } from '../../../core/prePassSkip'
+import { buildDermalDetail } from '../dermalDetail'
 import { materials } from '../worldFauna/sculpt'
 
 /** Each painter supplies an RGB multiplier, white outside its own UV patch.
@@ -24,8 +26,37 @@ export function tintSeaSkin(material: MeshStandardNodeMaterial, tint: Node<'vec3
   material.colorNode = base.mul(tint)
 }
 
-/** How rough wet skin is: smoother than fur (0.9), well short of a mirror. */
-export const SEA_SKIN_ROUGHNESS = 0.58
+/** How rough wet marine mammal skin is: satin-matte weathered hide, never glossy plastic clay (#1738). */
+export const SEA_SKIN_ROUGHNESS = 0.68
+
+function makeSeaDermal(mobile: boolean) {
+  const dermal = buildDermalDetail({
+    mobile,
+    hideBump: 0.12,
+    grainBump: 0.048,
+    hideFreq: 1.05,
+    grainFreq: 1.05,
+  })
+  const ao = dermal.leather.negate().max(0).mul(.04)
+  const mottle = dermal.mottle.mul(.042).add(dermal.leather.mul(.028)).add(dermal.grain.mul(.014))
+  const color = materialColor.rgb.mul(float(1).sub(ao).add(mottle))
+  const roughness = skipInNormalsPrePass(
+    float(SEA_SKIN_ROUGHNESS).add(dermal.leather.mul(.05)).add(dermal.mottle.mul(.035)).clamp(.60, .80),
+    float(SEA_SKIN_ROUGHNESS),
+  )
+  return { normal: dermal.normal, roughness, color }
+}
+
+type SharedSeaDermal = ReturnType<typeof makeSeaDermal>
+const sharedSeaDermalByMobile = new Map<boolean, SharedSeaDermal>()
+
+function sharedSeaDermal(mobile: boolean): SharedSeaDermal {
+  const existing = sharedSeaDermalByMobile.get(mobile)
+  if (existing) return existing
+  const created = makeSeaDermal(mobile)
+  sharedSeaDermalByMobile.set(mobile, created)
+  return created
+}
 
 /** The pair a sea family hands to its fauna batches. `dispose` frees everything, the unused hair texture included. */
 export function seaSkin(mobile: boolean): ReturnType<typeof materials> {
@@ -34,5 +65,9 @@ export function seaSkin(mobile: boolean): ReturnType<typeof materials> {
   palette.fur.map = null
   palette.fur.bumpMap = null
   palette.fur.roughness = SEA_SKIN_ROUGHNESS
+  const { normal, roughness, color } = sharedSeaDermal(mobile)
+  palette.fur.normalNode = normal
+  palette.fur.colorNode = color
+  palette.fur.roughnessNode = roughness
   return palette
 }

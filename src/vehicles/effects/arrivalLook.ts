@@ -674,6 +674,15 @@ export class ArrivalLook {
       this.addSilhouetteWarmMesh(new T.Mesh(geometry, this.ghostMat))
       this.addSilhouetteWarmMesh(new T.InstancedMesh(geometry, this.ghostMat, 1))
     }
+    // Showroom strips unused UVs from Cyber before arrival. The ghost ignores
+    // vertex shading, but Three includes its RGB attribute in the geometry key.
+    for (const base of [plain, merged]) {
+      const geometry = own(base.clone())
+      const rgb = new Float32Array(geometry.attributes.position.count * 3).fill(1)
+      geometry.setAttribute('color', new T.BufferAttribute(rgb, 3))
+      this.addSilhouetteWarmMesh(new T.Mesh(geometry, this.ghostMat))
+      this.addSilhouetteWarmMesh(new T.InstancedMesh(geometry, this.ghostMat, 1))
+    }
     for (const geometry of [trackScrollUv, mergedTrackScrollUv]) {
       this.addSilhouetteWarmMesh(new T.InstancedMesh(geometry, this.ghostMat, 1))
     }

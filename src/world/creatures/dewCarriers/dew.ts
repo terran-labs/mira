@@ -1,18 +1,19 @@
 import * as T from 'three/webgpu'
-import { attribute, cameraPosition, cameraWorldMatrix, modelWorldMatrix, positionGeometry, smoothstep, uv, vec3, vec4 } from 'three/tsl'
+import { attribute, cameraPosition, cameraWorldMatrix, modelWorldMatrix, positionGeometry, smoothstep, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { animalOutput } from '../../../fx/post/animalHistory'
 import { showroomLights } from '../../../vehicles/skins/showroomLights'
+import { V } from '../drylandFauna/models/skeleton'
 import { keepsake } from '../keepsakes'
 import { randomStream, scenery, smooth } from '../worldFauna/sculpt'
 import type { Fan } from './body'
-import { ARRIVE, LEAVE } from './day'
-import { jewel, rib } from './shell'
+import { ARRIVE, LEAVE, type Morning } from './day'
+import { rib } from './shell'
 
 // A spherical cap in a depth tested disc. Near the eye the reflection
 // crosses the bead. Further away the same highlight covers a few samples
 // so it survives the phone's downsampling without blinking between pixels.
 function water(mobile: boolean) {
-  const mat = scenery(new T.MeshBasicNodeMaterial({name:'Dew on stone'}),mobile)
+  const mat = scenery(new T.MeshBasicNodeMaterial({name:'Fan dew'}),mobile)
   const anchor = attribute('bead','vec4')
   const world = modelWorldMatrix.mul(vec4(anchor.xyz,1)).xyz
   const sight = cameraPosition.sub(world)
@@ -37,10 +38,10 @@ function water(mobile: boolean) {
   const rim = smoothstep(.52,1,r2)
   const arc = smoothstep(.48,1,reflected.y)
   const sky = skyRimColor.mul(arc.mul(.32).add(rim.mul(.54)).add(.018)).mul(vec3(.65,.86,1))
-  const lens = xy.sub(vec3(.05,-.51,0).xy)
+  const lens = xy.sub(vec2(.05,-.51))
   const focus = smoothstep(.01,.28,lens.dot(lens)).oneMinus()
   const through = skyRimColor.add(sunColor).mul(tint.rgb).mul(focus.mul(.52).add(.085))
-  const glint = xy.sub(vec3(-.32,.42,0).xy)
+  const glint = xy.sub(vec2(-.32,.42))
   const spark = smoothstep(.006,.07,glint.dot(glint)).oneMinus()
   const sparkle = alignment.pow(22).mul(4).add(spark.mul(.66))
   const close = through.add(sky).add(skyRimColor.mul(spark.mul(2.3))).add(sunColor.mul(sparkle))
@@ -64,19 +65,27 @@ function onStone(seed: number) {
   return Array.from({length:22},(_,i)=>{
     const side = i%2 ? -1 : 1
     const groove = i<10
-    const q = Math.floor(i/2) - (groove ? 2 : 7.5)
+    const pair = Math.floor(i/2)
+    const q = pair - (groove ? 2 : 7.5)
     const angle = side*((groove ? .83 : .28) + random()*.84)
-    const at = new T.Vector3()
+    const at = V()
     rib(q)(angle,at)
     const size = (.75+.5*random())*(groove ? .032 : .024)
     at.z += side*size*.54
     at.y += Math.cos(angle)*size*.5
     // Stagger the contact angles on each cheek across the rib slopes.
-    const slope = offset+Math.floor(i/2)*4/11
+    const slope = offset+pair*4/11
     const start = random()*.39
     const clarity = groove && Math.abs(q)!==1 ? 1 : .85+random()*.15
     return { at,size,start,slope,clarity }
   })
+}
+
+const first = -ARRIVE+5, last = LEAVE+65
+// Give the entry and any work behind it twenty real seconds. Include
+// the far side of midnight for a world with a very short custom day.
+export function dewDue({ since,rate }: Morning) {
+  return since>=first-20*rate && since<=last+20*rate
 }
 
 export function dewOnFans(top: T.Group, fans: Fan[], seed: number, mobile: boolean) {
@@ -86,33 +95,30 @@ export function dewOnFans(top: T.Group, fans: Fan[], seed: number, mobile: boole
   geometry.setIndex(quad.index)
   geometry.setAttribute('position',quad.attributes.position)
   geometry.setAttribute('uv',quad.attributes.uv)
-  const bead = new T.InstancedBufferAttribute(new Float32Array(4*drops.length*drops[0].length),4)
-  bead.setUsage(T.StreamDrawUsage)
-  geometry.setAttribute('bead',bead)
-  const mineral = new T.InstancedBufferAttribute(new Float32Array(4*bead.count),4)
-  mineral.setUsage(T.StreamDrawUsage)
-  for (let i=0; i<fans.length; i++) {
-    const c = jewel((seed+i*65521)>>>0)
-    for (let j=0; j<drops[i].length; j++) mineral.setXYZW(i*drops[i].length+j,c.r,c.g,c.b,0)
+  const count = drops[0].length
+  function stream(name: string) {
+    const data = new T.InstancedBufferAttribute(new Float32Array(4*count*fans.length),4)
+    geometry.setAttribute(name,data.setUsage(T.StreamDrawUsage))
+    return data
   }
-  geometry.setAttribute('mineral',mineral)
+  const bead = stream('bead'), mineral = stream('mineral')
   geometry.instanceCount = 1
   const mat = keepsake('Fan dew',()=>water(mobile),mobile)
   const mesh = new T.Mesh(geometry,mat)
   mesh.name = 'Dew beads'
   mesh.frustumCulled = mesh.visible = false
   top.add(mesh)
-  const point = new T.Vector3()
-  const half = new T.Vector3(), axis = new T.Vector3()
+  const point = V(), half = V(), axis = V()
   function update(since: number, eye: T.Vector3) {
-    const wet = smooth(since,-ARRIVE+5,0)*(1-smooth(since,LEAVE+8,LEAVE+65))
+    const wet = smooth(since,first,0)*(1-smooth(since,LEAVE+8,last))
     mesh.visible = false
     if (!wet) return
     const direct = smooth(since,0,8)*(1-smooth(since,LEAVE,LEAVE+15))
     let n = 0
     for (let i=0; i<fans.length; i++) {
-      const {root,shell,frame} = fans[i]
-      if (root.visible) shell.updateWorldMatrix(true,false)
+      const {root,shell,frame,tint} = fans[i]
+      if (!root.visible) continue
+      shell.updateWorldMatrix(true,false)
       // Project the sun and eye bisector onto a rib that moves with the
       // hinge. A small change of view or tilt favours a different drop.
       point.setFromMatrixPosition(shell.matrixWorld)
@@ -121,12 +127,12 @@ export function dewOnFans(top: T.Group, fans: Fan[], seed: number, mobile: boole
       const angle = half.dot(axis)/Math.max(.4,half.length())/.18
       for (const drop of drops[i]) {
         const growth = smooth(wet,drop.start,1)
-        if (!growth || !root.visible) { bead.setXYZW(n++,0,0,0,0); continue }
+        if (!growth) continue
         point.copy(drop.at).applyMatrix4(shell.matrixWorld).sub(top.position)
         const arc = angle-drop.slope
         const delta = Math.abs(arc-Math.round(arc))
         const catchLight = 1-smooth(delta,.012,.092)
-        mineral.setW(n,direct*drop.clarity*(.84*catchLight+.16*(1-smooth(delta,.07,.24))))
+        mineral.setXYZW(n,tint.r,tint.g,tint.b,direct*drop.clarity*(.84*catchLight+.16*(1-smooth(delta,.07,.24))))
         bead.setXYZW(n++,point.x,point.y,point.z,drop.size*growth*frame.scale.x)
       }
     }

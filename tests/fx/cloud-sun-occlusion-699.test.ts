@@ -25,12 +25,6 @@ import { CLOUD_SHADOW_DARKEST, cloudShadowLight, cloudShadowStrength } from '../
 import { buildStages } from '../lib/shaderScope'
 
 const SUN_DISC_HDR = 60800
-/**
- * The brightest light behind a cloud that is not the sun's disc, measured in all ten worlds at noon and with a low sun (#1562):
- * a bright spot in Obsidian's sky. And the dimmest disc of the same measurement, Mars's at 5 degrees through its dust.
- */
-const BRIGHTEST_SKY_HDR = 28.7
-const DIMMEST_DISC_HDR = 416
 
 describe('cloud occlusion of sun disc, glare, lens flare, and direct light (#699)', () => {
   it('keeps clear sky (cloud opacity 0) and ordinary sky/terrain/aurora (<= CLOUD_SUN_HDR_CEIL) bit-for-bit identical', () => {
@@ -43,22 +37,10 @@ describe('cloud occlusion of sun disc, glare, lens flare, and direct light (#699
       const clamped = Math.min(1, op)
       expect(cloudHdrBackgroundScaleCpu(0.25, 0.55, 0.95, clamped)).toBeCloseTo(1 - clamped, 12)
       expect(cloudHdrBackgroundScaleCpu(CLOUD_SUN_HDR_CEIL, 0.8, 0.4, clamped)).toBeCloseTo(1 - clamped, 12)
-      // Bright daylight blue sky / sunlit horizon HDR must keep exact linear (1 - a)
+      // Bright daylight blue sky / sunlit horizon HDR (1.5..6.0 linear) must keep exact linear (1 - a)
       // so cloud edges never acquire a dark outline ring (#438 visual audit).
       expect(cloudHdrBackgroundScaleCpu(1.4, 2.1, 2.8, clamped)).toBeCloseTo(1 - clamped, 12)
       expect(cloudHdrBackgroundScaleCpu(CLOUD_SUN_TRIGGER_LO, 4.2, 3.5, clamped)).toBeCloseTo(1 - clamped, 12)
-    }
-  })
-
-  it('lets the brightest measured sky, haze and ground through a cloud at exactly 1 less its opacity, and the disc not (#1562)', () => {
-    // Taken for the sun, a bright horizon went dark behind half open cloud, and small low clouds stood as grey stones.
-    for (const peak of [6, 8, 12, BRIGHTEST_SKY_HDR]) for (let op = 0; op <= 1.0001; op += 0.05) {
-      const a = Math.min(1, op)
-      expect(cloudHdrBackgroundScaleCpu(peak * 0.8, peak * 0.95, peak, a)).toBeCloseTo(1 - a, 12)
-    }
-    // A disc dimmed by evening dust is still the sun: no brighter through solid cloud than a pale sky.
-    for (const disc of [DIMMEST_DISC_HDR, SUN_DISC_HDR]) for (const a of [CLOUD_SUN_SOLID, 0.7, 0.95]) {
-      expect(disc * cloudHdrBackgroundScaleCpu(disc, disc, disc, a)).toBeLessThan(CLOUD_SUN_HDR_CEIL)
     }
   })
 

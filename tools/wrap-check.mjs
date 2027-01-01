@@ -17,6 +17,7 @@
  *   node tools/wrap-check.mjs https://mira.cc/ --direct
  */
 import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
+import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { checkPublicBuild } from './check-public-build.mjs'
@@ -33,7 +34,7 @@ const room = `wrap${Date.now() % 100000}`
 const browsers = []
 const pages = []
 const raw = { world: WORLD, readiness: [], stages: [], errors: [] }
-const rawPath = process.env.WRAP_DIAGNOSTICS ?? '/tmp/syn3h-wrap-diagnostic.json'
+const rawPath = process.env.WRAP_DIAGNOSTICS ?? `${tmpdir()}/syn3h-wrap-diagnostic.json`
 process.once('SIGTERM', async () => {
   raw.failure = 'External fixture deadline'
   raw.clients = await Promise.all(pages.map(p => p.evaluate(() => ({ diagnostics: window.__wrapDiag, startup: window.miraStartup })).catch(() => null)))
@@ -255,7 +256,7 @@ try {
   saveStage('cross', la, lb)
   const canon = await a.evaluate((x) => window.miraNet.canonical([x, 0, 0])[0], half + 60)
   const seenByA = seen(la, lb), seenByB = seen(lb, la)
-  await b.screenshot({ path: '/tmp/syn3h-wrap-cross.png' })
+  await b.screenshot({ path: `${tmpdir()}/syn3h-wrap-cross.png` })
   check('1. both crossed the seam', la.some((e) => wrapDelta(half, e.x) > 20) && lb.some((e) => wrapDelta(half, e.x) > 20), { alice: crossed(la), bob: crossed(lb) })
   // The local seam shift lets a vehicle run a little past the edge before moving it a tile
   // (so it does not flip back and forth on the line); what goes on the wire is always inside.
@@ -265,8 +266,8 @@ try {
   if (seenByA.worstErrorM >= 6 || seenByB.worstErrorM >= 6) {
     // Keep the raw logs of a bad crossing: it is intermittent.
     const { writeFileSync } = await import('node:fs')
-    writeFileSync('/tmp/syn3h-wrap-bad.json', JSON.stringify({ size, lane, la, lb }))
-    console.log('raw logs of the bad crossing saved to /tmp/syn3h-wrap-bad.json')
+    writeFileSync(`${tmpdir()}/syn3h-wrap-bad.json`, JSON.stringify({ size, lane, la, lb }))
+    console.log(`raw logs of the bad crossing saved to ${tmpdir()}/syn3h-wrap-bad.json`)
   }
   check('1. no copy streaked or snapped across the world', seenByA.worstRelativeStepM < 6 && seenByB.worstRelativeStepM < 6, { stepA: seenByA.worstRelativeStepM, stepB: seenByB.worstRelativeStepM })
 
@@ -335,5 +336,5 @@ try {
   proxy?.kill()
 }
 const ok = results.length >= 12 && results.every(Boolean)
-console.log(ok ? 'WRAP CHECK OK, screenshot /tmp/syn3h-wrap-cross.png' : 'WRAP CHECK FAILED')
+console.log(ok ? `WRAP CHECK OK, screenshot ${tmpdir()}/syn3h-wrap-cross.png` : 'WRAP CHECK FAILED')
 process.exit(ok ? 0 : 1)

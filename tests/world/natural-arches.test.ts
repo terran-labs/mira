@@ -12,7 +12,7 @@ import {
   worldArchDraft,
   worldArches,
 } from '../../src/world/terrain/archLayout'
-import { SPAWN_BLEND_RADIUS, defaultPasses, generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
+import { SPAWN_BLEND_RADIUS, generateTerrain, passesForWorld, terrainChecksum } from '../../src/world/terrain/generate'
 import { ROAD_WIDTH } from '../../src/world/terrain/roads'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -36,7 +36,7 @@ describe('natural arches removed pending owner review (#168 Part 1)', () => {
       expect(a.arches ?? [], biome).toEqual([])
 
       const without = generateTerrain(1, settings, {
-        passes: defaultPasses().filter((p) => p.name !== 'arches'),
+        passes: passesForWorld({ settings }).filter((p) => p.name !== 'arches'),
       })
       expect(terrainChecksum(a)).toBe(terrainChecksum(without))
     }

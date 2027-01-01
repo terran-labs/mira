@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync, execSync, spawn, type ChildProcess } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { cpus } from 'node:os'
+import { resolve } from 'node:path'
 import { type Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
 import { manualReload } from './tools/manual-reload.mjs'
@@ -14,25 +15,32 @@ import { devLabel } from './tools/build-label.mjs'
 import { installIcons } from './tools/brand/install-icons'
 import { archipelagoInviteAsset } from './tools/brand/archipelago-invite.mjs'
 import { shareCardAsset } from './tools/brand/share-card.mjs'
+import { isVanityAliasPath } from './shared/vanityAliases'
 
 // When launched by the preview broker, PASEO_PREVIEW_ORIGIN is the HTTPS origin the owner
 // opens. Hot reload has to connect back through it over WSS.
 const origin = process.env.PASEO_PREVIEW_ORIGIN ? new URL(process.env.PASEO_PREVIEW_ORIGIN) : null
 
 function forgeEntry(): Plugin {
+  const middleware = (forgeDoc: string) => (req: { url?: string; method?: string }, _res: unknown, next: () => void) => {
+    if (req.url && (req.method === 'GET' || req.method === 'HEAD')) {
+      const { pathname, search, searchParams } = new URL(req.url, 'http://vite.local')
+      const legacy = (pathname === '/' || pathname === '/index.html') && searchParams.has('forge')
+      if (legacy || pathname === '/forge' || pathname === '/forge/' || pathname === '/forge.html') {
+        req.url = forgeDoc + search
+      } else if (isVanityAliasPath(pathname)) {
+        req.url = '/index.html' + search
+      }
+    }
+    next()
+  }
   return {
     name: 'mira-forge-entry',
     configureServer(server) {
-      server.middlewares.use((req, _res, next) => {
-        if (req.url && (req.method === 'GET' || req.method === 'HEAD')) {
-          const { pathname, search, searchParams } = new URL(req.url, 'http://vite.local')
-          const legacy = (pathname === '/' || pathname === '/index.html') && searchParams.has('forge')
-          if (legacy || pathname === '/forge' || pathname === '/forge/' || pathname === '/forge.html') {
-            req.url = '/lab.html' + search
-          }
-        }
-        next()
-      })
+      server.middlewares.use(middleware('/lab.html'))
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(middleware('/forge.html'))
     },
   }
 }
@@ -150,6 +158,53 @@ function createStartupReachability() {
 
 const startupReachability = createStartupReachability()
 
+// Vite normally bundles workers in isolation. Emit this module worker in the page build
+// so its generator, map and cave code can use the same hashed URLs as the game. Leave
+// the native new Worker(new URL(...)) sites alone in dev and in command line tools.
+const terrainModules = new Set<string>()
+function sharedTerrainWorker(): Plugin {
+  const entry = resolve('src/world/terrain/terrainWorker.ts')
+  const url = /new URL\(\s*['"][^'"]*\/terrainWorker\.ts['"],\s*import\.meta\.url\s*\)/g
+  let ref: string
+  return {
+    name: 'mira-shared-terrain-worker',
+    apply: 'build',
+    enforce: 'pre',
+    buildStart() {
+      terrainModules.clear()
+      ref = this.emitFile({ type: 'chunk', id: entry, name: 'terrainWorker' })
+    },
+    transform(code, id) {
+      if (!id.endsWith('.ts') || !code.includes('terrainWorker.ts')) return
+      const replaced = code.replace(url, 'import.meta.ROLLUP_FILE_URL_' + ref)
+      if (replaced !== code) return { code: replaced, map: null }
+    },
+    buildEnd(error) {
+      if (error) return
+      // Only modules shared with startup enter terrain-shared. The two optional jobs
+      // stay lazy, and the worker must never import the page's DOM initialization.
+      const visit = (id: string) => {
+        if (terrainModules.has(id)) return
+        terrainModules.add(id)
+        const info = this.getModuleInfo(id)
+        if (!info) return
+        for (const child of info.importedIds) visit(child)
+        for (const child of info.dynamicallyImportedIds) visit(child)
+      }
+      visit(entry)
+    },
+    generateBundle: {
+      order: 'post',
+      handler(_options, bundle) {
+        const workers = Object.keys(bundle).filter(name => /\/terrainWorker-[^/]+\.js$/.test(name))
+        if (workers.length !== 1 || workers[0] !== this.getFileName(ref)) {
+          this.error('Expected one shared terrain worker. Check the terrain worker URLs.')
+        }
+      },
+    },
+  }
+}
+
 function frozenCreationDocuments(): Plugin {
   return {
     name: 'frozen-creation-documents',
@@ -229,7 +284,7 @@ export default defineConfig({
   // rapierWasmAsset: the physics engine's WebAssembly ships as its own hashed file, preloaded.
   // bootBytes: the startup set's byte total, written into index.html for the veil's progress bar.
   // Last: it measures the page as written, after every other plugin has changed it.
-  plugins: [glassNotices(), forgeEntry(), roomServer(), manualReload(), releaseFeed(), tweakpaneWithoutBitmap(), reuseBvhWorkers(), terrainBasisTranscoder(), rapierWasmAsset(), shareCardAsset(), archipelagoInviteAsset(), installIcons(), frozenCreationDocuments(), bootBytes()],
+  plugins: [glassNotices(), forgeEntry(), roomServer(), manualReload(), releaseFeed(), tweakpaneWithoutBitmap(), reuseBvhWorkers(), sharedTerrainWorker(), terrainBasisTranscoder(), rapierWasmAsset(), shareCardAsset(), archipelagoInviteAsset(), installIcons(), frozenCreationDocuments(), bootBytes()],
   server: {
     host: '127.0.0.1',
     port: 5173,
@@ -240,25 +295,15 @@ export default defineConfig({
   },
   // Keep worker URLs relative to their package, including the range worker's nested workers.
   optimizeDeps: { exclude: ['three-mesh-bvh'] },
-  worker: {
-    // The laboratory and the world arch each load their own terrain job on demand.
-    format: 'es',
-    rolldownOptions: {
-      output: {
-        chunkFileNames: chunk => chunk.name === 'planetWorker'
-          ? 'assets/lab/[name]-[hash].js'
-          : 'assets/[name]-[hash].js',
-      },
-    },
-  },
+  worker: { format: 'es' },
   build: {
+    // Module workers can import the arch and lab jobs, but cannot preload via document.
+    modulePreload: {
+      resolveDependencies: (_url, deps, { hostId }) => hostId.includes('terrainWorker-') ? [] : deps,
+    },
     target: 'es2022', sourcemap: true,
-    // The startup code in several files along its third-party seams (three, then the other
-    // libraries, each under half a megabyte) and the game's own code, instead of one 2.8 MB
-    // file: the loading view's megabyte count is what the browser has received, and it can
-    // only count files that have finished. Same bytes, fetched in parallel (each preloaded by
-    // the entry). The game's code stays one file: split by size, its modules' circular imports
-    // ran in the wrong order.
+    // The loading bar counts files as they finish. Split libraries by size but keep
+    // the game's circular imports together within each entry and its shared groups.
     // Unified multi-page build (#476): index.html, lab.html, and vehicle-lab.html share
     // compiled Three.js and game chunks once instead of shipping duplicate copies under assets/lab/.
     // tools/boot-bytes.mjs enforces that zero Lab modules ever enter index.html's startup chunk set.
@@ -302,7 +347,8 @@ export default defineConfig({
             name: (moduleId, ctx) => {
               const norm = moduleId.replaceAll('\\', '/')
               if (norm.includes('/node_modules/') || LAB_ONLY_MODULE.test(norm)) return null
-              return startupReachability.isStaticallyInIndex(moduleId, id => ctx.getModuleInfo(id)) ? 'game-shared' : null
+              if (!startupReachability.isStaticallyInIndex(moduleId, id => ctx.getModuleInfo(id))) return null
+              return terrainModules.has(moduleId) ? 'terrain-shared' : 'game-shared'
             },
             minShareCount: 2,
             includeDependenciesRecursively: false,

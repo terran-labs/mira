@@ -36,6 +36,7 @@ import { TURN_GENTLE, TURN_HAIRPIN, normalize2, sq, steer, withinPolyline } from
 import { HeightSampler } from './sampler'
 import { ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
 import { KIND_VOLCANIC, hasMarsOceans } from './settings'
+import { supportFireAscent } from './fireLand'
 // Preserve existing callers while keeping eager dimension reads outside the pass cycle.
 export { FORD_DEPTH, ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
 
@@ -57,6 +58,8 @@ export interface RoadFord {
 }
 
 export interface Road {
+  /** Round the drawn wheel tracks only. Grading and travel use points unchanged. */
+  roundedRuts?: boolean
   surface?: 'granite' | 'causeway'
   kind: RoadKind
   closed: boolean
@@ -1654,6 +1657,11 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): { road
     // High mountain massifs (style 1/2) close the summit rim inside massifRoads so
     // gradeMassifBanks, flattenRoads, and sub-summit mountain cavern roofs cover it (#1325).
     const apex = points[points.length - 1]
+    // Fire's concave flank falls away beneath the overlook. Test a return
+    // against the actual summit pin, or the grade clamp can drag the start
+    // of the rim down to a lower switchback. Infeasible returns use the loop.
+    const fire = style === 1 && data.settings.kind === KIND_VOLCANIC && data.settings.look === 0
+    const returnHeight = fire ? last.y : apex.y
     const sideX = -hand * v.gentleZ * side
     const sideZ = hand * v.gentleX * side
     let rejoinPt: RoadPoint | null = null
@@ -1668,7 +1676,7 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): { road
       if (dApex < 24 || dApex > R * 0.95) continue
       const sideProj = (mp.x - v.x) * sideX + (mp.z - v.z) * sideZ
       if (sideProj < 0) continue
-      const dy = Math.abs(mp.y - apex.y)
+      const dy = Math.abs(mp.y - returnHeight)
       if (dy > dApex * 1.15 * (MAX_GRADE * 0.82)) continue
       const sc = dApex + dy * 1.5
       if (sc < rejoinScore) { rejoinScore = sc; rejoinPt = mp }
@@ -2575,6 +2583,9 @@ export const roadsPass: TerrainPass = {
     if (style) {
       const { roads, meta } = massifRoads(data, s, style)
       data.roads = roads
+      if (style === 1 && data.settings.kind === KIND_VOLCANIC && data.settings.look === 0) {
+        supportFireAscent(data, meta.main)
+      }
       gradeMassifBanks(data)
       const preHeights = legacySave ? null : data.heights.slice()
       flattenRoads(data, data.roads)

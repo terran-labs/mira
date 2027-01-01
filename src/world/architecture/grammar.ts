@@ -615,6 +615,8 @@ export type ArchPrimitive =
   | ShardSpec
 
 export interface SpaceBasePlan {
+  /** The Moon's freestanding banked course uses a continuous ribbon mesh. */
+  readonly perilune?: boolean
   readonly archetype: SpaceBaseArchetypeId
   readonly title: string
   readonly subtitle: string

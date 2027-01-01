@@ -114,10 +114,53 @@ export function shotFileName(world: string, planet: string, at: Date): string {
 /** Optional scene treatment before encoding. Composited Bugshots already carry their mark. */
 export type ShotMark = (context: CanvasRenderingContext2D, width: number, height: number) => void
 
-/** Encode the copied frame as a PNG, with a mark drawn on first if there is one. toBlob encodes off the main thread. */
+// Game.snapshot gives each press its own canvas. Queue those copies, not the live view,
+// so a burst keeps shutter order and only one full-size bitmap and worker are in flight.
+let pendingShot = Promise.resolve()
+
 export function encodeShot(frame: HTMLCanvasElement, mark?: ShotMark): Promise<Blob | null> {
   if (mark) { const context = frame.getContext('2d', { willReadFrequently: true }); if (context) mark(context, frame.width, frame.height) }
-  return new Promise(resolve => frame.toBlob(blob => resolve(blob), 'image/png'))
+  const shot = pendingShot.then(() => encodePng(frame))
+  pendingShot = shot.then(() => {}, () => {})
+  return shot
+}
+
+async function encodePng(frame: HTMLCanvasElement): Promise<Blob | null> {
+  // Chrome can defer toBlob until an idle slice that never comes in live play (#1633).
+  if (typeof Worker === 'function' && typeof createImageBitmap === 'function'
+    && typeof OffscreenCanvas === 'function' && typeof OffscreenCanvas.prototype.convertToBlob === 'function') {
+    const png = await workerPng(frame)
+    if (png) return png
+  }
+  return new Promise(resolve => frame.toBlob(resolve, 'image/png'))
+}
+
+async function workerPng(frame: HTMLCanvasElement): Promise<Blob | null> {
+  let worker: Worker
+  try { worker = new Worker(new URL('./screenshotEncodeWorker.ts', import.meta.url), { type: 'module' }) }
+  catch { return null }
+
+  let finished = false
+  const reply = new Promise<Blob | null>((resolve, reject) => {
+    worker.onmessage = ({ data }) => resolve(data instanceof Blob && data.type === 'image/png' && data.size ? data : null)
+    worker.onerror = event => { event.preventDefault(); resolve(null) }
+    worker.onmessageerror = () => resolve(null)
+    createImageBitmap(frame).then(bitmap => {
+      try {
+        if (!finished) worker.postMessage(bitmap, [bitmap])
+      } finally {
+        // A successful transfer detaches this handle. Also release failed or late copies.
+        bitmap.close()
+      }
+    }).catch(reject)
+  })
+  try {
+    const result = await withDeadline(reply, 2000)
+    return result.ok ? result.value : null
+  } finally {
+    finished = true
+    worker.terminate()
+  }
 }
 
 export type ShotOutcome = 'shared' | 'saved' | 'save-unconfirmed' | 'download-requested' | 'cancelled' | 'blocked' | 'failed'

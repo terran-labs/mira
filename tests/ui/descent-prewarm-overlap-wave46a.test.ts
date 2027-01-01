@@ -135,7 +135,7 @@ describe('Wave 46A Shell.prepareDescentTerrain off-thread worker overlap (#151)'
     vi.stubGlobal('matchMedia', () => ({ matches: reduced }))
     Object.assign(shell, {
       started: true, invited: true, hasWorldToResume: true, menuVisible: true,
-      stopAttract: vi.fn(), lobbySolarHour: () => 10, onSwitchPublicWorld: () => false,
+      stopAttract: vi.fn(), onSwitchPublicWorld: () => false,
     })
     vi.spyOn(galaxy, 'descend').mockResolvedValue(true)
     shell.tapWorld('alpine')
@@ -191,6 +191,19 @@ describe('Wave 46A Shell.prepareDescentTerrain off-thread worker overlap (#151)'
       const appliedKey = terrainCacheKey(worldSeed.value, currentTerrainSettings())
       expect(preparedKey, `${origin.id} -> ${target.id} cache key`).toBe(appliedKey)
     }
+  })
+
+  it.each([
+    { id: 'archipelago', fresh: false }, { id: 'alpine', fresh: true },
+  ])('still asks for the ground photographs of a world a waiting tap has already built: $id (#866, #926)', ({ id, fresh }) => {
+    applyPlanet(id, 42, { fresh })
+    const prepare = vi.fn(async (_seed: number, _settings?: TerrainSettings) => {}), beginEntry = vi.fn()
+    const shell = Object.assign(Object.create(Shell.prototype), { ground: { prepare, beginEntry }, galaxyWorlds: [{ id, recipe: id, seed: 42 }] })
+    ;(shell as unknown as { prepareDescentTerrain(id: string, seed: undefined, sierra: boolean): void }).prepareDescentTerrain(id, undefined, fresh)
+    expect(prepare).not.toHaveBeenCalled()
+    expect(beginEntry).toHaveBeenCalledOnce()
+    const settings = beginEntry.mock.calls[0][0] as TerrainSettings | undefined
+    expect(settings ?? currentTerrainSettings()).toEqual(currentTerrainSettings())
   })
 
   it('is a clean no-op for same planet+seed, missing seed, forming world, or absent ground.prepare', () => {

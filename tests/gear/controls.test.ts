@@ -137,6 +137,7 @@ describe('gear controls', () => {
       c = s.rack.controls()
       expect(c.state).toBe('vehicle')
       expect(ids(c)).toEqual(['reelIn', 'payOut', 'release'])
+      expect(c.actions[1].keys).toEqual(['X'])
       expect(c.actions.map(a => a.hold)).toEqual([true, true, false])
       expect(c.status).toMatch(/^Cord \d+ (m|ft)$/)
       expect(c.level).toBeCloseTo(s.bungee.lengthRatio, 6)

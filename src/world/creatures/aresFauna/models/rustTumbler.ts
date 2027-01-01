@@ -238,12 +238,13 @@ export function* rustTumbler(ctx: Coat, root: T.Group): Generator<SliceStep, Tum
       // The route finishes on whole turns. The shell rolls about the
       // centre of the ball, then the hind feet unfold below the hips.
       wheel.rotation.z = -Math.atan2(sin(p.roll), cos(p.roll)) * smooth(c, .98, 1)
-      const turn = .164 + (arc - .164) * c
+      const lounge = (p.lounge ?? 0) * (1 - c)
+      const turn = .164 + (arc - .164) * c - .055 * lounge
       const bend = step / (2 * sin(turn * .5))
       // The feet bear the weight until the outer plates land. From
       // there the height follows the lower of the two rounded edges.
       const floor = bend - (bend - spine) * cos(turn * 3.5) - radius * cos(turn * 3.5 + arc / 2)
-      const apex = max(floor, .324 + .014 * stand)
+      const apex = max(floor, .324 + .014 * stand - .052 * lounge)
       for (let i = 0; i < back.length; i++) {
         const a = (i - 3.5) * turn
         back[i].position.set(bend * sin(a), apex - bend * (1 - cos(a)), 0)
@@ -284,7 +285,7 @@ export function* rustTumbler(ctx: Coat, root: T.Group): Generator<SliceStep, Tum
         const cycle = p.stride / (2 * PI) + (side === sign ? .5 : 0)
         const phase = cycle - Math.floor(cycle)
         const swing = p.trot * (1 - stand) * (1 - c)
-        const x = .42 * (.25 - phase + smooth(phase, .5, 1)) * swing
+        const x = .42 * (.25 - phase + smooth(phase, .5, 1)) * swing + sign * .085 * lounge
         const drop = hy - ankle - .041 * sin(PI * max(0, phase * 2 - 1)) ** 2 * swing
         const reach = Math.hypot(x, drop)
         const a = Math.atan2(x, drop) - sign * Math.acos(min(1, (reach * reach + upper * upper - lower * lower) / (2 * upper * reach)))

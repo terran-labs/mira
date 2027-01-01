@@ -15,9 +15,10 @@
  * down on `onended` and `dispose()` for zero AudioNode leaks.
  */
 import { IdlePlug, unit, whiteBuffer } from './Engine'
+import { buildCombustionLoopBuffer, type CombustionProfile } from './CombustionDsp'
 import { kRate } from './kRate'
 import { clampAudioHz } from './nyquist'
-import { muted, planetaryAmbienceDensity, planetaryAmbienceVolume } from './params'
+import { combustionVolume, muted, planetaryAmbienceDensity, planetaryAmbienceVolume } from './params'
 import type { SoundscapeTarget } from './score/soundscapes'
 
 export interface PlanetaryMicroBedInput {
@@ -26,6 +27,8 @@ export interface PlanetaryMicroBedInput {
   wind: number
   /** Lava proximity 0..1 from terrain lavaProximity(). */
   lavaProximity: number
+  /** Campfire / Yeti hearth proximity 0..1 from burning songStage circles (#1577). */
+  hearthProximity?: number
   /** Camera submersion depth in metres (>0 underwater). */
   submerged: number
   /** Atmospheric sound transmission 0..1 (0 in vacuum). */
@@ -35,6 +38,8 @@ export interface PlanetaryMicroBedInput {
   enabled: boolean
   level?: number
   density?: number
+  /** Procedural fire/lava combustion gain multiplier (defaults to audio.combustion, #1577). */
+  combustionLevel?: number
 }
 
 export interface PlanetaryMicroBedMix {
@@ -48,6 +53,12 @@ export interface PlanetaryMicroBedMix {
   /** Expected lava/hearth ember crackle rate (events/second, 0 when inactive). */
   emberRate: number
   emberGain: number
+  /** Procedural dQ/dt combustion whump + roar + hiss bed gain (0 when out of range, #1577). */
+  combustionGain: number
+  /** Distance-scaled HF air-absorption lowpass cutoff in Hz for the combustion bed. */
+  combustionCutHz: number
+  /** Active combustion timbre profile ('hearth' for campfires, 'volcanic' for lava). */
+  combustionProfile: CombustionProfile
 }
 
 export function newPlanetaryMicroBedMix(): PlanetaryMicroBedMix {
@@ -60,6 +71,9 @@ export function newPlanetaryMicroBedMix(): PlanetaryMicroBedMix {
     iceCreakGain: 0,
     emberRate: 0,
     emberGain: 0,
+    combustionGain: 0,
+    combustionCutHz: 2200,
+    combustionProfile: 'hearth',
   }
 }
 
@@ -85,6 +99,8 @@ export function planetaryMicroBedMix(
   const submerged = Math.max(0, finite(input.submerged, 0))
   const wind = unit(finite(input.wind, 0))
   const lava = unit(finite(input.lavaProximity, 0))
+  const hearth = unit(finite(input.hearthProximity, 0))
+  const combustionLvl = Math.max(0, Math.min(2, finite(input.combustionLevel, combustionVolume.value)))
   const transmission = unit(finite(input.transmission, input.biome === 'moon' ? 0.015 : 1))
   const shelter = unit(finite(input.windAtten, 1))
 
@@ -97,6 +113,9 @@ export function planetaryMicroBedMix(
     out.iceCreakGain = 0
     out.emberRate = 0
     out.emberGain = 0
+    out.combustionGain = 0
+    out.combustionCutHz = 2200
+    out.combustionProfile = 'hearth'
     return out
   }
 
@@ -127,17 +146,31 @@ export function planetaryMicroBedMix(
     out.iceCreakGain = 0
   }
 
-  // 3. Subtle hearth / lava ember crackle on Volcanic/Obsidian biomes or near lava pools.
+  // 3. Subtle hearth / lava ember crackle on Volcanic/Obsidian biomes, near lava pools, or near burning Yeti campfires.
   const thermalBiome = input.biome === 'volcanic' ? 0.45 : input.biome === 'obsidian' ? 0.25 : 0
-  const thermal = Math.max(thermalBiome, lava)
+  const thermal = Math.max(thermalBiome, lava, hearth * 0.95)
   if (thermal > 0.04 && density > 0 && wetFade > 0) {
-    // Near lava, embers remain softly audible even in thin air via thermal convection.
-    const emberAir = Math.max(air, lava * 0.35 * wetFade)
+    // Near lava or hearth, embers remain softly audible even in thin air via thermal convection.
+    const emberAir = Math.max(air, Math.max(lava, hearth) * 0.35 * wetFade)
     out.emberRate = (0.55 + 2.4 * thermal + 0.9 * wind) * density
     out.emberGain = Math.min(0.14, 0.088 * level * (0.35 + 0.65 * thermal) * emberAir)
   } else {
     out.emberRate = 0
     out.emberGain = 0
+  }
+
+  // 4. Distance-attenuated dQ/dt thermal whump + heat-release roar bed (#1577) for campfires and lava proximity.
+  const combProx = Math.max(lava, hearth)
+  if (combProx > 0.04 && combustionLvl > 0 && wetFade > 0) {
+    const isHearth = hearth >= lava
+    const combAir = Math.max(air, combProx * 0.4 * wetFade)
+    out.combustionProfile = isHearth ? 'hearth' : 'volcanic'
+    out.combustionGain = Math.min(0.16, (isHearth ? 0.135 : 0.125) * level * combustionLvl * (0.25 + 0.75 * combProx) * combAir)
+    out.combustionCutHz = 950 + 7800 * combProx * combProx
+  } else {
+    out.combustionGain = 0
+    out.combustionCutHz = 2200
+    out.combustionProfile = 'hearth'
   }
 
   return out
@@ -312,6 +345,14 @@ export function synthEmberCrackle(
   popGain.gain.setValueAtTime(0, at)
   popGain.gain.linearRampToValueAtTime(safeLevel * (0.7 + 0.3 * u1), at + 0.003)
   popGain.gain.exponentialRampToValueAtTime(0.0001, at + popDur)
+  // Clustered double-snap burst (#1577): ~65% of crackles fire a tight micro-snap echo 16..46 ms later.
+  if (u3 > 0.35) {
+    const echoAt = at + 0.016 + u2 * 0.03
+    const echoDur = 0.014 + u1 * 0.022
+    popGain.gain.setValueAtTime(0.0001, echoAt)
+    popGain.gain.linearRampToValueAtTime(safeLevel * (0.45 + 0.3 * u2), echoAt + 0.0025)
+    popGain.gain.exponentialRampToValueAtTime(0.0001, echoAt + echoDur)
+  }
 
   src.connect(popFilter).connect(popGain).connect(dest)
 
@@ -355,6 +396,17 @@ export class PlanetaryMicroBeds {
   private readonly plug: IdlePlug
   private readonly white: AudioBuffer
   private readonly scratch: PlanetaryMicroBedMix = newPlanetaryMicroBedMix()
+  // Lazy zero-worklet-latency procedural CombustionDsp bed (#1577), sleeping at 0% CPU via IdlePlug.
+  private combustion?: {
+    source: AudioBufferSourceNode
+    filter: BiquadFilterNode
+    gain: GainNode
+    plug: IdlePlug
+    profile: CombustionProfile
+  }
+  private readonly combustionBuffers: Partial<Record<CombustionProfile, AudioBuffer>> = {}
+  private lastCombustionGain = NaN
+  private lastCombustionCutHz = NaN
 
   private rngState: number
   private nextIceAt = NaN
@@ -442,7 +494,44 @@ export class PlanetaryMicroBeds {
   }
 
   get connected(): boolean {
-    return !this.disposed && this.plug.connected
+    return !this.disposed && (this.plug.connected || (this.combustion?.plug.connected ?? false))
+  }
+
+  get combustionConnected(): boolean {
+    return !this.disposed && (this.combustion?.plug.connected ?? false)
+  }
+
+  private ensureCombustion(profile: CombustionProfile): void {
+    if (this.combustion && this.combustion.profile === profile) return
+    if (this.combustion) {
+      this.combustion.plug.unplug()
+      try { this.combustion.source.stop() } catch { /* already stopped */ }
+      this.combustion.source.disconnect()
+      this.combustion.filter.disconnect()
+      this.combustion.gain.disconnect()
+      this.combustion = undefined
+    }
+    let buffer = this.combustionBuffers[profile]
+    if (!buffer) {
+      buffer = buildCombustionLoopBuffer(this.context, profile, 4.5, (this.rngState ^ 0x1577) | 0)
+      this.combustionBuffers[profile] = buffer
+    }
+    const source = this.context.createBufferSource()
+    source.buffer = buffer
+    source.loop = true
+    const filter = this.context.createBiquadFilter()
+    filter.type = 'lowpass'
+    filter.frequency.value = clampAudioHz(this.context, 2200, 1)
+    filter.Q.value = 0.7
+    const gain = this.context.createGain()
+    gain.gain.value = 0
+    source.connect(filter).connect(gain)
+    const plug = new IdlePlug(gain, this.output, 1.6)
+    kRate(filter.frequency, filter.Q)
+    source.start()
+    this.combustion = { source, filter, gain, plug, profile }
+    this.lastCombustionGain = NaN
+    this.lastCombustionCutHz = NaN
   }
 
   /** Reset deterministic sequence and silence in-flight one-shots when entering a new world. */
@@ -472,6 +561,24 @@ export class PlanetaryMicroBeds {
     if (!Number.isFinite(now)) return mix
 
     this.plug.step(mix.gustGain, now)
+
+    if (mix.combustionGain > 1e-4) {
+      this.ensureCombustion(mix.combustionProfile)
+    }
+    if (this.combustion) {
+      this.combustion.plug.step(mix.combustionGain, now)
+      if (!(Math.abs(mix.combustionGain - this.lastCombustionGain) <= 1e-4)) {
+        this.lastCombustionGain = mix.combustionGain
+        this.combustion.gain.gain.setTargetAtTime(mix.combustionGain, now, mix.combustionGain > 0 ? 0.35 : 0.25)
+      }
+      if (mix.combustionGain > 1e-4) {
+        const cutHz = clampAudioHz(this.context, mix.combustionCutHz, 1)
+        if (!(Math.abs(cutHz - this.lastCombustionCutHz) <= 10)) {
+          this.lastCombustionCutHz = cutHz
+          this.combustion.filter.frequency.setTargetAtTime(cutHz, now, 0.3)
+        }
+      }
+    }
 
     if (!(Math.abs(mix.gustGain - this.lastGustGain) <= 1e-4)) {
       this.lastGustGain = mix.gustGain
@@ -554,6 +661,14 @@ export class PlanetaryMicroBeds {
     this.disposed = true
     this.stopActiveEvents()
     this.plug.unplug()
+    if (this.combustion) {
+      this.combustion.plug.unplug()
+      try { this.combustion.source.stop() } catch { /* already stopped */ }
+      this.combustion.source.disconnect()
+      this.combustion.filter.disconnect()
+      this.combustion.gain.disconnect()
+      this.combustion = undefined
+    }
     for (let i = 0; i < this.sources.length; i++) {
       try { this.sources[i].stop() } catch { /* already stopped */ }
     }

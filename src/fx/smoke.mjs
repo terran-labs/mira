@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os'
 import { chromium } from 'playwright-core'
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 const results = []
@@ -14,10 +15,10 @@ try {
       const mean = a => a.reduce((a, b) => a + b, 0) / a.length
       return { backend: m.backend, frames: m.frames, particles: m.particles, vents: m.vents, calls: m.calls, meanCpuSubmissionMs: mean(m.cpuMs), meanFrameIntervalMs: mean(m.frameMs) }
     })
-    await page.screenshot({ path: `/tmp/syn3h-fx-${backend}-day.png` })
+    await page.screenshot({ path: `${tmpdir()}/syn3h-fx-${backend}-day.png` })
     await page.evaluate(() => window.fxDemo.setNight(true))
     await page.waitForTimeout(500)
-    await page.screenshot({ path: `/tmp/syn3h-fx-${backend}-night.png` })
+    await page.screenshot({ path: `${tmpdir()}/syn3h-fx-${backend}-night.png` })
     results.push({ ...metrics, errors })
     await page.close()
   }

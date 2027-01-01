@@ -1,10 +1,42 @@
 import * as T from 'three/webgpu'
 import { float, length, mix, smoothstep } from 'three/tsl'
 
-/** Frame-relative radii keep the sightline open across the middle third in either orientation. */
-export function rideOpacity(at: T.Node<'vec2'>, solid: T.Node<'float'>, centre: T.Node<'float'>, edge: T.Node<'float'>) {
+/**
+ * Default inner frame-relative radius (0 = centre, 1 = mid-edge, sqrt(2) = corner) for the
+ * Ride-view central dissolve vignette (#653, #1689: doubled from 0.33 to 0.66 so more of the
+ * foreground vehicle clears near camera centre while outer fenders/wheels still frame the view).
+ */
+export const RIDE_VIGNETTE_INNER_DEFAULT = 0.66
+/** Smooth feathering band width in frame-relative radius units (keeps edge transition soft). */
+export const RIDE_VIGNETTE_FEATHER = 0.66
+/** Default outer frame-relative radius where the vignette reaches edgeClear. */
+export const RIDE_VIGNETTE_OUTER_DEFAULT = RIDE_VIGNETTE_INNER_DEFAULT + RIDE_VIGNETTE_FEATHER
+
+/** CPU mirror of `rideOpacity` for testing radial falloff and feathering continuity. */
+export function rideVignetteOpacity(
+  radius: number,
+  solid: number,
+  centre: number,
+  edge: number,
+  inner = RIDE_VIGNETTE_INNER_DEFAULT,
+): number {
+  const outer = inner + RIDE_VIGNETTE_FEATHER
+  const t = Math.max(0, Math.min(1, (radius - inner) / (outer - inner)))
+  const s = t * t * (3 - 2 * t)
+  const clear = centre + (edge - centre) * s
+  return solid * (1 - clear)
+}
+
+/** Frame-relative radii keep a wide central sightline open in either orientation (#653, #1689). */
+export function rideOpacity(
+  at: T.Node<'vec2'>,
+  solid: T.Node<'float'>,
+  centre: T.Node<'float'>,
+  edge: T.Node<'float'>,
+  inner: T.Node<'float'> = float(RIDE_VIGNETTE_INNER_DEFAULT),
+) {
   const radius = length(at.sub(0.5).mul(2))
-  const clear = mix(centre, edge, smoothstep(0.33, 1, radius))
+  const clear = mix(centre, edge, smoothstep(inner, inner.add(RIDE_VIGNETTE_FEATHER), radius))
   return solid.mul(float(1).sub(clear))
 }
 
@@ -27,6 +59,8 @@ export interface RideOverlayState {
   centreClear: number
   /** Radial vignette transparency at frame edge (0..1), already ramped smoothly from 100%. */
   edgeClear: number
+  /** Radial vignette inner full-clear radius in frame-relative units (0..1, default 0.66). */
+  vignetteInner: number
   /** Contour colour in linear/sRGB perceptual space (scaled by invExposure in PostChain). */
   readonly contourColor: T.Color
 }
@@ -38,6 +72,7 @@ export const rideOverlayState: RideOverlayState = {
   contour: 0,
   centreClear: 0,
   edgeClear: 0,
+  vignetteInner: RIDE_VIGNETTE_INNER_DEFAULT,
   contourColor: new T.Color(0xffffff),
 }
 
@@ -47,4 +82,5 @@ export function resetRideOverlayState(): void {
   rideOverlayState.contour = 0
   rideOverlayState.centreClear = 0
   rideOverlayState.edgeClear = 0
+  rideOverlayState.vignetteInner = RIDE_VIGNETTE_INNER_DEFAULT
 }

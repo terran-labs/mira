@@ -23,6 +23,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { limitsTable } from './build-size-check.mjs'
+import { coreBrowserName } from './lib/core-browser.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const read = path => readFileSync(join(ROOT, path), 'utf8')
@@ -210,17 +211,20 @@ export function testLimitsTable(viteConfig, tiers) {
 }
 
 /**
- * What each release tier requires, and which browser engines each core browser check starts.
- * `scriptOf(name)` returns a check's source; the engines are read from its launch calls, so the
- * table cannot name a browser the script does not open, or leave one out.
+ * What each release tier requires and which browsers its checks start by default.
  */
 export function releaseChecksTable(tiers, coreNames, scriptOf) {
-  // An engine counts when the script launches it by name, or names it again after importing it
-  // (tests/ui/tap-to-begin.mjs launches through a variable that holds one or the other).
   const engines = path => {
     const source = scriptOf(path)
+    // Read the shared launcher's default even when the person syncing opted into WebKit.
+    const shared = source.includes('tools/lib/core-browser.mjs') && /\blaunchCoreBrowser\s*\(/.test(source)
+    const defaultEngine = coreBrowserName({}) === 'chrome' ? 'chromium' : 'webkit'
+    // An engine passed through a variable must also be imported. A string like 'webkit'
+    // in an opt-in condition or output label does not launch it.
     const found = ['chromium', 'webkit', 'firefox'].filter(engine =>
-      source.includes(`${engine}.launch(`) || (source.match(new RegExp(`\\b${engine}\\b`, 'g')) ?? []).length > 1)
+      (shared && engine === defaultEngine) || source.includes(`${engine}.launch(`) ||
+      (source.includes('.launch(') && new RegExp(`import\\s*\\{[^}]*\\b${engine}\\b[^}]*\\}\\s*from\\s*['"]playwright(?:-core)?['"]`).test(source) &&
+        (source.match(new RegExp(`\\b${engine}\\b`, 'g')) ?? []).length > 1))
     if (!found.length) throw new Error(`${path} launches no browser the table can name`)
     return found.map(engine => engine === 'chromium' ? 'Chrome' : engine === 'webkit' ? 'WebKit' : 'Firefox').join(' and ')
   }

@@ -1,4 +1,6 @@
 import * as T from 'three/webgpu'
+import { animalShader } from '../lib/animalShader'
+import { wrapDistance } from '../../shared/wrap'
 import { sunSpatialScale } from '../../shared/params'
 import { initPhysics } from '../../src/core/physics'
 import { flashSwitches } from '../../src/core/flashSwitches'
@@ -36,6 +38,7 @@ import { hash2 } from '../../src/world/terrain/noise'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { sharedTerrain } from './sharedTerrain'
+import { LONG_SWEEPS } from '../longSweeps'
 
 // A steering or pickup check must not accidentally watch a sleeping family.
 beforeEach(()=>{
@@ -123,7 +126,9 @@ describe('Desert lizards',()=>{
         }
         return {x:home.x,z:home.z,metres:Math.hypot(home.x-pad.x,home.z-pad.z),wet:wet/1000}
       })
-      console.info('Court survey',JSON.stringify({seed,maxMs,slices,sites}))
+      const {fans}=drain(paddleStands({data,sampler,stillWater,liquidHeightAt:stillWater},step.value))
+      const nearest=(points:readonly {x:number;z:number}[])=>Math.min(...points.map(p=>wrapDistance(p.x,p.z,pad.x,pad.z,data.size)))
+      console.info('Court survey',JSON.stringify({seed,maxMs,slices,sites,nearestFan:nearest(fans),nearestCourt:nearest(sites)}))
       expect(sites.length).toBeGreaterThan(0)
       for(const pond of sites) expect(pond.wet).toBeGreaterThan(0)
       break
@@ -300,20 +305,19 @@ describe('Desert lizards',()=>{
     } finally {system.dispose();setDayClock(()=>Date.now()/1000)}
   })
 
-  it('warms distant homes after entry and brings their rock and colliders in together',async()=>{
+  it('prepares distant lizards once and brings their rock and colliders in together',async()=>{
     await initPhysics()
     const data=sharedTerrain(558900,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
     const sampler=new HeightSampler(data),{stillWater}=faunaGround(sampler,0)
     const before=flashSwitches.meet
     const programs=[
       'Paddle fan','Paddle fan veins','Loose sand at the lip of a leaf track',
-      'Lizard sandstone ledge','Lizard hammock weave','Lizard cairns and game stones',
-      'Lizard game twigs','Lizard foam and loose grains','Lizard court sand and scratches',
+      'Lizard sandstone ledge','Lizard hammock weave','Lizard court pieces','Lizard court sand and scratches',
       'Basilisk scales','Basilisk cornea',
     ]
     const names=(meshes:T.Mesh[])=>meshes.map(m=>(m.material as T.Material).name)
     try {
-      for (const visit of ['far','desert-lizard','lizard-surf','reload','camera','serial WebGL']) {
+      for (const visit of ['late','far','desert-lizard','lizard-surf','reload','camera','near reload','near camera','serial WebGL']) {
         flashSwitches.meet=visit==='desert-lizard' || visit==='lizard-surf' ? visit : undefined
         const {world}=harness(9.81,false)
         const scene=new T.Scene(),camera=new T.PerspectiveCamera(70,1)
@@ -335,13 +339,23 @@ describe('Desert lizards',()=>{
           const top=scene.getObjectByName('Desert Lizards')!
           const {groups}=top.userData.fauna, {site}=groups[0]
           // The car or eye can move after planning but before the cover draws.
+          // At 70 degrees the court is visible at 145 m. At 199 m it only gets queue priority.
           if (visit==='reload') Object.assign(car,{x:site.x+199,y:site.y,z:site.z})
           if (visit==='camera') camera.position.set(site.x,site.y+2,site.z+199)
+          if (visit==='near reload') Object.assign(car,{x:site.x+145,y:site.y,z:site.z})
+          if (visit==='near camera') camera.position.set(site.x,site.y+2,site.z+145)
           const covered=[...cover.precompileMeshes!()]
           await cover.warmCpuDuringBatch!(async()=>{})
           system.update(.01)
           expect(pending).toHaveLength(0)
-          if (visit!=='far') {
+          if (visit!=='far') cover.queueLateShaders!((meshes,ready,reach)=>{
+            // A stationary visit at the public pad must keep the first second quiet.
+            expect(reach!(camera.position,meshes[0])).toBeGreaterThan(0)
+            return entry.warmHiddenMeshes(meshes,ready!)
+          })
+          const deferred=visit==='late' || visit==='reload' || visit==='camera'
+          if (visit!=='far' && !deferred) {
+            expect(pending).toHaveLength(0)
             expect(names(covered),visit).toEqual(expect.arrayContaining(programs))
             expect(world.colliders.len()).toBeGreaterThan(0)
             expect(springs).toBe(true)
@@ -359,12 +373,33 @@ describe('Desert lizards',()=>{
           expect(names(covered)).toEqual([])
           expect(groups[0].bodies.done).toBe(false)
           hidden()
+          expect(pending).toHaveLength(deferred ? 1 : 0)
           entry.worldInView=true
           system.update(.02)
           expect(pending).toHaveLength(1)
           expect(names(pending[0].meshes)).toEqual(expect.arrayContaining(programs))
           // Finish the models first. Driving there cannot bypass the GPU queue.
+          const staged=pending[0].meshes.map(animalShader)
+          expect(pending[0].meshes.some(m=>m.name==='creature-zorb-shield')).toBe(true)
           for (const g of groups) g.bodies.now()
+          const finished=new Set<string>()
+          const pieces=new Set<string>()
+          top.traverse(o=>{
+            if (!(o instanceof T.Mesh) || pending[0].meshes.includes(o)) return
+            const name=(o.material as T.Material).name
+            if (!programs.includes(name)) return
+            expect(staged,o.name).toContainEqual(animalShader(o))
+            if (name==='Lizard court pieces' && o instanceof T.InstancedMesh) {
+              pieces.add(o.name)
+              for (const key of ['lodFade','courtRoughness'])
+                expect(o.geometry.getAttribute(key).count,o.name).toBeGreaterThanOrEqual(o.instanceMatrix.count)
+            }
+            finished.add(name)
+          })
+          expect(finished).toContain('Basilisk scales')
+          expect(finished).toContain('Lizard sandstone ledge')
+          expect(pieces).toContain('Dry twigs')
+          expect(pieces).toContain('Court pebbles')
           camera.position.set(site.x,site.y+2,site.z+8)
           Object.assign(car,{x:site.x,y:site.y,z:site.z+8})
           system.update(.04)
@@ -541,13 +576,15 @@ describe('Desert lizards',()=>{
         if(sampler.heightAt(q.x,q.z)<=ctx.stillWater(q.x,q.z)) break
         edge+=.1
       }
-      for(const [u,v,heading] of [[10,3.6,.4],[0,0,1.1],[edge,0,-.74]]) {
+      for(const [posIdx,[u,v,heading]] of [[10,3.6,.4],[0,0,1.1],[edge,0,-.74]].entries()) {
         const q=world(bank,u,v)
         const parked={id:1,...plan,...q,heading,y:Math.max(ctx.stillWater(q.x,q.z),sampler.heightAt(q.x,q.z))+.7}
         setWorldVehicles(()=>[parked])
         camera.position.set(q.x,parked.y+2,q.z+4)
         const c=Math.cos(heading),s=Math.sin(heading)
-        for (const hz of [20,30,60]) {
+        // Check all three positions at the coarsest step (20 Hz, largest per-tick travel), plus 30 and 60 Hz at the water-edge spot.
+        const rates = LONG_SWEEPS || posIdx === 2 ? [20,30,60] : [20]
+        for (const hz of rates) {
           let least=Infinity
           for (let n=0;n<period*hz;n++) {
             clock+=1/hz

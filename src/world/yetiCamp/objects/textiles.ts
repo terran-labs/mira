@@ -1,12 +1,12 @@
 import { CatmullRomCurve3 } from 'three/webgpu'
-import { rackX, rackEnds, railX, railZ } from '../layout'
+import { rackX, rackEnds, railX, railZ, signHeight } from '../layout'
 import { ash, bark, type Camp, cord, cos, fleece, path, PI, sin, V } from './surface'
 
 export type VisitorGlyph = (meaning: 'visitor', seed: number) => readonly (readonly (readonly [number, number])[])[]
 
 export function visitorSign(c: Camp, lines: ReturnType<VisitorGlyph>) {
   // Turn toward the path, with room for a driver to pass on the left.
-  const rail = (x: number) => c.foot(railX(x), railZ(x), 2.28)
+  const rail = (x: number) => c.foot(railX(x), railZ(x), signHeight)
   const left = rail(-.84), right = rail(.84)
   const at = (x: number) => left.clone().lerp(right, .5 + x / 1.68)
   for (const p of [left, right]) {
@@ -17,7 +17,7 @@ export function visitorSign(c: Camp, lines: ReturnType<VisitorGlyph>) {
   const sign = (u: number, v: number, lift = 0) => {
     const p = at((u - .5) * 1.44)
     const drape = (1 - v) * (.075 + .039 * sin(PI * 2 * u + c.phase)) + lift
-    return p.add(new V(-.392 * drape, -1.55 * (1 - v) - .05 * sin(PI * u) * (1 - v), .92 * drape))
+    return p.add(new V(-.392 * drape, -1.09 * (1 - v) - .05 * sin(PI * u) * (1 - v), .92 * drape))
   }
   c.wool.panel(c.steps(3, 6, 8, 12), c.steps(1, 2, 3, 4), sign)
   c.rod(path(c.steps(3, 6, 8, 12), t => sign(t, 0)), .024, ash)
@@ -36,9 +36,10 @@ export function visitorSign(c: Camp, lines: ReturnType<VisitorGlyph>) {
 }
 
 export function dryingRack(c: Camp) {
-  const base = c.ground(rackX, 0)
-  const rail = (z: number) => new V(rackX, base + 1.95 - .064 * z, z)
-  c.rod([rail(-2), rail(2)], .066)
+  const mid = (rackEnds[0] + rackEnds[1]) / 2
+  const base = c.ground(rackX, mid)
+  const rail = (z: number) => new V(rackX, base + 1.95 - .064 * (z - mid), z)
+  c.rod([rail(rackEnds[0] - .2), rail(rackEnds[1] + .2)], .066)
   for (const z of rackEnds) {
     const p = rail(z)
     for (const side of [-1, 1]) {
@@ -48,7 +49,8 @@ export function dryingRack(c: Camp) {
     if (c.detail) c.rod([rail(z - .09), rail(z + .09)], .092, cord)
   }
   // A blanket, a short child's wrap and a narrow belt. Fold the long ends toward the fire.
-  for (const [z, width, drop] of [[-1, 1.12, 1.38], [.23, .7, .76], [1.16, .29, 1.22]]) {
+  for (const [dz, width, drop] of [[-.82, .94, 1.38], [.22, .62, .76], [.96, .28, 1.22]]) {
+    const z = mid + dz
     const cols = c.steps(3, 6, 8, 12)
     const cloth = (u: number, v: number) => {
       const p = rail(z + width * (u - .5))
@@ -61,7 +63,7 @@ export function dryingRack(c: Camp) {
       return p
     }
     c.wool.panel(cols, c.steps(5, 10, 10, 20), cloth)
-    c.rod(path(cols, t => cloth(t, .059)), .027, z < 0 ? ash : bark)
+    c.rod(path(cols, t => cloth(t, .059)), .027, dz < 0 ? ash : bark)
     if (c.detail) c.rod(path(cols, t => cloth(t, .09)), .015, cord)
   }
 }

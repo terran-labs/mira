@@ -23,7 +23,7 @@ import { setDayClock } from '../../src/world/sky/dayCycle'
 import { fireBaseGround, fireLaid, fireSites, FIRE_BANK_MARGIN } from '../../src/world/terrain/fireFlora/layout'
 import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
 import { forestOccupancy, TREE_STRIDE } from '../../src/world/terrain/forest'
-import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import type { TerrainData } from '../../src/world/terrain/generate'
 import { NotingSampler, changedGround, movedThings } from '../../src/world/terrain/groundTiles'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
@@ -31,24 +31,22 @@ import { builtOn, makesRoom } from '../../src/world/terrain/madeGround'
 import { mireLaid, mirePlants } from '../../src/world/terrain/mireFlora/planting'
 import { treeInsideKeepOut, type KeepOut } from '../../src/world/terrain/scatter'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { openGround } from './homeGround'
+import { shapeOpenGround } from './homeGround'
+import { sharedTerrain } from '../world/sharedTerrain'
 
 const NOON = 1_800_000_000
 afterEach(() => setDayClock(() => Date.now() / 1000))
 
-/** A planet, and its animals as somebody meets them who is there (`ground` follows the world) or who arrives now (a ground of their own). */
-function planetOf(planet: string, seed: number) {
+const planetCache = new Map<string, ReturnType<typeof buildPlanet>>()
+function buildPlanet(planet: string, seed: number) {
   setDayClock(() => NOON)
   applyPlanet(planet, seed, { nameSeed: 1, resetWorld: true, fresh: true })
   snapSeaLevel()
-  const plain = openGround(generateTerrain(seed, currentTerrainSettings())), sea = worldLavaAltitude.value, leads = new LeadKeeper()
+  const base = sharedTerrain(seed, currentTerrainSettings())
+  const plain = shapeOpenGround(base), sea = worldLavaAltitude.value, leads = new LeadKeeper()
   leads.sync(plain, 1, planet === 'ice')
   /** Every version of it holds the same made one, as in the game. */
-  const withPiece = (piece: KeepOut): TerrainData => {
-    const data = openGround(generateTerrain(seed, currentTerrainSettings(), { scatterKeepOut: [piece] }))
-    data.made = plain
-    return data
-  }
+  const withPiece = (piece: KeepOut): TerrainData => shapeOpenGround(base, { scatterKeepOut: [piece] }, plain)
   const water = (x: number, z: number, of: TerrainData) => lavaSurfaceAt(of.lava, wrapCoord(x, of.size), wrapCoord(z, of.size), sea)
   const plantsOf = (sampler: NotingSampler): Partial<WorldFaunaContext> => {
     const { liquid, banks } = fireBaseGround(sampler)
@@ -74,7 +72,23 @@ function planetOf(planet: string, seed: number) {
       ...plantsOf(sampler),
     } as WorldFaunaContext
   }
-  return { plain, withPiece, context }
+  const built = { plain, withPiece, context, first: undefined as Map<string, unknown> | undefined }
+  return built
+}
+
+/** A planet, and its animals as somebody meets them who is there (`ground` follows the world) or who arrives now (a ground of their own). */
+function planetOf(planet: string, seed: number) {
+  const key = `${planet}:${seed}`
+  let entry = planetCache.get(key)
+  if (!entry) {
+    entry = buildPlanet(planet, seed)
+    planetCache.set(key, entry)
+  } else {
+    setDayClock(() => NOON)
+    applyPlanet(planet, seed, { nameSeed: 1, resetWorld: true, fresh: true })
+    snapSeaLevel()
+  }
+  return entry
 }
 
 /** What each family does for somebody who arrives in this world now. */
@@ -164,7 +178,7 @@ const met = new Set<string>()
 
 describe('a house among the animals', () => {
   it.each(WORLDS)('gives everybody the same animals on %s %i, once it stands and once it is gone', (planet, seed) => {
-    const world = planetOf(planet, seed), { plain, withPiece } = world, me = watcher(world), first = arrive(world, plain), wrong: string[] = []
+    const world = planetOf(planet, seed), { plain, withPiece } = world, me = watcher(world), first = (world.first ??= arrive(world, plain)), wrong: string[] = []
     expect(strangers(me.cast, first), 'before anything is built').toEqual([])
     for (const [id, round] of first) {
       // Some name the ledge or the line they go by, and not the places on it: then it is the ground they walk.
@@ -230,7 +244,7 @@ describe('a house among the animals', () => {
       reshape(one)
     }
     reshape(plain)
-    expect(strangers(me.cast, arrive(world, plain)), 'all of them gone').toEqual([])
+    expect(strangers(me.cast, world.first ?? arrive(world, plain)), 'all of them gone').toEqual([])
     me.cast.dispose()
   }, 240_000)
 

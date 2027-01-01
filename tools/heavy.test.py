@@ -71,6 +71,34 @@ class HeavyCase(unittest.TestCase):
 
 
 class HeavyTests(HeavyCase):
+    def test_host_slots_and_release_hold_ignore_session_tmpdir(self):
+        scratch = self.root / 'temporary files'
+        scratch.mkdir()
+        env = {**self.env, 'TMPDIR': str(scratch) + '/'}
+        self.assertEqual(self.heavy('true', env=env).wait(timeout=LIMIT), 0)
+        self.assertTrue((self.slots / 'slot-1.lock').is_file())
+        del env['MIRA_HEAVY_ROOT']
+        # Keep the mkdir probe, environment and runpy's interpreter changes out of the
+        # other test threads (#1635). Stop before creating the real Host lock directory.
+        expected = Path('/tmp/syn3h-heavy-v2')
+        probe = '''
+import runpy, sys
+from pathlib import Path
+
+def observe(path, *args, **kwargs):
+    print(path)
+    raise SystemExit(0)
+
+Path.mkdir = observe
+runpy.run_path(sys.argv[1])
+'''
+        root = subprocess.check_output([_sys.executable, '-c', probe, str(SCRIPT.with_suffix('.py'))],
+                                       env=env, text=True, timeout=LIMIT)
+        self.assertEqual(root.strip(), str(expected))
+        hold = next(line for line in SHIP.read_text().splitlines() if line.startswith('HOLD_ROOT='))
+        result = subprocess.check_output(['sh', '-c', hold + '\necho "$HOLD"'], env=env, text=True, timeout=LIMIT)
+        self.assertEqual(result.strip(), str(expected / 'hold'))
+
     def test_a_job_over_its_time_limit_is_stopped_and_frees_its_slot(self):
         # A hung job held a slot for 84 minutes on 25 November.
         env = {**self.env, 'MIRA_HEAVY_SLOTS': '1', 'MIRA_HEAVY_TIMEOUT_S': '1'}
@@ -933,6 +961,16 @@ class PhaseTests(HeavyCase):
         path.chmod(0o755)
         return path
 
+    def test_ship_writes_its_result_under_tmpdir_by_default(self):
+        scratch = self.root / 'temporary files'
+        scratch.mkdir()
+        env = {**self.env, 'TMPDIR': str(scratch), 'MIRA_SHIP_DRY': '1'}
+        env.pop('MIRA_SHIP_OUT', None)
+        # A dry promotion always stops before it can build or deploy.
+        result = subprocess.run(['sh', str(SHIP), '7', 'fixture', '--promote'], env=env, capture_output=True, text=True, timeout=LIMIT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('nothing released', (scratch / 'mira-ship-7.done').read_text())
+
     def test_ship_holds_fully_at_the_gate_then_shares_once_the_release_runs(self):
         load = self.root / 'load'; load.write_text('20.00')
         may_end = self.root / 'release-may-end'
@@ -1027,25 +1065,25 @@ class PhaseTests(HeavyCase):
 def _run_parallel():
     """Run all isolated test methods concurrently when invoked without CLI filters (#706)."""
     from concurrent.futures import ThreadPoolExecutor
-    import io
     loader = unittest.defaultTestLoader
     suite = unittest.TestSuite([loader.loadTestsFromTestCase(HeavyTests), loader.loadTestsFromTestCase(PhaseTests)])
     cases = [t for group in suite for t in group]
     started = time.monotonic()
 
     def run_one(case):
-        buf = io.StringIO()
-        res = unittest.TextTestRunner(stream=buf, verbosity=0).run(case)
-        return case, res, buf.getvalue()
+        # TextTestRunner registers results globally and can change warning filters.
+        return case.run(unittest.TestResult())
 
     failures = []
     errors = []
+    skipped = 0
     dots = []
     with ThreadPoolExecutor(max_workers=min(8, len(cases) or 1)) as pool:
-        for case, res, _ in pool.map(run_one, cases):
+        for res in pool.map(run_one, cases):
             errors.extend(res.errors)
             failures.extend(res.failures)  # both: a failed cleanup must not hide why the test failed (#913)
-            dots.append('F' if res.failures else 'E' if res.errors else '.')
+            skipped += len(res.skipped)
+            dots.append('F' if res.failures else 'E' if res.errors else 's' if res.skipped else '.')
 
     elapsed = time.monotonic() - started
     out = _sys.stderr
@@ -1065,7 +1103,7 @@ def _run_parallel():
         out.write(f'FAILED ({", ".join(parts)})\n')
         out.flush()
         _sys.exit(1)
-    out.write('OK\n')
+    out.write(f'OK (skipped={skipped})\n' if skipped else 'OK\n')
     out.flush()
     _sys.exit(0)
 

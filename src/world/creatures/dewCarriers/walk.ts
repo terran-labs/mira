@@ -91,27 +91,26 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
       return smooth(travel(since),87,94)*smooth(quiet,0,4)*(1-smooth(quiet,45,49))
     }
 
-    const p = { x:0, z:0, angle:0 }
-    const detour = { ...p }
-    const member = { ...p, y:0, scale, phase, raised:0, look:0, lift:0, rest:0, path,
-      distance:NOTICE, turn:0,
-      shiftX:0, shiftZ:0, vx:0, vz:0,
+    let shiftX = 0, shiftZ = 0, vx = 0, vz = 0
+    let parkedX = 0, parkedZ = 0, distance = NOTICE, turn = 0
+    const member = { x:0, y:0, z:0, angle:0, scale, phase, raised:0, look:0, lift:0, rest:0, path,
       update(dt: number, cars: readonly WorldPerson[]) {
-        route(elapsed,p)
-        detour.x = p.x
-        detour.z = p.z
-        bow(detour)
-        let sx = detour.x-p.x, sz = detour.z-p.z
+        route(elapsed,member)
+        const { x:baseX,z:baseZ } = member
+        bow(member)
+        parkedX = member.x-baseX
+        parkedZ = member.z-baseZ
+        let sx = parkedX, sz = parkedZ
         for (const car of cars) {
-          const x = wrapDelta(p.x,car.x,size), z = wrapDelta(p.z,car.z,size)
+          const x = wrapDelta(baseX,car.x,size), z = wrapDelta(baseZ,car.z,size)
           const d = hypot(x,z)
           const radius = clearance(car)
           if (d>radius+13 || abs(car.y-crestHeight)>radius+6) continue
           const vx = car.vx??0, vz = car.vz??0, pace = hypot(vx,vz)
           if (pace<=.6) continue
           const nx = -vz/pace, nz = vx/pace
-          const lead = max(0,min(6,-(x*vx+z*vz)/(pace*pace)))
-          const ahead = abs((x+lead*vx)*nz-(z+lead*vz)*nx)
+          const along = x*nz-z*nx
+          const ahead = max(0,along,-along-6*pace)
           const across = nx*x+nz*z
           const ease = 1-smooth(ahead,radius,radius+6)
           // Open an aisle. Taking every neighbour to the exact edge
@@ -139,41 +138,46 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
         // A moving visitor may change course. Walk into the new gap.
         // First placement, including a late join beside a parked car,
         // already accounts for the space it occupies.
-        const mx = sx-member.shiftX, mz = sz-member.shiftZ
+        const mx = sx-shiftX, mz = sz-shiftZ
         const k = dt<0 ? 1 : min(1,.44*dt/max(.001,hypot(mx,mz)))
-        member.shiftX += mx*k
-        member.shiftZ += mz*k
-        member.vx = dt>0 && k<1 ? mx*k/dt : 0
-        member.vz = dt>0 && k<1 ? mz*k/dt : 0
+        shiftX += mx*k
+        shiftZ += mz*k
+        const pace = dt>0 && k<1 ? k/dt : 0
+        vx = mx*pace
+        vz = mz*pace
         member.raised = 1-smooth(travel(elapsed),start-6,start-3)
         // Two or three neighbours take their weight off their feet.
         // Everybody rises before the first one turns for the climb.
         member.rest = settle(at,elapsed)
-        path(at,member)
+        // The current route is already known. Only sample it again for
+        // the earlier and later footprints requested by the rig.
+        member.x = baseX+shiftX
+        member.z = baseZ+shiftZ
         member.y = ground(member.x,member.z)+.28*scale
         // Use the actual place after making room. A car behind a shell
         // is better seen by the neighbour facing it across the circle.
-        member.distance = NOTICE
+        distance = NOTICE
         for (const car of cars) {
           const x = wrapDelta(member.x,car.x,size), z = wrapDelta(member.z,car.z,size)
           const d = hypot(x,z)
-          if (d>=member.distance || abs(car.y-member.y)>4) continue
+          if (d>=distance || abs(car.y-member.y)>4) continue
           const c = cos(member.angle), s = sin(member.angle)
-          const turn = Math.atan2(z*c-x*s,x*c+z*s)
-          if (abs(turn)>2.24) continue
-          member.distance = d
-          member.turn = max(-.85,min(.85,turn))
+          const yaw = Math.atan2(z*c-x*s,x*c+z*s)
+          if (abs(yaw)>2.24) continue
+          distance = d
+          turn = max(-.85,min(.85,yaw))
         }
+        return distance
       },
       watch(rank: number, dt: number) {
         // Neighbours take turns watching for a few seconds. Room time
         // keeps the handover the same for someone who just arrived.
         const t = (at+rank*4.5)%9
-        const attention = rank<2 ? smooth(t,0,1.15)*(1-smooth(t,4.1,5.6))*(1-smooth(member.distance,5.5,NOTICE)) : 0
+        const attention = rank<2 ? smooth(t,0,1.15)*(1-smooth(t,4.1,5.6))*(1-smooth(distance,5.5,NOTICE)) : 0
         const glance = .12*sin(at*.84+phase*17)+.045*cos(at*1.7+i)
         const ease = dt<0 ? 1 : 1-Math.exp(-dt*3.8)
         member.lift += (attention-member.lift)*ease
-        member.look += (glance+(member.turn-glance)*attention-member.look)*ease
+        member.look += (glance+(turn-glance)*attention-member.look)*ease
       },
     }
     function path(time: number, out: Trace) {
@@ -182,8 +186,8 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
       route(since,out)
       out.tuck = settle(time,since)
       bow(out)
-      out.x += member.shiftX+member.vx*ahead-(detour.x-p.x)
-      out.z += member.shiftZ+member.vz*ahead-(detour.z-p.z)
+      out.x += shiftX+vx*ahead-parkedX
+      out.z += shiftZ+vz*ahead-parkedZ
     }
     return member
   })
@@ -193,17 +197,21 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
       rate = morning.rate
       at = now
       lanes(cars)
-      let first = -1, second = -1
-      for (let i=0;i<line.length;i++) {
-        const m = line[i]
-        m.update(dt,cars)
-        if (m.distance>=NOTICE) continue
-        if (first<0 || m.distance<line[first].distance) {
+      let nearest = NOTICE, next = NOTICE
+      let first, second
+      for (const m of line) {
+        const d = m.update(dt,cars)
+        if (d<nearest) {
+          next = nearest
           second = first
-          first = i
-        } else if (second<0 || m.distance<line[second].distance) second = i
+          nearest = d
+          first = m
+        } else if (d<next) {
+          next = d
+          second = m
+        }
       }
-      for (let i=0;i<line.length;i++) line[i].watch(i===first ? 0 : i===second ? 1 : 2,dt)
+      for (const m of line) m.watch(m===first ? 0 : m===second ? 1 : 2,dt)
     },
     activity() {
       if (line.every(m=>m.raised>.98)) return 'Catching dew'

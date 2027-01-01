@@ -169,6 +169,26 @@ describe('RemotePlayer and the ground', () => {
     expect(o.body.translation().y).toBeCloseTo(20.7)
   })
 
+  // Both ends clear the ridge. A nearby copy advances only a tenth of the way,
+  // putting its centre 0.7 m underground if only the destination is checked.
+  it.each(['hillside', 'tunnel', 'flight'])('keeps a physical blend clear of the %s floor', mode => {
+    const floor = (x: number, _z: number, y?: number) =>
+      mode === 'tunnel' && (y === undefined || y > 30) ? 66 : Math.max(18.6, ridge(x))
+    const o = remote(floor, true)
+    try {
+      const start = mode === 'flight' ? 40 : 19.3
+      const end = mode === 'flight' ? 45 : 19.3
+      const local = { x: -1.4, y: start, z: 0 }
+      o.body.setTranslation(local, true)
+      o.r.push(at(1, 12.6, end), 1, 20)
+      o.r.steer(1, 1, local, 40, 0.1)
+      const p = o.body.translation()
+      expect(o.r.physical).toBe(true)
+      expect(p.x).toBeCloseTo(0)
+      expect(p.y).toBeCloseTo(mode === 'flight' ? 40.5 : ridge(0) + 0.7)
+    } finally { o.world.free() }
+  })
+
   it('changes nothing when it has no terrain to ask', () => {
     const o = remote(null)
     o.r.push(at(1.0, -20, -5), 1.0, 20)

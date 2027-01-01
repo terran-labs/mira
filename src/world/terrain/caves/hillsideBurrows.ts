@@ -194,6 +194,18 @@ export function recomputeCavernBounds(c: CavernPlacement): { centreX: number; ce
   return { centreX: w.x, centreZ: w.z, clearRadius }
 }
 
+/** A cut must stay inside the tile, including the uncut border around it. */
+function carveWindow(data: TerrainData, c: CavernPlacement) {
+  const n = data.resolution, cell = data.cell, half = data.size / 2
+  const reach = c.clearRadius + CAVERN_REACH + 3 * cell
+  const ix0 = Math.max(0, Math.floor((c.centreX - reach + half) / cell))
+  const ix1 = Math.min(n - 1, Math.ceil((c.centreX + reach + half) / cell))
+  const iz0 = Math.max(0, Math.floor((c.centreZ - reach + half) / cell))
+  const iz1 = Math.min(n - 1, Math.ceil((c.centreZ + reach + half) / cell))
+  if (ix0 <= 1 || ix1 >= n - 2 || iz0 <= 1 || iz1 >= n - 2) return null
+  return { ix0, ix1, iz0, iz1 }
+}
+
 /** Exact grid-cell audit matching `carveCavern`'s footprint for roads, caldera lake wall, and tile interior. */
 function verifyCarveCellsSafe(
   data: TerrainData,
@@ -204,12 +216,9 @@ function verifyCarveCellsSafe(
   survey = false,
 ): boolean {
   const n = data.resolution, cell = data.cell, half = data.size / 2, size = data.size
-  const reach = c.clearRadius + CAVERN_REACH + 3 * cell
-  const ix0 = Math.max(0, Math.floor((c.centreX - reach + half) / cell))
-  const ix1 = Math.min(n - 1, Math.ceil((c.centreX + reach + half) / cell))
-  const iz0 = Math.max(0, Math.floor((c.centreZ - reach + half) / cell))
-  const iz1 = Math.min(n - 1, Math.ceil((c.centreZ + reach + half) / cell))
-  if (ix0 <= 1 || ix1 >= n - 2 || iz0 <= 1 || iz1 >= n - 2) return false
+  const bounds = carveWindow(data, c)
+  if (!bounds) return false
+  const { ix0, ix1, iz0, iz1 } = bounds
 
   const v = data.layout.volcano
   const lake = data.lava.lake
@@ -646,7 +655,12 @@ export function extendCavernDescent(
             }
             c.branches = [...branches, pocket]
             Object.assign(c, recomputeCavernBounds(c))
-            if (c.clearRadius > 180) continue
+            // The tile veto is independent of grade. On a coastal hill it
+            // can reject every descent before the dense roof survey.
+            if (c.clearRadius > 180 || !carveWindow(data, c)) {
+              pt.blocked.add(side * bend)
+              continue
+            }
             if (!clearOfCaves(data, existing, c.centreX, c.centreZ, c.clearRadius, 36)) continue
 
             // Audit the new void densely in its own frame. Use the full pocket crown

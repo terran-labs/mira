@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { uniform } from 'three/tsl'
+import { float, uniform, vec3 } from 'three/tsl'
 import { params } from '../../shared/params'
 import { qualityProfile } from '../../src/core/quality'
 import type { Game } from '../../src/core/Game'
@@ -10,7 +10,10 @@ import { currentTerrainSettings, KIND_ALPINE } from '../../src/world/terrain/set
 import { createLeadEdgeMaterial, createSeaIceMaterial } from '../../src/world/terrain/seaIce'
 import { apronGeometry, createLeadWater } from '../../src/world/terrain/volcanics'
 import { buildBedTexture, createWaterSurface } from '../../src/world/water/surface'
-import { Underwater } from '../../src/world/water/underwater'
+import { openWaterLight, submergedColour, submergedContrast, Underwater } from '../../src/world/water/underwater'
+import { underwaterLook, waterTransmission } from '../../src/world/water/waterEffectsMath'
+import { MOBILE_CAPILLARY_MAX_FOOTPRINT, mobileOceanSlope } from '../../src/world/water/capillary'
+import { runShader, sumOf } from '../lib/shaderSum'
 import { heightFog, weatherFog } from '../../src/world/weather/fog'
 import { shaderScopeErrors } from '../lib/shaderScope'
 
@@ -48,6 +51,37 @@ function buildWithFog(
     underwater.dispose()
   }
 }
+
+it('resolves mobile ocean facets near the eye and fades them before the distant branch skips them (#1584)', () => {
+  const slope = (x: number, footprint: number, gain = 1) => runShader(() =>
+    mobileOceanSlope(float(x), float(0), float(0), float(0), float(1 / footprint), float(gain)))
+  const near = MOBILE_CAPILLARY_MAX_FOOTPRINT / 20
+  expect(slope(0, near)).not.toEqual(slope(near, near))
+  for (const x of [0, 1, 100]) {
+    for (const value of [...slope(x, near, 0), ...slope(x, MOBILE_CAPILLARY_MAX_FOOTPRINT)]) expect(value).toBeCloseTo(0, 7)
+  }
+})
+
+it('loses the bed and wave silhouette in the same directional light as open water (#1584)', () => {
+  for (const depth of [5, 23, 50]) {
+    const look = underwaterLook(depth)
+    const far = float(waterTransmission(16 / look.extinction, look.extinction))
+    for (const y of [-0.05, 0, 0.15]) {
+      const tint = vec3(look.red, look.green, look.blue)
+      const sky = tint.mul(openWaterLight(float(y), float(1), float(0.3)))
+      const background = sumOf(sky)
+      expect(background[1]).toBeGreaterThan(look.green)
+      for (const incident of [vec3(0, 0, 0), vec3(1, 2, 3)]) {
+        const colour = sumOf(submergedColour(incident, sky, far))
+        colour.forEach((c, i) => expect(c).toBeCloseTo(background[i], 7))
+        // The phone uses straight alpha over the already lit background.
+        const [alpha] = sumOf(submergedContrast(far))
+        sumOf(incident).forEach((c, i) => expect(c * alpha + background[i] * (1 - alpha)).toBeCloseTo(colour[i], 7))
+        expect(sumOf(submergedColour(incident, sky, float(1)))).toEqual(sumOf(incident))
+      }
+    }
+  }
+})
 
 describe('compile-time mobile water shader tier (#445, #151)', () => {
   it('activates for sea, river, and still on mobile profile, unifies sea+river WGSL/GLSL into one native pipeline, and stays smaller than the desktop shader', () => {
@@ -139,6 +173,8 @@ describe('compile-time mobile water shader tier (#445, #151)', () => {
       // Mobile sea and river emit byte-for-byte identical vertex + fragment code so WebGPU compiles ONE native pipeline.
       expect(mobileSeaF16.vertex).toBe(mobileRiverF16.vertex)
       expect(mobileSeaF16.fragment).toBe(mobileRiverF16.fragment)
+      // Never march the same column twice on the phone.
+      expect(mobileSeaF16.fragment).not.toContain('underwaterShaftsF16')
       expect(mobileSeaF32.vertex).toBe(mobileRiverF32.vertex)
       expect(mobileSeaF32.fragment).toBe(mobileRiverF32.fragment)
       expect(mobileSeaGlsl.vertex).toBe(mobileRiverGlsl.vertex)

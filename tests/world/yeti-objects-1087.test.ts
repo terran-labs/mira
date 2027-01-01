@@ -11,7 +11,7 @@ const ground = (x: number, z: number) => .14 * x - .08 * z + .09 * Math.sin(1.2 
 const patches = {
   shelter: (x: number, z: number) => Math.abs(x) < 2.6 && z < -6,
   windbreak: (x: number, z: number) => x < -3 && z < -2.4,
-  rack: (x: number, z: number) => x < -5 && z > -2.4,
+  rack: (x: number, z: number) => x > 7.2 && z > 0 && z < 3.4,
   sled: (x: number, z: number) => x > 5.6 && x < 7.4 && z > -4 && z < 2,
   smallSled: (x: number, z: number) => x > 7.55 && z > -4 && z < 2,
   sign: (x: number, z: number) => x > 4 && z > 3,

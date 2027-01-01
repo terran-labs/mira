@@ -3,8 +3,23 @@ import { attribute, mix, normalViewGeometry, positionGeometry, positionViewDirec
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { markStaticCurveTree } from '../curve'
 import { retire } from '../../core/retire'
-import { court, gem, manta, orbit, sentinels } from './shapes'
+import { necklace, orbits } from './constellation'
+import { bays } from './bays'
+import { vessel } from './vessels'
+import { court, gem, manta, orbit, spire } from './shapes'
+import { LodField, lodViewFactor, registerLodKind } from '../lod/lodTransitions'
+import { lodDitherKeep } from '../lod/lodFadeNode'
+import { defineParam } from '../../../shared/params'
 import type { Flight } from './flight'
+
+const reach = defineParam({
+  id: 'lod.lunarCourt', label: 'Alien court ornament distance, metres', group: 'Graphics', scope: 'client',
+  default: 315, min: 120, max: 700, step: 5,
+})
+const kind = registerLodKind({
+  id: 'moon.citadel', levels: ['court', 'harbour', 'skyline'], transition: 'dither', shadow: 'separate',
+  reaches: () => [reach.value, reach.value * 2],
+})
 
 /** Build the TSL graph only after a lunar site has been found. */
 export function sculpture(ground: (x: number, z: number) => number) {
@@ -21,9 +36,19 @@ export function sculpture(ground: (x: number, z: number) => number) {
   const opal = mix(vec3(.24, .08, .63), vec3(.03, .67, .68), shift)
   const pulse = sin(clock.mul(1.6).add(phase)).mul(.19).add(.96)
   carapace.colorNode = ink.rgb.add(opal.mul(rim).mul(.36))
-  carapace.emissiveNode = ink.rgb.mul(ink.w.mul(pulse).add(.11))
+  const signals = bays.map(() => ({ beacon: uniform(0), reply: uniform(0) }))
+  let emission = ink.w.max(0).mul(pulse)
+  for (const [i, signal] of signals.entries()) {
+    // The per-vertex channel is constant across each signalling facet.
+    emission = emission.add(ink.w.equal(-1-i).select(signal.beacon.mul(8).add(.54), 0))
+      .add(ink.w.equal(-4-i).select(signal.reply.mul(9).add(.75), 0))
+  }
+  carapace.emissiveNode = ink.rgb.mul(emission.add(.11))
     .add(opal.mul(rim.mul(.92).add(.047)))
 
+  const field = new LodField(kind, 1)
+  const distances = [0, 0]
+  carapace.maskNode = lodDitherKeep(uniform(1).onObjectUpdate(({ object }) => object?.userData.lodFade ?? 1))
   const meshes: T.Mesh[] = []
   function add(g: T.BufferGeometry, name: string, parent = root, material: T.Material = carapace) {
     const m = new T.Mesh(g, material)
@@ -36,32 +61,17 @@ export function sculpture(ground: (x: number, z: number) => number) {
   }
   const { solid, inlay, feet } = court(ground)
   add(solid, 'court').castShadow = true
-  add(inlay, 'inlay')
-  const sentry = sentinels(ground)
-  const pylons = add(sentry.geometry, 'sentinels')
-  const pool = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, color: 0x775dff })
-  pool.opacityNode = uv().sub(.5).length().mul(2).oneMinus().clamp().pow(2).mul(.68)
-  const discs = new T.PlaneGeometry(7, 7, 10, 10).rotateX(-Math.PI / 2)
-  const reflections = new T.InstancedMesh(discs, pool, sentry.pools.length)
-  reflections.name = 'alien-reflections'
-  sentry.pools.forEach(({ x, y, z }, i) => {
-    const plane = new T.Matrix4().makeTranslation(x, y + .06, z)
-    plane.elements[1] = (ground(x + 2, z) - ground(x - 2, z)) / 4
-    plane.elements[9] = (ground(x, z + 2) - ground(x, z - 2)) / 4
-    reflections.setMatrixAt(i, plane)
-  })
-  registerAcrossWater(reflections, 'above')
-  meshes.push(reflections)
-  root.add(reflections)
-
-  const core = add(gem(3.05), 'opal')
-  const rings = [add(orbit(5.5, true), 'latitude'), add(orbit(6.65, false), 'longitude')]
+  const insets = add(inlay, 'inlay')
+  const core = add(spire(), 'opal')
+  core.scale.set(2.2, 2.58, 2.2)
+  const rings = [add(orbit(18, true), 'latitude'), add(orbit(24, false), 'longitude')]
+  const visitors = bays.map((_, i) => add(vessel(i), 'visitor-' + i))
   const mother = add(manta(), 'manta')
   mother.castShadow = true
   const scout = new T.Group()
   root.add(scout)
   const pearl = add(gem(1.35), 'scout-pearl', scout)
-  const gyros = [add(orbit(3.1, false), 'gyro-inner', scout), add(orbit(3.85, true), 'gyro-outer', scout)]
+  const gyro = add(orbit(3.85, true), 'gyro', scout)
   const down = new T.Vector3(0, -1, 0), axis = new T.Vector3()
   const beams = [mother, scout].map((craft, i) => {
     const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide })
@@ -73,19 +83,54 @@ export function sculpture(ground: (x: number, z: number) => number) {
     const cone = add(new T.CylinderGeometry(i ? .16 : .41, 1, 1, 48, 1, true), 'scan', root, m)
     return { craft, cone, strength }
   })
+  const jewels = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false })
+  // Analytic dispersion instead of sampling a second scene colour pass.
+  const glint = sin(phase.add(facing.mul(11)).add(clock.mul(.86))).mul(.5).add(.5)
+  const edge = facing.oneMinus().pow(3)
+  jewels.colorNode = mix(ink.rgb, ink.brg, glint.mul(.48)).mul(ink.w.add(.65))
+    .add(vec3(.48, .72, 1).mul(edge.mul(1.6).add(glint.pow(7).mul(.6))))
+  const density = uniform(1).onObjectUpdate(({ object }) => object?.userData.lodFade ?? 1)
+  jewels.opacityNode = ink.w.mul(.34).add(.24).add(edge.mul(.65)).clamp().mul(density)
+  const arrays = orbits.map((o,i) => add(necklace(o), 'constellation-' + i, root, jewels))
   markStaticCurveTree(root)
+
+  const fine = [insets, gyro, arrays[0]]
+  const medium = [...rings, pearl, ...visitors, arrays[1], arrays[2]]
+  // Keep the hull and manta as stable casters. Only ornament changes tier.
+  function detail(dt: number, distance: number, fov: number, far: number) {
+    field.begin()
+    if (!root.visible) return
+    distances[0] = reach.value * Math.min(1, far/1200)
+    distances[1] = distances[0] * 2
+    const level = field.step(0, Math.max(0, distance-72)*lodViewFactor(fov), dt, distances)
+    const share = (last: number) => (level <= last ? field.mix[0] : 0) + (field.from[0] <= last ? 1-field.mix[0] : 0)
+    for (const m of fine) m.visible = (m.userData.lodFade = share(0)) > 0
+    for (const m of medium) m.visible = (m.userData.lodFade = share(1)) > 0
+  }
 
   function animate(f: Flight, player: T.Vector3) {
     const t = clock.value = f.time
-    core.position.y = 27 + .48 * Math.sin(t * .67)
+    core.position.y = 57 + .48 * Math.sin(t * .67)
     core.rotation.y = t * .34
     pearl.rotation.y = -t
-    pylons.position.y = .28 * Math.sin(t)
+    gyro.rotation.set(1.12, t * 1.1, .91, 'YXZ')
     rings.forEach((m, i) => {
       const sign = i ? -1 : 1
       m.position.copy(core.position)
-      m.rotation.set(.6 + .4 * i, sign * t * .32, .4 * sign, 'YXZ')
-      gyros[i].rotation.set(1.12, sign * t * 1.1, sign * .91, 'YXZ')
+      m.rotation.set(.46 + .86 * i, sign * t * .17, .46 * sign, 'YXZ')
+    })
+    arrays.forEach((m,i) => {
+      const o = orbits[i]
+      m.position.y = o.y + .56*o.size*Math.sin(t*.73+i*2)
+      m.rotation.set(o.tilt, t*o.rate, .064*Math.sin(t*.32+i), 'ZXY')
+      m.scale.setScalar(1+.032*Math.cos(t*.61+i))
+    })
+    visitors.forEach((ship, i) => {
+      const v = f.visitors[i]
+      signals[i].beacon.value = v.beacon
+      signals[i].reply.value = v.reply
+      ship.position.copy(v.position)
+      ship.rotation.set(.1*v.reply, -bays[i].angle - Math.PI/2 + .48*v.lift, .15*v.lift, 'YXZ')
     })
     beams.forEach(({ craft, cone, strength }, i) => {
       const focus = i === f.responding ? f.strength : 0
@@ -94,7 +139,7 @@ export function sculpture(ground: (x: number, z: number) => number) {
       const dx = player.x - pos.x, dz = player.z - pos.z
       craft.rotation.set(.06 * Math.sin(.4 * t) + focus * Math.atan2(dz, 18) * .42,
         .16 * Math.sin(.29 * t), .11 * Math.cos(.38 * t) - focus * Math.atan2(dx, 18) * .42)
-      cone.visible = !i || focus > 0
+      cone.visible = !i || (pearl.visible && focus > 0)
       strength.value = (i ? 0 : .1) + focus * .32
       cone.position.set(0, i ? -.95 : -1.7, i ? 0 : -2).applyQuaternion(craft.quaternion).add(pos)
       axis.copy(player).sub(cone.position)
@@ -112,13 +157,13 @@ export function sculpture(ground: (x: number, z: number) => number) {
     for (const m of meshes) {
       if (m.material !== carapace) {
         unregisterAcrossWater(m)
-        const material = m.material as T.Material
-        material.dispose()
+        if (m.material !== jewels) (m.material as T.Material).dispose()
       }
       m.geometry.dispose()
     }
+    jewels.dispose()
     carapace.dispose()
     retire(root)
   }
-  return { root, meshes, animate, dispose, solid, feet }
+  return { root, meshes, animate, detail, dispose, solid, feet }
 }
