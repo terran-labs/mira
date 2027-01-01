@@ -18,12 +18,8 @@ const EYE = 9.64, SHOWS = { night: .5, day: .1 } as const, WATCHED = { night: 8,
 const FIRST = [18, 74] as const
 /** Hulls of those who open the same link rest this far apart in up to so many rows, metres, no further round her than so many radians: all behind each other's lens. */
 const HULLS = 8.4, ROWS = 3, ROUND = .8
-/**
- * At night the lens looks at her against what light there is: into the glow of a sun less than this far under the horizon (the sine of
- * its height), or else with the moon behind the visitor. From wherever the circle happened to put them she was a dark cone on a dark
- * sky (27 December 2026). The hull stays inside or outside her circle, no further round than `SWING` radians: in her way she would dive under it.
- */
-const GLOW = -.2, SWING = .6
+// At dusk favour the afterglow, but only within a cheek view.
+const GLOW = -.2, SWING = .43
 /**
  * And no further than this from where her eye comes to rest, metres at full size. She leans to the middle of her circle, so to a visitor
  * outside it she leaned away, and was a tenth smaller than from inside (27 December 2026).
@@ -43,13 +39,18 @@ export function whaleSwell(site: WhaleSite, watch: WhaleWatch): number {
   return Math.max(-site.scale, Math.min(site.scale, wave)) * watch.lift
 }
 
-/** Where on the compass her visitor rests, by the light, for a circle she is at `arc` of: the angle from her to them. */
-function litFrom(heavens: WhaleSky, target: THREE.Vector3, arc: number): number {
-  const [x, y, z] = heavens.sun, inward = arc + Math.PI, moon = target.x !== -x || target.y !== -y || target.z !== -z
-  const wanted = y > GLOW ? Math.atan2(-z, -x) : moon ? Math.atan2(target.z, target.x) : inward
-  const round = Math.atan2(Math.sin(wanted - inward), Math.cos(wanted - inward)), side = Math.abs(round) > Math.PI / 2 ? Math.PI : 0
-  const off = Math.atan2(Math.sin(round - side), Math.cos(round - side))
-  return inward + side + Math.max(-SWING, Math.min(SWING, off))
+/** The raised whale studies the sky at the target bearing plus a right
+ * angle (WhaleWatch). Her two cheeks therefore face along the horizontal
+ * projection of the target and its opposite, wherever her orbit put her.
+ * Stay a little towards the jaw, on the side that catches the light. */
+function cheekFrom(heavens: WhaleSky, target: THREE.Vector3): number {
+  const cheek = Math.atan2(target.z, target.x)
+  const [x, y, z] = heavens.sun
+  if (y <= GLOW) return cheek - .23
+  const glow = Math.atan2(-z, -x)
+  const side = Math.cos(glow - cheek) >= 0 ? cheek : cheek + Math.PI
+  const offset = Math.atan2(Math.sin(glow - side), Math.cos(glow - side))
+  return side + THREE.MathUtils.clamp(offset, -SWING, SWING)
 }
 
 /**
@@ -63,7 +64,7 @@ export function whaleSeat(site: WhaleSite, size: number, sea: number, t: number)
   // Through a night's watch she stands still, until its 74th second, at the place the whole circle's motion has at its 37th.
   const at = night ? t + 37 - own : t
   const arc = site.bearing + who * Math.PI + at * 2 * Math.PI / 380
-  const orbit = WHALE_ORBIT * site.scale, away = Math.min(FURTHEST, AWAY * site.scale), from = night ? litFrom(heavens, light.target, arc) : arc + Math.PI
+  const orbit = WHALE_ORBIT * site.scale, away = Math.min(FURTHEST, AWAY * site.scale), from = night ? cheekFrom(heavens, light.target) : arc + Math.PI
   const her = { x: site.x + orbit * Math.cos(arc), z: site.z + orbit * Math.sin(arc) }
   const guest = { id: 0, x: her.x + away * Math.cos(from), y: sea + .7, z: her.z + away * Math.sin(from), vx: 0, vz: 0, radius: 2.8 }
   const when = night ? 'night' : 'day', watch = new WhaleWatch(who), eye = new THREE.Vector3(), aim = new THREE.Vector3(), snout = new THREE.Vector3()
