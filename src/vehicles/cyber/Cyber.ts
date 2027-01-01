@@ -43,6 +43,7 @@ import {
 import { LEGACY_TURN_SHARE, smoothWheelSteer, steerRig, wheelYaw, type SteerLimits, type SteerOut } from '../chassis/SteeringRig'
 import { finStability, reliefArm, type FinOut, type FinState, type FinTune } from '../chassis/ChassisStability'
 import { DEFAULT_THRUSTERS, ThrusterPack, type ThrusterInput, type ThrusterTune } from '../chassis/ThrusterPack'
+import { LandingJets } from './LandingJets'
 import {
   CYBER_CONFIG, CYBER_REST_HEIGHT, LEVIATHAN_REST_HEIGHT,
   THRUST_PITCH_ACCEL, THRUST_ROLL_ACCEL, THRUST_RATE_DAMP,
@@ -53,7 +54,7 @@ import {
 } from './params'
 import {
   BAJA_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, LEVIATHAN_SHAPE, OFFROAD_SHAPE, CYBER_FRONT, CYBER_REAR, CYBER_HALF_LENGTH,
-  cyberHullPoints, cyberShapeFor, levelRun, type CyberShape,
+  cyberArches, cyberHullPoints, cyberMaxHubY, cyberShapeFor, levelRun, type CyberShape,
 } from './shape'
 import { coverFrame, cyberSolarArray, cyberSolarDelay, solarReach } from './solarTonneau'
 import { mountSkin } from '../skins/mountSkin'
@@ -424,6 +425,8 @@ export class Cyber extends Vehicle {
   thrusterMode: CyberThrusterMode = 'off'
   private readonly thrusterTune: ThrusterTune = { ...DEFAULT_THRUSTERS }
   private readonly thrusters: ThrusterPack
+  private readonly landingJets = new LandingJets()
+  private readonly frontClearance: number
   /** Dedicated air-arming latch for cold-gas thrusters (#712, #778), kept separate from wheel-gyro airAttitude. */
   private readonly thrusterArming = createAirGyroState()
 
@@ -627,6 +630,9 @@ export class Cyber extends Vehicle {
     this.wheels = build.wheels
     const n = this.wheelCount = build.wheels.length
     this.hasThrusters = build.hasThrusters
+    this.frontClearance = build.isTracks ? Infinity : cyberMaxHubY(
+      cyberArches(build.config), build.shape.ground, this.wheelZ(build.wheels[0]), build.baseRadius,
+    ) - build.restHubY
     this.tyre = build.tyreMul * cyberTireScale.value
     this.lift = cyberSuspensionLift.value
     this.thrusters = new ThrusterPack(this.thrusterTune)
@@ -907,9 +913,11 @@ export class Cyber extends Vehicle {
     const power = Math.max(0.2, cyberPower.value) * build.powerScale * BASE_SPECIFIC_POWER * share
     SUSP_TUNE.damping = build.damping
     springRates(share, travel, Math.max(1, gravity), SUSP_TUNE, 1, RATES)
-    // The launch squat (#922): while armed the rear springs sit this much lower in their own travel and the front
-    // holds or rises (launch.squatFront), so the truck rakes back as a loaded start does.
-    const launchDrop = this.launch.drop(travel), launchFront = this.launch.frontDrop(travel)
+    // Cyber crouches nose first. Leave the fender margin and a little room for
+    // spring overshoot. The shared launch gesture and Omega's rake stay unchanged.
+    const clearance = this.frontClearance + this.lift - Math.max(0, radius - build.baseRadius)
+    const launchFront = Math.min(this.launch.drop(travel), Math.max(0, clearance - 0.005))
+    const launchDrop = launchFront * 0.22
 
     const freeRoll = this.thrusterMode === 'boost'
     const creepBaseTarget = this.creep ? Math.sign(rawThrottle) * CYBER_CREEP_SPEED : 0
@@ -1337,6 +1345,21 @@ export class Cyber extends Vehicle {
 
     // Cold-gas thrusters via shared chassis ThrusterPack (Standard config 0 only).
     const thr = this.stepThrusters(dt, false, r00, r10, r20, r01, r11, r21, r02, r12, r22, avx, avy, avz, armedThrThrottle, thrArmed.brakes, flare)
+    if (this.hasThrusters && grounded > 0) this.landingJets.ground(dt)
+    // Check raw controls too. A held pedal may still be waiting for air arming.
+    if (this.hasThrusters && human && airArmable && !this.input.special && !brakes &&
+        !rawThrottle && Math.abs(this.input.x) <= 0.1 && Math.abs(this.input.w) <= 0.1 && !this.thrusterActive) {
+      const jets = this.thrusters.out
+      this.landingJets.fire(dt, this.terrain, p, v, q, w, gravity * b.gravityScale(), this.restHeight(),
+        this.thrusterTune, jets, m, this.inertia)
+      if (jets.firing) {
+        fx += r01 * jets.fy; fy += r11 * jets.fy; fz += r21 * jets.fy
+        tx += r00 * jets.tx + r02 * jets.tz
+        ty += r10 * jets.tx + r12 * jets.tz
+        tz += r20 * jets.tx + r22 * jets.tz
+        this.setThrust(jets.belly ? 'lift' : 'attitude', Math.min(1, jets.belly || 0.45 * jets.firing))
+      }
+    } else this.landingJets.disengage()
     fx += thr.fx; fy += thr.fy; fz += thr.fz
     tx += thr.tx; ty += thr.ty; tz += thr.tz
 
@@ -1604,6 +1627,7 @@ export class Cyber extends Vehicle {
   private resetTransientState(): void {
     this.contactNormals.resetAll()
     this.thrusters.refill()
+    this.landingJets.reset()
     this.thrusterFuel = 1
     this.handbrake = false
     this.driftTrial.reset()
