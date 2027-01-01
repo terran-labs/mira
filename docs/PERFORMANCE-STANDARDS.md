@@ -1264,13 +1264,13 @@ The terrain worker surveys tangents from the spiral to the launch loop after gra
 canyon road. It hands the page the exit bearing, rise, road end, parking place and ship
 mounts with the heights. The town uses one opaque mesh for its roads. Wheel colliders
 and the road sampler follow the same triangles, including the bank transitions.
-The garden shares the port's stone. Its roof and terraces have collision at entry.
+The garden borrows the port finish and adds matte planted beds on a private copy. Its roof and terraces have collision at entry.
 From a distant canyon the first view uses the untextured rings and crowns.
 At reveal a worker starts painting the alders during the descent. The close
 terraces, amber glass and grove prepare out of sight in slices and wait for the
 hidden mesh queue. The seven homes, raised walks and pedestrian details share
 the stone and glass batches. All recessed rooms share one more opaque
-draw on the close level. Their wall coordinates supply depth, trim and
+draw. Their wall coordinates supply depth, trim and
 furnishings without a texture. Both levels of the ground shade the sand
 at the eight foundations directly. No individual lamp adds a draw.
 The Medium limit including the road is 105,000 triangles in seven draws.
@@ -1278,8 +1278,11 @@ If painting fails during play, the close garden uses the same untextured palms
 as its other beds. Only an arrival under cover can paint leaves on the page.
 A return near the town prepares them under cover instead. At the reference
 field of view, the distance levels meet around 245 m with a margin on either side.
-When the landing is within 400 m of town, the garden prepares under cover
-and holds its planted level to 400 m even with a wide portrait lens.
+When the landing is within 400 m, both levels prepare under cover. The
+landing has a 40,000 triangle limit including the road. The glass and rooms
+stay in place while the planting and deck exchange detail through the shared
+plant dither. The straight measures from its own elevated centre line so its
+lane markings stay sharp all the way to the launch loop.
 The garden paints only the alder foliage and bark in a 512 square atlas, at
 the same density as the 1024 square forest atlas.
 On a lobby descent, the colony starts as soon as the sampler uses the new

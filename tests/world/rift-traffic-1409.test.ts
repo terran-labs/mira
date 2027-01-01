@@ -129,7 +129,8 @@ it('borrows base stone before any base is built and follows the correct level of
       // At either distance the visible meshes must be in the covered
       // preparation set, with room for the whole town on Medium.
       const count=()=>{
-        town.draw()
+        town.draw(0)
+        town.draw(2)
         const active=all.filter(m=>m.visible)
         expect(active.length).toBeLessThanOrEqual(7)
         expect(active.filter(m=>m.name==='Lantern terraces')).toHaveLength(1)
@@ -149,15 +150,26 @@ it('borrows base stone before any base is built and follows the correct level of
       for(const [aspect,fov] of [[16/9,65],[9/16,100]]){
         camera.aspect=aspect
         camera.fov=fov
-        for(const range of [250,286,320]){
+        for(const range of [245,250,286,320,380]){
           camera.position.set(680,410,800)
           expect(count()).toBeLessThan(near)
           camera.position.set(lane.plan.town.x+range,lane.plan.town.y+6,lane.plan.town.z)
-          expect(count()).toEqual(near)
+          const landing=count()
+          expect(landing).toBeLessThanOrEqual(40000)
+          expect(landing).toBeLessThan(near)
+          expect(all.find(m=>m.name==='Lantern galleries')?.visible).toBe(true)
+          expect(all.find(m=>m.name==='Lantern grove')?.visible).toBe(false)
           expect(all.find(m=>m.name==='Lantern glass')?.visible).toBe(true)
         }
       }
       camera.position.set(0,0,0)
+      town.draw(.01)
+      town.draw(.08)
+      const changing=all.filter(m=>m.name==='Lantern terraces'&&m.visible)
+      expect(changing).toHaveLength(2)
+      const masks=changing.map(m=>m.userData.lodFade).sort((a,b)=>a-b)
+      expect(masks[0]).toBeLessThan(-1)
+      expect(masks[0]+masks[1]).toBeCloseTo(-1)
       expect(count()).toEqual(near)
       // A pilot pressing against the roof from below stays in the dome.
       const pilot=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(3,107,2).setLinvel(0,12,0))
@@ -166,7 +178,9 @@ it('borrows base stone before any base is built and follows the correct level of
       expect(pilot.translation().y).toBeLessThan(111)
       world.removeRigidBody(pilot)
       const used=[...town.meshes()].map(m=>m.material)
-      expect(used).toContain(materials.solid)
+      // The town owns its copy of the stone so the port never inherits its mask.
+      expect(used).not.toContain(materials.solid)
+      expect(materials.solid.maskNode).toBeNull()
       expect(used).not.toContain(materials.glass)
       // Stone, amber panes, planted crowns and one shared room shader.
       expect(new Set(used).size).toBe(4)

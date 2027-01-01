@@ -64,15 +64,16 @@ export function homeSites(town:TownSite,ground:Bed,point:Point){
   return homes
 }
 
-export function* neighbourhood(homes:Home[],kit:Kit,far:boolean,solid:boolean){
+export function* neighbourhood(homes:Home[],kit:Kit,far:boolean,solid:boolean,landing=false){
   const {point,face,wall,barrier,pane,dome,palm,rosette,ivory,amber,cream,liner,litStone,moss,cyan}=kit
   const up=new Vector3(0,1,0)
-  const step=far?16:8
+  const step=far&&!landing?16:8
   for(const [n,{p,r,base,spire}] of homes.entries()){
     const at=(i:number,w:number,h:number)=>point(i,w,h).add(p)
     const level=(a:number,y:number,b:number,h:number,color:Paint,hard=true)=>{
       for(let i=0;i<128;i+=step){
         const q=[at(i,a,y),at(i+step,a,y),at(i+step,b,h),at(i,b,h)] as const
+        if(landing&&color===liner&&Math.abs(h-y)<=3.21)continue
         if(!far&&!solid&&color===liner&&Math.abs(h-y)<=3.21)wall(...q,Math.abs(i+101+n*7+Math.floor(y*3)))
         else face(color,...q)
         if(hard)barrier(...q)
@@ -97,11 +98,11 @@ export function* neighbourhood(homes:Home[],kit:Kit,far:boolean,solid:boolean){
     level(r*.73,0,r*.58,1.35,litStone)
     level(r*.58,1.35,r*.57,1.64,amber)
     level(r*.57,1.64,0,1.64,moss)
-    if(!far&&!solid){
+    if((!far||landing)&&!solid){
       level(r*.92,.045,r*.9,.045,cream,false)
       level(r*.90,.045,r*.76,.045,litStone,false)
       level(r*.76,.045,r*.73,.045,amber,false)
-      for(let j=0;j<10;j++){
+      for(let j=0;j<(landing?4:10);j++){
         const i=(j*49+n*5)%128
         const outer=j>=6
         const p=at(i,r*(outer?.96:.22+.061*j),outer?.06:1.64)
@@ -112,7 +113,7 @@ export function* neighbourhood(homes:Home[],kit:Kit,far:boolean,solid:boolean){
       level(r*.71,0,r*.4,r*.52,moss,false)
       level(r*.4,r*.52,0,r*.64,moss,false)
     }
-    yield* dome(p,r,r*.93,far?0:2)
+    yield* dome(p,r,r*.93,far&&!landing?0:2)
     if(spire){
       const h=r*1.94
       level(1.5,0,.54,h,ivory)

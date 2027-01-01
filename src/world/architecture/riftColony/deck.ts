@@ -23,10 +23,12 @@ const bronze = [170,101,64,rim]
 const amber = [255,173,66,lamp]
 const sky = [103,243,255,lamp]
 const stone = [57,36,28,joint]
-const reveal = [38,24,20,joint]
+const soffit = [142,110,88,joint]
+const brace = [196,167,134,rim]
+const underLight = [68,178,199,lamp]
 const ceramic = [229,208,178,rim]
 
-export function deck(town:TownSite,roads:Streets, distant=false, trail?:{
+export function deck(town:TownSite,roads:Streets, distant:boolean|'landing'=false, trail?:{
   points: readonly {x:number;z:number}[]; size:number; ground:{heightAt(x:number,z:number):number}
 }) {
   const positions:number[]=[], colors:number[]=[], driving:number[]=[], guards:number[]=[]
@@ -47,7 +49,7 @@ export function deck(town:TownSite,roads:Streets, distant=false, trail?:{
     const pa={...a,y:a.y-1.1},pb={...b,y:b.y-1.1}
     // The shared material is double sided. The coloured lip and wall
     // together are the whole guard, including the taper off the bank.
-    if(distant)quad(pa,pb,v,u,ceramic)
+    if(distant===true)quad(pa,pb,v,u,ceramic)
     else {
       const p={...u,y:u.y-.43},q={...v,y:v.y-.43}
       quad(pa,pb,q,p,stone,guards)
@@ -55,8 +57,15 @@ export function deck(town:TownSite,roads:Streets, distant=false, trail?:{
     }
   }
   for(const line of [roads.left,roads.right,roads.entry,roads.climb,roads.runout,roads.loop]){
-    for(let i=line===roads.loop?1:2;i<line.length;i++){
-      const a=line[i-1],b=line[i]
+    // Only the drawn silhouette skips stations. The wheel surface and
+    // the two ends of every road always use the original samples.
+    const spiral=line===roads.climb
+    const crest=line.length-76
+    for(let first=line===roads.loop?0:1;first<line.length-1;){
+      const stride=distant==='landing'&&spiral&&first<crest?3:1
+      const i=Math.min(stride===3?crest:line.length-1,first+stride)
+      const a=line[first],b=line[i]
+      first=i
       const mouth=line===roads.entry||line===roads.right||line===roads.runout
       const leftToGo=mouth?line.length-1-i:100
       const flare=(d:number)=>Math.max(0,1-d/8)**2
@@ -101,12 +110,17 @@ export function deck(town:TownSite,roads:Streets, distant=false, trail?:{
       const u=base(al),v=base(ar),w=base(br),x=base(bl)
       // A recessed expansion joint across the soffit. Keep the deck
       // opaque and non-emissive right up to the luminous guard cap.
-      if(!distant&&i%4===0){
-        const lip=(p:P,q:P)=>({x:p.x+(q.x-p.x)*.05,y:p.y+(q.y-p.y)*.05+.034,z:p.z+(q.z-p.z)*.05})
-        const l=lip(u,x),r=lip(v,w)
-        quad(u,v,r,l,reveal)
-        quad(l,r,w,x,stone)
-      }else quad(u,v,w,x,stone)
+      const rib=spiral&&i<=crest&&(i-1)%6===0
+      if(rib){
+        const t=.42/stride
+        const lip=(p:P,q:P)=>({x:p.x+(q.x-p.x)*t,y:p.y+(q.y-p.y)*t-.14,z:p.z+(q.z-p.z)*t})
+        const l=lip(x,u),r=lip(w,v)
+        quad(u,v,r,l,soffit)
+        quad(l,r,w,x,brace)
+        // Inset pool just under the outer guard. It faces the street.
+        const mark=(p:P,q:P,d:number)=>({x:p.x+(q.x-p.x)*d,y:p.y+(q.y-p.y)*d-.055,z:p.z+(q.z-p.z)*d})
+        quad(mark(l,r,.044),mark(l,r,.145),mark(x,w,.145),mark(x,w,.044),underLight)
+      }else quad(u,v,w,x,spiral?soffit:stone)
     }
   }
   if(trail&&!distant){
@@ -141,12 +155,15 @@ export function deck(town:TownSite,roads:Streets, distant=false, trail?:{
     else{
       // Continue the blue pool across the apron, including the two
       // junctions. No second layer coplanar with the tyre surface.
-      const bands=[-width,-width+3,0,width-3,width]
-      const tones=[wash[8.52],wash[6],wash[3],wash[6],wash[8.52]]
+      const bands=[-width,-width+.48,-width+3,-width+6,-3,-.12,.12,3,width-6,width-3,width-.48,width]
+      const ink=[sky,wash[8.52],wash[6],paving,worn,amber,worn,paving,wash[3],wash[6],sky]
       for(let i=1;i<bands.length;i++){
         const l=bands[i-1],r=bands[i]
-        quad(at(l,from),at(l,to),at(r,to),at(r,from),tones[i-1],driving)
-        colors.splice(colors.length-8,8,...tones[i],...tones[i])
+        quad(at(l,from),at(l,to),at(r,to),at(r,from),ink[i-1],driving)
+        if(i===2||i===3||i===9||i===10){
+          const tone=i===3?wash[3]:i===10?wash[8.52]:wash[6]
+          colors.splice(colors.length-8,8,...tone,...tone)
+        }
       }
     }
     const bottom=(p:P)=>({...p,y:p.y-1.1})

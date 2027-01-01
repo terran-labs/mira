@@ -1,4 +1,4 @@
-import { AdditiveBlending, type BufferGeometry, FrontSide, Mesh, MeshBasicNodeMaterial } from 'three/webgpu'
+import { AdditiveBlending, type BufferGeometry, type Node, FrontSide, Mesh, MeshBasicNodeMaterial } from 'three/webgpu'
 import { nearestImage, wrapDistance } from '../../../../shared/wrap'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../core/physics'
 import { LateJob, nextFrame, runBreathing } from '../../../core/sliced'
@@ -8,20 +8,21 @@ import { gardenMaterial, orchard, startGardenPaint } from './alder'
 import { lodHysteresis, lodViewFactor, wantedLevel } from '../../lod/lodTransitions'
 import type { Station } from './roads'
 import { roomMaterial } from './rooms'
+import { daylightGlass, handover, screenMask, lanternStone } from './finish'
 import { garden, gardenHull } from './garden'
 
 type Game=ColonySite['game']
 type Site=Omit<ColonySite,'game'> & {game:Pick<Game,'world'|'camera'|'scene'|'arrivalView'>
   & Partial<Pick<Game,'warmHiddenMeshes'|'input'|'worldInView'|'pendingResumes'>>}
 
-export async function habitat({game,ground,materials,plan,staged=false}:Site,climb:Station[],cancelled:()=>boolean) {
+export async function habitat({game,ground,materials,plan,staged=false}:Site,climb:Station[],cancelled:()=>boolean,townArrival:boolean) {
   const {scene,world,camera}=game
   const {size,riftStart}=ground.data
   const {town}=plan
   const away=(p:{x:number;z:number})=>wrapDistance(p.x,p.z,town.x,town.z,size)
-  const townArrival=Boolean(riftStart && away(riftStart)<=400)
+  const landingLevel=handover()
   const defer=Boolean(game.warmHiddenMeshes && riftStart && !townArrival)
-  const far=await runBreathing(garden(town,true,climb,ground),5)
+  const far=await runBreathing(garden(town,true,climb,ground,true,townArrival),5)
   const distant=new Mesh(far.shell,materials.solid)
   distant.name='Lantern terraces'
   distant.receiveShadow=true
@@ -46,6 +47,7 @@ export async function habitat({game,ground,materials,plan,staged=false}:Site,cli
   }
 
   let disposed=false,ready=false,started=false
+  let panes:Mesh|undefined, galleries:Mesh|undefined
   let pending:LateJob|undefined
   let withdraw:(()=>void)|undefined
   let painter:ReturnType<typeof startGardenPaint>|undefined
@@ -69,14 +71,22 @@ export async function habitat({game,ground,materials,plan,staged=false}:Site,cli
       // Only the sunward exterior holds amber. Outward views from
       // under the dome keep the actual sky without a second veil.
       amber.forceSinglePass=true
-      const shell=new Mesh(near.shell,materials.solid)
+      daylightGlass(amber,materials.night)
+      const stone=townArrival?materials.solid:lanternStone(materials.solid)
+      const shell=new Mesh(near.shell,stone)
       const rooms=new Mesh(near.windows,roomMaterial(materials.night))
       rooms.name='Lantern galleries'
       const glass=new Mesh(near.glass,amber)
       const trees=grove&&leaves?new Mesh(grove,leaves):undefined
       shell.name='Lantern terraces'
       glass.name='Lantern glass'
+      panes=glass
+      galleries=rooms
       if(trees){
+        if(townArrival&&leaves){
+          const mask=screenMask()
+          leaves.maskNode=leaves.maskNode?mask.and(leaves.maskNode as Node<'bool'>):mask
+        }
         trees.name='Lantern grove'
         trees.receiveShadow=true
       }
@@ -88,6 +98,7 @@ export async function habitat({game,ground,materials,plan,staged=false}:Site,cli
       meshes.push(...hidden)
       release=()=>{
         unregisterAcrossWater(glass)
+        if(!townArrival)stone.dispose()
         leaves?.map?.dispose()
         leaves?.dispose()
         rooms.material.dispose()
@@ -132,9 +143,9 @@ export async function habitat({game,ground,materials,plan,staged=false}:Site,cli
   // seconds. A 100 m/s car has only 2.15 s to the first change of level.
   // A portrait camera widens its vertical field. Keep the planted
   // terraces in the opening shot from the nearby landing just the same.
-  const reach=[townArrival?400:245]
+  const reach=[245]
   let level=-1
-  function draw(){
+  function draw(dt:number){
     if(!started&&game.worldInView){
       started=true
       painter=startGardenPaint()
@@ -147,11 +158,14 @@ export async function habitat({game,ground,materials,plan,staged=false}:Site,cli
     const p=camera.position
     const a=nearestImage(town.x,p.x,size),b=nearestImage(town.z,p.z,size)
     const distance=Math.sqrt((a-p.x)**2+(b-p.z)**2+(town.y+42-p.y)**2)
-    const factor=lodViewFactor(camera.fov)
-    level=wantedLevel(distance*(townArrival?Math.min(1,factor):factor),reach,level,lodHysteresis.value)
+    const show=townArrival?landingLevel(distance,camera.fov,dt):undefined
+    if(!show)level=wantedLevel(distance*lodViewFactor(camera.fov),reach,level,lodHysteresis.value)
     for(const mesh of meshes){
       mesh.position.set(a,town.y,b)
-      mesh.visible=mesh===distant ? !ready||level!==0 : ready&&level===0
+      if(!show)mesh.visible=mesh===distant ? !ready||level!==0 : ready&&level===0
+      // The panes and recessed window rows match both shells exactly.
+      else if(mesh===panes||mesh===galleries)mesh.visible=ready
+      else show(mesh,mesh===distant?1:0)
     }
   }
   function dispose(){

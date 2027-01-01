@@ -5,6 +5,7 @@ import type { WorldPerson } from '../../people'
 import { nextTask } from '../../../core/sliced'
 import type { Game } from '../../../core/Game'
 import type { ColonySite } from '../../riftTraffic/colony'
+import { handover, lanternStone } from './finish'
 import { habitat } from './habitat'
 import { townRoutes } from './roads'
 
@@ -32,33 +33,56 @@ export async function makeTown({game,ground,plan,materials,staged=false}:Site,ca
   })
   await nextTask()
   if(cancelled()){built.geometry.dispose();return}
-  const far=new Mesh(deck(town,roads,true).geometry,materials.solid)
+  const start=ground.data.riftStart
+  const nearby=!!start&&wrapDistance(start.x,start.z,town.x,town.z,size)<=400
+  const stone=nearby?lanternStone(materials.solid):materials.solid
+  mesh.material=stone
+  const roadLevel=handover()
+  const crest=roads.climb[roads.climb.length-76]
+  const far=new Mesh(deck(town,roads,nearby?'landing':true).geometry,stone)
   far.name='Spoketown'
   far.receiveShadow=true
   const trail=seed===102488 && ground.data.riftStart?.x===4 && ground.data.riftStart.z===-298
     ? new Mesh(valleyLights(ground),materials.solid) : undefined
   let park:Awaited<ReturnType<typeof habitat>>
-  const draw=()=>{
-    park?.draw()
+  const draw=(dt=0)=>{
+    park?.draw(dt)
     const p=camera.position
     mesh.position.copy(image(p))
     const near=(p.x-mesh.position.x)**2+(p.z-mesh.position.z)**2
     const closeEnd=(p.x-mesh.position.x+town.x-end.x)**2+(p.z-mesh.position.z+town.z-end.z)**2
     // Stay detailed on the viaduct, including halfway between the two ends.
     far.position.copy(mesh.position)
-    mesh.visible=Math.min(near,closeEnd)<520*520
-    far.visible=!mesh.visible
+    if(nearby){
+      // Measure to the actual elevated straight. Ground underneath
+      // the bridge should not select the full road on the horizon.
+      const u=p.x-mesh.position.x+town.x-crest.x,v=p.z-mesh.position.z+town.z-crest.z
+      const dx=end.x-crest.x,dz=end.z-crest.z
+      const t=Math.min(1,Math.max(0,(u*dx+v*dz)/(dx*dx+dz*dz)))
+      const bridge=(u-t*dx)**2+(v-t*dz)**2+(p.y-crest.y)**2
+      const show=roadLevel(Math.sqrt(Math.min(near,closeEnd,bridge*6.25)),camera.fov,dt)
+      show(mesh,0)
+      show(far,1)
+    }else{
+      mesh.visible=Math.min(near,closeEnd)<520*520
+      far.visible=!mesh.visible
+    }
     if(trail){
       trail.position.set(nearestImage(0,p.x,size),0,nearestImage(-320,p.z,size)+320)
       trail.visible=(p.x-trail.position.x)**2+(p.z-trail.position.z+320)**2<240*240
     }
   }
   await nextTask()
-  if(cancelled()){built.geometry.dispose();far.geometry.dispose();trail?.geometry.dispose();return}
+  if(cancelled()){
+    built.geometry.dispose();far.geometry.dispose();trail?.geometry.dispose()
+    if(nearby)stone.dispose()
+    return
+  }
   const colliders=attachDeck(world,town,built)
   if(staged)for(const collider of colliders)collider.setEnabled(false)
   const dispose=()=>{
     park?.dispose()
+    if(nearby)stone.dispose()
     mesh.removeFromParent()
     far.removeFromParent()
     built.geometry.dispose()
@@ -79,7 +103,7 @@ export async function makeTown({game,ground,plan,materials,staged=false}:Site,ca
   await nextTask()
   if(cancelled()){dispose();return}
   try {
-    park=await habitat({game,ground,plan,materials,staged},roads.climb,cancelled)
+    park=await habitat({game,ground,plan,materials:{...materials,solid:stone},staged},roads.climb,cancelled,nearby)
   } catch(error) {
     dispose()
     throw error
