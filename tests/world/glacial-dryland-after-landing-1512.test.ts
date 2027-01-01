@@ -45,8 +45,9 @@ const waitTicks = (n = 5) => new Promise<void>(resolve => {
 })
 
 /**
- * Let the sliced builder take its frames until `ready`. Counted in frames and not in seconds: a busy
- * computer makes a frame slower, and every frame still does at least one piece of the work (#1949).
+ * Let the sliced builder work until `ready`. Counted in turns of a zero timer, which is what the builder
+ * waits for between its slices here, and not in seconds: on a busy computer each turn takes longer, and
+ * the builder still does at least one piece of the work in each of its own (#1949).
  */
 const framesUntil = async (ready: () => boolean, most = 10_000) => {
   for (let f = 0; f < most && !ready(); f++) await new Promise<void>(resolve => setTimeout(resolve, 0))

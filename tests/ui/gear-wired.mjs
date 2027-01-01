@@ -7,6 +7,7 @@
 import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
 import { chromium, devices } from 'playwright-core'
 import { launchCoreBrowser } from '../../tools/lib/core-browser.mjs'
+import { browserEnv } from '../../tools/lib/safe-env.mjs'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 const base = process.env.MIRA_URL ?? 'http://127.0.0.1:5198/'
@@ -22,7 +23,7 @@ const apart = (a, b) => !a || !b || a.r <= b.x || b.r <= a.x || a.b <= b.y || b.
   // Only this desktop check needs full Chromium. Keep the touch launches independent.
   const browser = await chromium.launch({
     channel: 'chrome', headless: true,
-    env: { ...process.env, NEXUS_FULL_CHROME: '1' },
+    env: { ...browserEnv(), NEXUS_FULL_CHROME: '1' },
   })
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
