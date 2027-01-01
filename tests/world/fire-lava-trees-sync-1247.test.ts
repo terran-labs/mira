@@ -17,7 +17,6 @@ import * as THREE from 'three/webgpu'
 import { initPhysics, RAPIER, groups, GROUP_ALL, GROUP_VEHICLE } from '../../src/core/physics'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { scenerySpringPhysics, terrainWaterwaysV2 } from '../../shared/previewParams'
-import { wrapDistance } from '../../shared/wrap'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -67,21 +66,6 @@ function trunksNear(x: number, z: number, radius: number): number {
   return count
 }
 
-function findIsolatedSite(
-  sites: readonly FireSite[],
-  size: number,
-  kind: FireSite['kind'],
-  predicate: (p: FireSite) => boolean,
-  sortBy: (a: FireSite, b: FireSite) => number,
-): FireSite {
-  const candidates = sites.filter(s => s.kind === kind && predicate(s)).sort(sortBy)
-  const chosen = candidates.find(c =>
-    sites.every(other => other === c || wrapDistance(c.x, c.z, other.x, other.z, size) > 7),
-  )
-  expect(chosen, `expected an isolated ${kind} site`).toBeDefined()
-  return chosen!
-}
-
 describe('Fire lava-level flora sync and collider parity (#1247)', () => {
   it('plans the exact same Fire forest for early and late joiners across sea/lava level changes', () => {
     for (const seed of [1, 7, 42]) {
@@ -126,10 +110,13 @@ describe('Fire lava-level flora sync and collider parity (#1247)', () => {
   it('removes trunk and spring colliders when rising lava hides Fire plants and restores them when lava drops', () => {
     applyPlanet('volcanic', 1)
     snapSeaLevel()
-    const data = sharedTerrain(1, currentTerrainSettings())
-    const sampler = new HeightSampler(data)
-    const g0 = plantGround(sampler, 0)
-    const sites = fireSites(sampler, g0.liquid, g0.banks, FIRE_BANK_MARGIN)
+    // Keep this drive independent of which species happen to grow on
+    // an isolated high bench. The two sync checks use the real forest.
+    const plant = (kind: FireSite['kind'], x: number, y: number): FireSite =>
+      ({ kind, x, y, z: 0, yaw: 0, scale: 1 })
+    const lowPine = plant('araucaria', -36, 6), highPine = plant('araucaria', -12, 26)
+    const lowFern = plant('fern', 12, 5), lowCycad = plant('cycad', 36, 7)
+    const sites = [lowPine, highPine, lowFern, lowCycad]
     const records = sites.map((p, index) => ({
       p,
       index,
@@ -147,38 +134,9 @@ describe('Fire lava-level flora sync and collider parity (#1247)', () => {
       THREE.BufferGeometry,
     ]
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
-    const physics = buildFireFloraPhysics(records, geos, world, data.size)
+    const physics = buildFireFloraPhysics(records, geos, world, 512)
 
     try {
-      const lowPine = findIsolatedSite(
-        sites,
-        data.size,
-        'araucaria',
-        p => p.y < 12,
-        (a, b) => a.y - b.y,
-      )
-      const highPine = findIsolatedSite(
-        sites,
-        data.size,
-        'araucaria',
-        p => p.y > lowPine.y + 15,
-        (a, b) => b.y - a.y,
-      )
-      const lowFern = findIsolatedSite(
-        sites,
-        data.size,
-        'fern',
-        p => p.y < 12,
-        (a, b) => a.y - b.y,
-      )
-      const lowCycad = findIsolatedSite(
-        sites,
-        data.size,
-        'cycad',
-        p => p.y < 12,
-        (a, b) => a.y - b.y,
-      )
-
       // 1. At normal lava level (sea = 0), lowPine is visible and physically stops a car.
       params.set(worldLavaAltitude.def.id, 0)
       snapSeaLevel()

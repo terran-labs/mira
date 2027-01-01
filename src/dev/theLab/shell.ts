@@ -89,6 +89,10 @@ async function mount() {
     const { mountHiddenGems } = await import('./hiddenGems')
     if (signal.aborted) return
     mountHiddenGems(main, signal)
+  } else if (section === 'Shareable Links') {
+    const { mountShareableLinks } = await import('./shareableLinks')
+    if (signal.aborted) return
+    mountShareableLinks(main, signal)
   } else if (section === 'Scenes') {
     const panel = document.createElement('section')
     panel.id = 'scene-panel'

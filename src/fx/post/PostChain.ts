@@ -82,6 +82,7 @@ import { cloudVolume, sampleCompositeCloud } from './clouds'
 import { CloudTemporal } from './cloudTemporal'
 import { CloudHandover } from './cloudHandover'
 import { filterCloudVolume } from './cloudStrata'
+import { keptClouds } from './cloudKept'
 import { OUTLINE_STEPS, cloudShapeStep, stepsForShape } from './cloudRelief'
 import { sampleCompositeFog, volumetricFog, volumetricFogAmount, volumetricFogSpec } from './volumetricFog'
 import { AlienSkyMesh, rayLight, skyCloudField, skyScatter } from '../../world/sky/AlienSkyMesh'
@@ -93,6 +94,10 @@ import { sunOpticsLive } from '../../world/sky/sunOptics'
 import { eclipseLive } from '../../world/sky/eclipse'
 import { CLOUD_AIR_SHARE, SHADE_CORE_COS, SHADE_GONE_COS, type GodRayFrame, type GodRayTuning, createGodRayUniforms, godRayBlur, godRayCloudOpen, godRayEmitter, godRayFrame, godRayShade, godRayStyle, godRayTaps, shaftAir, writeGodRayFrame } from './godRays'
 import { cameraMediumFor, underwaterAmountForCamera } from '../../world/water/underwater'
+import { lensFilmFor, surfacingDetail } from '../../world/water/lensFilm'
+import { liquidDaylight } from '../../world/water/daylight'
+import { waterClarity } from '../../world/water/params'
+import { waterTime } from '../../world/water/seaWaves'
 import { waterHalfWeight } from '../../world/water/sideOfSurface'
 import { seaShieldDistanceNode, seaShieldOpen, seaShieldOpenSoft } from '../../world/water/seaShield'
 import { flatFromDrawn, inlandAirStop } from '../../world/weather/waterLevelMap'
@@ -795,6 +800,10 @@ export class PostChain {
     invMeniscusWidth: uniform(0.1),
     /** Screen direction (uv, y down) in which height above the surface grows: across the line. */
     meniscusAcross: uniform(new THREE.Vector2(0, -1)),
+    /** Film detail, ripple phase, clear sunlight, drain progress. */
+    lensFilm: uniform(new THREE.Vector4(0, 0, 0, 0)),
+    /** Local underwater scatter and available sky light. */
+    filmLight: uniform(new THREE.Vector4()),
     /** The watched vehicle in the camera's space, and its guard radius (0 with none). */
     focusSubject: uniform(new THREE.Vector4(0, 0, -1, 0)),
     /** 1 while screen-space AO (GTAO) is active; 0 skips the AO texture fetch when shed or faded. */
@@ -1321,7 +1330,21 @@ export class PostChain {
     const meniscusWidth = Math.max(0.5, waterMeniscusWidth.value)
     ;(u.meniscus.value as THREE.Vector2).set(cover === 'split' ? waterMeniscusBlur.value : 0, meniscusWidth)
     u.invMeniscusWidth.value = 1 / meniscusWidth
-    if (u.meniscus.value.x > 0) {
+    const film = flashSwitches.meniscus0 ? undefined : lensFilmFor(camera)
+    const still = !!this.reducedMotion?.matches
+    const detail = surfacingDetail.value
+    const drain = film && detail && cover !== 'under' ? film.drain(still) : 0
+    const optics = u.lensFilm.value as THREE.Vector4
+    optics.set(0, 0, 0, 0)
+    if (film?.tint && detail && (u.meniscus.value.x > 0 || drain > 0)) {
+      const open = this.sun.openSky ?? 1
+      const clearSun = smooth01(1, 16, waterClarity.value) * smooth01(0, 0.18, this.sun.sunDirection.y) * open
+      const phase = still ? 0 : (waterTime() % (Math.PI * 2))
+      optics.set(detail, phase, clearSun, drain)
+      const tint = film.tint
+      ;(u.filmLight.value as THREE.Vector4).set(tint.r, tint.g, tint.b, liquidDaylight.value * open)
+    }
+    if (u.meniscus.value.x > 0 || drain > 0) {
       // World up along the camera's right and up axes; uv's y runs down the screen.
       const e = camera.matrixWorld.elements, across = u.meniscusAcross.value as THREE.Vector2
       across.set(e[1], -e[5])
@@ -1545,16 +1568,17 @@ export class PostChain {
     // The governor shedding every effect (tier 'base' on a level whose own tier draws effects) used to
     // take the cloud volume with it: the sky's flat layer came back in one frame, and since flying into a
     // cloud is what costs the frames, punching through one turned it from a volume into a shell (the
-    // owner, v26.12.800, issue 433). The volume is kept through a shed, at its cheapest: a quarter
-    // resolution and twelve steps, with no temporal pass and no full resolution high layers.
+    // owner, v26.12.800, issue 433). The volume is kept through a shed, at less than its level's own price:
+    // no full resolution high layers, and the size and steps of cloudKept.ts.
     // The same answer for the live frame and for the shed graph prepared under cover (a preset marked shed),
     // or the kept volume would be a graph nobody prepared, built in view at the first shed.
     const shedOfEffects = !effects && tier === 'base' && (preset
       ? preset.shed === true && Boolean(postValue(P.postOn, preset)) && drawsEffects(preset.tier)
       : P.postOn.value && drawsEffects(this.host.quality.postTier ?? 'full'))
     const cloudsKept = shedOfEffects
+    const kept = keptClouds(resolvedQualityProfile() === 'mobile', Number(vPostCloudScale), Number(vPostCloudSteps))
     const cloudsOn = (effects || cloudsKept) && vPostClouds > 0 && !!clouds
-    const baseCloudScale = cloudsOn ? (cloudsKept ? 0.25 : Math.max(0.25, Math.min(0.5, Math.round(Number(vPostCloudScale) * 20) / 20))) : 0.5
+    const baseCloudScale = cloudsOn ? (cloudsKept ? kept.scale : Math.max(0.25, Math.min(0.5, Math.round(Number(vPostCloudScale) * 20) / 20))) : 0.5
     const cloudScale = cloudsOn && !cloudsKept && !preset ? effectiveCloudScale(baseCloudScale) : baseCloudScale
     const aoScale = !preset && (aoOn || giOn) ? effectiveAoScale() : 0.5
     const cloudLook = cloudsOn && vPostCloudLook > 0 ? (vPostCloudLook >= 2 ? 2 : 1) : 0
@@ -1565,7 +1589,7 @@ export class PostChain {
     const cloudChromaClamp = cloudTemporal && postValue(P.postCloudChromaClamp, preset)
     const cloudLightTaps = cloudLook && vPostCloudLightTaps < 2.5 ? 2 : 3
     const cloudShape = cloudShapeStep(postValue(P.postCloudShape, preset), cloudLook)
-    const cloudSteps = cloudsOn ? (cloudsKept ? 12 : stepsForShape(Math.max(8, Math.min(32, Math.round(Number(vPostCloudSteps) / 4) * 4)), cloudShape)) : 24
+    const cloudSteps = cloudsOn ? (cloudsKept ? kept.steps : stepsForShape(Math.max(8, Math.min(32, Math.round(Number(vPostCloudSteps) / 4) * 4)), cloudShape)) : 24
     const cloudSoftEdge = cloudShape >= 2 && cloudSteps >= OUTLINE_STEPS && postValue(P.postCloudSoftEdge, preset) > 0
     const cloudClock = sharedTurnKey()
     // The froxel volume (issue 403): the level gives the slices (PRESET_TABLE: 0 below Cinematic); post.froxelFog is the preview switch.
@@ -3184,15 +3208,70 @@ export class PostChain {
           If(film.greaterThan(0.004), () => {
             // One pixel of REFERENCE_HEIGHT across the line, in uv.
             const pixel = u.meniscusAcross.mul(vec2(u.invAspect, 1)).mul(1 / REFERENCE_HEIGHT).toVar()
-            // The wedge magnifies: each side reads from nearer the line, most at mid band.
-            const bend = px.mul(u.invMeniscusWidth).mul(film).mul(u.meniscus.x).mul(-MENISCUS_BEND)
+            // Only the optical thickness varies. Keep the zero of the bend on the
+            // same signed distance as the fog, including zoom and camera roll.
+            const detail = u.lensFilm.x
+            const phase = u.lensFilm.y
+            const tangent = vec2(u.meniscusAcross.y.negate(), u.meniscusAcross.x)
+            const along = dot(at.sub(.5).mul(vec2(u.aspect, 1)), tangent).toVar()
+            const travel = sin(phase).mul(u.lensFilm.z).toVar()
+            const swell = sin(along.mul(23).add(travel)).toVar()
+            const facets = sin(along.mul(97).sub(travel.mul(2)).add(swell.mul(2))).toVar()
+            const curl = swell.mul(.16).add(facets.mul(.07)).add(1).toVar()
+            const h = px.mul(u.invMeniscusWidth).toVar()
+            const waist = float(1).div(h.mul(h).mul(5).add(1)).toVar()
+            const power = mix(float(1), curl.mul(waist.mul(1.65).add(.5)), detail)
+            const bend = h.mul(film).mul(u.meniscus.x).mul(-MENISCUS_BEND).mul(power)
             const centre = at.add(pixel.mul(bend)).toVar()
             const sum = color.sample(centre).level(float(0)).rgb.mul(MENISCUS_TAPS[0][1]).toVar()
+            const reachPx = u.meniscus.x.mul(float(1).sub(waist.mul(detail).mul(.63))).toVar()
             for (const [offset, weight] of MENISCUS_TAPS.slice(1)) {
-              const reach = pixel.mul(u.meniscus.x.mul(offset)).toVar()
-              sum.addAssign(color.sample(centre.add(reach)).level(float(0)).rgb.add(color.sample(centre.sub(reach)).level(float(0)).rgb).mul(weight))
+              const reach = pixel.mul(reachPx.mul(offset)).toVar()
+              const up = color.sample(centre.add(reach)).level(float(0)).rgb.toVar()
+              const down = color.sample(centre.sub(reach)).level(float(0)).rgb.toVar()
+              sum.addAssign(up.add(down).mul(weight))
+              // Opposite red/blue weights on the inner pair conserve a uniform field.
+              if (offset === .5) sum.addAssign(up.sub(down).mul(vec3(.047, 0, -.047)).mul(waist).mul(detail).mul(u.lensFilm.z))
             }
+            If(detail.greaterThan(0), () => {
+              const d = h.div(curl).toVar()
+              const ridge = smoothstep(0, .19, abs(d.sub(.105))).oneMinus()
+              const inside = smoothstep(0, .34, abs(d.add(.22))).oneMinus()
+              const focus = smoothstep(.25, 1, facets.mul(.72).add(swell.mul(.28)))
+              const caustic = smoothstep(0, .21, abs(d.add(.54).add(facets.mul(.075)))).oneMinus()
+              // The reflection borrows sky and water colour. Limit it in exposed
+              // light so a dark lake cannot turn into a white stripe at night.
+              const light = u.filmLight
+              const glint = float(1).sub(smoothstep(0, .36, length(at.sub(u.sunUv).mul(vec2(u.aspect, 1))))).mul(u.sunVis)
+              const sky = vec3(.67, .86, 1).mul(light.w).mul(facets.mul(.025).add(.091))
+              const sun = vec3(1, .82, .55).mul(glint).mul(focus.mul(.33).add(.09)).mul(u.lensFilm.z)
+              const reflection = sky.add(sun).mul(u.invExposure).mul(ridge)
+              const scatter = light.rgb.mul(inside.mul(.18).add(caustic.mul(focus).mul(u.lensFilm.z).mul(.36)))
+              sum.mulAssign(float(1).sub(inside.mul(.36).mul(detail)))
+              sum.addAssign(reflection.add(scatter).mul(detail))
+            })
             c.assign(mix(sharp, sum, film))
+          })
+        })
+        // On emergence a scalloped sheet drains along projected gravity. One
+        // existing scene lookup only inside the moving rim, away from the reticle.
+        If(u.lensFilm.w.greaterThan(0), () => {
+          const t = u.lensFilm.w
+          const at = uv().toVar()
+          const q = at.sub(.5).mul(vec2(u.aspect, 1)).toVar()
+          const up = u.meniscusAcross
+          const x = dot(q, vec2(up.y.negate(), up.x)).toVar()
+          const gravity = dot(q, up)
+          const beads = sin(x.mul(47).add(sin(x.mul(16)).mul(3))).toVar()
+          const edge = gravity.add(t.mul(1.36)).sub(.56).add(sin(x.mul(12)).mul(.056)).add(beads.mul(.017)).toVar()
+          const rim = smoothstep(0, .054, abs(edge)).oneMinus().mul(smoothstep(.12, .42, length(q)))
+          const fade = smoothstep(0, .14, t).mul(smoothstep(.52, 1, t).oneMinus())
+          const wet = rim.mul(fade).mul(u.lensFilm.x).mul(pw.x.oneMinus()).toVar()
+          If(wet.greaterThan(.001), () => {
+            const shift = up.mul(vec2(u.invAspect, 1)).mul(edge.mul(.28).add(.003))
+            const refracted = color.sample(at.add(shift).clamp(0, 1)).level(float(0)).rgb
+            const shine = smoothstep(0, .008, abs(edge)).oneMinus().mul(u.filmLight.w).mul(u.invExposure)
+            c.assign(mix(c, refracted.add(vec3(.08, .11, .12).mul(shine)), wet.mul(.43)))
           })
         })
         return c

@@ -2,12 +2,11 @@
  * any plants so every client leaves the same two walking paths clear. */
 import type { TerrainData } from '../terrain/generate'
 import { lavaSurfaceAt } from '../terrain/lava'
-import { kalraithObsidianZone } from '../terrain/regionalGeology'
+import { bearing, glassZone } from './survey'
 import { ROAD_WIDTH } from '../terrain/roadConstants'
 import type { HeightSampler } from '../terrain/sampler'
 import { structuralOccupancy } from '../terrain/sceneryOccupancy'
 import { classifySurface, sampleGrid } from '../terrain/surface'
-import type { ChimeSite } from './sites'
 
 /** Seconds between the first breath and its note, also the master's settling deadline. */
 export const CHIME_INTAKE = 1.42
@@ -33,15 +32,17 @@ function walks(data: TerrainData, sampler: HeightSampler, x: number, z: number, 
   const normal = { x: 0, y: 1, z: 0 }, floor = sampler.heightAt(x,z)
   function dry(x: number, z: number) {
     const height = sampler.heightAndNormalAt(x,z,normal)
+    if (!Number.isFinite(height) || Math.abs(height-floor) > .55 || normal.y < .975) return false
     const roadDist = sampleGrid(data, data.roadDist, x, z)
-    const obsidianZone = kalraithObsidianZone(x,z,data.size)
-    if (!Number.isFinite(height) || Math.abs(height-floor) > .55 || normal.y < .975 ||
-        roadDist < ROAD_WIDTH/2 + CHIME_RADIUS || obsidianZone <= .55 || lavaSurfaceAt(data.lava,x,z,0) > height-1) return false
+    const obsidianZone = glassZone(x,z,data.size)
+    if (roadDist < ROAD_WIDTH/2 + CHIME_RADIUS || obsidianZone <= .55 || lavaSurfaceAt(data.lava,x,z,0) > height-1) return false
     if (free && !free(x,z)) return false
     return classifySurface({ look: 0, slope: 1-normal.y, height, sea: 0, lavaSea: true, snowHeight: 1e6,
       volcanic: sampleGrid(data,data.volcanic,x,z), roadDist, madeRoad: false, obsidianZone }) === 'glass'
   }
-  for (let i = -1; i <= 2*CHIME_STRIDES+1; i++) for (const side of [-.6, 0, .6]) {
+  // Test the far tips first. A lane that runs off the shelf there
+  // need not sample the glass and lava along every intervening step.
+  for (let i = 2*CHIME_STRIDES+1; i >= -1; i--) for (const side of [-.6, 0, .6]) {
     const d = CHIME_STEP*i
     if (!dry(x+d*c+side*s,z-d*s+side*c) || !dry(x+side*c+d*s,z-side*s+d*c)) return false
   }
@@ -54,10 +55,9 @@ export function singerSearch(data: TerrainData, sampler: HeightSampler) {
   const occupied = chimeOccupancy(data)
   const free = (x: number, z: number) => !occupied.overlaps(x,z,CHIME_RADIUS,1)
 
-  return ({ yaw, plates }: ChimeSite, site: number): SingerPlace | undefined => {
-    const end = plates.at(-1)
+  return (end: { x: number; z: number } | undefined, yaw: number, site: number): SingerPlace | undefined => {
     if (!end) return
-    const c = Math.cos(yaw), s = Math.sin(yaw)
+    const { c, s } = bearing(yaw)
     for (const front of [0, 1.5, -1.5]) {
       const x = end.x + 2.65*c + front*s, z = end.z - 2.65*s + front*c
       if (walks(data,sampler,x,z,c,s,free)) return { x,y:sampler.heightAt(x,z),z,yaw,site }
@@ -67,6 +67,6 @@ export function singerSearch(data: TerrainData, sampler: HeightSampler) {
 
 /** The same place on ground somebody has shaped (#542), or undefined where it can no longer walk its lanes. */
 export function singerOn(data: TerrainData, sampler: HeightSampler, place: SingerPlace): SingerPlace | undefined {
-  const { x, z, yaw } = place
-  return walks(data,sampler,x,z,Math.cos(yaw),Math.sin(yaw)) ? { ...place, y: sampler.heightAt(x,z) } : undefined
+  const { x, z, yaw } = place, { c, s } = bearing(yaw)
+  return walks(data,sampler,x,z,c,s) ? { ...place, y: sampler.heightAt(x,z) } : undefined
 }

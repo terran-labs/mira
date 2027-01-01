@@ -1,12 +1,21 @@
 import { worldIdForLook } from '../../../shared/recipes'
-import { wrapDelta } from '../../../shared/wrap'
+import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { HeightSampler } from '../terrain/sampler'
 import { ARCH_PALETTES, type ArchMaterialRole, type SpaceBasePlan } from './grammar'
-import { flatFraction, landingEnd, lunarCircuit, offset, roadMesh, type Ground, type Point, type Ribbon, type Section } from './lunarCircuit'
+import { arrivalGroundOf, baseParts } from '../terrain/spawn'
+import { inSquares } from './siteFootprint'
+import { entrance, entrancePath, flatFraction, landingEnd, lunarCircuit, offset, roadMesh, type Ground, type Point, type Ribbon, type Section } from './lunarCircuit'
 import type { BaseDetail, SpaceBaseLod } from './meshBuilder'
 import type { SpaceBasePlacement } from './spaceBaseLayout'
 
-const reach = Math.ceil(Math.hypot(128, landingEnd))
+const reach = Math.ceil(Math.hypot(entrance.x+4, entrance.z+entrance.half+4))
+// The long landing strips and access spur are narrower than the banks.
+function underDeck(x: number, z: number) {
+  if (z < -380) return x <= -20
+  if (z > 210 && x < -18) return Math.abs(x+76) <= 24
+  return true
+}
+
 type Builder = Parameters<BaseDetail>[0]
 
 /** Look for a shelf with an open approach. The park leaves the arrival pad,
@@ -14,40 +23,75 @@ type Builder = Parameters<BaseDetail>[0]
 export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undefined {
   const { settings, size, seed, spaceBases, monument, layout, architectures, arches } = sampler.data
   if (worldIdForLook(settings.look) !== 'moon' || !settings.spaceBases || size <= 2*reach) return
+  const arrival = arrivalGroundOf(sampler)
+  const startY = sampler.heightAt(arrival.x, arrival.z)
+  // A featured district's radius includes empty ground hundreds of metres
+  // from its buildings. Reserve the actual buildings and the landing instead.
   const stayClear = [
-    ...(spaceBases ?? []).map(p => ({ x: p.x, z: p.z, r: p.footprintRadius })),
-    ...(architectures ?? []).map(p => ({ x: p.x, z: p.z, r: p.radius })),
-    ...(arches ?? []).map(p => ({ x: p.x, z: p.z, r: p.halfSpan })),
-    ...layout.spawns.map(p => ({ x: p.x, z: p.z, r: 80 })),
-    ...monument ? [{ x: monument.x, z: monument.z, r: monument.radius }] : [],
+    // Keep the whole approach, including its lit fins, beyond the 120 m
+    // launch sightline (#1119). Reserve every bearing so a change of
+    // welcome heading cannot move the circuit or turn it into a wall.
+    { ...arrival, r: 120 },
+    ...(spaceBases ?? []).slice(1).map(p => ({ ...p, r: p.footprintRadius })),
+    ...(spaceBases?.length ? inSquares(baseParts(sampler), 24) : []),
+    ...(architectures ?? []).map(p => ({ ...p, r: p.radius * p.scale })),
+    ...(arches ?? []).map(p => ({ ...p, r: p.halfSpan })),
+    ...layout.spawns.map(p => ({ ...p, r: 80 })),
+    ...(monument ? [{ ...monument, r: monument.radius }] : []),
+    ...(sampler.data.built ?? []).map(p => {
+      const dx = wrapDelta(p.x, p.x2, size), dz = wrapDelta(p.z, p.z2, size)
+      return { x: p.x + dx/2, z: p.z + dz/2, r: p.r + Math.hypot(dx, dz)/2 }
+    }),
   ]
-  const arrival = spaceBases?.[0]?.featured ?? layout.spawns[0]
   let best = Infinity, where: { x: number; y: number; z: number } | undefined
-  // The straight runs due north. Prefer level ground near the existing base.
-  for (let ix = -5; ix <= 5; ix++) for (let iz = -5; iz <= 5; iz++) {
-    const x = ix * size/12, z = iz * size/12
+  // Search outwards from the arrival, scoring the drive to the foot, not
+  // the distance to the middle of the infield. Snap to the terrain lattice.
+  const cell = sampler.data.cell
+  const snap = (v: number) => wrapCoord(Math.round(v/cell)*cell, size)
+  const path = Array.from({ length: 33 }, (_, i) => entrancePath(i/32))
+  // Prefer the open side of the entrance. A district across the approach
+  // can force a driver to come around from the other side.
+  for (let i = -16; i <= 16; i++) for (let j = -16; j <= 16; j++) {
+    const dx = i*32, dz = j*32
+    const distance = Math.hypot(dx, dz)
+    if (distance >= best || distance > 600) continue
+    const x = snap(arrival.x - entrance.x + dx), z = snap(arrival.z - entrance.z + dz)
     if (stayClear.some(p => {
       const u = wrapDelta(x, p.x, size), v = wrapDelta(z, p.z, size)
-      return u > -148-p.r && u < 346+p.r && v > landingEnd-16-p.r && v < 410+p.r
+      return (u > -148-p.r && u < 346+p.r && v > (u < p.r ? landingEnd-16 : -392)-p.r && v < 370+p.r)
+        || (u > -110-p.r && u < entrance.x+10+p.r && v > 330-p.r && v < entrance.z+28+p.r)
     })) continue
-    let low = Infinity, high = -Infinity
-    for (let a = -128; a <= 320; a += 32) for (let b = landingEnd; b <= 364; b += 32) {
-      const h = sampler.heightAt(x+a, z+b)
-      high = Math.max(high, h)
-      low = Math.min(low, h)
+    const ground = (a: number, b: number) => sampler.heightAt(x+a, z+b)
+    const toe = ground(entrance.x, entrance.z)
+    let rough = 0
+    for (let a = -24; a <= 24; a += 8) for (let b = -16; b <= 16; b += 8) {
+      rough = Math.max(rough, Math.abs(ground(entrance.x+a, entrance.z+b) - toe))
     }
-    const toe = sampler.heightAt(x - 76, z + 388)
-    const distance = arrival ? Math.hypot(wrapDelta(x-76, arrival.x, size), wrapDelta(z+388, arrival.z, size)) : 0
-    const score = high-low + 2*Math.abs(high-toe) + 0.045*distance
+    const approach = distance + 10*rough + 9*Math.abs(toe - startY)
+    if (approach >= best) continue
+    let high = -Infinity
+    for (let a = -128; a <= 320; a += 32) for (let b = landingEnd; b <= 364; b += 32) {
+      if (!underDeck(a, b)) continue
+      high = Math.max(high, ground(a, b))
+    }
+    // Avoid crater rims across the ramp and steep climbs from the start.
+    let ridge = 0
+    for (let i = 0; i < path.length; i++) {
+      const { x, z, c, s } = path[i]
+      for (const w of [-18, 0, 18]) {
+        ridge = Math.max(ridge, ground(x+s*w, z-c*w) - toe - i*2)
+      }
+    }
+    const score = approach + 15*ridge + 3*Math.max(0, high-toe)
     if (score < best) {
       best = score
-      where = { x, y: high + 18, z }
+      where = { x, y: Math.max(high + 18, toe + 34), z }
     }
   }
   if (!where) return
   // Refine the height against the actual terrain lattice, including bank edges.
-  const cell = sampler.data.cell
   for (let a = -128; a <= 330; a += cell) for (let b = landingEnd-cell; b <= 368; b += cell) {
+    if (!underDeck(a, b)) continue
     const belowTurn = a > 0 && b < -190 && b > -365
     where.y = Math.max(where.y, sampler.heightAt(where.x+a, where.z+b) + (belowTurn ? 22 : 15))
   }
@@ -163,7 +207,7 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
       else strip(role, c, d, a, b, top, !top && (a < h || c < h))
     }
     if (loop) ribbon('deck', side*flat, 0, l, 0)
-    ribbon(jump || loop ? 'accent' : 'shell', l, 0, h, 0, !loop)
+    ribbon(jump || loop || id === 'access' ? 'accent' : 'shell', l, 0, h, 0, !loop)
     ribbon('shell', h, 0, h+side*0.28, -0.26)
     if (lod < 2) {
       ribbon('glow', h+side*0.28, -0.26, h+side*0.28, -0.46)
@@ -179,13 +223,32 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
   if (jump || landing || id === 'access' || id === 'apron') for (const r of [rows[0], rows[rows.length-1]]) {
     m.addQuad('trim', offset(r, -half), offset(r, half), offset(r, edge, -1.35), offset(r, -edge, -1.35))
   }
+  // The bank hides a low entrance from a driver at the pad. Twin lit
+  // fins mark the first stretch of exposed road without a crossbar.
+  if (id === 'access') for (const side of [-1, 1]) {
+    const [x, y, z] = offset(rows[6], side*(half+1.8))
+    const base = Math.min(ground(x, z)-2, y-2)
+    m.addCylinder('trim', x, base, z, 1.65, 1.3, y+13-base, 8, true)
+    m.addCylinder('accent', x, y+13, z, 1.3, 1.25, 2, 8, true)
+    m.addCylinder('glow', x, y+15, z, 1.25, .94, 6, 8, true)
+    m.addBeam('shell', [x,y+20,z], [x-5,y+25,z], 1.1, true)
+    m.addBeam('glow', [x-5,y+25,z], [x-10,y+25,z], .72, true)
+  }
   // Chevron flights count the launch grade. A long amber centre mark
   // distinguishes the orbital run from the three white landing strips.
   if (lod < 3 && id !== 'apron') {
     const step = loop ? 24 : 8
     for (let i = 2; i+2 < rows.length; i += step) {
       const a = rows[i], b = rows[i+(loop ? 4 : jump && i>=16 ? 2 : 1)]
-      if (jump) {
+      if (id === 'access') {
+        for (const side of [-1, 1]) {
+          m.addQuad('accent', offset(a, side*7, .04), offset(a, side*5, .04),
+            offset(b, 0, .04), offset(b, side*2, .04))
+          const edge = side*(half-2)
+          m.addQuad('glow', offset(a, edge-.4, .04), offset(a, edge+.4, .04),
+            offset(b, edge+.4, .04), offset(b, edge-.4, .04))
+        }
+      } else if (jump) {
         const count = a.centre[0] < -90 ? 3 : a.centre[0] < -60 ? 2 : 1
         for (let k = 0; k < count; k++) for (const side of [-1,1]) {
           const x = 5 * (k - (count-1)/2)

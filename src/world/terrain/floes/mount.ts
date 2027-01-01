@@ -12,9 +12,11 @@ import {
   seaFloeDamping, seaFloeDrift, seaFloeGiant, seaFloeMassShare, seaFloePeriod, seaFloeRefMass, seaFloesPerBasin, seaFloesPerLead, seaFloeTipAtRim, seaFloeTipSmall,
 } from '../../../../shared/seaFloeParams'
 import { FarGroup } from '../../../core/farGroup'
+import { flashSwitches } from '../../../core/flashSwitches'
 import type { Game, System } from '../../../core/Game'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { lowestHeight } from '../../curve'
+import { MEET, meetAnimal } from '../../meetLinks'
 import { waterTime } from '../../water/seaWaves'
 import { COVER_CELL, registerSunCover, type SunCoverSource } from '../../water/sunCover'
 import { COVER_BLOCK } from '../caves/skyAccessNodes'
@@ -301,7 +303,11 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
     // veil of a change of graphics level, shown or not. Any other world has no slab and prepares nothing (#1113).
     precompileMeshes: prepare,
     precompileQualityMeshes: prepare,
-    farGroups: () => hooks.leads()?.count ? [far] : [],
+    // Never defer Ice floes when landing via a Glacial ?meet= link (walrus, beluga, polar-bear, #1738).
+    farGroups: () => {
+      const meet = meetAnimal(flashSwitches.meet)
+      return hooks.leads()?.count && !(meet && MEET[meet].planet === 'ice') ? [far] : []
+    },
     fixedUpdate: (dt: number) => { if (!game.isPaused) floes.fixedUpdate(dt) },
     renderUpdate: () => { floes.update() },
     dispose: () => {

@@ -396,6 +396,16 @@ export class CoveredPipelines {
         if (track?.(object.object, object.material)) report?.(object.object, null)
       }
       backend.draw = function (object, ...args) {
+        // Sun depth overrides the render material. A held Rey mesh must stay undrawn in every pass
+        // until its colour is ready, even when the body shares the head material (#1130).
+        if (batch.hold) {
+          const source = (object.object as Mesh).material
+          const name = Array.isArray(source) ? undefined : source?.name
+          if (name?.startsWith('rey-') && batch.hold(name)) {
+            if (track?.(object.object, object.material)) report?.(object.object, null)
+            return
+          }
+        }
         // The first real submission of each object and pipeline still reaches the
         // driver. The unchanged world need not be rasterised once per parked pose.
         if (!isDeferred(object)) return submit.call(this, object, ...args)

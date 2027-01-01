@@ -330,11 +330,11 @@ html .mira-shell.exploration-ui[data-ui-frost="off"] :is(.lobby-panels, .in-play
    the rule above: at the lowest quality levels the in-play cards and the top row drew a 30 px
    backdrop blur each on every frame. Off there, with the dense backing instead (22 November 2026). */
 html[data-glass-material]:not([data-glass-material="flat"], [data-glass-material="holodeck"]) .mira-shell.exploration-ui[data-ui-frost="off"] > .world-inspector:not(.lobby-settings)
-:is(.wi-cards > .wi-card, .wi-ghosts > .wi-ghost, .rail-command > input, .rail-command > button):not([data-glass-surface="shader"]) {
+:is(.wi-cards > .wi-card, .wi-ghosts > .wi-ghost, .world-finder, .rail-command > input, .rail-command > button):not([data-glass-surface="shader"]) {
   background: rgb(14 14 15 / .94);
 }
 html[data-glass-material] .mira-shell.exploration-ui[data-ui-frost="off"] > .world-inspector:not(.lobby-settings)
-:is(.wi-cards > .wi-card, .wi-ghosts > .wi-ghost, .rail-command > input, .rail-command > button):not([data-glass-surface="shader"]) {
+:is(.wi-cards > .wi-card, .wi-ghosts > .wi-ghost, .world-finder, .rail-command > input, .rail-command > button):not([data-glass-surface="shader"]) {
   -webkit-backdrop-filter: none; backdrop-filter: none;
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -467,7 +467,7 @@ body:has(> .mira-shell > .in-play-about[open]) > :is(.touch-controls, .mira-name
   filter: drop-shadow(0 0 1px rgb(0 0 0 / .8)) drop-shadow(0 0 4px rgb(255 255 255 / 1)) drop-shadow(0 0 14px rgb(255 255 255 / 1));
 }
 /* The name under the button on hover and keyboard focus: the shared tooltip (tooltip.ts). */
-@media (max-height: 500px) { .mira-shell.exploration-ui .world-inspector .rail-command { gap: 3px; } }
+@media (max-height: 500px), (max-width: 340px) { .mira-shell.exploration-ui .world-inspector .rail-command { gap: 3px; } }
 
 .mira-shell .world-inspector .wi-glyph { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 

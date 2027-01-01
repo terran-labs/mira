@@ -116,6 +116,29 @@ describe('an entry before the first world is ready', () => {
     expect(await world).toMatchObject({ planet: 'archipelago', groundFor: canonicalSeed('archipelago') })
   })
 
+  it('posts the selected Fire before another frame and releases a preview waiting on a module', async () => {
+    const first = open('ice'), worker = latest(), seed = canonicalSeed('volcanic')
+    const dropped = vi.fn(), stale = vi.fn()
+    let pause!: () => void
+    const paused = new Promise<void>(resolve => { pause = resolve })
+    const world = first.build({} as Game, function* (_, building, ground) {
+      if (building === seed) return ground?.result?.data
+      try {
+        pause()
+        yield new Promise<void>(() => {})
+        stale()
+      } finally { dropped() }
+    })
+    worker.answer()
+    await paused
+    first.choose(tap('volcanic'))
+    expect(worker.posted.at(-1)).toMatchObject({ seed, flight: true })
+    worker.answer()
+    expect(await world).toMatchObject({ madeFor: seed })
+    expect(dropped).toHaveBeenCalledOnce()
+    expect(stale).not.toHaveBeenCalled()
+  })
+
   it('a tap while the world is going up takes it down first, and keeps the idle worker', async () => {
     const first = open(), { log, steps } = builder()
     const world = first.build({} as Game, steps)

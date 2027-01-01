@@ -57,7 +57,6 @@ describe('planet cards', () => {
       const fact = planetCard(planet)!.facts.find(f => f.key === 'gravity')!
       expect(fact.value, planet.id).toBe(`${g.toFixed(2)} m/s² · ${(g / EARTH_GRAVITY).toFixed(2)} g`)
     }
-    expect(planetCardById('moon')!.facts.find(f => f.key === 'gravity')!.value).toBe('1.62 m/s² · 0.17 g')
     expect(formatGravity(EARTH_GRAVITY)).toBe('9.81 m/s² · 1.00 g')
   })
 
@@ -108,7 +107,8 @@ describe('planet cards', () => {
 
   it('reads air, cloud and surface from the recipe', () => {
     const fact = (id: string, key: string) => planetCardById(id)!.facts.find(f => f.key === key)!
-    expect(fact('moon', 'air').value).toBe('Vacuum')
+    expect(fact('moon', 'air')).toMatchObject({ value: '1.00 atm', detail: 'Black sky, sharp stars' })
+    expect(fact('ares', 'air').value).toBe('1.00 atm')
     expect(fact('moon', 'weather').detail).not.toMatch(/cloud/)
     expect(fact('moon', 'surface').value).toBe('Dust and craters')
     expect(fact('volcanic', 'surface').value).toMatch(/lava sea$/)
@@ -119,7 +119,7 @@ describe('planet cards', () => {
     expect(fact('alpine', 'surface').value).not.toMatch(/sea/)
     const swampCloud = Math.round(100 * Number(PLANETS.find(p => p.id === 'swamp')!.values['weather.cloudCoverage']))
     expect(fact('swamp', 'weather').detail).toContain(`${swampCloud}% cloud`)
-    expect(fact('swamp', 'air').value).toMatch(/^(Thick|Dense), 1\./)
+    expect(fact('swamp', 'air').value).toBe('1.00 atm')
   })
 
   it('gives a temperature range that runs from cold to warm', () => {

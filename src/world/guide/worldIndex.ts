@@ -47,13 +47,14 @@ export interface WorldFind {
   leaves?: boolean
 }
 
-/** The quick filters under an empty Search. */
+/** The quick filters under an empty Find. */
 export const FIND_CHIPS: readonly { id: string; label: string; groups: readonly FindGroup[] }[] = [
   { id: 'exit', label: 'Way out', groups: ['exit'] },
   { id: 'creatures', label: 'Creatures', groups: ['creature'] },
   { id: 'caves', label: 'Caves', groups: ['cave'] },
   { id: 'peaks', label: 'Peaks', groups: ['peak'] },
   { id: 'bases', label: 'Bases', groups: ['base'] },
+  { id: 'landmarks', label: 'Landmarks', groups: ['landmark'] },
   { id: 'water', label: 'Water', groups: ['water'] },
 ]
 
@@ -262,12 +263,15 @@ export function placeFinds(terrain: FindTerrain & Pick<Terrain, 'geckoRaves'>): 
     let name: string, group: FindGroup, words: string, radius: number
     if (l.redwoodHome) { name = "Bigfoot's home"; group = 'landmark'; words = 'sasquatch hollow redwood forest knocking log'; radius = 8 }
     else if (l.feature === 'arch') { name = 'Natural arch'; group = 'landmark'; words = 'stone bridge archway overpass crossing'; radius = 20 }
-    else if (l.baseKind === 'alien') {
+    else if (l.baseKind === 'spoketown') {
+      name = 'Spoketown'; group = 'base'; words = 'spoke town city spiral'; radius = 108
+    } else if (l.baseKind === 'alien') {
       name = 'Alien Base'; group = 'base'; words = 'far side far-side anomaly saucer scout manta craft ufo'; radius = 13
     } else if (l.kind === 'cavern') {
       const cave = CAVES[cavernSearchFeature(l)] ?? CAVES.inland
       name = cave[0]; words = `${cave[1]} underground entrance`; group = 'cave'; radius = 14
     } else [name, group, words, radius] = l.built ? BUILT : LANDMARKS[l.kind ?? 'monument']
+    if (group === 'base' && !l.built) words += ' space base spacebase settlement colony spaceport'
     out.push({ id: `mark:${l.kind}:${Math.round(l.x)}:${Math.round(l.z)}`, name, kind: name, group, words, x: l.x, y, z: l.z, radius })
   }
   const harp = terrain.yetiHarp?.()
@@ -513,9 +517,19 @@ export function asksCreature(query: string): boolean {
     && (['creature', 'animal', 'wildlife', 'fauna', 'critter', 'npc', 'whale', 'shark', 'fish'].includes(w) || ALSO.some(([test]) => test.exec(w)?.[0] === w)))
 }
 
-export function nearestFirst<T extends { x: number; z: number }>(finds: readonly T[], from: { x: number; z: number }, size: number): T[] {
-  return finds.map(find => ({ find, d: wrapDistance(from.x, from.z, find.x, find.z, size) }))
-    .sort((a, b) => a.d - b.d).map(entry => entry.find)
+export function nearestFirst<T extends { x: number; y?: number; z: number; over?: boolean }>(
+  finds: readonly T[],
+  from: { x: number; y?: number; z: number },
+  size: number,
+): T[] {
+  const hasFromY = typeof from.y === 'number' && Number.isFinite(from.y)
+  return finds.map(find => {
+    const flat = wrapDistance(from.x, from.z, find.x, find.z, size)
+    const d = hasFromY && typeof find.y === 'number' && Number.isFinite(find.y)
+      ? toGo(find, flat, find.y - from.y!)
+      : flat
+    return { find, d }
+  }).sort((a, b) => a.d - b.d).map(entry => entry.find)
 }
 
 /**
@@ -524,7 +538,7 @@ export function nearestFirst<T extends { x: number; z: number }>(finds: readonly
  * that has one, while "cave" lists a burrow among the caves by how near it is. A bot's name is
  * made up, so one found by its name comes after anything else that answers to the word.
  */
-export function searchFinds(finds: readonly WorldFind[], query: string, from: { x: number; z: number }, size: number, limit = 12): WorldFind[] {
+export function searchFinds(finds: readonly WorldFind[], query: string, from: { x: number; y?: number; z: number }, size: number, limit = 12): WorldFind[] {
   const all = nearestFirst(finds, from, size), near = all.map(find => ({ find, rank: findRank(find, query) })).filter(e => e.rank >= 0)
   if (!near.length) {
     const words = tokens(query)

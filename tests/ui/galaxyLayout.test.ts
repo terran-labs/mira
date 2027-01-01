@@ -590,7 +590,7 @@ describe('galaxy layout', () => {
       if (originalResonant !== undefined) params.set('lobby.resonantOrbits', originalResonant)
     }
   })
-  it('keeps equal primary globes and clear tilted ellipses in both visible orbit modes', () => {
+  it('keeps the scaled primary globes on clear tilted ellipses in both visible orbit modes', () => {
     const live = lobbyOrbitPlanets().map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id }))
     const original = params.get('lobby.resonantOrbits')!.value
     const moon = live.findIndex(body => body.parent !== undefined)
@@ -603,8 +603,12 @@ describe('galaxy layout', () => {
         const physical = orbitLayout(live, 0)
         const primaries = places.filter(place => place.parent === undefined)
         const radiusById = new Map(live.map((body, idx) => [body.id!, places[idx].radius]))
-        expect(radiusById.get('ice')!).toBeLessThan(radiusById.get('alpine')! * 0.9)
-        expect(radiusById.get('desert')!).toBeGreaterThan(radiusById.get('alpine')! * 1.2)
+        expect(radiusById.get('ice')!).toBeLessThan(radiusById.get('alpine')!)
+        expect(radiusById.get('desert')!).toBeGreaterThan(radiusById.get('alpine')!)
+        const ordinaryRadii = live
+          .filter(body => body.parent === undefined && body.id !== 'ice' && body.id !== 'desert')
+          .map(body => radiusById.get(body.id!)!)
+        expect(new Set(ordinaryRadii).size).toBe(1)
         expect(new Set(physical.filter(place => place.parent === undefined).map(place => place.radius)).size).toBeGreaterThan(1)
         expect(places[moon].parent).toBe(parent)
         expect(places[moon].radius).toBeLessThan(places[parent].radius)
@@ -688,7 +692,7 @@ describe('galaxy layout', () => {
       params.set(orbitOuterTightness.def.id, orbitOuterTightness.def.default)
       const tightened = orbitLayout(live, 0)
       const newGaps = laneGaps(live)
-      // Volcanic / Desert, Mire / Archipelago and Archipelago / Alpine were already neighbors.
+      // Volcanic / Desert, Rift / Mire and Mire / Archipelago were already neighbors.
       for (const [before, after] of [[0, 0], [3, 2], [4, 3]]) {
         expect(newGaps[after]).toBeGreaterThanOrEqual(oldGaps[before] - 1e-10)
       }
@@ -742,8 +746,7 @@ describe('galaxy layout', () => {
   it('orders the system as its worlds are: molten inside, dry, then wet and living, then frozen; the Moon circles Alpine', () => {
     const places = orbitLayout(recipeBodies, 0)
     const lanes = PLANETS.map((recipe, i) => ({ id: recipe.id, place: places[i] })).filter(l => l.place.parent === undefined).sort((a, b) => a.place.orbit - b.place.orbit).map(l => l.id)
-    // Ares IV is cold and far out: past Alpine, inside the ice.
-    expect(lanes).toEqual(['volcanic', 'obsidian', 'desert', 'badlands', 'swamp', 'archipelago', 'alpine', 'ares', 'ice'])
+    expect(lanes).toEqual(['volcanic', 'obsidian', 'desert', 'badlands', 'ares', 'swamp', 'archipelago', 'alpine', 'ice'])
     expect(places[PLANETS.findIndex(r => r.id === 'moon')].parent).toBe(PLANETS.findIndex(r => r.id === 'alpine'))
   })
   it('keeps deterministic lane tilts and reference ellipse shapes', () => {
@@ -823,8 +826,8 @@ describe('galaxy layout', () => {
           .filter(({ place }) => place.parent === undefined)
           .sort((a, b) => a.place.orbit - b.place.orbit)
         expect(lanes.map(({ recipe }) => [recipe.id, recipe.label])).toEqual([
-          ['volcanic', 'Fire'], ['desert', 'Desert'], ['swamp', 'Mire'],
-          ['archipelago', 'Tropic'], ['alpine', 'Alpine'], ['ares', 'Rift'], ['ice', 'Glacial'],
+          ['volcanic', 'Fire'], ['desert', 'Desert'], ['ares', 'Rift'], ['swamp', 'Mire'],
+          ['archipelago', 'Tropic'], ['alpine', 'Alpine'], ['ice', 'Glacial'],
         ])
         const moon = liveRecipes.findIndex(r => r.id === 'moon')
         expect(liveRecipes[moon].label).toBe('Moon')

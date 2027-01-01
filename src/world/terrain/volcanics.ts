@@ -39,13 +39,14 @@ import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
 import { LEAD_SHELF_MESH, createLeadEdgeMaterial, createSeaIceMaterial, currentSeaLeads, seaFrozen, seaLeadEdgeAt, seaLeadEdgeHere, seaLeadIceDepth, leadLipDepth, seaLeadRevision, seaLeadShelf, seaLeadWalls, seaLeadsPresent, INLAND_ICE_FRICTION } from './seaIce'
 import { openWaterInSight, WALL_LIP_MAX, WALL_RANGE, wallTileImage, type ShelfTile, type WallTile } from './seaLeads'
 import { bakeIceShore } from './iceShore'
+import { glacialLeadMask } from '../sky/glacialOrbitNodes'
 import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLineSteps, thinPoolIce, tuckStreamIce } from './alpineIce'
 import { alpineAscentActive } from './alpineValley'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, markTerrainFloor } from '../../core/physics'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC, hasMarsOceans, isLandlocked, worldSeaKind } from './settings'
 import { seabedDome } from '../water/dryPocket'
-import { type RiverDrop, lavaSurfaceAt, riverSpeed } from './lava'
+import { type RiverDrop, lavaFeeders, lavaSurfaceAt, riverSpeed } from './lava'
 import { nearCavern } from './caves/cavernLayout'
 import { cavesAlone } from './caves/cavernStands'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
@@ -61,6 +62,8 @@ import { LENS_BAND, updateDrawnSea } from '../water/drawnSurface'
 import { setSeaShield } from '../water/seaShield'
 import { WaterfallMist, cascadeSpraySources, fallsFromRivers } from '../water/mist'
 import { type ConfluencePoint, type ContainedHalfWidth, waterRibbon, clipRiverAboveLevel, computeContainedHalfWidths, confluenceLine, createFallMaterial, IN_STILL, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
+import { joinLava } from './lavaJunctions'
+import { fallImpacts, lavaFallLine } from './obsidianBlades/falls'
 import { paletteFor } from './palettes'
 import { retire } from '../../core/retire'
 import { drain, LateJob, type SliceStep } from '../../core/sliced'
@@ -103,7 +106,7 @@ export function createLeadWater(): ReturnType<typeof createWaterSurface> {
   const edge = seaLeadEdgeHere()
   const water = createWaterSurface('sea', false, false, true, (eye, grazing, bed) => seaLeadIceDepth(edge, eye, grazing, bed), leadLipDepth(edge))
   water.material.name = 'sea-lead-water'
-  water.material.maskNode = edge.lessThan(0)
+  water.material.maskNode = edge.lessThan(0).and(glacialLeadMask())
   water.setWaveSource(() => liquidWaves(LEAD_BODY))
   return water
 }
@@ -689,6 +692,15 @@ export class Volcanics implements System {
   private leadBuildQueued = false
   /** Lake, pools and rivers, with their canonical centres, culling bounds, and whether their uvs are world metres. */
   private meshes: BodyMesh[] = []
+
+  visitLensWater(visit: (mesh: THREE.Mesh, iceLine: number) => void): void {
+    const line = this.laid?.iceLine ?? Infinity
+    for (const { mesh, ice } of this.meshes) {
+      if (!mesh.visible || ice) continue
+      const m = mesh.material
+      if (m === this.newRiver.material || m === this.ascentLake?.material || m === this.calmLake?.material) visit(mesh, line)
+    }
+  }
   private readonly named = new Map<string, number>()
   /** The body being laid. */
   private laying = ''
@@ -846,11 +858,20 @@ export class Volcanics implements System {
     if (mist) yield mist
     if (this.warmInlandMesh) yield this.warmInlandMesh
     // Cadence and strength can change in play. Prepare every caldera that can erupt.
+    yield* this.geyserMeshes()
+    yield* this.bankMeshes()
+    // Open leads (#892): their water, one shelf tile and one wall tile, which share their materials with the rest.
+    // They are hidden unless a lead is in sight. The covered draw shows them itself, and it comes after this list
+    // is read, so nothing here may show them only for the moment they are handed over (#1019).
+    for (const mesh of [this.leadClip?.group.children[0], this.leadShelf[0]?.mesh, this.leadWalls[0]?.mesh]) if (mesh) yield mesh as THREE.Mesh
+  }
+
+  private *geyserMeshes(): Iterable<THREE.Mesh> {
     const { settings, lava } = this.sampler.data
-    if (this.flowsAreLava && !settings.dry && lava.lake) {
-      yield* this.geyser.precompileMeshes()
-    }
-    // The banks' stones, embers and fumes are hidden until the camera is near: warm them now.
+    if (this.flowsAreLava && !settings.dry && lava.lake) yield* this.geyser.precompileMeshes()
+  }
+
+  private *bankMeshes(): Iterable<THREE.Mesh> {
     if (this.pendingInland && this.banksWanted && this.stonesFor !== this.sampler.data) {
       this.ensureBankDressWarm()
     } else {
@@ -858,14 +879,14 @@ export class Volcanics implements System {
     }
     if (this.bankRocks) yield* this.bankRocks.precompileMeshes()
     if (this.bankEmbers) yield* this.bankEmbers.precompileMeshes()
-    // Open leads (#892): their water, one shelf tile and one wall tile, which share their materials with the rest.
-    // They are hidden unless a lead is in sight. The covered draw shows them itself, and it comes after this list
-    // is read, so nothing here may show them only for the moment they are handed over (#1019).
-    for (const mesh of [this.leadClip?.group.children[0], this.leadShelf[0]?.mesh, this.leadWalls[0]?.mesh]) if (mesh) yield mesh as THREE.Mesh
   }
 
-  /** A lead's water is the largest shader on a frozen world, and at the landing it is mostly out of sight (#1019). */
+  /** Request the lead water on ice and the banks and geyser on Fire even out of sight. */
   *precompileLongestMeshes(): Iterable<THREE.Mesh> {
+    if (this.sampler.data.settings.look === 0) {
+      yield* this.bankMeshes()
+      yield* this.geyserMeshes()
+    }
     const water = this.leadClip?.group.children[0]
     if (water) yield water as THREE.Mesh
   }
@@ -881,6 +902,13 @@ export class Volcanics implements System {
     }
     // A paused Ultra Shot has no play frames to finish the job.
     if (!behindVeil && this.replacement) this.advanceReplacement(true)
+    // The new rings reuse the old materials. Select shore foam and the other shader
+    // options before discovery, or the first renderUpdate builds them synchronously (#1130).
+    this.newSea?.prepareQuality?.()
+    this.newRiver?.prepareQuality?.()
+    this.leadWater?.prepareQuality?.()
+    this.ascentLake?.prepareQuality?.()
+    this.calmLake?.prepareQuality?.()
     if (this.sampler.data.vents.length) this.emitters.prepareBatches()
   }
 
@@ -1166,12 +1194,12 @@ export class Volcanics implements System {
           alongSurface: true,
         })
       if (!p.v2) clearCascadeBed(ribbon, false, r.width * 0.5)
-      this.addMesh(ribbon, this.lavaRiver.material, false, p.riverStep, 0, true)
+      this.addMesh(joinLava(ribbon, p.data, r, p.seaLevel), this.lavaRiver.material, false, p.riverStep, 0, true)
       this.hasRiverMesh = true
       return
     }
     const ribbon = buildRiverSurface(p.ground, riverLine, r.width + 1.5, () => 0, p.riverStep, { minY: p.seaLevel })
-    this.addMesh(ribbon, this.lavaRiver.material, false, p.riverStep, 0, true)
+    this.addMesh(joinLava(ribbon, p.data, r, p.seaLevel), this.lavaRiver.material, false, p.riverStep, 0, true)
     this.hasRiverMesh = true
   }
 
@@ -1244,6 +1272,11 @@ export class Volcanics implements System {
     // Where the lava is, round the arrival: all of it in the first frame of play stood still for 0.4 s on a phone (#1343).
     const at = this.camera?.position
     if (at && this.banksWanted) await new LateJob(this.banks.fillSteps(at.x, at.z)).covered(yieldFrame, 'Mapping lava banks')
+    // The lobby skips renderUpdate. Fit the banks and liquid effects to the dive camera
+    // while shaders compile, without advancing simulation or the particle clocks.
+    if (at && this.laid && this.sampler.data.settings.look === 0 && !this.pendingInland && !this.replacement) {
+      this.syncLiquidDraw(0)
+    }
   }
 
   /** Entry and crossing pause before each piece of the same job used for quality changes. */
@@ -1782,8 +1815,8 @@ export class Volcanics implements System {
       yield* queueLavaStill(p.x, p.surface, p.z, p.radius, true, false, -Infinity)
     }
     // Seated, a lava river lies on the bed physics floats things on (ProceduralTerrain
-    // .waterRivers, one line for both): thick lava hugs the slope all the way down, where water
-    // would leap off a lip. Its planned line stood metres above a steep flank, whose 4 m ground
+    // .waterRivers, one line for both). Only a fitted glass sill can lift a thin sheet
+    // off that bed. Its planned line stood metres above a steep flank, whose 4 m ground
     // cells are carved down to the lowest point of the channel crossing them, and tens of
     // metres above the bowl of the pool it ends in.
     const lines = seated ? waterRiverLines(data, this.sampler, this.builtSea) : undefined
@@ -1803,9 +1836,9 @@ export class Volcanics implements System {
       if (r.points.length < 2) continue
       if (lines) {
         if (lines[ri].length < 2) continue
-        strips.push({ points: lines[ri], half: (r.width + 1.5) * 0.5 })
-        const rawRiverLine = confluenceLine(lines[ri], stillAt)
-        const riverLine = clipRiverAboveLevel(rawRiverLine, hotSeaLevel)
+        const riverLine = lavaFeeders.get(lines[ri])?.ribbon
+          ?? clipRiverAboveLevel(confluenceLine(lines[ri], stillAt), hotSeaLevel)
+        strips.push({ points: lines[ri], half: (r.width + 1.5) * 0.5, impacts: r.glassLips?.length ? fallImpacts(riverLine) : undefined })
         if (riverLine.length < 2) continue
         const name = this.nameBody('stream', r.points[0], r.width)
         if (defer) {
@@ -1829,29 +1862,31 @@ export class Volcanics implements System {
         yield* this.lay(name, !moved || streamOn(moved, r), () => {
           const ribbon = make()
           if (!v2) clearCascadeBed(ribbon, false, r.width * 0.5)
-          return add(ribbon, this.lavaRiver.material, false, riverStep)
+          return add(joinLava(ribbon, data, r, hotSeaLevel), this.lavaRiver.material, false, riverStep)
         })
         this.hasRiverMesh = true
         yield
         continue
       }
       // The liquid centreline reaches the pool level. Drape only the edges onto the banks.
-      const unseatedLine = clipRiverAboveLevel(r.points, hotSeaLevel)
+      const unseatedLine = lavaFallLine(ground, r, clipRiverAboveLevel(r.points, hotSeaLevel), hotSeaLevel)
       if (unseatedLine.length < 2) continue
-      strips.push({ points: unseatedLine, half: (r.width + 1.5) * 0.5 })
+      strips.push({ points: unseatedLine, half: (r.width + 1.5) * 0.5, impacts: r.glassLips?.length ? fallImpacts(unseatedLine) : undefined })
       const name = this.nameBody('stream', r.points[0], r.width)
       if (defer) {
         pendingLavaRivers.push({ name, river: r, riverLine: unseatedLine, seated: false })
         continue
       }
       yield* this.lay(name, !moved || streamOn(moved, r), () =>
-        add(buildRiverSurface(ground, unseatedLine, r.width + 1.5, () => 0, riverStep, { minY: hotSeaLevel }), this.lavaRiver.material, false, riverStep))
+        add(joinLava(buildRiverSurface(ground, unseatedLine, r.width + 1.5, () => 0, riverStep, { minY: hotSeaLevel }),
+          data, r, hotSeaLevel), this.lavaRiver.material, false, riverStep))
       this.hasRiverMesh = true
       yield
     }
     // Quality changes spacing, not the banks or the thousands of stones on them.
     if (!finer) {
-      this.banks.setSources({ strips, discs, worldSize: data.size })
+      const fire = data.settings.look === 0
+      this.banks.setSources({ strips, discs, worldSize: data.size }, fire, fire && !!moved)
       this.stonesFor = null
     }
     if (defer && (pendingLavaStills.length > 0 || pendingLavaRivers.length > 0 || this.banksWanted)) {
@@ -2252,6 +2287,10 @@ export class Volcanics implements System {
     if ((!this.laid && !this.replacement) || this.skipVisual?.()) return
     if (this.pendingInland && !this.leavesInland()) this.flushPendingInland()
     if (this.replacement) this.advanceReplacement()
+    this.syncLiquidDraw(dt)
+  }
+
+  private syncLiquidDraw(dt: number): void {
     const level = seaLevel()
     if (!this.cameraLed) this.place()
     // The sea kind is a live slider: swap the look the moment it changes.
@@ -2300,7 +2339,8 @@ export class Volcanics implements System {
     const leadWaterActive = this.leadClip !== null
     const stillWaterActive = !flowsAreLava && (this.hasStillMesh || this.moonpools.length > 0)
     const riverWaterActive = !flowsAreLava && this.hasRiverMesh
-    if (seaIsLava) this.lavaSea.update(dt, level, dim, crustDim)
+    const fire = !!this.sampler.data.fireRegions && this.sampler.data.settings.look === 0
+    if (seaIsLava) this.lavaSea.update(dt, level, dim, crustDim, fire)
     if (this.hasFalls) {
       this.mist.update(dt, this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, this.camera?.position.y ?? 0, mistDim)
     }
@@ -2352,7 +2392,8 @@ export class Volcanics implements System {
     if (!this.cameraLed) this.syncDrawnSea(level)
     if (!(this.pendingInland && this.leavesInland()) && this.banks.update(this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, dim) >= 0 && this.banksWanted) this.lightBanks()
     if (flowsAreLava) {
-      if (this.hasStillMesh || this.hasRiverMesh) this.lavaRiver.update(dt, 0, dim, crustDim)
+      // The sea may have drawn under cover before any inland mesh existed.
+      if (this.hasStillMesh || this.hasRiverMesh) this.lavaRiver.update(dt, 0, dim, crustDim, fire, fire && seaIsLava ? this.lavaSea.age : undefined)
     }
     if (this.camera) { this.emitters.listener.x = this.camera.position.x; this.emitters.listener.y = this.camera.position.y; this.emitters.listener.z = this.camera.position.z }
     this.emitters.update(dt)

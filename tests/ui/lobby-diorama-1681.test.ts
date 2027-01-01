@@ -3,7 +3,6 @@ import {
   ARANETH_FAR_SIDE_BASE_DIR,
   LOBBY_AXIAL_TILT,
   LOBBY_DESERT_SCALE,
-  LOBBY_GLACIAL_SCALE,
   LOBBY_PHENOM,
   bodyToWorldDirection,
   firePlumeState,
@@ -14,6 +13,7 @@ import {
   tidalLockSpin,
 } from '../../src/ui/galaxy/lobbyAtmospheres'
 import { lobbyQualityPolicy } from '../../src/ui/galaxy/lobbyQuality'
+import { GLACIAL_LOBBY_SCALE } from '../../src/ui/galaxy/glacialRings'
 import {
   arrivalPose,
   LobbyOverviewOffsets,
@@ -27,11 +27,9 @@ import { poseView } from '../../src/ui/brand/wordmarkScene'
 import { lobbyOrbitPlanets, ORDINARY_BODY } from '../../src/world/planets'
 
 describe('Lobby diorama scale, Araneth tidal lock & procedural atmospheres (#1681)', () => {
-  it('trims Glacial ~15% smaller and enlarges Desert ~1.25 to 1.3x while keeping hit-testing and captions clear', () => {
-    expect(LOBBY_GLACIAL_SCALE).toBeCloseTo(0.85, 2)
-    expect(LOBBY_DESERT_SCALE).toBeGreaterThanOrEqual(1.25)
-    expect(LOBBY_DESERT_SCALE).toBeLessThanOrEqual(1.30)
-    expect(lobbyPlanetScale('ice')).toBe(LOBBY_GLACIAL_SCALE)
+  it('keeps Glacial sized for its rings and Desert larger without blocking taps or captions', () => {
+    expect(lobbyPlanetScale('ice~seed')).toBe(GLACIAL_LOBBY_SCALE)
+    expect(lobbyPlanetScale('desert~seed')).toBe(LOBBY_DESERT_SCALE)
     expect(lobbyPlanetScale('desert')).toBe(LOBBY_DESERT_SCALE)
     expect(lobbyPlanetScale('alpine')).toBe(1)
 
@@ -39,7 +37,7 @@ describe('Lobby diorama scale, Araneth tidal lock & procedural atmospheres (#168
     for (const viewMode of ['lobby', 'lobby-display'] as const) {
       const places = orbitLayout(bodies, 0, false, viewMode)
       const radiusOf = (id: string) => places[bodies.findIndex(b => b.id === id)].radius
-      expect(radiusOf('ice') / radiusOf('alpine')).toBeCloseTo(0.85, 6)
+      expect(radiusOf('ice') / radiusOf('alpine')).toBeCloseTo(GLACIAL_LOBBY_SCALE, 6)
       expect(radiusOf('desert') / radiusOf('alpine')).toBeCloseTo(LOBBY_DESERT_SCALE, 6)
     }
     const places = orbitLayout(bodies, 0, false, 'lobby-display')

@@ -110,28 +110,7 @@ function* waterfall(glass: Tissue, start: Vector3, end: Vector3, lip: number, se
   yield
 }
 
-/** Billowing soft waterfall mist cloud hovering above the plunge pool (all vertices >= sea). */
-function waterfallMist(glass: Tissue, centre: Vector3, sea: number) {
-  const n = glass.sample(18, 10)
-  for (let k = 0; k < 4; k++) {
-    const r = 1.65 + k * 0.62
-    const baseY = max(sea + 0.16, centre.y + 0.08 + k * 0.18)
-    glass.rings(n, 4, (j, a) => {
-      const wobble = 0.28 * sin(3 * a + k * 1.7) + 0.14 * cos(5 * a - k)
-      const rad = r + wobble + j * 0.24
-      const y = baseY + j * (0.48 + 0.14 * sin(2 * a + k))
-      const edge = sin((j / 3) * PI)
-      glass.vertex(
-        v(centre.x + rad * cos(a), max(sea + 0.14, y), centre.z + rad * sin(a)),
-        k % 2 ? 0x7ef5ff : 0xc6fff8,
-        0.92,
-        voice.mist,
-        0.24,
-        edge * (0.34 - k * 0.05),
-      )
-    })
-  }
-}
+export interface Cascade { lip: Vector3; foot: Vector3; width: number }
 
 /** Sculpted wet basalt splash ledge jutting out beneath the tall waterfall veil. */
 function splashShelf(out: Tissue, centre: Vector3, radius: number, sea: number) {
@@ -213,15 +192,12 @@ function waterfallCliffBackdrop(out: Tissue, spoutPos: Vector3, spoutNormal: Vec
 
 /** Dramatic multi-tiered interior waterfall in the Waterfall Grotto Alcove (-11.4, -8.6),
  * plunging down over wet basalt shelves into a glowing plunge pool and braided ocean stream. */
-function* heroWaterfall(out: Tissue, glass: Tissue, ground: Floor, sea: number, hit?: Surface) {
+function* heroWaterfall(out: Tissue, glass: Tissue, ground: Floor, sea: number, hit?: Surface, drops?: Cascade[]) {
   const plunge = v(-10.6, max(sea + 0.68, ground(-10.6, -8.0) + 0.08), -8.0)
   // Upper cliff spout (anchor to real rock hit when available, otherwise high in the Waterfall Grotto).
-  const spoutPos = hit && hit.point.y > sea + 3.8
-    ? hit.point.clone()
-    : v(-13.6, sea + 6.95, -12.2)
-  const spoutNormal = hit && hit.point.y > sea + 3.8
-    ? hit.normal.clone()
-    : v(0.55, -0.05, 0.83).normalize()
+  const source = hit && hit.point.y > plunge.y + 5.2 && Math.hypot(hit.point.x-plunge.x,hit.point.z-plunge.z)<5.25 ? hit : undefined
+  const spoutPos = source ? source.point.clone() : v(-12.9, sea + 7.45, -11.7)
+  const spoutNormal = source ? source.normal.clone() : v(.55,-.05,.83).normalize()
   waterfallCliffBackdrop(out, spoutPos, spoutNormal, sea)
   springMouth(out, { point: spoutPos, normal: spoutNormal })
   yield
@@ -236,19 +212,25 @@ function* heroWaterfall(out: Tissue, glass: Tissue, ground: Floor, sea: number, 
   splashShelf(out, lowerLedge, 1.35, sea)
   yield
 
-  // Main upper plunging curtain (broad 1.25 m half-width = 2.5 m wide luminous sheet!).
-  const topStart = spoutPos.clone().addScaledVector(spoutNormal, -0.18)
-  yield* waterfall(glass, topStart, midLedge.clone().add(v(0, 0.14, 0)), 0.35, sea, 1.05)
-  // Primary lower plunge directly into the glowing plunge pool.
-  yield* waterfall(glass, midLedge.clone().add(v(0.28, 0.06, 0.25)), plunge.clone().add(v(0.2, 0, 0.15)), 0.45, sea, 1.22)
-  // Secondary side cascade spilling over the lower splash shelf for rich organic motion.
-  yield* waterfall(glass, midLedge.clone().add(v(-0.55, 0.04, 0.15)), lowerLedge.clone().add(v(0, 0.08, 0)), 0.25, sea, 0.62)
-  yield* waterfall(glass, lowerLedge.clone().add(v(0.1, 0.06, 0.35)), plunge.clone().add(v(-0.9, 0, -0.2)), 0.3, sea, 0.68)
+  // The tall drops use the river sheet and the same impact positions
+  // as the spray. Keep the short rivulets and their foam on the travertine.
+  const topStart = spoutPos.clone().addScaledVector(spoutNormal,-.18)
+  const impact = midLedge.clone().add(v(0,.14,0))
+  const lower = midLedge.clone().add(v(.48,.19,.78))
+  const pool = plunge.clone().add(v(.46,0,.64))
+  drops?.push({lip:topStart,foot:impact,width:3.2},{lip:lower,foot:pool,width:3.55})
+  foam(glass,impact,sea,1.9)
+  foam(glass,pool,sea,2.45)
+  // A narrow braid breaks away from the lip into the lower splash pool.
+  const braid=lower.clone().add(v(-1.08,0,.02))
+  const spray=pool.clone().add(v(-1.34,0,.05))
+  drops?.push({lip:braid,foot:spray,width:1.42})
+  foam(glass,spray,sea,1.2)
+  yield
 
   // Glowing turquoise plunge pool travertine basin & soft rising waterfall mist plumes.
   const outAxis = v(0.42, 0, 0.91).normalize()
   yield* basin(out, glass, ground, plunge, outAxis, 1, 2.35)
-  waterfallMist(glass, plunge, sea)
   yield
 
   // Braided outflow stream winding down stepped pools into the incoming ocean channel.
@@ -265,9 +247,10 @@ export function* spring(
   sea: number,
   source?: Surface,
   waterfallHit?: Surface,
+  drops?: Cascade[],
 ) {
   // 1. Hero multi-tiered interior waterfall + glowing plunge pool + braided outflow stream (#1690 Wave 2).
-  yield* heroWaterfall(out, glass, ground, sea, waterfallHit)
+  yield* heroWaterfall(out, glass, ground, sea, waterfallHit, drops)
 
   // 2. Secondary back-right travertine spring & terraced cascades feeding from the Crystal Lounge wall.
   const path = springCourse(ground, sea)
@@ -301,18 +284,17 @@ export function* spring(
   }
   yield* runnel(out, glass, ground, sea, tail, 1.05)
 
-  // Luminous underwater current ribbons meandering along the real incoming ocean channel
-  // (stayed strictly on the sea-channel side x in [-5, +1.2], beneath sea level on solid mesh).
-  const n = out.sample(32, 17)
+  // Let the incoming tide spread into a wider fan at the bay.
+  const n = out.sample(64, 32)
   const count = out.sample(5, 3)
   for (let k = 0; k < count; k++) {
     const thread = []
     for (let j = 0; j <= n; j++) {
-      const z = 8 + (j * 26) / n
-      const x = -2.2 + (k / (count - 1) - 0.5) * 4.2 + sin(0.58 * z + k * 0.5) * 0.85 + 0.14 * sin(z * 2.4 - k)
+      const z = 8 + (j * 46) / n
+      const x = -2.65 + (k / (count - 1) - 0.5) * (4.2 + min(3, (z - 8) * .14)) + sin(0.58 * z + k * 0.5) * 0.85 + 0.14 * sin(z * 2.4 - k)
       thread.push(v(x, sea - 0.08 - 0.046 * cos(k * 7 + z), z))
     }
-    out.stem(thread, 0.018 + 0.012 * (1 + cos(k * 4)), 0x3ce0c8, 0x4ef8f5, 0.86, voice.water, 0, 1, 0.51)
+    out.stem(thread, 0.018 + 0.012 * (1 + cos(k * 4)), 0x3ce0c8, 0x4ef8f5, 0.72, voice.current, 0, 1, 0.51)
     yield
   }
 }

@@ -15,6 +15,7 @@
  * world (#542). The build-in sweep and the night lights are branches of the solid and glass
  * materials, so they are warm with them.
  */
+import { hasMarsOceans } from '../terrain/settings'
 import * as THREE from 'three/webgpu'
 import { renderGroup, uniform } from 'three/tsl'
 import type { System } from '../../core/Game'
@@ -40,6 +41,7 @@ import { gardenDesign } from './spaceBaseGardens'
 import { periluneDetail, periluneSite } from './perilune'
 import { LodField, lodViewFactor, registerLodKind } from '../lod/lodTransitions'
 import { lodDitherKeep, lodFadeValue } from '../lod/lodFadeNode'
+import { glacialDetailMask } from '../sky/glacialOrbitNodes'
 import {
   applySpaceBaseHolidayPalette,
   createSpaceBaseHolidayUniforms,
@@ -253,7 +255,7 @@ export class SpaceBaseSystem implements System {
   private readonly solidMaterial: THREE.MeshStandardNodeMaterial
   private readonly glassMaterial: THREE.MeshStandardNodeMaterial
 
-  /** Borrowed by Spoke town. This system owns and releases both materials. */
+  /** Borrowed by Spoketown. This system owns and releases both materials. */
   get colonyMaterials() {
     return { solid: this.solidMaterial, glass: this.glassMaterial } as const
   }
@@ -321,6 +323,9 @@ export class SpaceBaseSystem implements System {
     this.glassMaterial = createGeodesicGlassMaterial(this.glassTint, this.clock, this.night, this.holiday, arrival)
     this.mistMaterial = createBiosphereMistMaterial(this.clock)
     this.butterflyMaterial = createBiosphereButterflyMaterial(this.clock)
+    for (const layer of [this.solidMaterial, this.glassMaterial, this.mistMaterial, this.butterflyMaterial]) {
+      layer.maskNode = glacialDetailMask()
+    }
     this.syncCelebration()
     this.scene.add(this.group)
     if (!deferBuild) this.rebuild()
@@ -1192,7 +1197,7 @@ export class SpaceBaseSystem implements System {
   private arrivalPlacement(): SpaceBasePlacement | null {
     const { settings, seed, spaceBases } = this.sampler.data
     // Planet arrival puts its own base at the pad. An old link that names only the court gets one base, not two.
-    if (!settings.arrivalCourt || spaceBases?.[0]?.featured) return null
+    if (hasMarsOceans(settings) || !settings.arrivalCourt || spaceBases?.[0]?.featured) return null
     const pad = materializationPointOf(this.sampler)
     return {
       x: pad.x, y: pad.y - SPAWN_CLEARANCE, z: pad.z, yaw: pad.heading,

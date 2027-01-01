@@ -831,7 +831,7 @@ export type ClientMessage =
   /** Put the shared world back to defaults (allowed whenever moving a shared slider is). */
   | { type: 'reset' }
   /** Host only: which vehicle bot `id` is, so guests build the same kind (mixed bot fleets). */
-  | { type: 'bot'; id: number; kind: string; traits?: BotTraits }
+  | { type: 'bot'; id: number; kind: string; vcfg?: number; traits?: BotTraits }
   /**
    * The host stopped simulating this bot (fewer bots asked for, quality shedding, a new world):
    * the room drops it now and tells everyone with the usual leave, instead of after

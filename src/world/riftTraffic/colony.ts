@@ -1,16 +1,18 @@
-import type { Material, Mesh } from 'three/webgpu'
+import type { Mesh } from 'three/webgpu'
 import type { CoveredWarm, Game } from '../../core/Game'
 import type { FarGroup } from '../../core/farGroup'
 import { nextTask } from '../../core/sliced'
+import { worldVehicles, type WorldPerson } from '../people'
 import type { HeightSampler } from '../terrain/sampler'
 import type { SpaceBaseSystem } from '../architecture/SpaceBaseSystem'
-import { makeFleet, prepareTrucks } from './fleet'
 import { makeSpaceport } from '../spaceport/index'
 import { makeTown } from '../architecture/riftColony/index'
 import type { TrafficPlan } from './plan'
 import type { Streets } from './tour'
 
 export interface ColonySite {
+  /** Keep both settlements hidden and their colliders disabled until the page has warmed them. */
+  staged?: boolean
   game: Game
   ground: HeightSampler
   plan: TrafficPlan
@@ -18,7 +20,9 @@ export interface ColonySite {
 }
 
 export interface ColonyPart {
-  spillMaterial?: Material
+  occupied?(vehicle: WorldPerson): boolean
+  readonly waiting?: boolean
+  stand?(late?: boolean): void
   roads?: Streets
   roadHeight?(x: number, z: number, referenceY?: number): number | undefined
   fixedUpdate(dt: number): void
@@ -36,9 +40,22 @@ export type ColonyBuilder = (site: ColonySite, cancelled: () => boolean) =>
 const builders: readonly ColonyBuilder[] = [makeSpaceport, makeTown]
 
 export function together(parts: readonly ColonyPart[]): ColonyPart {
+  // A late port and town share their shader wait, but a car parked on
+  // one site must not hold the other hostage. Keep each site intact.
+  let standing: ColonyPart[] | undefined
   return {
-    fixedUpdate(dt) { for (const part of parts) part.fixedUpdate(dt) },
-    draw(dt) { for (const part of parts) part.draw(dt) },
+    get waiting() { return !!standing && standing.length < parts.length },
+    stand(late) {
+      standing ??= []
+      const vehicles = late ? worldVehicles() : []
+      for (const part of parts) {
+        if (standing.includes(part) || (part.occupied && vehicles.some(part.occupied))) continue
+        part.stand?.()
+        standing.push(part)
+      }
+    },
+    fixedUpdate(dt) { for (const part of standing ?? parts) part.fixedUpdate(dt) },
+    draw(dt) { for (const part of standing ?? parts) part.draw(dt) },
     *meshes() { for (const part of parts) yield* part.meshes() },
     *farGroups() { for (const part of parts) yield* part.farGroups?.() ?? [] },
     async warm(cover) { for (const part of parts) if (part.warm) await part.warm(cover) },
@@ -50,11 +67,7 @@ export function together(parts: readonly ColonyPart[]): ColonyPart {
 
 export async function makeColony(site: ColonySite, cancelled: () => boolean) {
   const parts: ColonyPart[] = []
-  let complete = false, attached = false
-  // Build the skins off scene before the town waits for its painted trees.
-  // The traffic itself needs the finished town roads and port lighting.
-  const trucks = await prepareTrucks(cancelled)
-  if (!trucks) return
+  let complete = false
   try {
     await nextTask()
     for (const build of builders) {
@@ -67,18 +80,9 @@ export async function makeColony(site: ColonySite, cancelled: () => boolean) {
       await nextTask()
     }
     if (cancelled()) return
-    const fleet = await makeFleet(site.game, site.ground, site.plan, cancelled,
-      parts.find(p=>p.roads), parts.find(p=>p.spillMaterial)?.spillMaterial, trucks)
-    if (!fleet) return
-    parts.push(fleet)
-    attached = true
-    if (cancelled()) return
     complete = true
-    return { ...together(parts), fleet }
+    return together(parts)
   } finally {
-    if (!complete) {
-      together(parts).dispose()
-      if (!attached) trucks.dispose()
-    }
+    if (!complete) together(parts).dispose()
   }
 }

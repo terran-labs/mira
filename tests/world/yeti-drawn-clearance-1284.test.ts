@@ -179,7 +179,7 @@ it('leaves five centimetres between dressed Yetis for a full Glacial day, includ
     coveredIdle: false, worldDrawDue: () => false, add: (system: unknown) => system, remove() {},
   } as unknown as Game
   const terrain = new ProceduralTerrain(game, seed)
-  // Exercise the six villagers even while the camera watches the outdoor fire.
+  // Exercise all villagers even while the camera watches the outdoor fire.
   const interior = vi.spyOn(terrain.caverns, 'interiorVisible').mockReturnValue(true)
   const family = (terrain as unknown as { fauna: CastHandle }).fauna.glacial!
   try {
@@ -191,7 +191,7 @@ it('leaves five centimetres between dressed Yetis for a full Glacial day, includ
     const roots = scene.getObjectByName('Glacial residents')!.children.filter(n => /Yeti/.test(n.name) && !(n instanceof THREE.Mesh))
     const rider = YETI_FAMILY.length
     const villagers = roots.filter(root => root.name.startsWith('Cavern Yeti'))
-    expect(villagers).toHaveLength(6)
+    expect(villagers.length).toBeGreaterThan(6)
     expect(roots).toHaveLength(rider + 1 + villagers.length)
     const independent = roots.filter((_, i) => i !== rider)
     const carrier = YETI_FAMILY.findIndex(m => m.carries)

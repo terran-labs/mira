@@ -17,22 +17,22 @@ import { turtleDetail, turtleJoints, turtleSkinSteps, type TurtleJoints } from '
 import { STRAND_HOLD, poseDolphin, poseTurtle } from './rigs'
 import { DOLPHIN_POD, TURTLES, type TropicSeaPlan } from './world'
 
-/** Distances (metres, before fauna.range) a dolphin is drawn near, middle, and at all. */
-const DOLPHIN_NEAR = 14
-const DOLPHIN_MID = 46
+/** Distances (metres, before fauna.range) a dolphin is drawn near, middle, and at all (#1738: >= 25 m). */
+export const DOLPHIN_NEAR = 28
+const DOLPHIN_MID = 58
 const DOLPHIN_FAR = 230
 /** A dolphin's length, for the room other things keep round it. */
 const DOLPHIN_LENGTH = 1.9
 /** Most dolphins drawn at the near level at once, and how much closer one already near counts as (squared distance). */
-const NEAR_DOLPHINS = 3, NEAR_KEEP = 0.72
+const NEAR_DOLPHINS = 6, NEAR_KEEP = 0.72
 /** A spy-hopping dolphin shows its side to a hull within this many metres, and turns its belly this far from it, radians. */
 const SPYHOP_NOTICE = 80, SPYHOP_TURN = 1.9
 /** How fast a dolphin standing up turns to something new to look at, radians a second: a brisk roll, never a snap. */
 const SPYHOP_ROLL = 2.2
 const DOLPHIN_BEAM = 0.2, DOLPHIN_MASS = 75
-/** Distances a turtle is drawn near, middle, and at all; and its shell's half length. */
-const TURTLE_NEAR = 10
-const TURTLE_MID = 34
+/** Distances a turtle is drawn near, middle, and at all; and its shell's half length (#1738: >= 25 m). */
+export const TURTLE_NEAR = 26
+const TURTLE_MID = 52
 const TURTLE_FAR = 170
 const TURTLE_HALF = 0.55
 const SEAWEED = color(0x4f7a2c), SEAWEED_TIP = color(0x9fb648)
@@ -76,7 +76,7 @@ interface Turtle extends Shielded {
 }
 
 export function* lagoon(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceStep, SeaCast<TropicSeaPlan>> {
-  const { game, data, coat, mobile, fields, group, laterSteps } = stage
+  const { game, data, coat, mobile, fields, group, clear, laterSteps } = stage
   let plan = initial, shown = NaN
   // Attach the shell shader before the shared sea coat is first warmed.
   turtleDetail(coat.palette.fur)
@@ -199,10 +199,10 @@ export function* lagoon(stage: SeaStage, initial: TropicSeaPlan): Generator<Slic
       } else {
         dolphinsActive = true
         dolphinsPosedAt = shown
-        ride.update(dt, sea, centre.x, centre.z, vehicles)
+        ride.update(dt, sea, centre.x, centre.z, vehicles, clear)
         const first = podPose(pod, sea, 0, shown, dolphins[0].pose)
 
-        visit.update(dt, sea, first.x, first.z, people, first.air > 0 || first.upright > 0 || ride.weight > 0)
+        visit.update(dt, sea, first.x, first.z, people, first.air > 0 || first.upright > 0 || ride.weight > 0, clear)
         // Keep the last target through a paused frame and the end of a visit.
         if (dt > 0 && visit.guest >= 0) {
           for (const p of people) if (p.id === visit.guest) guest.set(p.x, p.y, p.z)
@@ -216,8 +216,8 @@ export function* lagoon(stage: SeaStage, initial: TropicSeaPlan): Generator<Slic
           const d = dolphins[m], member = pod.members[m]
           if (!member) { d.root.visible = false; fields.release(d); continue }
           const pose = m === 0 ? first : podPose(pod, sea, m, shown, d.pose)
-          ride.apply(pose, sea, m, pod.members.length)
-          if (m === 0) visit.apply(pose, sea, shown)
+          ride.apply(pose, sea, m, pod.members.length, clear)
+          if (m === 0) visit.apply(pose, sea, shown, clear)
           // The image nearest the camera across the world's seam.
           d.x = nearX(frame, pose.x)
           d.z = nearZ(frame, pose.z)
@@ -328,11 +328,11 @@ export function* lagoon(stage: SeaStage, initial: TropicSeaPlan): Generator<Slic
       }
       turtle.posedAt = shown
       const pose = podPose(round, sea, 0, shown, turtle.pose)
-      turtle.visit.update(dt, sea, pose.x, pose.z, people, pose.breath > 0)
+      turtle.visit.update(dt, sea, pose.x, pose.z, people, pose.breath > 0, clear)
       if (dt > 0 && turtle.visit.guest >= 0) {
         for (const p of people) if (p.id === turtle.visit.guest) turtle.guest.set(p.x, p.y, p.z)
       }
-      turtle.visit.apply(pose, sea, shown)
+      turtle.visit.apply(pose, sea, shown, clear)
       turtle.x = nearX(frame, pose.x)
       turtle.z = nearZ(frame, pose.z)
       turtle.root.position.set(turtle.x, pose.y, turtle.z); turtle.root.rotation.y = pose.yaw

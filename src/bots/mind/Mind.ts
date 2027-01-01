@@ -12,6 +12,7 @@ import { Vector3 } from 'three/webgpu'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import { CYBER_CONFIG } from '../../vehicles/cyber/params'
+import { onRift } from '../fleet'
 import { isSafeGround, type BotTerrain } from '../BotBrain'
 import { roadPaths, roadWaypoint } from '../navigation'
 import { freeSpirit, jetCruiseSpeed, jetForwardFlight, roadSpeed } from '../params'
@@ -204,6 +205,7 @@ export class Mind {
   private readonly budget: PlanningBudget | null
   private deciding: Generator<void, void, void> | null = null
 
+  private readonly riftTruck: boolean
   constructor(
     readonly vehicle: Vehicle,
     private readonly terrain: BotTerrain,
@@ -212,6 +214,7 @@ export class Mind {
     private readonly options: MindOptions,
   ) {
     this.personality = options.personality ?? personalityFor(options.seed, vehicle.kind)
+    this.riftTruck = vehicle.botDriven && vehicle.kind === 'cyber' && onRift()
     this.random = seededRandom(hashString(`mind:${options.seed}`))
     this.budget = options.navigator ? planningBudget(options.navigator) : null
     const g = pilot.profile.maxGrade * 1.5
@@ -921,7 +924,7 @@ export class Mind {
       ['road', road ? 0.8 + p.patience : 0],
       ['summit', summit ? 0.3 + p.boldness * 0.8 : 0],
       ['visit', this.options.places ? 0.7 + p.curiosity : 0],
-      ['follow', leader ? p.sociability * 1.6 : 0],
+      ['follow', leader ? p.sociability * (this.riftTruck && !leader.botDriven ? 3 : 1.6) : 0],
       // Stunts are for wheels and skirts; an aircraft showing off near a mountain ends badly.
       ['donut', roomy && speed < 12 && !this.pilot.profile.flies ? p.mischief * 0.7 : 0],
       ['weave', this.pilot.profile.flies ? 0 : p.mischief * 0.5],
@@ -1068,7 +1071,10 @@ export class Mind {
       const dSq = pdx * pdx + pdz * pdz
       // Someone going somewhere, not someone parked or already on our bumper: tailing a
       // vehicle that is itself chasing us turns into two cars circling each other.
-      if (dSq < 400 || dSq >= bestDistSq) continue
+      if (dSq < 400) continue
+      // Join a nearby moving driver before falling in behind another truck.
+      if (this.riftTruck && !other.botDriven && dSq < 120 * 120) return other
+      if (dSq >= bestDistSq) continue
       bestDistSq = dSq; best = other
     }
     return best
@@ -1229,6 +1235,9 @@ export class Mind {
     const bold = this.personality.boldness
     const onRoad = this.waypoint !== null && !this.options.navigator
     let speed = onRoad ? roadSpeed.value * (0.85 + bold * 0.4) : 8 + bold * 6
+    // Carry speed over open ridges. Turns, obstacles and yielding still cap it.
+    if (this.riftTruck && !onRoad && distance > 32 &&
+      (activity.kind === 'explore' || activity.kind === 'summit' || activity.kind === 'road')) speed = 16 + bold * 9
     if (this.pilot.profile.flies) speed = 11 + bold * 4
     // Going for contact in a game: as fast as it dares for the last stretch. Farther off it
     // drives as usual, so switchbacks on the way are taken at road speed.

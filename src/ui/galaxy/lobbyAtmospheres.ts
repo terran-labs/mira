@@ -6,8 +6,9 @@
  * embeds directly inside Galaxy.ts's single WebGL2 fragment shader alongside glacialRings.ts.
  */
 
-/** Lobby globe scale multipliers applied to primary planets for stronger solar-system contrast (#1681). */
-export const LOBBY_GLACIAL_SCALE = 0.85
+import { glacialLobbyScale } from './glacialRings'
+
+/** Desert is the largest primary in the lobby diorama (#1681). */
 export const LOBBY_DESERT_SCALE = 1.26
 
 /** Axial tilt shared with Galaxy.ts (23.5 degrees in radians). */
@@ -43,10 +44,9 @@ export type LobbyPhenomId = typeof LOBBY_PHENOM[keyof typeof LOBBY_PHENOM]
 
 /** Lobby globe scale factor for a primary planet recipe ID. */
 export function lobbyPlanetScale(id?: string): number {
-  const base = id?.split('~')[0]
-  if (base === 'ice') return LOBBY_GLACIAL_SCALE
-  if (base === 'desert') return LOBBY_DESERT_SCALE
-  return 1
+  if (id?.split('~')[0] === 'desert') return LOBBY_DESERT_SCALE
+  // Glacial's size accounts for the full span of its rings (#1726).
+  return glacialLobbyScale(id)
 }
 
 /** Map a lobby world to its procedural phenomenon code (0 for forming worlds or unknown recipes). */

@@ -8,6 +8,8 @@
 import * as T from 'three/webgpu'
 import { wrapDelta } from '../../../shared/wrap'
 import { forEachWildlifeNear } from '../../world/wildlifeRegistry'
+import { camps, deliveries, greeter, NpcContact, partnerAt, type HearthDelivery } from '../../world/npcContact'
+import type { WaterWheel } from '../Vehicle'
 import { wildlifeFaceY } from './attention'
 
 const YETI_ID = 'glacial-yeti'
@@ -26,9 +28,13 @@ const MAX_YAW_RATE = 3.4
 
 export type ReySocialMode = 'none' | 'greet-walk' | 'greet-face' | 'hearth-walk' | 'hearth-sit'
 
+export type ReyGreetingCue = (ReyHearthSpec | { hearth?: never }) & { skipHighFive?: boolean }
+
 export interface ReyHearthSpec {
   readonly hearth: Readonly<{ x: number; y: number; z: number }>
   readonly approach: Readonly<{ x: number; z: number }>
+  /** Optional reserved place in radians from the camp approach, toward camp right. */
+  readonly seatAngle?: number
 }
 
 export interface ReySocialControl {
@@ -56,6 +62,11 @@ export interface ReySocialSnapshot {
   readonly mode: ReySocialMode
   readonly hearthBlend: number
   readonly greetWeight: number
+  readonly cushion: HearthDelivery['stage'] | 'none'
+  readonly contactSeconds: number
+  readonly clapped: boolean
+  readonly hug: number
+  readonly lift: number
   readonly hasHearth: boolean
   readonly hasTargetYeti: boolean
   readonly targetYetiDist: number
@@ -81,6 +92,56 @@ function deltaAxis(from: number, to: number, wrap: number): number {
   return wrap > 0 ? wrapDelta(from, to, wrap) : to - from
 }
 
+// Intersect the open interior, allowing travel along the padded edges.
+function crosses(x: number, z: number, u: number, v: number, w: number, l: number) {
+  const dx = u - x, dz = v - z
+  if (!dx && Math.abs(x) >= w || !dz && Math.abs(z) >= l) return false
+  const ax = dx ? (-w - x) / dx : -Infinity, bx = dx ? (w - x) / dx : Infinity
+  const az = dz ? (-l - z) / dz : -Infinity, bz = dz ? (l - z) / dz : Infinity
+  return Math.max(0, Math.min(ax, bx), Math.min(az, bz)) < Math.min(1, Math.max(ax, bx), Math.max(az, bz))
+}
+
+/** Route via the shortest visible corner or pair of adjacent corners. The
+ * extra margin absorbs the walk controller's lag when rounding a tire. */
+export function aroundOmega(truck: T.Object3D, wheels: readonly WaterWheel[], rx: number, rz: number,
+  tx: number, tz: number, wrap: number, out: T.Vector2): boolean {
+  let w = 1, l = 2.73
+  for (const wheel of wheels) {
+    w = Math.max(w, Math.abs(wheel.x) + wheel.width / 2)
+    l = Math.max(l, Math.abs(wheel.z) + (wheel.length ? wheel.length / 2 : wheel.radius))
+  }
+  w += .5
+  l += .68
+  const q = truck.quaternion
+  const yaw = Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y))
+  const c = Math.cos(yaw), s = Math.sin(yaw)
+  const dx = deltaAxis(truck.position.x, rx, wrap), dz = deltaAxis(truck.position.z, rz, wrap)
+  const x = dx * c - dz * s, z = dx * s + dz * c
+  const u = x + (tx - rx) * c - (tz - rz) * s, v = z + (tx - rx) * s + (tz - rz) * c
+  if (!crosses(x, z, u, v, w, l)) return false
+  let best = Infinity, mx = 0, mz = 0
+  if (Math.abs(x) < w && Math.abs(z) < l) {
+    // A wide build can leave the authored door step inside the margin.
+    if (w - Math.abs(x) < l - Math.abs(z)) mx = Math.sign(x) || -1
+    else mz = Math.sign(z) || 1
+  } else {
+    for (let i = 0; i < 4; ++i) {
+      const a = (i & 1 ? 1 : -1) * (w + .27), b = (i & 2 ? 1 : -1) * (l + .27)
+      if (crosses(x, z, a, b, w, l)) continue
+      const first = Math.hypot(a - x, b - z)
+      let cost = first + Math.hypot(u - a, v - b)
+      if (crosses(a, b, u, v, w, l)) {
+        const across = crosses(-a, b, u, v, w, l) ? Infinity : 2 * Math.abs(a) + Math.hypot(u + a, v - b)
+        const along = crosses(a, -b, u, v, w, l) ? Infinity : 2 * Math.abs(b) + Math.hypot(u - a, v + b)
+        cost = first + Math.min(across, along)
+      }
+      if (cost < best) { best = cost; mx = a - x; mz = b - z }
+    }
+  }
+  out.set(mx * c + mz * s, -mx * s + mz * c).normalize()
+  return true
+}
+
 /**
  * Coordinates smooth walk-up Yeti greeting and warm campfire circle integration without teleports.
  * Player input always cancels social autonomy immediately on the same tick.
@@ -93,6 +154,12 @@ export class ReySocial {
   private yetiCount = 0
   private scanWait = 0
   private idleSeconds = 0
+  private readonly contact = new NpcContact()
+  private readonly detour = new T.Vector2()
+  private truck?: T.Object3D
+  private greetedPalm = false
+  private skipHighFive = false
+  private waved = false
   private greetClock = 0
   private greetFaceClock = 0
   private hearthClock = 0
@@ -106,6 +173,20 @@ export class ReySocial {
   private readonly hearthPos = new T.Vector3()
   private readonly hearthApproach = new T.Vector2(0, 1)
   private readonly seatPos = new T.Vector3()
+  private readonly delivery: HearthDelivery = { seat: this.seatPos, stage: 'requested' }
+  private deliveryScene?: T.Object3D
+  private wait = 0
+
+  get cushion() {
+    return this.deliveryScene && camps.has(this.deliveryScene) &&
+      (this.delivery.stage === 'clear' || this.delivery.stage === 'unavailable') ? this.seatPos : undefined
+  }
+
+  private releaseSeat() {
+    if (this.deliveryScene) deliveries.delete(this.deliveryScene)
+    this.deliveryScene = undefined
+    this.wait = 0
+  }
   private hasSeat = false
   private readonly targetYetiPos = new T.Vector3()
   private readonly targetYetiFace = new T.Vector3()
@@ -182,8 +263,12 @@ export class ReySocial {
   }
 
   /** Explicitly start a smooth walk-up face-to-face greeting toward nearby Yeti(s) (#1672). */
-  startGreeting(hearthOverride?: ReyHearthSpec): void {
-    if (hearthOverride) this.explicitHearth = hearthOverride
+  startGreeting(cue?: ReyGreetingCue): void {
+    this.releaseSeat()
+    this.contact.end()
+    this.greetedPalm = false
+    this.skipHighFive = !!cue?.skipHighFive
+    if (cue?.hearth) this.explicitHearth = cue
     this.explicitCommand = true
     this.mode = 'greet-walk'
     this.greetClock = 0
@@ -193,6 +278,8 @@ export class ReySocial {
 
   /** Explicitly walk Rey smoothly into an open seat inside the Yeti campfire circle (#1673). */
   startHearth(hearthOverride?: ReyHearthSpec): void {
+    this.releaseSeat()
+    this.contact.end()
     if (hearthOverride) this.explicitHearth = hearthOverride
     this.explicitCommand = true
     this.mode = 'hearth-walk'
@@ -203,6 +290,10 @@ export class ReySocial {
 
   /** Smoothly leave greeting or hearth mode and return to normal idle/walking. */
   leave(): void {
+    this.releaseSeat()
+    this.contact.end()
+    this.greetedPalm = false
+    this.truck = undefined
     this.mode = 'none'
     this.explicitCommand = false
     this.hasSeat = false
@@ -246,6 +337,7 @@ export class ReySocial {
     this.greetFaceClock = 0
     this.hearthClock = 0
     this.greetedThisIdle = false
+    this.waved = false
     this.postTransferGrace = 0
     this.cachedCamp = null
     this.hasHearth = false
@@ -261,6 +353,11 @@ export class ReySocial {
       mode: this.mode,
       hearthBlend: this.control.hearthBlend,
       greetWeight: this.control.greetWeight,
+      cushion: this.deliveryScene ? this.delivery.stage : 'none',
+      contactSeconds: this.greetedPalm ? this.contact.contactSeconds : 0,
+      clapped: this.greetedPalm && this.contact.clapped,
+      hug: this.contact.hug,
+      lift: this.contact.lift,
       hasHearth: this.hasHearth,
       hasTargetYeti: this.hasTargetYeti,
       targetYetiDist: this.targetYetiDist,
@@ -385,8 +482,9 @@ export class ReySocial {
     let bestZ = hz + az * HEARTH_SEAT_RADIUS
     let found = false
 
-    for (let k = 0; k < angles.length; k++) {
-      const theta = angles[k]
+    const reserved = this.explicitCommand ? this.explicitHearth?.seatAngle : undefined
+    for (let k = Number.isFinite(reserved) ? -1 : 0; k < angles.length; k++) {
+      const theta = k < 0 ? reserved! : angles[k]
       const ct = Math.cos(theta), st = Math.sin(theta)
       // Camp frame: approach is forward (+Z in camp), (az, -ax) is right (+X in camp).
       const dirX = ax * ct + az * st
@@ -405,13 +503,20 @@ export class ReySocial {
         for (let i = 0; i < this.yetiCount; i++) {
           const y = this.yetis[i]
           const d = Math.hypot(cx - y.x, cz - y.z)
-          if (d < Math.max(YETI_MIN_CLEARANCE, y.radius + 1.05)) {
+          // The greeters move aside for a reserved seat. Exclude actual
+          // occupants but don't let a passing shield change the cue.
+          if (d < (k < 0 ? YETI_MIN_CLEARANCE : Math.max(YETI_MIN_CLEARANCE, y.radius + 1.05))) {
             blocked = true
             break
           }
           if (d < minYetiDist) minYetiDist = d
         }
         if (blocked) continue
+        if (k < 0) {
+          this.seatPos.set(cx, groundY, cz)
+          this.hasSeat = true
+          return true
+        }
 
         // Prefer cozy adjacency right beside a seated Yeti (1.9..2.9 m), front-arc framing,
         // and short walking distance from Rey's current spot.
@@ -483,6 +588,9 @@ export class ReySocial {
 
     // Any manual player input or ineligible state (hoverboard, zorb, airborne, climbing, liquid) cancels cleanly.
     if (!eligible || playerBusy) {
+      this.releaseSeat()
+      this.contact.end()
+      this.greetedPalm = false
       if (playerBusy) {
         this.leave()
         this.greetedThisIdle = false
@@ -511,6 +619,18 @@ export class ReySocial {
       ? Math.hypot(rx - this.hearthPos.x, rz - this.hearthPos.z)
       : Infinity
 
+    const player = scene?.userData.playerVehicleCache?.active
+    const host = this.contact.partner ?? greeter(scene, rx, rz)
+    if (host) {
+      const pos = host.root.position
+      this.targetYetiPos.copy(pos)
+      this.targetYetiFace.copy(pos).y += 2.24 * host.root.scale.x
+      this.targetYetiDist = Math.hypot(pos.x - rx, pos.z - rz)
+      this.hasTargetYeti = true
+    }
+    const wave = !!player?.waving
+    if (wave && !this.waved && this.targetYetiDist <= 2.1 && !this.contact.partner) this.startGreeting()
+    this.waved = wave
     // Natural in-world auto-triggers when player is idle on foot near Yetis or the Yeti hearth.
     if (this.mode === 'none') {
       const greetDelay = this.postTransferGrace > 0 ? 0.16 : 0.45
@@ -522,6 +642,7 @@ export class ReySocial {
           this.hearthClock = 0
         } else {
           this.mode = 'greet-walk'
+          this.skipHighFive = false
           this.greetClock = 0
         }
       } else if (this.hasHearth && hearthDist >= HEARTH_RING_INNER - 0.3 && hearthDist <= HEARTH_AUTO_MAX_DIST && this.idleSeconds >= 1.8) {
@@ -544,13 +665,51 @@ export class ReySocial {
         const dirX = dist > 1e-4 ? toYetiX / dist : fx
         const dirZ = dist > 1e-4 ? toYetiZ / dist : fz
 
-        // Desired standoff point: comfortable face-to-face greeting distance (~2.35 m) clear of Yetis & hearth.
-        const goalDist = Math.max(0, dist - YETI_GREET_STANDOFF)
+        // Leave a full wave's distance for distant wildlife marks without a rig.
+        const partner = host ?? partnerAt(scene, this.targetYetiPos)
+        this.contact.approach(player?.rig?.object, partner)
+        const standoff = partner ? Math.max(.69, .32 + partner.reach * .78) : YETI_GREET_STANDOFF
+        const goalDist = Math.max(0, dist - standoff)
+        // Come round into view instead of asking a planted Yeti to twist
+        // all the way backwards. The resident faces local +X.
+        const bearing = partner ? wrapAngle(Math.atan2(dirZ, -dirX) - partner.root.rotation.y) : 0
+        const circle = partner && Math.abs(bearing) > .55 && dist < standoff + .55
         let wantSpeed = 0
         let moveX = dirX, moveZ = dirZ
         if (this.mode === 'greet-walk') {
-          if (goalDist > 0.22 && dist > YETI_GREET_STANDOFF + 0.15) {
-            wantSpeed = Math.min(GREET_WALK_SPEED, Math.max(0.45, goalDist * 1.15))
+          if (host?.welcome === 'walking' && this.greetClock < 16) {
+            // Give the walker time to plant both feet before closing the gap.
+            wantSpeed = 0
+          } else if (circle || goalDist > (partner ? .075 : .22)) {
+            // Snow friction nearly cancels the old .45 m/s request. Keep
+            // walking above the gait's idle speed until the contact stop.
+            wantSpeed = Math.min(GREET_WALK_SPEED, Math.max(partner ? 1.16 : .45, goalDist * 1.15))
+            if (circle) {
+              const side = Math.sign(bearing)
+              moveX = dirZ * side
+              moveZ = -dirX * side
+              wantSpeed = Math.min(GREET_WALK_SPEED, standoff * 1.25)
+            }
+            if (scene && player?.parkedSupport?.length) {
+              if (this.truck?.parent !== scene) {
+                // ParkedOmega copies the chassis collider first. Other drivers'
+                // trucks can appear earlier in the scene than the one we left.
+                this.scratchDir.copy(player.parkedSupport[0].translation())
+                this.truck = undefined
+                let nearest = Infinity
+                for (const child of scene.children) {
+                  if (!child.visible || child.userData.vehicleTouch?.().kind !== 'omega') continue
+                  const d = child.position.distanceToSquared(this.scratchDir)
+                  if (d < nearest) { nearest = d; this.truck = child }
+                }
+              }
+              const truck = this.truck
+              if (truck && aroundOmega(truck, truck.userData.vehicleTouch().wheels, rx, rz, yx, yz, wrap, this.detour)) {
+                moveX = this.detour.x
+                moveZ = this.detour.y
+                if (!moveX && !moveZ) wantSpeed = 0
+              }
+            }
             // Keep safely outside the hearth fire ring while walking up.
             if (this.hasHearth) {
               const stepX = rx + moveX * 0.6, stepZ = rz + moveZ * 0.6
@@ -567,7 +726,7 @@ export class ReySocial {
             this.mode = 'greet-face'
             this.greetFaceClock = 0
           }
-        } else if (dist > YETI_GREET_STANDOFF + 1.15 && dist < 8.5) {
+        } else if (!this.contact.partner && dist > standoff + (partner ? .3 : 1.15) && dist < 8.5) {
           // Follow a couple gentle steps if the welcoming Yeti shifts slightly.
           this.mode = 'greet-walk'
         } else {
@@ -587,6 +746,14 @@ export class ReySocial {
 
         // Warm wave & nod starts fresh upon arriving face-to-face with the Yeti!
         const facingReady = Math.abs(this.facingErrorRad) < 0.45 && this.mode === 'greet-face'
+        if (facingReady && partner && !this.greetedPalm && player?.rig && dist <= 2.1) {
+          this.contact.begin(player.rig.object, partner, this.skipHighFive)
+          this.greetedPalm = true
+        }
+        if (this.contact.partner) {
+          if (player?.rig) this.contact.step(safeDt, player.rig.rightArm.shoulder)
+          else this.contact.end()
+        }
         const waveWindow = this.greetFaceClock < 3.4 ? 1 : this.explicitCommand ? 0.45 : 0.25
         const targetGreet = facingReady ? waveWindow : 0
         c.greetWeight = T.MathUtils.lerp(c.greetWeight, targetGreet, 1 - Math.exp(-8 * safeDt))
@@ -595,11 +762,14 @@ export class ReySocial {
 
         // Warm eye-to-eye lock on the greeting Yeti's face, glancing warmly to a second welcoming Yeti every ~3.2 s.
         const glanceSecond = this.hasSecondaryYeti && ((this.greetClock % 5.2) > 3.2)
-        const face = glanceSecond ? this.secondaryYetiFace : this.targetYetiFace
+        const face = this.contact.partner && !this.skipHighFive && this.contact.elapsed > .26 && this.contact.elapsed < .67
+          ? this.contact.meetPoint : glanceSecond ? this.secondaryYetiFace : this.targetYetiFace
         this.writeLookToward(face.x, face.y, face.z, rx, ry, rz, quat)
 
         // In natural gameplay, if Rey finishes greeting right by the hearth, invite him smoothly into the circle!
-        if (!this.explicitCommand && this.hasHearth && hearthDist < 7.2 && this.greetFaceClock > 4.2) {
+        if (!this.explicitCommand && !this.contact.partner && this.hasHearth &&
+          hearthDist < (this.contact.clapped ? 15 : 7.2) && this.greetFaceClock > 4.2) {
+          this.contact.end()
           this.mode = 'hearth-walk'
           this.hasSeat = false
           this.hearthClock = 0
@@ -614,7 +784,7 @@ export class ReySocial {
       } else {
         if (!this.hasSeat) {
           this.pickHearthSeat(rx, rz, heightAt, liquidHeightAt)
-        } else if (this.mode === 'hearth-walk') {
+        } else if (this.mode === 'hearth-walk' && !this.deliveryScene) {
           // If a returning Yeti steps into our reserved spot, pick a fresh open arc seat immediately.
           for (let i = 0; i < this.yetiCount; i++) {
             const y = this.yetis[i]
@@ -623,6 +793,23 @@ export class ReySocial {
               break
             }
           }
+        }
+        if (scene && camps.has(scene) && !this.deliveryScene && this.hasSeat) {
+          this.delivery.stage = 'requested'
+          this.deliveryScene = scene
+          deliveries.set(scene, this.delivery)
+        }
+        if (this.deliveryScene && this.delivery.stage !== 'clear' && this.delivery.stage !== 'unavailable') {
+          this.wait += safeDt
+          if (this.wait < 24 && camps.has(this.deliveryScene)) {
+            c.active = true
+            const dx = this.seatPos.x - rx, dz = this.seatPos.z - rz
+            c.yawRate = -T.MathUtils.clamp(Math.atan2(fx * dz - fz * dx, fx * dx + fz * dz) * YAW_GAIN, -MAX_YAW_RATE, MAX_YAW_RATE)
+            c.greetWeight *= Math.exp(-6 * safeDt)
+            this.writeLookToward(this.seatPos.x, this.seatPos.y + .8, this.seatPos.z, rx, ry, rz, quat)
+            return c
+          }
+          this.delivery.stage = 'unavailable'
         }
         const sx = this.seatPos.x, sz = this.seatPos.z
         const toSeatX = sx - rx, toSeatZ = sz - rz
@@ -635,7 +822,9 @@ export class ReySocial {
 
         if (this.mode === 'hearth-walk') {
           const inRing = fireDist >= HEARTH_RING_INNER && fireDist <= HEARTH_SEAT_RADIUS + 0.65
-          if (seatDist > (inRing ? 0.28 : 0.18)) {
+          // Stop within the foot plant and turn once. Demanding a five
+          // centimetre stop makes the yaw controller chase its own coast.
+          if (seatDist > (this.cushion ? .185 : inRing ? .28 : .18)) {
             let moveX = toSeatX / seatDist
             let moveZ = toSeatZ / seatDist
             // Route smoothly around the fire stones if the chord crosses inside the hearth ring.
@@ -658,7 +847,10 @@ export class ReySocial {
                 const y = this.yetis[i]
                 const ox = rx - y.x, oz = rz - y.z
                 const od = Math.hypot(ox, oz)
-                const keep = Math.max(YETI_AVOID_RADIUS, y.radius + 0.35)
+                // Leave room for a seated companion's coat. Its shield
+                // spans the walkable gap between the two neighbours.
+                const keep = this.cushion ? Math.max(YETI_AVOID_RADIUS, y.radius * .55 + .45)
+                  : Math.max(YETI_AVOID_RADIUS, y.radius + 0.35)
                 if (od < keep + 0.15 && od > 1e-4) {
                   const toward = -(moveX * ox + moveZ * oz) / od
                   if (toward > 0.05) {
@@ -674,7 +866,7 @@ export class ReySocial {
                 }
               }
             }
-            const wantSpeed = Math.min(HEARTH_WALK_SPEED, Math.max(0.45, seatDist * 1.25))
+            const wantSpeed = Math.min(HEARTH_WALK_SPEED, Math.max(.45, seatDist * 1.25))
             const walkErr = wrapAngle(Math.atan2(fx * moveZ - fz * moveX, fx * moveX + fz * moveZ))
             c.active = true
             c.moving = true
@@ -703,7 +895,7 @@ export class ReySocial {
           c.moving = false
           // Hold steady facing toward the fire center.
           c.yawRate = -T.MathUtils.clamp(this.facingErrorRad * 2.8, -1.8, 1.8)
-          c.hearthBlend = T.MathUtils.lerp(c.hearthBlend, 1, 1 - Math.exp(-4.2 * safeDt))
+          c.hearthBlend = T.MathUtils.smoothstep(this.hearthClock, 0, 1.35)
           c.greetWeight *= Math.exp(-8 * safeDt)
           c.socialClock = this.hearthClock
 
