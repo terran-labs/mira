@@ -84,7 +84,7 @@ import { LightTurn, type Numbers } from './arch/crossingTurn'
 import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, shadowLight, sunShadowFade } from './lowSunShadow'
 import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, updateFogLighting, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog, type FogLayers } from './weather/fog'
 import { horizonHaze } from './weather/haze'
-import { curveFactor, curveOffset, getWorldLowest, lowestHeight, setWorldLowest } from './curve'
+import { curveFactor, curveOffset, curveParam, curveRadius, flightProgress, getWorldLowest, lowestHeight, setWorldLowest } from './curve'
 import { wrapDelta } from '../../shared/wrap'
 import { applyFireCosmicVault, fireClearFillBoost, fireCosmicState, fireLowSunFillScale, fireStormCharge, fireVaultHorizonShare, fireVolcanicDeckMultipliers, GLOW_REFERENCE_EXPOSURE, ringAxis, seedShift, skySeed, volcanicLight, volcanicSky } from './weather/volcanicSky'
 import { seaLevel } from './seaLevel'
@@ -1402,7 +1402,7 @@ export function createEnvironment(
     const planetary = skyPlanetaryAtmo.value > 0
     const terminator = planetary && skyOrbitalTerminator.value > 0
     const iceOrbit = terminator && lookForRing === 4 && curveFactor() > 0
-      ? orbitalShare(camera.y, 1 / curveFactor()) : 0
+      ? orbitalShare(camera.y, curveRadius(_terrain.size, curveParam.value), flightProgress()) : 0
     atmo.local = atmoLive.local = terminator ? 1 : 0
     groundFar ??= game.camera.far
     setFar(orbitFar(groundFar, camera.y, P.skyAtmoHeight.value, planetary))

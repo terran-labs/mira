@@ -27,7 +27,7 @@ export const GLACIAL_SKY_RING_BASE_AZIMUTH_OFFSET_DEG = 180
 /** Put the high arc on the left of the gathering. At the centre of the triad only
  * the low, hazy end of the outer ring is above the horizon. */
 export const GLACIAL_SKY_RING_CONVERGENCE_OFFSET_DEG = -72
-const GROUND_TRANSMISSION = 0.64
+const GROUND_TRANSMISSION = 0.38
 
 /** `terrain.look` index of Glacial (ice). */
 export const GLACIAL_TERRAIN_LOOK_INDEX = 4
@@ -94,13 +94,14 @@ export function glacialSkyRingDensity(rNorm: number, detailFade = 1, clump = 0):
   const fine = 0.69 + 0.15 * Math.sin(26 * phase + Math.sin(13 * phase)) + 0.055 * clump
     + (0.11 * Math.cos(88 * phase) + 0.08 * Math.sin(153 * phase + clump)) * detailFade
   const strands = (0.14 * Math.cos(249 * phase + clump) + 0.10 * Math.sin(407 * phase - clump)) * detailFade ** 2
-  const bBand = 0.08 + 0.84 * innerVeil * (fine + strands)
+  const bBand = innerVeil * (0.08 + 0.84 * (fine + strands))
   const aFade = 1 - 0.34 * smoothstepNum(1.94, GLACIAL_SKY_RING_OUTER, rNorm)
   const cassiniD = (rNorm - GLACIAL_SKY_RING_CASSINI) / 0.032
   const cassini = 1 - 0.90 * Math.exp(-Math.min(cassiniD * cassiniD, 16))
   const enckeD = (rNorm - GLACIAL_SKY_RING_ENCKE) / 0.014
   const encke = 1 - 0.48 * Math.exp(-Math.min(enckeD * enckeD, 16)) * (0.45 + 0.55 * detailFade)
-  return Math.max(0, Math.min(1, bBand * aFade * cassini * encke))
+  const veil = 1 - smoothstepNum(2.17, GLACIAL_SKY_RING_OUTER, rNorm)
+  return Math.max(0, Math.min(1, bBand * aFade * cassini * encke * veil))
 }
 
 export interface GlacialSkyRingSample {
@@ -188,13 +189,14 @@ export function glacialSkyRingNode(
             .add(cos(phase.mul(88)).mul(0.11).add(sin(phase.mul(153).add(clump)).mul(0.08)).mul(detailFade))
           const strands = cos(phase.mul(249).add(clump)).mul(0.14)
             .add(sin(phase.mul(407).sub(clump)).mul(0.10)).mul(detailFade.mul(detailFade))
-          const bBand = float(0.08).add(innerVeil.mul(0.84).mul(fine.add(strands)))
+          const bBand = innerVeil.mul(float(0.08).add(fine.add(strands).mul(0.84)))
           const aFade = float(1.0).sub(smoothstep(1.94, GLACIAL_SKY_RING_OUTER, rNorm).mul(0.34))
           const cassiniD = rNorm.sub(GLACIAL_SKY_RING_CASSINI).mul(1 / 0.032).toVar()
           const cassini = float(1.0).sub(exp(min(cassiniD.mul(cassiniD), 16.0).negate()).mul(0.90))
           const enckeD = rNorm.sub(GLACIAL_SKY_RING_ENCKE).mul(1 / 0.014).toVar()
           const encke = float(1.0).sub(exp(min(enckeD.mul(enckeD), 16.0).negate()).mul(0.48).mul(float(0.45).add(detailFade.mul(0.55))))
-          const density = clamp(bBand.mul(aFade).mul(cassini).mul(encke), 0.0, 1.0).toVar()
+          const veil = float(1).sub(smoothstep(2.17, GLACIAL_SKY_RING_OUTER, rNorm))
+          const density = clamp(bBand.mul(aFade).mul(cassini).mul(encke).mul(veil), 0.0, 1.0).toVar()
           // Real 3D planet shadow cast by Glacial's own globe onto the anti-solar portion of the ring arch.
           const alongS = dot(rel, sunDir).toVar()
           const perpS = length(rel.sub(sunDir.mul(alongS)))
@@ -206,7 +208,7 @@ export function glacialSkyRingNode(
           // Bright ice still catches direct light through the same atmospheric column as the sky.
           // Sparkles stay on the plane. Vary brightness slowly so a stationary camera
           // sees a glint travel through the ice instead of a new scatter each frame.
-          const dust = fract(rel.mul(vec3(47.17, 81.31, 63.23))).toVar()
+          const dust = fract(vec3(rel).mul(vec3(47.17, 81.31, 63.23))).toVar()
           const glint = smoothstep(0.79, 0.98, dot(dust, vec3(0.38, 0.33, 0.29)))
             .mul(sin(time.mul(1.6).add(clump.mul(11))).mul(0.32).add(0.54)).mul(detailFade)
           const litCol = iceCol.mul(sunAngle.add(forwardScatter)).mul(clump.mul(0.08).add(0.88).add(glint))

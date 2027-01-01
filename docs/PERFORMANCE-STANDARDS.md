@@ -751,7 +751,9 @@ On Glacial (#1800) the sky, land and water shaders draw the rings and twilight
 without another pass or texture. Above the mountains they sample a common field of
 pack ice. When clouds are active, two samples through the snow layer and one toward
 the sun give the bands depth and a displaced shadow. The terrain draw uses its own
-normals for the slopes and lights the snow at the hearth. Frame cost, startup time
+normals for the slopes. Light at the hearth follows its nearest wrapped position.
+The climb uses height above the surface radius and the flight clearance gate, so
+the changing flight radius cannot reverse the blend. Frame cost, startup time
 and shipped bytes have yet to be measured.
 
 <!-- generated:terrainRings (from shared/terrainLod.ts; do not edit, run: node tools/living-docs.mjs sync) -->

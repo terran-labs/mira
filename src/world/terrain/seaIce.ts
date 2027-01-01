@@ -17,7 +17,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, markTerrainFloor } from '../.
 import { markGround } from '../../core/restoredOverlap'
 import { COLLIDER_MARGIN, colliderMarginFor, createGridCollider } from './collider'
 import { LOOK_GLACIAL } from './glacialFields'
-import { glacialSurface, iceLight } from '../sky/glacialOrbitNodes'
+import { glacialDetailMask, glacialSurface, iceLight } from '../sky/glacialOrbitNodes'
 import type { TerrainData } from './generate'
 import { SEA_ICE } from './palettes'
 import { LEAD_WATER_EPS, NO_SEA_LEVEL, RAGGED_AMP, RAGGED_OCTAVES, raggedNoise, type LeadPlan, type LeadShelf, type WallTile } from './seaLeads'
@@ -787,10 +787,7 @@ export const LEAD_SHELF_MESH = 'leadShelf'
 export function createLeadEdgeMaterial(): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.3, metalness: 0, side: THREE.DoubleSide })
   material.name = 'sea-lead-edge'
-  const setupOutput = material.setupOutput
-  material.setupOutput = function (builder, output) {
-    return setupOutput.call(this, builder, glacialSurface(output))
-  }
+  material.maskNode = glacialDetailMask()
   const shelf = uniform(0).onObjectUpdate(({ object }) => object?.userData[LEAD_SHELF_MESH] ? 1 : 0)
   const h = positionWorld.y.sub(leadSea)
   const face = mix(color(0x1f5c86), color(SEA_ICE.scour), smoothstep(-0.6, 0.05, h))
@@ -1140,7 +1137,9 @@ export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boole
     return material
   }
   const sdRaw = leadEdge(positionWorld.xz).toVar()
-  material.maskNode = sdRaw.greaterThanEqual(0)
+  // As the wall and water dither away, fill precisely those pixels with the
+  // unbroken sheet. Their different depths otherwise leave a thin black seam.
+  material.maskNode = sdRaw.greaterThanEqual(0).or(glacialDetailMask().not())
   const sd = sdRaw.add(grain.mul(18)).max(0).toVar()
   const wetLine = float(1).sub(smoothstep(0.1, 0.9, sd)).mul(shoreDetail)
   const lip = smoothstep(0.4, 1.4, sd).mul(float(1).sub(smoothstep(2.5, 6, sd))).mul(shoreDetail)

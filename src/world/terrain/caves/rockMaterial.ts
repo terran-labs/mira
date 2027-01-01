@@ -13,6 +13,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { output, vec4 } from 'three/tsl'
+import { glacialSurface } from '../../sky/glacialOrbitNodes'
 import { abs, attribute, cameraPosition, clamp, color, cos, diffuseColor, dot, float, Fn, fract, If, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorldGeometry, positionLocal, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, step, time, uniform, varying, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
@@ -276,6 +277,10 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const exteriorStoneFade = max(inside, landLip.sub(lipSnow))
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
   material.name = 'cave-rock'
+  const setupOutput = material.setupOutput
+  material.setupOutput = function (builder, colour) {
+    return setupOutput.call(this, builder, iceCave() ? glacialSurface(colour) : colour)
+  }
   // The matching terrain inset below the stone already holds the hill's
   // complete lit colour. Interpolate the two answers at identical depth,
   // keeping opaque depth writes and opaque coverage. Unsplit rock and

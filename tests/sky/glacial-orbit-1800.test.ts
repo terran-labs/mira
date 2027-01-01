@@ -41,6 +41,7 @@ describe('Glacial pullback', () => {
     }
     expect(polarEmission(1, 1, 1)).toBeGreaterThan(0)
     expect(orbitalShare(0, 1200)).toBe(0)
+    expect(orbitalShare(900, 580, 0)).toBe(0) // on a high ridge
     expect(orbitalShare(5000, 1200)).toBe(1)
   })
 

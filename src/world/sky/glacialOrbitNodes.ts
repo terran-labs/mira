@@ -24,17 +24,19 @@ export const glacialDetailMask = () => lodDitherKeep(smoothstep(0.12, 0.88, iceL
 /** Shear a broken patch of snow around a low, keeping the eye open. Noise in
  * Cartesian space avoids both an angle seam and the spokes of periodic arms. */
 const cyclone = Fn(([point, spin, phase, layer]: [N, N, N, N]) => {
-  const r = length(point).toVar()
+  const eddy = mx_noise_float(point.mul(3.3).add(2.7)).toVar()
+  const bent = vec2(point.x.add(eddy.mul(0.082)), point.y.mul(1.16).sub(eddy.mul(0.048))).toVar()
+  const r = length(bent).toVar()
   const cloud = float(0).toVar()
   If(r.lessThan(1), () => {
-    const shear = float(4.3).div(r.add(0.22)).add(phase).mul(spin).toVar()
+    const shear = float(1.48).div(r.add(0.20)).add(eddy.mul(0.27)).add(phase).mul(spin).toVar()
     const c = cos(shear), s = sin(shear)
-    const q = vec2(point.x.mul(c).sub(point.y.mul(s)), point.y.mul(c).add(point.x.mul(s))).toVar()
+    const q = vec2(bent.x.mul(c).sub(bent.y.mul(s)), bent.y.mul(c).add(bent.x.mul(s))).toVar()
     const curl = mx_noise_float(q.mul(4.7).add(3.1)).toVar()
     const advected = q.add(vec2(curl, layer).mul(0.055)).toVar()
     const wisps = mx_noise_float(advected.mul(11)).mul(0.43)
       .add(mx_noise_float(advected.mul(27)).mul(0.21)).add(mx_noise_float(advected.mul(51)).mul(0.10))
-    const density = smoothstep(-0.12, 0.52, curl.mul(0.67).add(wisps))
+    const density = smoothstep(-0.09, 0.49, curl.mul(0.64).add(wisps).add(eddy.mul(0.22)))
     cloud.assign(density.mul(smoothstep(0.022, 0.095, r)).mul(float(1).sub(smoothstep(0.43, 1, r))))
   })
   return cloud
@@ -62,9 +64,10 @@ function packIce(tile: N): N {
   const a = tile.mul(2 * Math.PI).toVar()
   const ring = cos(a.y).mul(0.38).add(0.92).toVar()
   const p = vec3(cos(a.x).mul(ring), sin(a.x).mul(ring), sin(a.y).mul(0.58)).toVar()
-  const basin = mx_noise_float(p.mul(1.24)).toVar()
+  const breakUp = mx_noise_float(p.mul(8.3)).mul(0.043).add(mx_noise_float(p.mul(37)).mul(0.012))
+  const basin = mx_noise_float(p.add(breakUp).mul(1.24)).toVar()
   const shelf = mx_noise_float(p.mul(4.9)).mul(0.24).add(mx_noise_float(p.mul(13)).mul(0.11))
-    .add(mx_noise_float(p.mul(35)).mul(0.052))
+    .add(mx_noise_float(p.mul(35)).mul(0.052)).add(mx_noise_float(p.mul(85)).mul(0.026))
   return basin.add(shelf).toVar()
 }
 
@@ -81,22 +84,21 @@ export function glacialLight(lit: N, worldXZ: N, relief?: { normal: N; height: N
   const sheet = smoothstep(-0.085, 0.085, pack).toVar()
   const slopeLight = float(1).toVar()
   if (relief) {
-    // Work from the drawn relief. Fade the last wrapping corners to the same sea as
-    // the ice apron before the square of available ground ends.
-    const delta = abs(worldXZ.sub(terminatorU.frame.xy)).mul(iceWeather.x)
-    const reach = float(1).sub(smoothstep(0.40, 0.49, max(delta.x, delta.y)))
-    const land = smoothstep(0, 38, relief.height).mul(reach).toVar()
-    sheet.assign(mix(sheet, float(1), land))
+    // The sea apron and terrain tiles must agree on the ice line. Use relief for
+    // light only and ease its influence radially before the last ring of tiles.
+    const range = length(vec2(worldXZ).sub(terminatorU.frame.xy)).mul(iceWeather.x)
+    const reach = float(1).sub(smoothstep(0.33, 0.49, range))
+    const land = smoothstep(0, 38, relief.height).mul(reach)
     const n = relief.normal.normalize().toVar()
     const incidence = dot(n, sun).sub(sun.y).mul(0.65).add(n.y.mul(0.65)).add(0.35)
-    slopeLight.assign(mix(float(1), clamp(incidence, 0.23, 1.45), land))
+    slopeLight.assign(mix(float(1), clamp(incidence, 0.29, 1.45), land))
   }
   // Local direct lighting and its short-range shadows have no contribution once
   // individual cliffs and lead lips fall below a pixel. Keep their actual normals.
   const pearl = mix(vec3(0.044, 0.095, 0.275), vec3(1.27, 1.57, 1.88), day).toVar()
-  const ice = pearl.mul(slopeLight).mul(pack.mul(0.32).add(0.96))
+  const ice = pearl.mul(pack.mul(0.38).add(0.96))
   const water = mix(vec3(...SEA_NIGHT), vec3(...SEA_DAY), day).mul(pack.mul(0.82).add(1.28))
-  const result = mix(water, ice, sheet).toVar()
+  const result = mix(water, ice, sheet).mul(slopeLight).toVar()
   If(iceLight.w.greaterThan(0), () => {
     const low = snowAt(tile.add(shellOffset(view, 0.017)), -0.5).toVar()
     const high = snowAt(tile.add(shellOffset(view, 0.029)), 0.5).toVar()
@@ -109,7 +111,12 @@ export function glacialLight(lit: N, worldXZ: N, relief?: { normal: N; height: N
   const grazing = limb.mul(limb).toVar()
   const rim = mix(vec3(0.016, 0.068, 0.25), vec3(0.44, 1.01, 1.75), day)
   result.assign(mix(result.mul(float(1).sub(grazing.mul(0.42))), rim, grazing.mul(grazing).mul(0.67)))
-  return mix(lit, result.div(max(iceLight.y, 0.01)), iceLight.x)
+  // Roll off reflected sun before crossfading, so localized HDR highlights do
+  // not stay clipped until the last few frames of the climb.
+  const exposure = max(iceLight.y, 0.01)
+  const peak = max(lit.r, max(lit.g, lit.b)).mul(exposure)
+  const local = lit.div(max(0, peak.sub(1.3)).mul(iceLight.x).add(1))
+  return mix(local, result.div(exposure), iceLight.x)
 }
 
 export function glacialSurface(output: N, waterGate?: N, relief?: { normal: N; height: N }): N {
@@ -120,15 +127,20 @@ export function glacialSurface(output: N, waterGate?: N, relief?: { normal: N; h
       out.rgb.assign(glacialLight(out.rgb, positionWorld.xz, relief))
       if (waterGate) out.a.assign(mix(out.a, float(1), iceLight.x))
     })
-    // Resolve the small, warm flame against ice before the material applies shared air.
-    if (relief) If(iceHearth.w.greaterThan(0), () => {
+    // A grazing view foreshortens the pool of light along the line of sight.
+    // Spread that axis only, anchored to the nearest real camp in the world.
+    If(iceHearth.w.greaterThan(0), () => {
       const delta = positionWorld.xz.sub(iceHearth.xy).mul(iceHearth.z)
-      const d2 = dot(delta, delta).toVar()
-      If(d2.lessThan(0.5), () => {
-        const centre = exp(d2.mul(-130))
-        const halo = exp(d2.mul(-20))
-        const coverage = min(1, centre.add(halo.mul(0.94))).mul(iceHearth.w)
-        const amber = vec3(1.53, 0.125, 0.003).add(vec3(5, 1.25, 0.055).mul(centre))
+      const radial = iceHearth.xy.sub(terminatorU.frame.xy)
+      const distance = length(radial).max(1)
+      const along = dot(delta, radial.div(distance))
+      const spread = smoothstep(0.34, 1.08, distance.mul(atmoU.derived3.z)).mul(0.91)
+      const d2 = max(0, dot(delta, delta).sub(along.mul(along).mul(spread))).toVar()
+      If(d2.lessThan(0.8), () => {
+        const centre = exp(d2.mul(-75))
+        const halo = exp(d2.mul(-12))
+        const coverage = min(1, centre.add(halo.mul(1.08))).mul(iceHearth.w)
+        const amber = vec3(2.7, 0.14, 0.002).add(vec3(5, 1.38, 0.034).mul(centre))
         out.rgb.assign(mix(out.rgb, amber.div(max(iceLight.y, 0.01)), coverage))
       })
     })
