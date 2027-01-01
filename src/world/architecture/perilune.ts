@@ -15,7 +15,7 @@ const reach = 640
 // Leave the open corners available to the rest of the Moon.
 const bounds = [
   [-390, -130, -337, 125], [-240, 24, 100, 340], [-24, 347, -392, 112],
-  [-395,-345,100,455], [entrance.x-25,entrance.x+25,100,455], [-390,246,440,562],
+  [-395,-345,100,455], [entrance.x-25,entrance.x+25,100,455], [-390,246,420,562],
 ]
 function overlaps(u: number, v: number, r: number) {
   for (const [left, right, near, far] of bounds) {
@@ -291,6 +291,12 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
   if (access) for (const side of [-1, 1]) {
     const gate = id === 'access' ? entrance : recovery
     const [x,y,z] = [gate.x + side*(half+2), ground(gate.x+20,gate.z), gate.z+gateHalfLength]
+    // Bars on the dust lead into an open side of the gate.
+    for (const dz of [-14,14]) for (let i=0; i<3; i++) {
+      const u = gate.x + side*(half+1+i*3)
+      m.addQuad('accent', [u,y+.09,gate.z+dz-1], [u+1.8,y+.09,gate.z+dz-1],
+        [u+1.8,y+.09,gate.z+dz+1], [u,y+.09,gate.z+dz+1])
+    }
     const base = Math.min(ground(x, z)-2, y-2)
     m.addCylinder('trim', x, base, z, 1.65, 1.3, y+13-base, 8, true)
     m.addCylinder('accent', x, y+13, z, 1.3, 1.25, 2, 8, true)
@@ -302,7 +308,9 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
   if (lod < 3 || access) {
     const step = loop ? 24 : access ? 5 : 8
     for (let i = 2; i+2 < rows.length; i += step) {
-      const first = rows[i], last = rows[Math.min(rows.length-1,i+(loop ? 4 : access ? 2 : 1))]
+      const onArc = (jump && i>48) || (landing && i<=33)
+      const count = onArc ? 6 : loop ? 4 : access ? 2 : 1
+      const first = rows[i], last = rows[Math.min(rows.length-1,i+count)]
       const [a,b] = landing ? [last,first] : [first,last]
       if (access) {
         for (const side of [-1, 1]) {

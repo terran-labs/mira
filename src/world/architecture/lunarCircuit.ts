@@ -207,15 +207,26 @@ function basin(ground: Ground): Ribbon[] {
       const c = Math.cos(a), s = Math.sin(a)
       const x = (east ? back : west) + (east ? -1 : 1) *
         (turn*(1-c)+Math.max(0,local-start-arc))
-      const z = entrance.z+corner+turn*s
+      let z = entrance.z+corner+turn*s
       const run = entrance.z-crossingEnd-gateHalfLength
       const f = Math.max(0, Math.min(1, (Math.abs(local)-gateHalfLength)/run))
       const low = gates[east ? 0 : 1]
       const pitch = Math.atan(-low*6*f*(1-f)/run*Math.sign(local)*(east ? 1 : -1))
-      const roll = 38*RAD*Math.sin(2*a)**2
+      let roll = 38*RAD*Math.sin(2*a)**2
+      let nx = east ? -c : c, nz = -s
+      // Carry a broad S through the southern straight. The fourth
+      // power gives zero slope and curvature at each end.
+      if (local > start+arc) {
+        const phase = Math.PI*(d-start-arc)/span
+        const sin = Math.sin(phase), cos = Math.cos(phase)
+        z -= 40*sin**4
+        const dz = -160*Math.PI/span*sin**3*cos
+        nz = -1/Math.hypot(1,dz)
+        nx = nz*dz
+        roll = 14*RAD*sin**2*(3*cos**2-sin**2)
+      }
       const b = Math.cos(roll), h = Math.sin(roll)
-      const nx = east ? -c : c, nz = -s
-      const px = s*Math.sin(pitch), pz = nx*Math.sin(pitch), py = Math.cos(pitch)
+      const px = -nz*Math.sin(pitch), pz = nx*Math.sin(pitch), py = Math.cos(pitch)
       return {
         centre: [x, low*(1-smooth(f)), z], half: bankHalf,
         right: [b*nx-h*px, -h*py, b*nz-h*pz], up: [h*nx+b*px,b*py,h*nz+b*pz],

@@ -169,6 +169,7 @@ async function run(line) {
       const midZ = (Math.max(585,z)+Math.min(-420,z))/2
       const high = Math.max(855, Math.abs(z-midZ)*1.84)
       await shot('overview', [midX, high, midZ+1], [midX,0,midZ], 65)
+      await shot('gate',[168,-29,386],[216,-64,344],55)
       await shot('sweeper', [293,14,-57], [270,.8,-78], 46)
       await shot('sliders', [246,24,110], [216,-2,78], 54)
       await shot('gap', [-248,22,38], [-210,2,55], 54)
@@ -240,7 +241,7 @@ async function run(line) {
           if (linked) {
             // A driver can line up on the straight before turning in.
             steer = dz > 18 && dx < 0 ? (-116-dx)*.04-v.x*.035
-              : exiting ? .02*(dx-120)+.035*v.x : .7+.015*(radius-120)+.03*radial
+              : exiting ? .02*(dx-120)+.035*v.x : .42+.021*(radius-122)+.035*radial
           }
           input.x = Math.min(1,Math.max(-1,steer))
         }
@@ -249,7 +250,7 @@ async function run(line) {
       }, { phone, line, centre, linked })
       if (a.y < (linked || line === 'bank' ? -21 : line === 'medium' ? -11 : line === 'low' ? -6 : -2) || a.sequence !== start.sequence) break
       if (jump) {
-        if ((line === 'medium' ? a.z > -100 : a.z < 72) && !a.wheels) airborne = true
+        if ((line === 'low' ? a.z < -38 : a.z > 50) && !a.wheels) airborne = true
         if (airborne && a.vy < 1 && !a.wheels) {
           const eye = line === 'steep' ? [a.x-13,a.y+10,a.z-11]
             : line === 'medium' ? [a.x+14,a.y+1,a.z-6] : [a.x-10,a.y+3,a.z+7]
@@ -261,7 +262,7 @@ async function run(line) {
           await once(line+'-touch')
         }
         if (landedAt && a.tick >= landedAt+50) {
-          cleared = Math.abs(a.x-start.x)<13 && a.z > -410 && a.up > .85 && a.y > (line === 'medium' ? -11 : line === 'low' ? -6 : -1)
+          cleared = Math.abs(a.x-start.x)<13 && Math.abs(a.z) < 208 && a.up > .85 && a.y > (line === 'medium' ? -11 : line === 'low' ? -6 : -1)
           break
         }
       } else if (linked) {

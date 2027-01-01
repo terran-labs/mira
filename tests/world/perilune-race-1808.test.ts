@@ -208,8 +208,8 @@ it('moves the only wheel support across the bridge gap and bumps a stationary Bu
   } finally { dispose(); h.world.free() }
 })
 
-it.each([1,-1])('lets a Buggy cross both moving decks in direction %i', sign => {
-  const h = harness(9.81,false)
+it.each([[9.81,1],[9.81,-1],[1.62,1],[1.62,-1]])('crosses both moving decks at gravity %f in direction %i', (gravity,sign) => {
+  const h = harness(gravity,false)
   const { race, dispose } = machines(h.world)
   try {
     const { crossing } = raceLanes()
@@ -249,7 +249,7 @@ it.each([[9.81,1],[9.81,-1],[1.62,1],[1.62,-1]])('passes the turning arm at grav
     h.world.createCollider(RAPIER.ColliderDesc.trimesh(mesh.vertices,mesh.indices,RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES))
     Object.assign(h.terrain,{heightAt: () => -45, liquidHeightAt: () => -Infinity, liquidKindAt: () => null})
     const speed = 24, run = sweeper.radius+3
-    const buggy = new MiraBuggy(h.game,h.terrain,new Vector3(back+sign*8,1,sweeper.z-sign*run))
+    const buggy = new MiraBuggy(h.game,h.terrain,new Vector3(back-sign*8,1,sweeper.z-sign*run))
     buggy.isLocal = false
     if (sign>0) buggy.body.setRotation({x:0,y:1,z:0,w:0},true)
     h.world.step()
