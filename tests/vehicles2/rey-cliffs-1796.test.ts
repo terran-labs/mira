@@ -150,6 +150,8 @@ it.each(['pause', 'up', 'across'])('keeps continuous four-point contact at a con
   input.y = 1
   tick(3)
   input.y = 0
+  // At half a metre per second it takes about 92 ticks to reach the
+  // middle of the arc from 55 cm before the edge.
   input.x = .2
   if (path !== 'across') {
     tick(92)
@@ -179,7 +181,7 @@ it.each(['pause', 'up', 'across'])('keeps continuous four-point contact at a con
     })
   }
   const end = rey.body.translation()
-  console.log({ path, changes, misses, turn, travel, motion, start, end, normal })
+  if (process.env.REY_TRACE) console.log({ path, changes, misses, turn, travel, motion, start, end, normal })
   expect(changes).toBe(0)
   expect(misses).toBe(0)
   expect(turn).toBeLessThan(path === 'across' ? .08 : .001)
@@ -191,6 +193,13 @@ it.each(['pause', 'up', 'across'])('keeps continuous four-point contact at a con
   } else {
     expect(Math.min(normal.x, normal.z)).toBeGreaterThan(.4)
     if (path === 'up') expect(end.y).toBeGreaterThan(start.y)
+    else {
+      expect(new Vector3().copy(end).distanceTo(start)).toBeLessThan(.001)
+      input.brakes = true
+      tick()
+      expect(cliff.mode).toBeUndefined()
+      expect(normal.dot(rey.body.linvel())).toBeGreaterThan(0)
+    }
   }
 })
 

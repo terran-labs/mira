@@ -143,7 +143,6 @@ export class Traversal {
             swing.tension = g
           }
           delta.sub(v)
-          delta.y += g * dt
         }
       } else if (base && wasWall) {
         this.leave()
