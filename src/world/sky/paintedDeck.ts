@@ -733,7 +733,7 @@ export function createPaintedDeck(): PaintedDeck {
       const b = relY.mul(direction.y).toVar()
       const deckTop = base.add(thickness.mul(float(1).add(spread.mul(TOWER_RISE)))).toVar()
       const orbitBlend = cloudOrbitBlend(origin.y, deckTop, invR).toVar()
-      const visibility = float(cloudVisibilityNode(fromGround, fromSpace, origin.y, cirrusAltitude).mul(iceLight.x.mul(-0.92).add(1))).toVar()
+      const visibility = float(cloudVisibilityNode(fromGround, fromSpace, origin.y, cirrusAltitude).mul(iceLight.x.oneMinus())).toVar()
       // The march stops where the planet's body is in the way, and at its own reach (cloudOrbit.ts).
       const stop = cloudDeckRayLimit(float(1e9), origin.y, deckTop, invR).toVar()
       If(curved.and(direction.y.lessThan(0)), () => {

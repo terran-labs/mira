@@ -197,14 +197,15 @@ export function glacialSkyRingNode(
           const forwardScatter = pow(max(dot(direction, sunDir), 0.0), 3.0).mul(0.22)
           const phaseTint = smoothstep(GLACIAL_SKY_RING_INNER, GLACIAL_SKY_RING_OUTER, rNorm)
           const iceCol = mix(vec3(0.84, 0.92, 1.00), vec3(0.54, 0.69, 0.85), phaseTint).toVar()
-          const litCol = iceCol.mul(sunAngle.add(forwardScatter)).mul(clump.mul(0.05).add(0.51))
+          // Bright ice still catches direct light through the same atmospheric column as the sky.
+          const litCol = iceCol.mul(sunAngle.add(forwardScatter)).mul(clump.mul(0.08).add(0.88))
           const umbraCol = iceCol.mul(vec3(0.40, 0.58, 0.82)).mul(0.025)
           const ringLit = mix(umbraCol, litCol, shadow)
           const alpha = edgeMask.mul(density).mul(ringStr).mul(0.87).toVar()
           // Single shared-air composition: foreground air + sun glare (without the sun's own disc),
           // aurora, clouds, and horizon haze remain in front of the space-side ring arch (#1061, #1671).
           const front = bodyBg.add(bodyGlare)
-          const throughAir = front.add(ringLit.sub(behind).mul(Fex.mul(bodyVis)))
+          const throughAir = front.add(ringLit.sub(behind).mul(Fex.mul(max(0.94, bodyVis))))
           texColor.addAssign(throughAir.sub(texColor).mul(alpha.mul(open)))
         })
       })

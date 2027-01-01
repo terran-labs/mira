@@ -1438,14 +1438,15 @@ export function createEnvironment(
       atmoLive.sunPath = atmo.sunPath
       atmoLive.sunPathPin = sunPathPin(altitude, atmo.shape, atmo.sunPath)
       // The owner's glow setting (sky.orbitGlow): the sky's drawn light from high up; 1 below a quarter of the shell.
-      atmoLive.glow = orbitGlowScale(Number(skyOrbitGlow.value), altitude, atmoLive.height) * (1 - 0.88 * iceOrbit)
+      atmoLive.glow = orbitGlowScale(Number(skyOrbitGlow.value), altitude, atmoLive.height) * (1 - 0.975 * iceOrbit)
       // The owner's night-side glow (sky.nightGlow, sky.nightGlowHue): a faint airglow seen from high up.
       airglowTint(sky.betaR.value.toArray() as [number, number, number], airglowNow)
       nightGlowColour(Number(skyNightGlow.value), Number(skyNightGlowHue.value), airglowNow, altitude, atmoLive.height, atmoLive.nightGlow)
       planetshineColour(Number(skyNightGlow.value), Number(skyNightGlowPlanetshine.value), shineWeight, shineColour, altitude, atmoLive.height, atmoLive.planetshine)
       // Both are shares of this planet's own day sky (atmo.sunScale), so a strength means the same on every
       // world and stands up to the exposure the bright day limb sets (#607: as fixed constants they did not show).
-      for (let i = 0; i < 3; i++) { atmoLive.nightGlow[i] *= atmo.sunScale; atmoLive.planetshine[i] *= atmo.sunScale }
+      const limbLight = atmo.sunScale * (1 - 0.92 * iceOrbit)
+      for (let i = 0; i < 3; i++) { atmoLive.nightGlow[i] *= limbLight; atmoLive.planetshine[i] *= limbLight }
       // The upper air's daylight hold (issue 556): the same lift for the shader's sky as for this copy.
       const daylight = atmo.daylight ??= { strength: 0, from: 0.2, to: 0.8 }
       daylight.strength = skyUpperDaylight.value; daylight.from = skyUpperDaylightFrom.value; daylight.to = skyUpperDaylightTo.value
@@ -1781,7 +1782,7 @@ export function createEnvironment(
       const activity = ecl.auroraReveal > 0
         ? Math.max(naturalActivity, ECLIPSE_AURORA_ACTIVITY * ecl.auroraReveal)
         : naturalActivity
-      if (iceOrbit && ionoOn) polar = polarEmission(activity, P.skyAurora.value * airVis, iceOrbit)
+      if (iceOrbit) polar = polarEmission(activity, P.skyAurora.value * airVis, iceOrbit)
       const polarLimit = Math.abs(P.sunTilt.value) / RAD_TO_DEG
       const latitude = polarLimit > 0 ? Math.max(-1, Math.min(1, surfaceObserver.latitude / polarLimit)) : 0
       const gate = auroraConfluence(lookIdx, activity, latitude, sun[1], sky.cloudCoverage.value, ecl.auroraReveal)
@@ -2101,7 +2102,10 @@ export function createEnvironment(
     const highIce = Math.min(0.68, clouds.coverage * clouds.density * 8)
     iceLight.value.set(iceOrbit, liveExposure, polar, highIce)
     if (iceOrbit) {
-      iceWeather.value.set(1 / _terrain.size, (now % 600) * Math.PI / 300, (worldSeed.value % 101) / 101, (worldSeed.value % 61) / 61)
+      // Keep one broad system over the western basin and a smaller counterrotating one east.
+      const driftX = 0.355 + 0.15 * (worldSeed.value % 101) / 101
+      const driftZ = -0.025 + 0.15 * (worldSeed.value % 61) / 61
+      iceWeather.value.set(1 / _terrain.size, (now % 600) * Math.PI / 300, driftX, driftZ)
     }
     // The blue forward peak belongs around the sun. For diffuse light use the sky's
     // broad scattering albedo, with the Mie correction divided out. Approximate the

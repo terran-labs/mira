@@ -21,7 +21,8 @@ import { sunAzimuth, sunTilt } from '../sky/skyParams'
 import { holding } from '../creatures/keepsakes'
 import { addFootprints, footprintSteps } from './footprints'
 import { createCampFire, hearthSteps } from './fire'
-import { distantEmber } from './fire/distantEmber'
+import { hearthVisibility } from '../sky/glacialOrbit'
+import { iceHearth } from '../sky/glacialOrbitNodes'
 import { fireLight } from './fire/warmth'
 import { SIDE, paintCampSteps } from './contactMap'
 import { createContactShadows } from './contactShadows'
@@ -170,8 +171,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   const prints = addFootprints(camp, ctx, plan, home.group?.members ?? [],
     game.backend === 'webgpu', fire.warmth, family.plans, shapes.tracks)
   markStaticCurveTree(camp)
-  const ember = distantEmber()
-  game.scene.add(camp, ember.mesh)
+  game.scene.add(camp)
   const harpSite = family.plans.harp
   const harp = harpSite && createIceHarp({
     harp: harpSite, seed, mobile, size, cell: data.cell, drawnGround, heightAt: (x, z) => sampler.heightAt(x, z),
@@ -185,7 +185,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
 
   // Include hidden distance shapes in both covered draws. Swapping looks at
   // the hearth only changes uniforms on materials prepared at entry.
-  const meshes: THREE.Mesh[] = [ember.mesh]
+  const meshes: THREE.Mesh[] = []
   camp.traverse(node => { if (node instanceof THREE.Mesh) meshes.push(node) })
   if (harp) meshes.push(...harp.meshes)
   if (caveVillage) {
@@ -225,7 +225,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     if (disposed) return
     const eye = game.camera.position
     if (!Number.isFinite(seconds) || !Number.isFinite(eye.x + eye.y + eye.z)) {
-      ember.mesh.visible = false
+      iceHearth.value.w = 0
       hideGathering(frame)
       hideHarp()
       emit(quiet, null, 0)
@@ -239,7 +239,11 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       camp.updateMatrixWorld(true)
       placed = true
     }
-    ember.update(camp.position, game.camera, game.renderer.toneMappingExposure, residentsOn.value > 0)
+    // The unresolved flame lights the snow in the terrain draw, even beyond resident culling.
+    const distance = Math.hypot(x - eye.x, hearth.y - eye.y, z - eye.z)
+    const strength = residentsOn.value > 0 ? hearthVisibility(eye.y - hearth.y, distance) : 0
+    const span = distance * Math.tan(game.camera.fov * Math.PI / 360) * 0.125
+    iceHearth.value.set(x, z, 1 / Math.max(1, span), strength)
     if (caveVillageWork && residentsOn.value > 0) {
       // Handle a close arrival immediately. Otherwise build one slice per update in play, once the landing has settled and
       // in frames without cave work (#1477), then discover hidden surfaces across frames.
@@ -264,7 +268,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
         }
       }
     }
-    const distance = Math.hypot(x - eye.x, hearth.y - eye.y, z - eye.z)
+
     const reach = faunaRange.value
     const campMargin = (mobile ? 450 : 800) * reach - distance
     // Keep obstacles visible to approaching drivers without extending the song's range.
@@ -369,7 +373,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       prints?.dispose()
       if (harp) { harp.root.removeFromParent(); retire(harp.root); harp.dispose() }
       shade.dispose()
-      ember.dispose()
+      iceHearth.value.w = 0
       fire.dispose()
       drum?.dispose()
       air.dispose()

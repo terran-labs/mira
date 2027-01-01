@@ -749,7 +749,7 @@ drawn height. Local ground and physics retain their own heights.
 
 On Glacial (#1800) the default outline reaches full strength in orbit. The sky, land
 and water shaders draw the ice rings, twilight and storm bands without another pass
-or texture. The distant hearth adds one depth-tested quad above camp. Frame cost,
+or texture. The distant hearth lights the snow in the terrain draw. Frame cost,
 startup time and shipped bytes have yet to be measured.
 
 <!-- generated:terrainRings (from shared/terrainLod.ts; do not edit, run: node tools/living-docs.mjs sync) -->

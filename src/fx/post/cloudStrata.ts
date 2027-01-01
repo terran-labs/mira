@@ -1083,7 +1083,7 @@ export function cloudVolumeStrata(
 
   const origin = camera.camPos
   // The owner's cloud visibility for the camera's height (issue 646): from the ground, from space, smooth between.
-  const seenFrom = cloudVisibilityNode(fromGround, fromSpace, origin.y, cirrusAltitude).mul(iceLight.x.mul(-0.92).add(1))
+  const seenFrom = cloudVisibilityNode(fromGround, fromSpace, origin.y, cirrusAltitude).mul(iceLight.x.oneMinus())
 
   const hgNode = (cos: N, g: number): N => {
     const d = max(1e-4, float(1 + g * g).sub(cos.mul(2 * g)))

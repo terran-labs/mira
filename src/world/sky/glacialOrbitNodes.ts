@@ -1,6 +1,6 @@
 import { Vector4, type Node } from 'three/webgpu'
 import {
-  Fn, If, abs, atan, clamp, cos, diffuseColor, dot, exp, float, fract, length, max, mix,
+  Fn, If, abs, atan, clamp, cos, diffuseColor, dot, exp, float, fract, length, max, min, mix,
   positionWorld, renderGroup, sin, smoothstep, vec2, vec3, vec4, uniform,
 } from 'three/tsl'
 import { flatFrame, heightIn, terminatorU } from './terminatorNodes'
@@ -10,6 +10,8 @@ import { AURORA_TOP, SEA_DAY, SEA_NIGHT, TWILIGHT_END, TWILIGHT_START } from './
 type N = any
 /** Orbit share, exposure, polar activity and high cloud opacity. Updated with the sun. */
 export const iceLight = uniform(new Vector4(0, 1, 0, 0)).setGroup(renderGroup)
+/** Nearest wrapped hearth x,z, inverse footprint and coverage. */
+export const iceHearth = uniform(new Vector4(0, 0, 1, 0)).setGroup(renderGroup)
 /** Inverse tile size, slow rotation, seed offsets. */
 export const iceWeather = uniform(new Vector4()).setGroup(renderGroup)
 
@@ -21,7 +23,7 @@ function cyclone(tile: Node<'vec2'>, scale: number, spin: number): N {
   const cloud = float(0).toVar()
   If(r.lessThan(1).and(r.greaterThan(0.025)), () => {
     const angle = atan(p.y, p.x).add(iceWeather.y.mul(spin)).toVar()
-    const shear = r.mul(13).div(r.add(0.48)).mul(spin)
+    const shear = r.mul(16).div(r.add(0.48)).mul(spin)
     const arm = angle.add(shear).add(sin(angle.mul(3).add(r.mul(14))).mul(0.14)).toVar()
     const filament = sin(arm.mul(11).add(sin(r.mul(45)).mul(0.8))).mul(0.23)
       .add(cos(arm.mul(21).sub(r.mul(9))).mul(0.12))
@@ -41,16 +43,18 @@ export function glacialLight(lit: N, albedo: N, sunHeight: N, worldXZ: N, sea: b
   const source = max(lit.mul(exposure), vec3(0)).toVar()
   const peak = max(source.x, max(source.y, source.z)).toVar()
   const relief = source.div(peak.add(0.25)).toVar()
-  const wrap = mix(vec3(0.035, 0.075, 0.215), vec3(0.94, 1.12, 1.35), day)
+  const wrap = mix(vec3(0.048, 0.11, 0.34), vec3(0.84, 1.05, 1.38), day)
   const ocean = mix(vec3(...SEA_NIGHT), vec3(...SEA_DAY), day)
   const surface = sea
     ? ocean.add(relief.mul(0.09))
-    : albedo.mul(wrap).mul(relief.mul(0.52).add(0.68)).add(relief.mul(0.032))
+    : albedo.mul(0.88).add(0.06).mul(wrap).mul(relief.mul(0.52).add(0.68)).add(relief.mul(0.032))
   const result = vec3(surface).toVar()
   If(iceLight.w.greaterThan(0), () => {
     const tile = worldXZ.mul(iceWeather.x).add(iceWeather.zw).toVar()
-    const opacity = max(cyclone(tile, 3.25, 1), cyclone(tile.add(vec2(0.43, -0.29)), 5.7, -1)).mul(iceLight.w)
-    result.assign(mix(result, wrap.mul(0.87), opacity))
+    const opacity = max(cyclone(tile, 2.6, 1), cyclone(tile.add(vec2(-0.38, 0.29)), 5.1, -1)).mul(iceLight.w)
+    // A soft blue shadow below the ice crystals preserves their spiral over white snow.
+    const shadow = smoothstep(0.01, 0.26, opacity).mul(0.34)
+    result.assign(mix(result.mul(shadow.oneMinus()), wrap.mul(1.65), opacity))
   })
   return mix(lit, result.div(exposure), iceLight.x)
 }
@@ -62,6 +66,18 @@ export function glacialSurface(output: N, seaGate?: N): N {
     If(seaGate ? enabled.and(seaGate) : enabled, () => {
       const sunHeight = heightIn(flatFrame(positionWorld), terminatorU.sun)
       out.rgb.assign(glacialLight(out.rgb, diffuseColor.rgb, sunHeight, positionWorld.xz, !!seaGate))
+    })
+    // Resolve the small, warm flame against ice before the material applies shared air.
+    if (!seaGate) If(iceHearth.w.greaterThan(0), () => {
+      const delta = positionWorld.xz.sub(iceHearth.xy).mul(iceHearth.z)
+      const d2 = dot(delta, delta).toVar()
+      If(d2.lessThan(0.25), () => {
+        const centre = exp(d2.mul(-260))
+        const halo = exp(d2.mul(-53))
+        const coverage = min(1, centre.add(halo.mul(0.68))).mul(iceHearth.w)
+        const amber = vec3(1.5, 0.13, 0.007).add(vec3(3, 0.73, 0.09).mul(centre))
+        out.rgb.assign(mix(out.rgb, amber.div(max(iceLight.y, 0.01)), coverage))
+      })
     })
     return out
   })()

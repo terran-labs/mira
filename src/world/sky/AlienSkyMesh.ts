@@ -2460,7 +2460,7 @@ export class AlienSkyMesh extends Mesh {
             // cream body or white sheet, and at a low sun that bare colour is darker than the sky behind it:
             // the dome's clouds arrived as dark shapes and turned pale as the fade went on.
             const own = field.opacity
-            const alpha = own.mul(this.cloudVisibility).toVar()
+            const alpha = own.mul(this.cloudVisibility).mul(iceLight.x.oneMinus()).toVar()
             // Skip cloud lighting, Beer-Lambert exp, and silver-lining scatter on clear sky pixels.
             If(alpha.greaterThan(0.001), () => {
               const cloudNoise = field.noise, threshold = field.threshold, cloudMask = field.mask
@@ -2684,8 +2684,8 @@ export class AlienSkyMesh extends Mesh {
         })
 
         // The ionosphere's near stretch: above the clouds and the haze band, so over them.
-        if (auroraFront) {
-          texColor.addAssign(auroraFront)
+        if (auroraFront) texColor.addAssign(auroraFront)
+        if (includeIono || domeAuroraMask) {
           polarRibbon(direction, atmoU.derived.y.mul(atmoU.derived3.z), this.glacialRingAxis.xyz, sunDir, texColor)
         }
 
