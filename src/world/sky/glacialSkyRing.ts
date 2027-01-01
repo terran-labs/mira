@@ -4,8 +4,8 @@
  * Mirrors the exact radial multi-band geometry of Glacial's Galaxy Lobby ice rings
  * (`src/ui/galaxy/glacialRings.ts`) so the lobby diorama, Glacial seen from neighbouring worlds,
  * and Glacial's own sky arch depict one consistent solar system:
- *   - Inner C-ring veil (1.28..1.50 R), bright concentric B-ring ringlets, crisp dark Cassini
- *     division (1.91 R), luminous outer A-ring with Encke ripple (2.15 R), outer edge 2.28 R.
+ *   - Inner C-ring veil (1.62..1.88 R), bright concentric B-ring ringlets, crisp dark Cassini
+ *     division (2.28 R), luminous outer A-ring with Encke ripple (2.53 R), outer edge 2.68 R.
  *   - Real 3D surface-observer ray-plane intersection against Glacial's equatorial ring plane
  *     from planet center C = (0, -1, 0), producing natural perspective foreshortening toward
  *     both horizons and a true 3D spherical planet umbra shadow on the anti-solar flank.
@@ -20,13 +20,13 @@ import type { Vec3 } from './skyMath'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
-/** Canonical radial ring bounds in multiples of Glacial's planet radius (matches #1678 lobby rings). */
-export const GLACIAL_SKY_RING_INNER = 1.28
-export const GLACIAL_SKY_RING_OUTER = 2.28
-export const GLACIAL_SKY_RING_CASSINI = 1.91
-export const GLACIAL_SKY_RING_ENCKE = 2.15
+/** Canonical radial ring bounds in multiples of Glacial's planet radius (matches #1678/#1726 lobby rings). */
+export const GLACIAL_SKY_RING_INNER = 1.62
+export const GLACIAL_SKY_RING_OUTER = 2.68
+export const GLACIAL_SKY_RING_CASSINI = 2.28
+export const GLACIAL_SKY_RING_ENCKE = 2.53
 
-/** Effective observer latitude (degrees) placing Glacial's equatorial arch cleanly across ~5..31 deg elevation. */
+/** Effective observer latitude (degrees) placing Glacial's equatorial arch cleanly across ~17..35 deg elevation. */
 export const GLACIAL_SKY_RING_ARCH_LAT_DEG = 37
 
 /** Equatorial south meridian (180 deg - sunAzimuth) matching `sunDirection()` so the ring arch sits in Glacial's true equatorial plane. */
@@ -95,10 +95,10 @@ export function glacialSkyRingState(
 /** CPU mirror of Glacial's radial multi-band density curve for deterministic unit tests. */
 export function glacialSkyRingDensity(rNorm: number, detailFade = 1): number {
   if (!Number.isFinite(rNorm) || rNorm <= GLACIAL_SKY_RING_INNER || rNorm >= GLACIAL_SKY_RING_OUTER) return 0
-  const innerVeil = smoothstepNum(GLACIAL_SKY_RING_INNER, 1.50, rNorm)
+  const innerVeil = smoothstepNum(GLACIAL_SKY_RING_INNER, GLACIAL_SKY_RING_INNER + 0.26, rNorm)
   const fine = 0.72 + (0.20 * Math.sin(rNorm * 46.0) * Math.cos(rNorm * 24.0 + 0.8) + 0.08 * Math.sin(rNorm * 95.0)) * detailFade
   const bBand = 0.22 + 0.66 * innerVeil * fine
-  const aFade = 1 - 0.34 * smoothstepNum(1.94, GLACIAL_SKY_RING_OUTER, rNorm)
+  const aFade = 1 - 0.34 * smoothstepNum(GLACIAL_SKY_RING_CASSINI + 0.03, GLACIAL_SKY_RING_OUTER, rNorm)
   const cassiniD = (rNorm - GLACIAL_SKY_RING_CASSINI) / 0.032
   const cassini = 1 - 0.90 * Math.exp(-Math.min(cassiniD * cassiniD, 16))
   const enckeD = (rNorm - GLACIAL_SKY_RING_ENCKE) / 0.014
@@ -181,14 +181,14 @@ export function glacialSkyRingNode(
           .mul(float(1.0).sub(smoothstep(float(GLACIAL_SKY_RING_OUTER).sub(aaRing), float(GLACIAL_SKY_RING_OUTER).add(aaRing), rNorm))).toVar()
         If(edgeMask.greaterThan(0.001), () => {
           const detailFade = float(1.0).sub(smoothstep(0.015, 0.055, aaRing)).toVar()
-          const innerVeil = smoothstep(GLACIAL_SKY_RING_INNER, 1.50, rNorm)
+          const innerVeil = smoothstep(GLACIAL_SKY_RING_INNER, GLACIAL_SKY_RING_INNER + 0.26, rNorm)
           const fine = float(0.72).add(
             sin(rNorm.mul(46.0)).mul(cos(rNorm.mul(24.0).add(0.8))).mul(0.20)
               .add(sin(rNorm.mul(95.0)).mul(0.08))
               .mul(detailFade),
           )
           const bBand = float(0.22).add(innerVeil.mul(0.66).mul(fine))
-          const aFade = float(1.0).sub(smoothstep(1.94, GLACIAL_SKY_RING_OUTER, rNorm).mul(0.34))
+          const aFade = float(1.0).sub(smoothstep(GLACIAL_SKY_RING_CASSINI + 0.03, GLACIAL_SKY_RING_OUTER, rNorm).mul(0.34))
           const cassiniD = rNorm.sub(GLACIAL_SKY_RING_CASSINI).mul(1 / 0.032).toVar()
           const cassini = float(1.0).sub(exp(min(cassiniD.mul(cassiniD), 16.0).negate()).mul(0.90))
           const enckeD = rNorm.sub(GLACIAL_SKY_RING_ENCKE).mul(1 / 0.014).toVar()
