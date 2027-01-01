@@ -291,7 +291,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
         read(PACK_ROLE_SHORE, FLAT, 1 / 1.4, warp.mul(.18), { tilt: grain })
       })
       const fracture = grain && close && !rich && flow?.glass
-        ? grain.xz.mul(.008).add(vec2(.011, -.008).mul(flow.grit)).mul(close).toVar()
+        ? grain.xz.mul(.017).add(vec2(.017, -.014).mul(flow.grit)).mul(close).toVar()
         : null
 
       for (const role of roles) {
