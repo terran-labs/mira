@@ -29,6 +29,7 @@ export function deepSystem(part: 'water' | 'whole' = 'whole'): DeepPlan {
   const ways: DeepWay[] = [
     way('gallery', 'tube', [[0, 0, -40, 8, 11], [26, -1, -40.2, 8, 11], [50, -10, -41.4, 7, 10, 0.06], [72, -24, -43, 7, 10, -0.06], [92, -34.5, -44.8, 7.5, 10.5], [113, -37, -46, 8, 11]]),
     way('ramp of water', 'ramp', [[115, -46, -46, 5, 9], [121, -55, -46, 5, 9], [134, -61, -47.8, 5, 9], [152, -65, -50.3, 5, 9], [172, -67.5, -53.1, 5, 9], [192, -67.5, -55.9, 5, 9], [212, -67, -58.7, 5, 9], [218, -67, -59, 5, 9]], { right: 13 }),
+    way('door of the still pool', 'tube', [[138, -17, -56.5, 7, 10], [135, -6, -56.1, 7, 10], [133, 4, -56, 7, 10], [129, 15, -56, 7, 10], [126, 25, -56, 7, 10]]),
     way('round of water', 'lane', [
       [136.5, -33, 0, ROUND_HALF, 9, LEAN], [139.7, -45, 0, ROUND_HALF, 9, LEAN], [148.4, -52.6, 0, ROUND_HALF, 9, LEAN], [160, -55.2, 0, ROUND_HALF, 9, LEAN], [184, -56.6, 0, ROUND_HALF, 9, LEAN], [209, -56.5, 0, ROUND_HALF, 9, LEAN], [221, -53.4, 0, ROUND_HALF, 9, LEAN],
       [229.4, -44.7, 0, ROUND_HALF, 9, LEAN], [232.5, -33, 0, ROUND_HALF, 9, LEAN], [229.4, -21.3, 0, ROUND_HALF, 9, LEAN], [221, -12.6, 0, ROUND_HALF, 9, LEAN], [205, -8, 0, ROUND_HALF, 9, LEAN], [184, -7.5, 0, ROUND_HALF, 9, LEAN], [160, -9.5, 0, ROUND_HALF, 9, LEAN], [148.4, -12.6, 0, ROUND_HALF, 9, LEAN], [139.7, -21.3, 0, ROUND_HALF, 9, LEAN],
@@ -42,12 +43,13 @@ export function deepSystem(part: 'water' | 'whole' = 'whole'): DeepPlan {
       { s: 134, t: -38, long: 30, wide: 32, base: -62, top: -25, square: 2.6 },
       { s: 214, t: -38, long: 24, wide: 29, base: -62, top: -16, square: 2.3 },
       { s: 214, t: -69, long: 21, wide: 17, base: -62, top: -39, square: 2.4 },
-      { s: 143, t: 3, long: 23, wide: 17, base: -62, top: -43, square: 2.4 },
+      // The still pool's own grotto, behind the hall's wall: no straight line leads from it to the shaft, so it stays dark for what glows there.
+      { s: 124, t: 34, long: 19, wide: 15, base: -62, top: -40, square: 2.4 },
       { s: 196, t: -5, long: 20, wide: 15, base: -62, top: -36, square: 2.2 },
     ],
     levels: [
       { s: 108, t: -24, long: 20, wide: 50, y: -56, edge: 46 },
-      { s: 134, t: 11, long: 23, wide: 11, y: -56, edge: 34 },
+      { s: 126, t: 25, long: 25, wide: 27, y: -56, edge: 34 },
       { s: 217, t: -79, long: 18, wide: 13, y: -59, edge: 14 },
     ],
     columns: [{ s: 163, t: -22, radius: 3.7 }, { s: 199, t: -19.5, radius: 4.1 }, { s: 217, t: -79.5, radius: 3.1 }],
@@ -55,12 +57,14 @@ export function deepSystem(part: 'water' | 'whole' = 'whole'): DeepPlan {
   const pools: DeepPool[] = [
     { name: 'pool under the fall', liquid: 'water', s: 199.5, t: -38, dirS: 1, dirT: 0, long: 26.5, wide: 14, surface: -62.3, depth: 6, beach: 0.17, bank: 0.9 },
     { name: 'side pool', liquid: 'water', s: 183, t: -25.5, dirS: 1, dirT: 0, long: 11, wide: 7, surface: -62.3, depth: 1.6, beach: 0.17, bank: 0.35 },
-    { name: 'still pool', liquid: 'water', s: 149, t: 8, dirS: 1, dirT: 0, long: 9.5, wide: 9, surface: -56.3, depth: 2.4, beach: 0.2, bank: 0.5 },
+    { name: 'still pool', liquid: 'water', s: 131, t: 36, dirS: 1, dirT: 0, long: 9.5, wide: 7.5, surface: -56.3, depth: 2.4, beach: 0.2, bank: 0.5 },
   ]
-  const falls: DeepPlan['falls'] = [{ name: 'the great fall', liquid: 'water', s: 224, t: -38, dirS: 0, dirT: 1, width: 10, lip: -23, foot: -62.3 }]
+  const falls: DeepPlan['falls'] = [{ name: 'the great fall', liquid: 'water', s: 224, t: -38, dirS: 0, dirT: 1, width: 10, lip: -23, foot: -62.3, shelves: [-55, -52, -49] }]
+  // Shore on the sunny side of the deep pool, between it and the round.
+  const gardens: DeepPlan['gardens'] = [{ name: 'sky garden', s: 215, t: -22, long: 8, wide: 3.5 }]
   const shafts: DeepPlan['shafts'] = [{ s: 213, t: -38, radius: 8, flare: 4, from: -24 }]
   if (part === 'water') layRounds(ways, halls)
-  if (part === 'water') return { ways, ledges, halls, pools, falls, shafts }
+  if (part === 'water') return { ways, ledges, halls, pools, falls, shafts, gardens }
 
   ways.push(
     way('glass passage', 'tube', [[134, 0, -56, 7, 10], [119, 6, -56, 7, 10, -0.06], [98, 11, -55.6, 6.5, 10.5, -0.08], [78, 22, -55, 6.5, 11, -0.12], [70, 41, -55, 6.5, 11, -0.14], [79, 59, -55.8, 6.5, 11, -0.12], [98, 67, -56.6, 6.5, 10.5, -0.06], [124, 67, -57.4, 6.5, 10.5], [158, 65, -58, 7, 10.5]]),
@@ -87,10 +91,10 @@ export function deepSystem(part: 'water' | 'whole' = 'whole'): DeepPlan {
   }, {
     name: 'chamber of roots', floor: -46.6, vaults: [{ s: 318, t: -58, long: 16, wide: 13, base: -46.6, top: -14, square: 2.3 }], levels: [], columns: [],
   }, {
-    name: "animals' hall", floor: -72, vaults: [{ s: 284, t: 64, long: 7.5, wide: 7.5, base: -72, top: -65.5, square: 2.8 }], levels: [], columns: [],
+    name: "animals' hall", floor: -72, vaults: [{ s: 286.5, t: 64, long: 10, wide: 8, base: -72, top: -65.5, square: 2.8 }], levels: [], columns: [],
   })
   pools.push({ name: 'magma pool', liquid: 'lava', s: 222, t: 62, dirS: 1, dirT: 0, long: 15, wide: 11, surface: -72.3, depth: 1.2, beach: 0.15, bank: 0.3 })
   falls.push({ name: 'the lava fall', liquid: 'lava', s: 236, t: 61, dirS: 0, dirT: 1, width: 7, lip: -40, foot: -72.3 })
   layRounds(ways, halls)
-  return { ways, ledges, halls, pools, falls, shafts }
+  return { ways, ledges, halls, pools, falls, shafts, gardens }
 }

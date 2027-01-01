@@ -96,13 +96,15 @@ describe('the great cave of 255104', () => {
   // The widest thing a player drives, and a small light one.
   for (const [kind, config, name, mouth] of [['cyber', 3, 'Leviathan', null], ['buggy', 0, 'Buggy', SOUTH]] as const) {
     it(`lets a ${name} in, round its hall and out, and out of its shaft`, () => {
-      const r = ride(kind, config, mouth), gallery = r.way('gallery'), ramp = r.way('ramp of water'), round = r.way('round of water').slice(0, -1)
+      const r = ride(kind, config, mouth), gallery = r.way('gallery'), ramp = r.way('ramp of water'), round = r.way('round of water').slice(0, -1), door = r.way('door of the still pool')
       r.put(-22, 0, Math.PI / 2); r.step(60)
       const runs = {
         gallery: r.follow(gallery, 10), ramp: r.follow([[116, -44], ...ramp.slice(1)], 8),
         round: r.follow([[222, -52], ...round], 12),
         'ramp up': (r.put(216, -66, -Math.PI / 2), r.step(60), r.follow([...ramp].reverse(), 9)),
         out: r.follow([[116, -40], ...[...gallery].reverse(), [-20, 0]], 10),
+        // To the place beside the still pool, through its deepest part and out again by the way it came.
+        still: (r.put(150, -28, -Math.PI / 4), r.step(60), r.follow([...door, [115, 28], [122, 36], [132, 36], ...[...door].reverse(), [150, -28]], 8)),
         // Off the land into the open shaft, onto the bed of the pool, and up its beach.
         shaft: (r.put(r.c.skylights![0].s - 2, r.c.skylights![0].t, Math.PI / 2, r.c.skylights![0].rimY + 3), r.step(600), r.follow([[190, -38], [176, -36], [160, -36], [145, -36]], 9)),
       }

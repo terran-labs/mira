@@ -33,11 +33,13 @@ export interface DeepHall { name: string; floor: number; vaults: DeepVault[]; le
  * by `beach` per metre, so that a vehicle drives out there whatever it is; from the other shores by `bank`.
  */
 export interface DeepPool { name: string; liquid: 'water' | 'lava'; s: number; t: number; dirS: number; dirT: number; long: number; wide: number; surface: number; depth: number; beach: number; bank: number }
-/** A fall, `width` metres along (dirS, dirT), from `lip` down to `foot`. */
-export interface DeepFall { name: string; liquid: 'water' | 'lava'; s: number; t: number; dirS: number; dirT: number; width: number; lip: number; foot: number }
+/** A fall, `width` metres along (dirS, dirT), from `lip` down to `foot`. `shelves` are ledges in the wall behind it, at these heights, for what nests there. */
+export interface DeepFall { name: string; liquid: 'water' | 'lava'; s: number; t: number; dirS: number; dirT: number; width: number; lip: number; foot: number; shelves?: number[] }
+/** A bank of soil in daylight, `long` by `wide` metres to each side of its middle: the one green place in a cave. No way crosses it. */
+export interface DeepGarden { name: string; s: number; t: number; long: number; wide: number }
 /** A shaft up to the open sky. `flare` metres wider where it enters the vault. */
 export interface DeepShaft { s: number; t: number; radius: number; flare: number; from: number }
-export interface DeepPlan { ways: DeepWay[]; ledges: DeepLedge[]; halls: DeepHall[]; pools: DeepPool[]; falls: DeepFall[]; shafts: DeepShaft[]; /** Where it comes near the land (nearLand), in a cave that has its place. */ near?: { s: number; t: number; radius: number }[] }
+export interface DeepPlan { ways: DeepWay[]; ledges: DeepLedge[]; halls: DeepHall[]; pools: DeepPool[]; falls: DeepFall[]; shafts: DeepShaft[]; gardens?: DeepGarden[]; /** Where it comes near the land (nearLand), in a cave that has its place. */ near?: { s: number; t: number; radius: number }[] }
 
 /** What a plan says about one place. Distances in plan, below zero inside. */
 export interface DeepPlace {
@@ -299,7 +301,7 @@ export function raisePlan(plan: DeepPlan, up: number): DeepPlan {
   return {
     ways: plan.ways.map(w => ({ ...w, nodes: w.nodes.map(n => ({ ...n, y: n.y + up })) })), ledges: plan.ledges.map(l => ({ ...l, y: l.y + up })),
     halls: plan.halls.map(h => ({ ...h, floor: h.floor + up, vaults: h.vaults.map(v => ({ ...v, base: v.base + up, top: v.top + up })), levels: h.levels.map(l => ({ ...l, y: l.y + up })) })),
-    pools: plan.pools.map(p => ({ ...p, surface: p.surface + up })), falls: plan.falls.map(f => ({ ...f, lip: f.lip + up, foot: f.foot + up })), shafts: plan.shafts.map(s => ({ ...s, from: s.from + up })),
+    pools: plan.pools.map(p => ({ ...p, surface: p.surface + up })), falls: plan.falls.map(f => ({ ...f, lip: f.lip + up, foot: f.foot + up, shelves: f.shelves?.map(y => y + up) })), shafts: plan.shafts.map(s => ({ ...s, from: s.from + up })), gardens: plan.gardens,
   }
 }
 

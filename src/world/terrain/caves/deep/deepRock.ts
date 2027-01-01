@@ -16,11 +16,15 @@ const LANE_HALF = 1.65, LANE_TOP = 3.15, LANE_AIR = 0.5
 /** How thick a bed of rock is in the halls and in the passages, metres, and how far it stands out. */
 const BED_HALL = 3.7, BED_TUBE = 2.3, OUT_HALL = 1.5, OUT_TUBE = 0.45
 const TUBE = 2.5
+/** The shelves behind a fall run this far from its middle, metres. */
+const SHELF_REACH = 22
 const MAX_VAULTS = 8, MAX_COLUMNS = 4
 
 const at = makePlace()
 const vaultD = new Float64Array(MAX_VAULTS), vaultP = new Float64Array(MAX_VAULTS), vaultBase = new Float64Array(MAX_VAULTS), vaultHigh = new Float64Array(MAX_VAULTS), vaultScale = new Float64Array(MAX_VAULTS)
 const columnS = new Float64Array(MAX_COLUMNS), columnT = new Float64Array(MAX_COLUMNS), columnR = new Float64Array(MAX_COLUMNS), columnFoot = new Float64Array(MAX_COLUMNS), columnHead = new Float64Array(MAX_COLUMNS), columnSeed = new Int32Array(MAX_COLUMNS)
+/** The wall behind a fall with shelves: how much a place belongs to it, and the heights of the shelves. */
+let shelfShare = 0, shelves: readonly number[] = []
 let vaults = 0, columns = 0, lastPlan: DeepPlan | null = null, lastS = NaN, lastT = NaN, lastSeed = 0, lane = NaN, hallness = 0, shaftOff = Infinity, shaftR = 0, shaftFlare = 0, shaftFrom = 0
 
 /** Everything that holds for a whole column of the field. Kept until another column is asked. */
@@ -28,7 +32,11 @@ function openColumn(plan: DeepPlan, seed: number, s: number, t: number): void {
   if (plan === lastPlan && s === lastS && t === lastT && seed === lastSeed) return
   lastPlan = plan; lastS = s; lastT = t; lastSeed = seed
   deepPlace(plan, s, t, at)
-  lane = NaN; vaults = 0; columns = 0; shaftOff = Infinity
+  lane = NaN; vaults = 0; columns = 0; shaftOff = Infinity; shelfShare = 0
+  for (const k of plan.falls) if (k.shelves) {
+    const ds = s - k.s, dt = t - k.t, share = smoothstep(SHELF_REACH, SHELF_REACH - 6, Math.hypot(ds, dt)) * smoothstep(k.width / 2 + 5, k.width / 2 + 1, Math.abs(ds * k.dirS + dt * k.dirT))
+    if (share > shelfShare) { shelfShare = share; shelves = k.shelves }
+  }
   hallness = smoothstep(5, -4, at.hall)
   for (let h = 0; h < plan.halls.length; h++) {
     const hall = plan.halls[h]
@@ -58,11 +66,21 @@ function beds(s: number, t: number, y: number, thick: number, seed: number): num
   return (a + (b - a) * turn) * (0.55 + 0.45 * noise3(s * 0.07, i * 3.1, t * 0.07, seed + 77))
 }
 
+/** Shelves in the wall behind a fall: back above each, and out again towards the next, -1 to 1. None beyond the last. */
+function shelf(y: number): number {
+  for (let i = shelves.length - 1; i >= 0; i--) if (y >= shelves[i]) {
+    const next = i + 1 < shelves.length ? shelves[i + 1] : shelves[i] + 3, u = (y - shelves[i]) / (next - shelves[i])
+    return i + 1 === shelves.length && u > 1 ? 0 : -smoothstep(0, 0.12, u) + 2 * smoothstep(0.3, 1, Math.min(1, u))
+  }
+  return smoothstep(shelves[0] - 3, shelves[0], y)
+}
+
 /** The relief of a wall: broad swells, beds and a hand's breadth of roughness. */
 function relief(s: number, t: number, y: number, seed: number): number {
   const broad = fbm3(s * 0.05, y * 0.06, t * 0.05, seed, 3) * (1.1 + 2.4 * hallness)
   const thick = BED_TUBE + (BED_HALL - BED_TUBE) * (hallness > 0.5 ? 1 : 0), out = OUT_TUBE + (OUT_HALL - OUT_TUBE) * hallness
-  return broad + out * beds(s, t, y, thick, seed) + 0.34 * noise3(s * 0.33, y * 0.33, t * 0.33, seed + 977)
+  const own = shelfShare < 1 ? beds(s, t, y, thick, seed) : 0, bed = shelfShare > 0 ? own + (shelf(y) - own) * shelfShare : own
+  return broad * (1 - 0.6 * shelfShare) + out * bed + 0.34 * noise3(s * 0.33, y * 0.33, t * 0.33, seed + 977)
 }
 
 /** The cavity of a great cave at a height over the column (s, t). The hill is cut with it by the caller. */
