@@ -16,6 +16,7 @@
  * and lava renderers, the liquid lookup, flow, wakes and maps draw and float them with no second
  * system. Roads join data.roads and are graded by the same flattenRoads the world's roads use.
  */
+import { defaultLiquid } from './inlandLiquid'
 import { defineParam } from '../../../shared/params'
 import { wrapCoord as intoTile } from '../../../shared/wrap'
 import { ROAD_DIST_CAP, type TerrainData, type TerrainPass } from './generate'
@@ -328,7 +329,7 @@ function layRiver(data: TerrainData, sx: number, sz: number, tuning: PathTuning)
       const p = course.points[0]
       const pond = pourPond(data, g, p.x, p.z, p.g - 0.15, tuning)
       fitPond(g, pond)
-      data.lava.pools.push({ ...pond, x: intoTile(pond.x, data.size), z: intoTile(pond.z, data.size), player: true })
+      data.lava.pools.push({ ...pond, x: intoTile(pond.x, data.size), z: intoTile(pond.z, data.size), player: true, liquid: defaultLiquid(data.settings) })
     }
     return null
   }
@@ -399,8 +400,10 @@ function layRiver(data: TerrainData, sx: number, sz: number, tuning: PathTuning)
   sealEdges(g)
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
   for (const p of points) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z) }
+  const liquid = defaultLiquid(data.settings)
+  pool.liquid ??= liquid
   const river: LavaRiver = {
-    points,
+    liquid, points,
     width: 2 * half * 0.9,
     pool,
     drops: findDrops(points),
@@ -424,7 +427,7 @@ function layRiver(data: TerrainData, sx: number, sz: number, tuning: PathTuning)
     bounds: { minX: minX - ox, maxX: maxX - ox, minZ: minZ - oz, maxZ: maxZ - oz },
   } : river
   data.lava.rivers.push(placed)
-  if (pushPool) data.lava.pools.push({ ...pool, x: intoTile(pool.x, data.size), z: intoTile(pool.z, data.size), player: true })
+  if (pushPool) data.lava.pools.push({ ...pool, x: intoTile(pool.x, data.size), z: intoTile(pool.z, data.size), player: true, liquid: defaultLiquid(data.settings) })
   return placed
 }
 

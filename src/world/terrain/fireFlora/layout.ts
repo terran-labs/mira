@@ -1,9 +1,10 @@
+import { isLandlocked } from '../settings'
 import { wrapCoord } from '../../../../shared/wrap'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { adoptChimePlan, chimePlan, clearOfPlates, singerClearings } from '../../chime/sites'
 import { clipRiverAboveLevel, waterRiverLines } from '../../water/falls'
 import { nearCavern } from '../caves/cavernLayout'
-import { cavernMagmaPoolSurfaceAt } from '../caves/cavernShape'
+import { cavernPoolAt, type CavernHit } from '../caves/cavernShape'
 import { SEA_LEVEL, type TerrainData } from '../generate'
 import { lavaSurfaceAt } from '../lava'
 import { bankAt, bankMarginNow, clearOfBanks, type BankSources } from '../lavaBanks'
@@ -67,6 +68,7 @@ export function firePlantAboveSea(y: number, sea: number): boolean {
 }
 
 interface FireBaseGround {
+  molten: (x: number, z: number) => number
   liquid: (x: number, z: number) => number
   banks: BankSources
 }
@@ -87,22 +89,29 @@ export function fireBaseGround({ data }: Pick<HeightSampler, 'data'>, sea = SEA_
     if (cached) return cached
   }
   // A sampler of its own: the caller's may be reading another world by the time `liquid` is asked.
-  const sampler = new HeightSampler(data), { lava, settings, size } = data, hot = settings.dry ? -Infinity : sea
-  const lines = waterRiverLines(data, sampler, sea)
+  const sampler = new HeightSampler(data), { lava, settings, size } = data, hot = settings.dry || isLandlocked(settings) ? -Infinity : sea
+  const lines = waterRiverLines(data, sampler, hot)
   const seated = Boolean(settings.riverSeating) && !settings.waterwaysV2
   const strips = lava.rivers.flatMap((r, i) => {
+    if (r.liquid === 'water') return []
     const points = r.points.length < 2 ? [] : lines?.[i] ?? clipRiverAboveLevel(r.points, hot)
     return points.length < 2 ? [] : [{ points, half: (r.width + 1.5) * 0.5 }]
   })
   const sources = lava.rivers.flatMap(({ source: p }) =>
-    p && (settings.dry > 0 || p.surface > hot + 0.02) && !data.caves?.some(c => c.poolRadius > 0 && c.poolX === p.x && c.poolZ === p.z) ? [p] : [])
-  const banks: BankSources = { worldSize: size, strips, discs: [...lava.pools, ...(lava.lake ? [lava.lake] : []), ...sources] }
+    p && p.liquid !== 'water' && (settings.dry > 0 || p.surface > hot + 0.02) && !data.caves?.some(c => c.poolRadius > 0 && c.poolX === p.x && c.poolZ === p.z) ? [p] : [])
+  const banks: BankSources = { worldSize: size, strips, discs: [...lava.pools, ...(lava.lake ? [lava.lake] : []), ...sources].filter(p => p.liquid !== 'water') }
+  const hit: CavernHit = { surface: hot }
   const liquid = (px: number, pz: number) => {
     const x = wrapCoord(px, size), z = wrapCoord(pz, size)
-    return cavernMagmaPoolSurfaceAt(data.caverns ?? [], x, z,
-      springCavePoolSurfaceAt(data.caves, x, z, lavaSurfaceAt(lava, x, z, sea, lines, seated ? sampler.heightAt(x, z) : undefined)))
+    const level = springCavePoolSurfaceAt(data.caves, x, z,
+      lavaSurfaceAt(lava, x, z, hot, lines, seated ? sampler.heightAt(x, z) : undefined, undefined, hit), hit)
+    return data.caverns?.length && cavernPoolAt(data.caverns, x, z, level, hit) ? hit.surface : level
   }
-  const ground = { liquid, banks }
+  const molten = (x: number, z: number) => {
+    const level = liquid(x, z)
+    return hit.liquid === 'water' ? -Infinity : level
+  }
+  const ground = { liquid, molten, banks }
   if (sea === SEA_LEVEL) baseGroundCache.set(data, ground)
   return ground
 }

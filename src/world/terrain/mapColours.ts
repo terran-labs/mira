@@ -17,7 +17,7 @@ import {
 import { ROAD_WIDTH } from './roadConstants'
 import { obsidianMap } from './obsidianBlades/map'
 import type { HeightSampler } from './sampler'
-import { KIND_VOLCANIC } from './settings'
+import { defaultLiquid, type LiquidSample } from './inlandLiquid'
 import { sampleGrid } from './surface'
 import { nearCavern } from './caves/cavernLayout'
 import { CAVERN_REACH, planDistance, toLocal } from './caves/cavernShape'
@@ -66,8 +66,9 @@ export function* mapColourSteps(data: TerrainData, sampler: Pick<HeightSampler, 
   const out = new Uint32Array(n * n), normal = new Vector3()
   const seaLevel = sea.sea, seaLava = sea.lava, seaFrozen = sea.frozen, snowLine = sea.snow
   const frozenColor = mixHex(SEA_ICE.old, SEA_ICE.floe, 0.5)
-  const lakeColor = data.settings.kind === KIND_VOLCANIC ? 0xff7a1a
-    : seaFrozen && layers?.ice !== false ? frozenColor : mixHex(pal.seaDeep, pal.seaShallow, 0.6)
+  const hit: LiquidSample = {}
+  const fallback = defaultLiquid(data.settings)
+  const lakeColor = seaFrozen && layers?.ice !== false ? frozenColor : mixHex(pal.seaDeep, pal.seaShallow, 0.6)
   const roadColor = mixHex(pal.roadLight, pal.roadLine, 0.35)
   const roadReach = ROAD_WIDTH * 0.65, invRoadReach = 1 / roadReach
   const hasRoad = data.roadDist.length > 0
@@ -77,7 +78,7 @@ export function* mapColourSteps(data: TerrainData, sampler: Pick<HeightSampler, 
   const rockDark = pal.rockDark, shore = pal.shore, snow = pal.snow
   const seaDeep = pal.seaDeep, seaShallow = pal.seaShallow
   // Select whole bodies once. Never edit the world data or filter the river lines out of order.
-  const inland = !dry && (data.settings.kind !== KIND_VOLCANIC || layers?.lava !== false)
+  const inland = !dry
   const lavaData = layers ? {
     lake: layers.lakes ? data.lava.lake : null,
     pools: layers.pools ? data.lava.pools : [],
@@ -165,8 +166,11 @@ export function* mapColourSteps(data: TerrainData, sampler: Pick<HeightSampler, 
             c = mixHex(c, roadColor, (1 - rd * invRoadReach) * 0.72)
           }
         }
-        // Lake, pools and rivers above the sea: lava on a volcano's world, else water.
-        if (inland && lavaSurfaceAt(lavaData, x, z, -Infinity, rivers, undefined, riverProfileAt) > h - 0.5) c = lakeColor
+        // The highest inland body chooses its own colour.
+        if (inland && lavaSurfaceAt(lavaData, x, z, -Infinity, rivers, undefined, riverProfileAt, hit) > h - 0.5) {
+          const molten = (hit.liquid ?? fallback) === 'lava'
+          if (!molten || layers?.lava !== false) c = molten ? 0xff7a1a : lakeColor
+        }
       }
       out[rowOffset + ix] = c
     }

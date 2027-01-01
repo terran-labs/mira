@@ -1,3 +1,4 @@
+import { isLandlocked } from '../settings'
 import { timberSite, timberOf, growTimber } from '../timber'
 import * as T from 'three/webgpu'
 import { attribute, positionGeometry, smoothstep } from 'three/tsl'
@@ -362,7 +363,7 @@ export function createFireFlora(
   const field = new LodField(FIRE_LOD, records.length)
   const largest = records.reduce((most, entry) => (entry.p.kind === 'rosette' ? most : Math.max(most, entry.size)), 0)
   let tiltDirty = false
-  let currentSea = seaLevel()
+  let currentSea = isLandlocked(sampler.data.settings) ? -Infinity : seaLevel()
   const physics = buildFireFloraPhysics(
     records,
     [tiers[0][1].mesh.geometry, tiers[1][1].mesh.geometry, tiers[2][1].mesh.geometry, tiers[3][1].mesh.geometry],

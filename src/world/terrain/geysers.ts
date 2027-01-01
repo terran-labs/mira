@@ -101,7 +101,7 @@ export function sampleMagmaGeyser(
   if (
     data.settings.kind !== KIND_VOLCANIC ||
     data.settings.dry > 0 ||
-    !lake ||
+    !lake || lake.liquid === 'water' ||
     !Number.isFinite(intervalSec) ||
     !(intervalSec > 0) ||
     !Number.isFinite(strength) ||

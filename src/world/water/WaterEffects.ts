@@ -922,13 +922,13 @@ export class WaterEffects implements System {
     const seaKind=Number(params.get('world.seaKind')?.value??1)
     const kind=Number(params.get('terrain.kind')?.value??1)
     const frozen=params.get('world.seaFrozen')?.value===true
-    return (seaKind===1&&!frozen)||kind!==0
+    return (seaKind===1&&!frozen)||kind!==0||!!this.terrain.hasInlandWater?.()
   }
   private hasLavaNow():boolean{
     if(Number(params.get('terrain.dry')?.value??0)>0)return false
     const seaKind=Number(params.get('world.seaKind')?.value??1)
     const kind=Number(params.get('terrain.kind')?.value??1)
-    return seaKind===0||kind===0
+    return seaKind===0||kind===0||!!this.terrain.hasInlandLava?.()
   }
   private hideUnusedLiquidMeshes(){
     const hasW=this.hasWaterNow(),hasL=this.hasLavaNow()

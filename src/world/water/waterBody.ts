@@ -59,7 +59,7 @@ const TARN_RADIUS = 80, TARN_ELEVATION = 150
 /**
  * The bodies a world has, derived from its sea, lake and pools: the sea (an ocean, or on a
  * freshwater world its lake) when `seaKind` is water and the world is not dry, and each inland
- * lake and pool, lava on a volcanic world.
+ * lake and pool, each carrying its own liquid.
  */
 export function describeWaterBodies(data: WaterBodyWorld, sea: number, seaKind: number): WaterBody[] {
   if (data.waterBodies) return [...data.waterBodies]
@@ -80,7 +80,7 @@ export function describeWaterBodies(data: WaterBodyWorld, sea: number, seaKind: 
   if (!dry && !isLandlocked(s) && seaKind === 1 && Number.isFinite(sea)) {
     out.push({ id: 'sea', kind: fresh ? 'lake' : 'ocean', elevation: sea, clarity: 0, ...(fresh ? glacial() : marine()) })
   }
-  const volcanic = ctx.hasMoltenInland
+  const molten = (b: LavaPool) => b.liquid ? b.liquid === 'lava' : ctx.hasMoltenInland
   const rivers = data.lava?.rivers ?? []
   const leaving = new Map<LavaPool, LavaRiver[]>()
   for (const r of rivers) if (r.source) { const list = leaving.get(r.source) ?? []; list.push(r); leaving.set(r.source, list) }
@@ -96,7 +96,7 @@ export function describeWaterBodies(data: WaterBodyWorld, sea: number, seaKind: 
     return reachesSea
   }
   for (const r of rivers) follow(r, new Set())
-  const inland = (id: string, x: number, z: number, radius: number, surface: number, salinity: number): WaterBody => volcanic
+  const inland = (id: string, x: number, z: number, radius: number, surface: number, salinity: number, volcanic: boolean): WaterBody => volcanic
     ? { id, kind: 'lava', elevation: surface, center: { x, z }, radius, clarity: 0, ...marine(), salinity: 0, calmness: 1 }
     : { id, kind: radius < POND_RADIUS ? 'pond' : radius < TARN_RADIUS && surface > TARN_ELEVATION ? 'tarn' : 'lake', elevation: surface, center: { x, z }, radius, clarity: 0,
       ...(fresh ? { ...glacial(), salinity } : { ...marine(), salinity, calmness: 1 }) }
@@ -104,7 +104,7 @@ export function describeWaterBodies(data: WaterBodyWorld, sea: number, seaKind: 
   if (lake) {
     const toSea = rivers.some(r => r.overflow && drains.get(r))
     const sal = fresh ? 0 : inlandBodySalinity(s.look, 'tarn', toSea)
-    out.push(inland('lake', lake.x, lake.z, lake.radius, lake.surface, sal))
+    out.push(inland('lake', lake.x, lake.z, lake.radius, lake.surface, sal, molten(lake)))
   }
   data.lava?.pools.forEach((p, i) => {
     const outs = leaving.get(p) ?? []
@@ -113,7 +113,7 @@ export function describeWaterBodies(data: WaterBodyWorld, sea: number, seaKind: 
     const cls = p.hotSpring ? 'hotSpring' : p.cascadeShelf ? 'cascadePool' : outs.length || !fed ? 'outflowLake' : 'terminalLake'
     // Keep ordinary freshwater basin lakes at 0 salinity while matching hot-spring and terminal salinity (#1296 P1).
     const sal = fresh && !p.hotSpring && cls !== 'terminalLake' ? 0 : inlandBodySalinity(s.look, cls, toSea)
-    out.push(inland(`pool-${i}`, p.x, p.z, p.radius, p.surface, sal))
+    out.push(inland(`pool-${i}`, p.x, p.z, p.radius, p.surface, sal, molten(p)))
   })
   return out
 }
