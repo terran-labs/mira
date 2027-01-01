@@ -94,6 +94,11 @@ export function nearOneCavern(data: TerrainData, c: CavernPlacement, x: number, 
   if (dx * dx + dz * dz > (c.clearRadius + margin) * (c.clearRadius + margin)) return false
   const cx = c.centreX - dx, cz = c.centreZ - dz
   toLocal(c, cx, cz, nearCavernLocal)
+  // Trees, stones and roads may stand over a deep room: for them a great cave is only where it comes near the land.
+  if (c.deep?.near && belowRoofAt === undefined) {
+    const { s, t } = nearCavernLocal
+    return c.deep.near.some(k => (s - k.s) ** 2 + (t - k.t) ** 2 < (k.radius + margin) ** 2)
+  }
   if (planDistance(c, nearCavernLocal.s, nearCavernLocal.t) >= margin) return false
   // From the entry portal to the exit portal (or chamber back), the hillside roofs the tunnel.
   // A vehicle on top of the mountain is in daylight.

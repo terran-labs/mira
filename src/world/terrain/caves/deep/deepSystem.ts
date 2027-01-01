@@ -50,7 +50,7 @@ export function deepSystem(part: 'water' | 'whole' = 'whole'): DeepPlan {
       { s: 134, t: 11, long: 23, wide: 11, y: -56, edge: 34 },
       { s: 217, t: -79, long: 18, wide: 13, y: -59, edge: 14 },
     ],
-    columns: [{ s: 162, t: -23.5, radius: 2.6 }, { s: 199, t: -20, radius: 2.9 }, { s: 216, t: -79.5, radius: 2.3 }],
+    columns: [{ s: 163, t: -22, radius: 3.7 }, { s: 199, t: -19.5, radius: 4.1 }, { s: 217, t: -79.5, radius: 3.1 }],
   }]
   const pools: DeepPool[] = [
     { name: 'pool under the fall', liquid: 'water', s: 199.5, t: -38, dirS: 1, dirT: 0, long: 26.5, wide: 14, surface: -62.3, depth: 6, beach: 0.17, bank: 0.9 },

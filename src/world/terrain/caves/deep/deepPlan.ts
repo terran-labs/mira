@@ -37,7 +37,7 @@ export interface DeepPool { name: string; liquid: 'water' | 'lava'; s: number; t
 export interface DeepFall { name: string; liquid: 'water' | 'lava'; s: number; t: number; dirS: number; dirT: number; width: number; lip: number; foot: number }
 /** A shaft up to the open sky. `flare` metres wider where it enters the vault. */
 export interface DeepShaft { s: number; t: number; radius: number; flare: number; from: number }
-export interface DeepPlan { ways: DeepWay[]; ledges: DeepLedge[]; halls: DeepHall[]; pools: DeepPool[]; falls: DeepFall[]; shafts: DeepShaft[] }
+export interface DeepPlan { ways: DeepWay[]; ledges: DeepLedge[]; halls: DeepHall[]; pools: DeepPool[]; falls: DeepFall[]; shafts: DeepShaft[]; /** Where it comes near the land (nearLand), in a cave that has its place. */ near?: { s: number; t: number; radius: number }[] }
 
 /** What a plan says about one place. Distances in plan, below zero inside. */
 export interface DeepPlace {
@@ -253,6 +253,16 @@ export function deepLaneDistance(plan: DeepPlan, s: number, t: number, lane: num
 export function deepFloorUnder(plan: DeepPlan, s: number, t: number, y: number): number {
   deepPlace(plan, s, t, place)
   return place.rockEdge < 0 && place.rock > place.base && !(place.rockEdge > -2.5 && y < place.rock + 0.3) ? place.rock : place.base
+}
+/** Rock thinner than this over a room counts as its roof showing in the land: nothing heavy stands on it and no road crosses it, metres. */
+const THIN = 10
+
+/** Where the cave comes near the land, as discs: its mouths, its shafts, and every room with little rock over it. */
+export function nearLand(plan: DeepPlan, land: (s: number, t: number) => number): { s: number; t: number; radius: number }[] {
+  const out = plan.shafts.map(k => ({ s: k.s, t: k.t, radius: k.radius + k.flare }))
+  for (const w of plan.ways) if (w.kind === 'tube') for (const n of w.nodes) if (land(n.s, n.t) - n.y - n.height < THIN) out.push({ s: n.s, t: n.t, radius: n.half })
+  for (const h of plan.halls) for (const v of h.vaults) if (land(v.s, v.t) - v.top < THIN) out.push({ s: v.s, t: v.t, radius: Math.max(v.long, v.wide) })
+  return out
 }
 /** The two floors at a place, for a point of rock at height `y`: the one it lies nearest to, a ledge's top or the floor under it, and the lower of them. */
 export function deepFloors(plan: DeepPlan, s: number, t: number, y: number, out: { near: number; low: number }): void {

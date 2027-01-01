@@ -6,8 +6,8 @@
 import type { TerrainData, TerrainPass } from '../../generate'
 import { smoothstep } from '../../noise'
 import { CAVERN_REACH, FLOOR_LIFT, type CavernPlacement } from '../cavernShape'
-import { capturePatch } from '../realHoles'
-import { deepReachBoxes, raisePlan, type DeepPlan } from './deepPlan'
+import { capturePatch, terrainSurfaceAt } from '../realHoles'
+import { deepReachBoxes, nearLand, raisePlan, type DeepPlan } from './deepPlan'
 import { deepSystem } from './deepSystem'
 
 /** Where the toe of the mouth lies in world 255104, and how high the plain over the cave stands at its lowest. */
@@ -29,7 +29,7 @@ function sinkUp(r: number, a: number): number {
   return r < inner ? plainWall : r < inner + road ? up : Math.min(deep, up + (r - inner - road) / lean)
 }
 
-/** The placement of a great cave whose plan stands at its true heights. Its toe is at (x, z), and it runs along +x. */
+/** The placement of a great cave whose plan stands at its true heights. Its toe is at (x, z), and it runs along +x. `rim` is the land's height over a place of it. */
 export function deepCavern(plan: DeepPlan, x: number, z: number, seed: number, rim: (s: number, t: number) => number): CavernPlacement {
   const first = plan.ways[0].nodes[0], boxes = deepReachBoxes(plan, 0)
   let s1 = 0, t0 = Infinity, t1 = -Infinity
@@ -38,7 +38,7 @@ export function deepCavern(plan: DeepPlan, x: number, z: number, seed: number, r
   return {
     x, z, y: first.y, dirX: 1, dirZ: 0, length: s1, bend: 0, tunnelHalf: first.half, tunnelHeight: first.height,
     chamberLong: 0, chamberWide: 0, chamberHeight: 0, apron: 12, portal: 8,
-    centreX: x + middleS, centreZ: z + middleT, clearRadius: Math.hypot(middleS, (t1 - t0) / 2), seed, kind: 'cavern', profile: 'catenary', deep: plan,
+    centreX: x + middleS, centreZ: z + middleT, clearRadius: Math.hypot(middleS, (t1 - t0) / 2), seed, kind: 'cavern', profile: 'catenary', deep: { ...plan, near: nearLand(plan, rim) },
     skylights: plan.shafts.map(k => ({ s: k.s, t: k.t, worldX: x + k.s, worldZ: z + k.t, radius: k.radius, floorY: plan.halls[0].floor, rimY: rim(k.s, k.t) })),
     ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: new Float32Array(0), volcanic: new Float32Array(0) },
   }
@@ -66,7 +66,7 @@ export const deepCavePass: TerrainPass = {
       }
       data.heights[i] += (h - data.heights[i]) * smoothstep(PLAIN_MORE + PLAIN_OUT, PLAIN_MORE, off)
     }
-    const c = deepCavern(plan, TOE_X, TOE_Z, 0x1999 ^ data.seed, (s, t) => plain(TOE_X + s, TOE_Z + t))
+    const c = deepCavern(plan, TOE_X, TOE_Z, 0x1999 ^ data.seed, (s, t) => terrainSurfaceAt(data, TOE_X + s, TOE_Z + t))
     capturePatch(data, c, c.clearRadius + CAVERN_REACH + 3 * data.cell)
     ;(data.caverns ??= []).push(c)
   },

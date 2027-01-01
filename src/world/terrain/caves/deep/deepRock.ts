@@ -20,7 +20,7 @@ const MAX_VAULTS = 8, MAX_COLUMNS = 4
 
 const at = makePlace()
 const vaultD = new Float64Array(MAX_VAULTS), vaultP = new Float64Array(MAX_VAULTS), vaultBase = new Float64Array(MAX_VAULTS), vaultHigh = new Float64Array(MAX_VAULTS), vaultScale = new Float64Array(MAX_VAULTS)
-const columnOff = new Float64Array(MAX_COLUMNS), columnR = new Float64Array(MAX_COLUMNS), columnFoot = new Float64Array(MAX_COLUMNS), columnHead = new Float64Array(MAX_COLUMNS), columnSeed = new Int32Array(MAX_COLUMNS)
+const columnS = new Float64Array(MAX_COLUMNS), columnT = new Float64Array(MAX_COLUMNS), columnR = new Float64Array(MAX_COLUMNS), columnFoot = new Float64Array(MAX_COLUMNS), columnHead = new Float64Array(MAX_COLUMNS), columnSeed = new Int32Array(MAX_COLUMNS)
 let vaults = 0, columns = 0, lastPlan: DeepPlan | null = null, lastS = NaN, lastT = NaN, lastSeed = 0, lane = NaN, hallness = 0, shaftOff = Infinity, shaftR = 0, shaftFlare = 0, shaftFrom = 0
 
 /** Everything that holds for a whole column of the field. Kept until another column is asked. */
@@ -41,7 +41,7 @@ function openColumn(plan: DeepPlan, seed: number, s: number, t: number): void {
     for (let i = 0; i < hall.columns.length; i++) {
       const k = hall.columns[i], off = Math.hypot(s - k.s, t - k.t)
       if (off > k.radius * 3 + 5 || columns >= MAX_COLUMNS) continue
-      columnOff[columns] = off; columnR[columns] = k.radius; columnFoot[columns] = hall.floor; columnHead[columns] = Math.max(...hall.vaults.filter(v => vaultPlan(v, k.s, k.t) < 0).map(v => v.top)); columnSeed[columns++] = seed + 91 * i + 17 * h
+      columnS[columns] = s - k.s; columnT[columns] = t - k.t; columnR[columns] = k.radius; columnFoot[columns] = hall.floor; columnHead[columns] = Math.max(...hall.vaults.filter(v => vaultPlan(v, k.s, k.t) < 0).map(v => v.top)); columnSeed[columns++] = seed + 91 * i + 17 * h
     }
   }
   for (const k of plan.shafts) {
@@ -104,8 +104,17 @@ export function deepCavity(plan: DeepPlan, seed: number, s: number, t: number, y
   }
   for (let i = 0; i < columns; i++) {
     const u = Math.max(0, Math.min(1, (y - columnFoot[i]) / (columnHead[i] - columnFoot[i]))), e = Math.abs(2 * u - 1), flare = e * e * e * e
-    const r = columnR[i] * (0.9 + 0.95 * flare) + 0.5 * beds(s, t, y, BED_HALL, seed) + 0.6 * noise3(s * 0.16, y * 0.12, t * 0.16, columnSeed[i])
-    cavity = smoothMax(cavity, r - columnOff[i], 2.2)
+    // Three stems grown into one, each askew in its own way and as thick as it likes at each height. One round stem with the beds round it looked turned on a lathe.
+    const R = columnR[i], own = columnSeed[i], turn = 6.283 * hash(1, own), rough = R * (0.5 * fbm3(s * 0.17, y * 0.13, t * 0.17, own, 3) + 0.16 * noise3(s * 0.62, y * 0.5, t * 0.62, own + 7))
+    let stem = -1e3
+    for (let k = 0; k < 3; k++) {
+      const a = turn + 2.1 * k + 0.7 * hash(k + 2, own), out = R * (0.45 + 0.35 * flare), sway = 0.5 * R
+      const ds = columnS[i] - out * Math.cos(a) - sway * noise3(1.7 + 9 * k, y * 0.06, 4.1, own), dt = columnT[i] - out * Math.sin(a) - sway * noise3(8.3 + 9 * k, y * 0.06, 2.9, own)
+      const r = R * ((k === 0 ? 0.72 : 0.56) + 0.75 * flare + 0.22 * noise3(5.3 * k, y * 0.11, 0.7, own + 31))
+      const d = r - Math.hypot(ds, dt)
+      stem = stem < -900 ? d : smoothMax(stem, d, 1.1)
+    }
+    cavity = smoothMax(cavity, stem + rough, 1.8)
   }
   if (at.rockEdge < 4 && y < at.rock + 2) {
     const top = at.rock - y
