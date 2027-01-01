@@ -1012,8 +1012,8 @@ export class Inspector {
       }
     }
     this.restoreView(view, rebuiltNonExtra)
+    // Force the lock pass, which also prepares the reset controls before the rail appears.
     this.editable = !canEditWorld(); this.update()
-    this.refreshResets()
     const query = this.pendingQuery || this.element.querySelector<HTMLInputElement>('.wi-search')?.value || ''
     if (query.trim()) this.search(query)
   }
@@ -1810,12 +1810,14 @@ export class Inspector {
    * and card's count. Builders that change a row's default target (the quality level) call it.
    */
   refreshResets(incremental = false): void {
+    // A synchronous build already covers any structural work queued by its row builders.
+    if (!incremental) this.fullResetRefresh = false
     let recount = !incremental
     for (const [row, entry] of this.resets) {
-      if (!row.isConnected) {
-        // Search Mira returns borrowed rows to the detached Settings panel.
-        // Only discard a previously mounted row once the inspector no longer owns it.
-        if (entry.seen && !this.element.contains(row)) { this.resets.delete(row); recount = true }
+      // Entry builds the rail while detached. Prepare its own rows here, before the first
+      // Auto step. Search Mira can also borrow a row and attach it elsewhere in the page.
+      if (!row.isConnected && !this.element.contains(row)) {
+        if (entry.seen) { this.resets.delete(row); recount = true }
         continue
       }
       const value = params.get(entry.def.id)?.value ?? entry.def.default, target = entry.target.value()
@@ -1954,7 +1956,7 @@ export class Inspector {
   private refreshGroupResets(): void {
     const folds = new Map<HTMLElement, HTMLElement[]>(), cards = new Map<HTMLElement, HTMLElement[]>()
     for (const row of this.resets.keys()) {
-      if (!row.isConnected || !this.element.contains(row)) continue
+      if (!this.element.contains(row)) continue
       // Every fold a row sits in counts it, so a section of subgroups sums its subgroups' rows.
       const card = row.closest<HTMLElement>('.wi-card')
       for (let el = row.parentElement; el && el !== card && el !== this.element; el = el.parentElement)
