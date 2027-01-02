@@ -2,11 +2,12 @@ import { Group } from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { levelsForProfile, presetCell } from '../../src/core/quality'
 import { fireBirdLevel } from '../../src/world/creatures/obsidianFauna/birdBodies'
-import { octopusLevel } from '../../src/world/creatures/seaFauna/dwellers'
+import { eelLevel, octopusLevel } from '../../src/world/creatures/seaFauna/dwellers'
 import { skyBirdLevel } from '../../src/world/creatures/skyFauna/alpineSky'
 import { shoreBirdLevel } from '../../src/world/creatures/tropicBirds'
 import { blueFootedBooby } from '../../src/world/creatures/tropicBirds/blueFootedBooby'
 import { frigatebird } from '../../src/world/creatures/tropicBirds/frigatebird'
+import { whiteTern } from '../../src/world/creatures/tropicBirds/whiteTern'
 import { volcanicLevels } from '../../src/world/creatures/volcanicFauna'
 import { waftLevel } from '../../src/world/creatures/waft/garden'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
@@ -24,6 +25,7 @@ it('keeps shells near through 25 m and keeps the far silhouettes beyond it', () 
     const coat = { mobile, batch: new FaunaBatch(), palette: materials(mobile), random: randomStream(1731) }
     const glider = frigatebird(coat, new Group(), 0)
     const booby = blueFootedBooby(coat, new Group())
+    const tern = whiteTern(coat, new Group())
     const shells = Array.from({ length: 3 }, () => ({ root: new Group(), moth: false }))
     const moths = Array.from({ length: 6 }, () => ({ root: new Group(), moth: true }))
     for (const { root } of moths) root.userData.distance = .25
@@ -37,8 +39,10 @@ it('keeps shells near through 25 m and keeps the far silhouettes beyond it', () 
       fireBirdLevel(d * d, false, mobile, range, detail),
       waftLevel(d, range, detail),
       skyBirdLevel(d),
-      shoreBirdLevel(d, scale, 'frigatebird', glider),
-      shoreBirdLevel(d, scale, 'booby', booby),
+      shoreBirdLevel(d, scale, glider),
+      shoreBirdLevel(d, scale, booby),
+      shoreBirdLevel(d, scale, tern),
+      eelLevel(d * d, range),
       octopusLevel(frame, d * d, d * d),
     ]
     expect(new Set(shellLevels(25)), profile).toEqual(new Set([0]))
@@ -50,7 +54,7 @@ it('keeps shells near through 25 m and keeps the far silhouettes beyond it', () 
     // Zoom can move both switches. Each animal must still show all three shapes in order.
     const samples = Array.from({ length: 121 }, (_, i) => {
       const d = i + .5
-      return [...shellLevels(d), ...others(d), shoreBirdLevel(d, scale * 2, 'frigatebird', glider)]
+      return [...shellLevels(d), ...others(d), shoreBirdLevel(d, scale * 2, glider)]
     })
     for (let i = 0; i < samples[0].length; i++) {
       const track = samples.map(row => row[i])

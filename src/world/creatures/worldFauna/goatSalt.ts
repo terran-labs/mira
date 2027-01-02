@@ -73,7 +73,8 @@ export function saltTime(group: CreatureGroup, visit: SaltVisit, room: number) {
 }
 
 /** Evaluate the steps and the two strokes directly from room time, including on late arrival. */
-export function saltPose(member: CreatureMember, walk: Walk, t: number, ground: CreatureGround, pose: CreaturePose) {
+export function saltPose(member: CreatureMember, walk: Walk, t: number, ground: CreatureGround, pose: CreaturePose,
+  out = { feed: 0, lick: 0, hold: 0 }) {
   const { start, end, pivot, from, step, facing, at, down } = walk
   if (t < start || t >= end) return
   const elapsed = Math.min(t - start, end - t)
@@ -85,9 +86,10 @@ export function saltPose(member: CreatureMember, walk: Walk, t: number, ground: 
   else standPose(member, at, ground, pose)
   settlePose(member, ground, pose)
   const f = (t - down) / salt.turn
-  const feed = smoothstep(f, 0, .25) * (1 - smoothstep(f, .73, 1))
-  const lick = Math.sin(2 * Math.PI * smoothstep(f, .23, .76)) ** 2
-  return { feed, lick, hold: smoothstep(elapsed, 0, .45) }
+  out.feed = smoothstep(f, 0, .25) * (1 - smoothstep(f, .73, 1))
+  out.lick = Math.sin(2 * Math.PI * smoothstep(f, .23, .76)) ** 2
+  out.hold = smoothstep(elapsed, 0, .45)
+  return out
 }
 
 /** A car over the seam or a walk leaves that place empty. Ignore traffic far below the ledge. */

@@ -34,10 +34,9 @@ export const BIRD_BONES = 23
 type Bird = ReturnType<typeof dancer | typeof tern | typeof glider>
 
 /** On a short canvas the middle wing still needs to read at 25 m. */
-export function shoreBirdLevel(distance: number, scale: number, kind: Bird['kind'], model: Pick<Bird['model'], 'near' | 'mid'>) {
+export function shoreBirdLevel(distance: number, scale: number, model: Pick<Bird['model'], 'near' | 'mid'>) {
   const near = model.near * scale, mid = model.mid * scale
   if (distance < near) return 0
-  if (kind === 'lagoon-tern') return distance < mid ? 1 : 2
   return distance <= Math.max(HERO_NEAR, farStart(near, mid)) ? 1 : 2
 }
 
@@ -379,7 +378,7 @@ function create(ctx: WorldFaunaContext) {
       const d = at.distanceTo(eye)
       const maxD = b.sails ? b.sails * sailFactor : standReach
       root.visible = d < maxD
-      const level = shoreBirdLevel(d, scale, b.kind, model)
+      const level = shoreBirdLevel(d, scale, model)
       root.userData.level = level
       if (root.visible && b.posed !== frame.t) {
         // Near and middle birds pose every frame. Far silhouettes pose at 30 Hz.

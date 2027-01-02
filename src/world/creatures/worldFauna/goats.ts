@@ -374,6 +374,11 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   const self: WorldPerson = { id: 0, x: 0, y: 0, z: 0 }, alone = [self]
   let selfReady = false
   const standing = { x: 0, z: 0, hx: 1, hz: 0 }, passing = { x: 0, z: 0, vx: 0, vz: 0 }, soon = newCreaturePose(4)
+  // A vehicle check can sample a later lick before we draw the current one.
+  const saltNow = { feed: 0, lick: 0, hold: 0 }, saltSoon = { ...saltNow }
+  const saltGaze: Gaze = { eyes: 0, head: 0, neck: 0, chest: 0 }
+  const gazeParts = ['eyes', 'head', 'neck', 'chest'] as const
+  const look: DeerLook = { feed: 0, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0 }
   /** The vehicles as a goat's field reckons with them. */
   let comers: Comer[] = []
 
@@ -636,10 +641,10 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
       const walk = site?.walks[index]
       const free = frozen ? goat.taking : !blocked && !goat.trip && !goat.pending
         && (goat.tripEnd ?? -Infinity) <= shown - at + (walk?.start ?? 0)
-      const salt = site && walk && free ? saltPose(member, walk, at, site.rock.height, pose) : undefined
+      const salt = site && walk && free ? saltPose(member, walk, at, site.rock.height, pose, saltNow) : undefined
       if (site && walk && !frozen && goat.taking !== undefined && goat.taking !== !!salt && dt < .6) {
         // Keep the same handover used for a room message that reached us late.
-        if (goat.taking && saltPose(member, walk, at, site.rock.height, soon)) stayPut(ride, soon, pose, dx)
+        if (goat.taking && saltPose(member, walk, at, site.rock.height, soon, saltSoon)) stayPut(ride, soon, pose, dx)
         else if (salt && at > walk.start + dt * 2) {
           creaturePose(plan, band, index, shown, land, soon)
           stayPut(ride, soon, pose, dx)
@@ -650,7 +655,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
       const { species, scale } = member.spec
       const later = (t: number) => {
         if (!goat.trip || visitPose(group, goat.trip, shown + t, FLAT, soon) < 0) creaturePose(plan, band, index, shown + t, FLAT, soon)
-        if (site && walk && free) saltPose(member, walk, at + t, FLAT, soon)
+        if (site && walk && free) saltPose(member, walk, at + t, FLAT, soon, saltSoon)
         return soon
       }
       // Only asked when a parked vehicle would cover the trunk. Reserve
@@ -726,8 +731,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
       goat.alert = answer(goat.alert, Math.max(.75 * pose.look, curiosity), dt)
       goat.gaze = followGaze(goat.gaze, curiosity > .02 || over ? direction : scan, .64, dt)
       const hold = salt && !up ? salt.hold : 0
-      const feed = goat.feed.at * (1 - hold) + (salt?.feed ?? 0) * hold
-      const gaze = hold ? { ...goat.gaze } : goat.gaze
+      let gaze = goat.gaze
       if (hold && site && walk) {
         // While the billy takes his turn, the kid follows his nose, then tries the lower lip.
         const male = site.walks[3].at
@@ -736,13 +740,21 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
         const angle = Math.atan2(pose.hz * (male.x - pose.x) - pose.hx * (male.z - pose.z),
           pose.hx * (male.x - pose.x) + pose.hz * (male.z - pose.z))
         const toward = watch * THREE.MathUtils.clamp(angle, -.64, .64)
-        for (const key of ['eyes', 'head', 'neck', 'chest'] as const) gaze[key] += hold * (toward - gaze[key])
+        for (const key of gazeParts) saltGaze[key] = gaze[key] + hold * (toward - gaze[key])
+        gaze = saltGaze
       }
-      goat.animate(shown % 3600 + phase, {
-        feed, alert: goat.alert.at * (1 - hold), turn: gaze.head, gaze, rest: pose.rest,
-        pace: (1 - hang) * Math.min(1, pose.speed / (species.walk.speed * scale)), stride: pose.stride, play,
-        gait: hang < .5 ? pose.gait : undefined, since: pose.since, until: pose.until,
-      }, hold ? salt?.lick : undefined)
+      look.feed = goat.feed.at * (1 - hold) + (salt?.feed ?? 0) * hold
+      look.alert = goat.alert.at * (1 - hold)
+      look.turn = gaze.head
+      look.gaze = gaze
+      look.rest = pose.rest
+      look.pace = (1 - hang) * Math.min(1, pose.speed / (species.walk.speed * scale))
+      look.stride = pose.stride
+      look.play = play
+      look.gait = hang < .5 ? pose.gait : undefined
+      look.since = pose.since
+      look.until = pose.until
+      goat.animate(shown % 3600 + phase, look, hold ? salt?.lick : undefined)
       applyCreatureLegs(goat.rig, member, pose)
       tread = undefined
     }

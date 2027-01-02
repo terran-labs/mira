@@ -57,6 +57,11 @@ export const EEL_NEAR = 16
 const EEL_MID = 34
 export const EEL_FAR = 60
 
+export function eelLevel(distanceSq: number, reach: number) {
+  if (distanceSq <= (EEL_NEAR * reach) ** 2) return 0
+  return distanceSq <= Math.max(HERO_NEAR, EEL_MID * reach) ** 2 ? 1 : 2
+}
+
 /** The den sets the near switch. Neither shape may go far while either is close. */
 export function octopusLevel(frame: SeaFrame, den2: number, animal2: number) {
   const level = levelAt(frame, den2, OCTOPUS_NEAR, OCTOPUS_MID)
@@ -224,8 +229,6 @@ export function* octopusSteps(group: THREE.Group, coat: Coat, later: SeaStage['l
   return octopuses
 }
 
-export interface DwellerView { x: number; y: number; z: number; size: number; reach: number }
-
 export type DwellerPlans = Pick<TropicSeaPlan, 'bed' | 'octopuses' | 'corals' | 'eels'>
 
 // The room's planned position is independent of the eye and the local
@@ -356,13 +359,12 @@ export class ReefDwellers {
    * `bodies` are hulls and large animals (the eels dip for them), `crowd` the people and hulls
    * an octopus counts as company.
    */
-  update(t: number, dt: number, plans: DwellerPlans, view: DwellerView, bodies: readonly SwimBody[],
-    crowd: readonly WorldPerson[], drivers: readonly WorldPerson[] = crowd): void {
+  update(frame: SeaFrame, plans: DwellerPlans, crowd: readonly WorldPerson[] = frame.people): void {
     this.settle(plans)
+    const { t, dt, view, bodies, vehicles: drivers } = frame
     const sea = plans.bed, size = view.size, invSize = 1 / size, reach = view.reach
     const vx = view.x, vy = view.y, vz = view.z
     const octFar2 = (OCTOPUS_FAR * reach) ** 2
-    const frame = { t, dt, now: t, view, bodies, people: crowd, vehicles: drivers }
 
     let anyOctopus = false
     if (this.shadeDirty) this.shade.begin()
@@ -468,8 +470,6 @@ export class ReefDwellers {
     this.drawn = 0
     for (const level of this.eelLevels) level.count = 0
     const eelFar2 = (EEL_FAR * reach) ** 2
-    const eelMid2 = (EEL_MID * reach) ** 2
-    const eelNear2 = (EEL_NEAR * reach) ** 2
     const nearBodies = this.nearBodies
     if (reach > 0) for (let c = 0; c < EEL_COLONIES; c++) {
       const d = plans.eels.dwellers[c]
@@ -479,7 +479,7 @@ export class ReefDwellers {
       const dxE = cx - vx, dyE = d.y - vy, dzE = cz - vz
       const d2 = dxE * dxE + dyE * dyE + dzE * dzE
       if (d2 > eelFar2) continue
-      const level = this.eelLevels[d2 > eelMid2 ? 2 : d2 > eelNear2 ? 1 : 0]
+      const level = this.eelLevels[eelLevel(d2, reach)]
       const eels = this.colonies[c]
       nearBodies.length = 0
       for (let b = 0; b < bodies.length; b++) {

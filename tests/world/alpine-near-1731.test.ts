@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { presetCell } from '../../src/core/quality'
-import { alpineLevel, alpineMiddleLevel } from '../../src/world/creatures/worldFauna'
+import { alpineLevel, alpineMiddleLevel, smallDrawRange } from '../../src/world/creatures/worldFauna'
 
 it('keeps Alpine faces intact through 25 m and shows the middle shape before the far one', () => {
   for (const [profile, level] of [['mobile', 2], ['desktop', 3], ['desktop', 4]] as const) {
@@ -24,12 +24,13 @@ it('keeps Alpine faces intact through 25 m and shows the middle shape before the
   expect(alpineLevel(34 ** 2, 28, 35)).toBe(1)
 })
 
-it('keeps otters and goats out of the coarse far shape through 25 m without extending their close coat', () => {
+it('keeps small animals, otters and goats in their middle shape through 25 m without extending the close coat', () => {
   for (const [profile, level] of [['mobile', 2], ['desktop', 3], ['desktop', 4]] as const) {
     const scale = Number(presetCell('fauna.range', level, profile))
     const mobile = profile === 'mobile'
     for (const [start, end] of [
-      mobile ? [3.6, 10] : [5.2, 18], // Otters
+      mobile ? [1.8, 5] : [2.6, 9], // Cottontails, kit, chipmunk and bank beaver
+      mobile ? [3.6, 10] : [5.2, 18], // Swimming beaver, pond turtles and otters
       mobile ? [6, 18] : [9, 30], // Goats
     ]) {
       const near = start * scale, far = end * scale
@@ -37,6 +38,10 @@ it('keeps otters and goats out of the coarse far shape through 25 m without exte
       expect([shape(near), shape(near + .01), shape(20), shape(25)]).toEqual([0, 1, 1, 1])
       const last = Math.max(25, far)
       expect([shape(last), shape(last + .01)]).toEqual([1, 2])
+    }
+    for (const range of [24, 36, 42]) {
+      expect(smallDrawRange(range, scale)).toBeGreaterThanOrEqual(25)
+      expect(smallDrawRange(range, 0)).toBe(0)
     }
   }
 })

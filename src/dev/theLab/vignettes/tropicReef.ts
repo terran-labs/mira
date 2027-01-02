@@ -62,11 +62,16 @@ export default {
       dolphins: emptyPod(bed, DOLPHIN_POD), turtles: [],
       octopuses: plan(settled(11, -.62, .55)), eels: plan(settled(23, .5, -4.3)), puffers: plan(settled(7, 1.12, .32)),
     }
+    const view = { x: 0, y: 0, z: 0, size: SIZE, reach: 1 }
+    const frame: SeaFrame = { t: 0, dt: 0, now: 0, view, vehicles: [], people: [], bodies: [] }
     return (seconds, dt) => {
-      const { x, y, z } = camera.position
-      const view = { x, y, z, size: SIZE, reach: 1 }
-      reef.update(seconds, dt, sea, view, [], [])
-      circles.update({ t: seconds, dt, now: seconds, view, vehicles: [], people: [], bodies: [] } as SeaFrame, sea, [])
+      view.x = camera.position.x
+      view.y = camera.position.y
+      view.z = camera.position.z
+      frame.t = frame.now = seconds
+      frame.dt = dt
+      reef.update(frame, sea)
+      circles.update(frame, sea, frame.people)
       batch.sync()
     }
   },
