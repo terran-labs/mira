@@ -432,7 +432,9 @@ export class ReyMotion {
       const w = this.waveWeight
       const sway = Math.sin(this.waveClock * WAVE_RATE)
       const shoulder = rig.rightArm.shoulder.rotation, elbowBend = rig.rightArm.elbow.rotation
-      shoulder.set(mix(shoulder.x, -.16, w), mix(shoulder.y, .12, w), mix(shoulder.z, 2.06 + .07 * sway, w))
+      // In the sideways board stance, leaning into the nose lowers the waving elbow.
+      const raise = 2.06 + boardLean * Math.sin(stanceYaw)
+      shoulder.set(mix(shoulder.x, -.16, w), mix(shoulder.y, .12, w), mix(shoulder.z, raise + .07 * sway, w))
       const bend = ease(this.lift, 0, .82)
       elbowBend.set(mix(elbowBend.x, .51, bend), mix(elbowBend.y, 0, bend), mix(elbowBend.z, .64 + .14 * sway, bend))
     } else this.waveClock = 0
