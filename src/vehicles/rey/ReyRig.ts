@@ -436,7 +436,7 @@ export class ReyRig {
   get isBlasterVisible(): boolean { return this.blaster.body.visible }
   get isGrappleVisible(): boolean { return this.launcher.barrel.visible }
   get blasterStanceWeight(): number { return this.blasterPose.weight }
-  get blasterRecoil(): number { return this.blasterPose.recoil }
+  get blasterGlowPulse(): number { return this.blasterPose.pulse }
 
   setGrappleEquipped(on: boolean): void {
     this.equipped = on

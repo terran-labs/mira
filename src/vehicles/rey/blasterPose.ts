@@ -21,8 +21,9 @@ const OFF_WRIST = new Quaternion().setFromEuler(new Euler(-0.16, 0.14, 0.12, 'XY
  *
  * - Blades pelvis + torso ~68 degrees sideways (dominant right shoulder leading toward the shot line)
  *   so Rey presents the slimmest possible target silhouette.
- * - Aims strictly ONE-HANDED with the dominant right arm extended cleanly along the shot line
- *   (full pitch + yaw support without awkward wrist twist) plus crisp vertical/axial recoil kick.
+ * - Aims strictly ONE-HANDED with the dominant right arm extended rock-steady along the shot line
+ *   (full pitch + yaw support without awkward wrist twist; pure energy weapon with zero kinetic recoil,
+ *   using luminous core/muzzle pulse feedback only).
  * - Keeps the left off-hand completely free and tucked behind the hip/ribcage as counterbalance.
  * - Aligns head/neck down the shot axis and eases smoothly back after BLASTER_HOLD_SECONDS,
  *   with instant release on climb/swim/glider/board-transition and graceful degradation while moving.
@@ -31,7 +32,6 @@ export class BlasterPose {
   private readonly ik = new ContactIK()
   private readonly aimLocal = new Vector3(0, 0, -1)
   private readonly aimTorso = new Vector3(0, 0, -1)
-  private readonly shotDir = new Vector3(0, 0, -1)
   private readonly refUp = new Vector3(0, 1, 0)
   private readonly toolX = new Vector3()
   private readonly toolY = new Vector3()
@@ -53,7 +53,6 @@ export class BlasterPose {
   private holdTimer = 0
   private activeAim = false
   private stanceWeight = 0
-  private recoilKick = 0
   private glowPulse = 0
   private chargeLevel = 0
   private currentMode: BlasterMode = 'beam'
@@ -61,9 +60,7 @@ export class BlasterPose {
 
   /** Current bladed tactical stance blend (0 idle/locomotion .. 1 full tactical blade). */
   get weight(): number { return this.stanceWeight }
-  /** Current shot recoil kick (0..1, decays smoothly after each bolt). */
-  get recoil(): number { return this.recoilKick }
-  /** Current muzzle & energy-drum glow pulse (0..1). */
+  /** Current muzzle & energy-drum glow pulse (0..1, pure light feedback with zero kinetic recoil). */
   get pulse(): number { return this.glowPulse }
   /** Active laser gear mode ('beam' Plasma Tag cyan, 'red' Plasma Thunder amber). */
   get mode(): BlasterMode { return this.currentMode }
@@ -76,7 +73,6 @@ export class BlasterPose {
     this.holdTimer = 0
     this.activeAim = false
     this.stanceWeight = 0
-    this.recoilKick = 0
     this.glowPulse = 0
     this.chargeLevel = 0
   }
@@ -89,11 +85,10 @@ export class BlasterPose {
     if (dirWorld) this.storeWorldDirection(rig, dirWorld)
   }
 
-  /** Trigger a shot recoil kick, muzzle glow pulse, and hold timer refresh. */
+  /** Trigger a luminous core/muzzle glow pulse and hold timer refresh (zero kinetic recoil). */
   triggerShot(rig: ReyRig, dirWorld?: Vector3, red = false): void {
     this.currentMode = red ? 'red' : 'beam'
     this.holdTimer = BLASTER_HOLD_SECONDS
-    this.recoilKick = 1
     this.glowPulse = 1
     if (dirWorld) this.storeWorldDirection(rig, dirWorld)
   }
@@ -151,10 +146,6 @@ export class BlasterPose {
     }
 
     if (this.holdTimer > 0) this.holdTimer = Math.max(0, this.holdTimer - dt)
-    if (this.recoilKick > 0) {
-      this.recoilKick *= Math.exp(-16 * dt)
-      if (this.recoilKick < 0.002) this.recoilKick = 0
-    }
     if (this.glowPulse > 0) {
       this.glowPulse *= Math.exp(-11 * dt)
       if (this.glowPulse < 0.002) this.glowPulse = 0
@@ -169,7 +160,7 @@ export class BlasterPose {
     }
     if (this.stanceWeight > 0.998 && want === 1) this.stanceWeight = 1
 
-    this.applyPose(rig, p, this.stanceWeight, this.recoilKick)
+    this.applyPose(rig, p, this.stanceWeight)
   }
 
   /**
@@ -180,10 +171,10 @@ export class BlasterPose {
     if (dirWorld) this.storeWorldDirection(rig, dirWorld)
     const w = Math.max(this.stanceWeight, 1)
     this.stanceWeight = w
-    this.applyPose(rig, p, w, 0)
+    this.applyPose(rig, p, w)
   }
 
-  private applyPose(rig: ReyRig, p: ReyPoseInput | undefined, w: number, recoil: number): void {
+  private applyPose(rig: ReyRig, p: ReyPoseInput | undefined, w: number): void {
     const { clamp, lerp, smoothstep } = MathUtils
     const board = clamp(p && Number.isFinite(p.boardBlend) ? p.boardBlend : 0, 0, 1)
     const speed = p && Number.isFinite(p.speed) ? Math.max(0, p.speed) : 0
@@ -237,25 +228,19 @@ export class BlasterPose {
     rig.leftArm.elbow.quaternion.slerp(OFF_ELBOW, offWeight)
     rig.leftArm.wrist.quaternion.slerp(OFF_WRIST, offWeight)
 
-    // --- 4. Strictly ONE-HANDED right arm aim + snappy vertical/axial recoil kick ---
+    // --- 4. Strictly ONE-HANDED rock-steady right arm aim (energy weapon: zero kinetic recoil) ---
     const { shoulder, elbow, wrist } = rig.rightArm
     this.prevUpper.copy(shoulder.quaternion)
     this.prevLower.copy(elbow.quaternion)
     this.prevWrist.copy(wrist.quaternion)
 
-    // Apply crisp upward pitch kick on shot recoil while keeping aim stable between taps.
-    this.shotDir.copy(this.aimTorso)
-    if (recoil > 0.001) {
-      this.shotDir.addScaledVector(this.refUp, recoil * 0.20).normalize()
-    }
-
     // Build orthonormal right-handed tool frame in torso space:
-    //   tool -Y = shotDir (bore forward), tool +X = up (cooling fins/sight), tool +Z = right.
-    this.toolY.copy(this.shotDir).negate()
-    this.toolZ.crossVectors(this.shotDir, this.refUp)
+    //   tool -Y = aimTorso (bore forward), tool +X = up (cooling fins/sight), tool +Z = right.
+    this.toolY.copy(this.aimTorso).negate()
+    this.toolZ.crossVectors(this.aimTorso, this.refUp)
     if (this.toolZ.lengthSq() < 1e-6) {
       // Aiming straight up or down: fall back cleanly to torso +X/+Z.
-      this.toolZ.crossVectors(this.shotDir, FORWARD)
+      this.toolZ.crossVectors(this.aimTorso, FORWARD)
       if (this.toolZ.lengthSq() < 1e-6) this.toolZ.set(1, 0, 0)
     }
     this.toolZ.normalize()
@@ -263,13 +248,13 @@ export class BlasterPose {
     this.basis.makeBasis(this.toolX, this.toolY, this.toolZ)
     this.toolQuat.setFromRotationMatrix(this.basis)
 
-    // Extended athletic one-handed shooting reach (slight natural elbow bend + axial/vertical recoil kick).
+    // Extended athletic one-handed shooting reach (rock-steady, slight natural elbow bend).
     const maxReach = elbow.position.length() + Math.abs(wrist.position.y) - 0.008
-    const targetReach = Math.min(maxReach, 0.452 - 0.034 * recoil)
+    const targetReach = Math.min(maxReach, 0.452)
     this.wristTarget
       .copy(shoulder.position)
       .addScaledVector(this.aimTorso, targetReach)
-      .addScaledVector(this.refUp, 0.012 + 0.028 * recoil)
+      .addScaledVector(this.refUp, 0.012)
 
     // Keep the wrist comfortably outside the chest envelope even on extreme cross-body angles.
     const fromShoulder = this.wristWorld.subVectors(this.wristTarget, shoulder.position)

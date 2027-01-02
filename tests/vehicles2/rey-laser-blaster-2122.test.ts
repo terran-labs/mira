@@ -118,7 +118,7 @@ describe('Rey compact sci-fi Nerf laser blaster & one-handed bladed stance (#212
     expect(grapple.visible).toBe(false)
   })
 
-  it('activates a strictly one-handed bladed tactical stance with slim silhouette, aim alignment, and clean recoil decay', () => {
+  it('activates a strictly one-handed bladed tactical stance with slim silhouette, rock-steady aim (zero kinetic recoil), and luminous glow pulse', () => {
     const rig = makeRig()
     const blaster = rig.object.getObjectByName('rey-blaster')!
     const muzzle = blaster.getObjectByName('rey-blaster-muzzle')!
@@ -134,15 +134,31 @@ describe('Rey compact sci-fi Nerf laser blaster & one-handed bladed stance (#212
     rig.rightArm.shoulder.getWorldPosition(rightSh)
     const idleCrossWidth = Math.abs(rightSh.clone().sub(leftSh).dot(rightWorld))
 
-    // Fire a shot along forwardWorld -> engages bladed stance + recoil kick!
-    rig.triggerBlasterShot(forwardWorld, false)
-    expect(rig.blasterRecoil).toBe(1)
+    // Settle into full bladed stance while aiming, then verify ZERO kinetic recoil kick when firing.
+    rig.setBlasterEquipped(true, 'beam')
+    rig.setBlasterAim(true, forwardWorld, 0, 'beam')
+    for (let i = 0; i < 24; i++) rig.update(idle)
+    expect(rig.blasterStanceWeight).toBeGreaterThan(0.98)
 
-    // Advance a few frames to settle into full bladed stance while holding post-shot timer.
+    rig.object.updateMatrixWorld(true)
+    const preShotMuzzle = muzzle.getWorldPosition(new Vector3())
+    const preShotBore = new Vector3(0, -1, 0).transformDirection(blaster.matrixWorld).normalize()
+
+    // Fire a shot along forwardWorld -> triggers pure light/energy glow pulse with ZERO arm kickback!
+    rig.triggerBlasterShot(forwardWorld, false)
+    expect(rig.blasterGlowPulse).toBe(1)
+    rig.update(idle)
+    rig.object.updateMatrixWorld(true)
+    const postShotMuzzle = muzzle.getWorldPosition(new Vector3())
+    const postShotBore = new Vector3(0, -1, 0).transformDirection(blaster.matrixWorld).normalize()
+    expect(postShotBore.dot(preShotBore)).toBeGreaterThan(0.9999)
+    expect(postShotBore.dot(forwardWorld)).toBeGreaterThan(0.999)
+    expect(postShotMuzzle.distanceTo(preShotMuzzle)).toBeLessThan(0.005)
+
+    // Advance a few frames: glow pulse decays smoothly while stance holds steady.
     for (let i = 0; i < 18; i++) rig.update(idle)
-    expect(rig.blasterStanceWeight).toBeGreaterThan(0.95)
-    // Recoil should have decayed cleanly below peak while stance remains steady in hold window.
-    expect(rig.blasterRecoil).toBeLessThan(0.15)
+    expect(rig.blasterStanceWeight).toBeGreaterThan(0.98)
+    expect(rig.blasterGlowPulse).toBeLessThan(0.2)
 
     // Measure bladed silhouette: total pelvis + torso yaw blades ~60..75 deg sideways, right shoulder leading!
     const totalBladeRad = rig.pelvis.rotation.y + rig.torso.rotation.y
@@ -190,7 +206,7 @@ describe('Rey compact sci-fi Nerf laser blaster & one-handed bladed stance (#212
     rig.setBlasterAim(false)
     for (let i = 0; i < Math.ceil((BLASTER_HOLD_SECONDS + 0.9) * 60); i++) rig.update(idle)
     expect(rig.blasterStanceWeight).toBeLessThan(0.02)
-    expect(rig.blasterRecoil).toBe(0)
+    expect(rig.blasterGlowPulse).toBe(0)
   })
 
   it('releases stance immediately on climb/swim/board-transition and degrades gracefully while running/hoverboarding', () => {

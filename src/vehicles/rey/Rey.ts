@@ -425,7 +425,7 @@ export class Rey extends Vehicle {
     this.rig.setBlasterAim(canHold && aiming, aimDirWorld, canHold ? charge : 0, mode)
   }
 
-  /** Trigger a shot kick, glow pulse, and bladed tactical stance hold on Rey's blaster (#2122). */
+  /** Trigger a luminous energy pulse and bladed tactical stance hold on Rey's blaster (#2122). */
   onBlasterShot(dirWorld?: THREE.Vector3, red = false): void {
     if (this.zorbed || this.climbing || this.rig.object.parent !== this.object) return
     this.rig.triggerBlasterShot(dirWorld, red)
