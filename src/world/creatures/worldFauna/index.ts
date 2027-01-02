@@ -13,7 +13,7 @@ import { hourWhere } from '../../sky/hourWhere'
 import { planCreatureSteps, type CreatureMember, type CreaturePlan, type CreatureWorld, type GroupSpec } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../pose'
 import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitSteps, advanceVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
-import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
+import { deflectVehicle, ownPerson, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { creatureRoom, followCreatureTrip, proposeCreatureTrip, sendChosenTrip, type CreatureTripState } from '../events'
 import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT } from '../../../../shared/creatureEvents'
 import { PoseFade } from '../fade'
@@ -945,7 +945,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     }
     const eye = camera.position
     if (Number.isFinite(eye.x + eye.y + eye.z) && inRange(eye.x, eye.y, eye.z)) return true
-    const driver = worldPeople()[0]
+    const driver = ownPerson()
     if (driver && inRange(driver.x, driver.y, driver.z)) return true
     for (const { p } of game.pendingResumes?.() ?? []) {
       if (inRange(p[0], p[1], p[2])) return true

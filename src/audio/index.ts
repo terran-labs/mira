@@ -126,7 +126,7 @@ import { WeatherWind } from './weatherWind'
 import { LandmarkVoice } from './landmarkVoice'
 import { PortVoice } from './portVoice'
 import { ChimeSong } from './song/ChimeSong'
-import { worldPeople } from '../world/people'
+import { ownPerson } from '../world/people'
 import { chimeStage } from './song/chimeStage'
 import { HarpVoice } from './song/HarpVoice'
 import { drumStage, harpStage } from './song/harpStage'
@@ -1662,7 +1662,7 @@ export class GameAudio implements System {
     if (this.paused || (!running && !this.silenced)) return
     this.hornUp()
     const hz = this.score?.hornHz ?? HORN_HZ
-    chimeStage.part?.choir?.horn(dayNow(), worldPeople()[0], hz)
+    chimeStage.part?.choir?.horn(dayNow(), ownPerson(), hz)
     this.hornDownAt = performance.now()
     this.terrain?.geckoConcert?.honk()
     if (this.local) wildlifeHorn(this.local.object.position)

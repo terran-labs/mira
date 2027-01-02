@@ -51,19 +51,42 @@ export type VehicleDeflector = (
   wx: number, wy: number, wz: number,
 ) => boolean
 
-let source: () => readonly WorldPerson[] = () => []
+/**
+ * Every game lists its own player first. Copy the entries into `into` in ascending room id, so an
+ * animal that makes room for one car and then the next ends up in the same place on every screen
+ * (#2056). `into` is reused: nothing is allocated unless the list grows.
+ */
+function byRoomId(list: readonly WorldPerson[], into: WorldPerson[]): readonly WorldPerson[] {
+  for (let n = 0; n < list.length; n++) {
+    const entry = list[n]
+    let i = n
+    for (; i > 0 && into[i - 1].id > entry.id; i--) into[i] = into[i - 1]
+    into[i] = entry
+  }
+  if (into.length > list.length) into.length = list.length
+  return into
+}
 
-/** Called once at start-up by whoever knows the vehicles and the room. */
+let source: () => readonly WorldPerson[] = () => []
+const people: WorldPerson[] = []
+
+/** Called once at start-up by whoever knows the vehicles and the room. The player at this screen comes first. */
 export function setWorldPeople(list: () => readonly WorldPerson[]): void { source = list }
 
-export function worldPeople(): readonly WorldPerson[] { return source() }
+/** Everybody in the world in ascending room id. The first is not the player at this screen: see `ownPerson`. */
+export function worldPeople(): readonly WorldPerson[] { return byRoomId(source(), people) }
 
-let vehicles: () => readonly WorldPerson[] = () => []
+/** The player at this screen. */
+export function ownPerson(): WorldPerson | undefined { return source()[0] }
+
+let traffic: () => readonly WorldPerson[] = () => []
+const vehicles: WorldPerson[] = []
 
 /** Every vehicle in the world, whoever or whatever drives it: people's, and bots'. */
-export function setWorldVehicles(list: () => readonly WorldPerson[]): void { vehicles = list }
+export function setWorldVehicles(list: () => readonly WorldPerson[]): void { traffic = list }
 
-export function worldVehicles(): readonly WorldPerson[] { return vehicles() }
+/** Every vehicle in the world in ascending room id. */
+export function worldVehicles(): readonly WorldPerson[] { return byRoomId(traffic(), vehicles) }
 
 let deflector: VehicleDeflector = () => false
 

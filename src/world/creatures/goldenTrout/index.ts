@@ -2,7 +2,7 @@ import { Vector3 } from 'three/webgpu'
 import { nearestImage, wrapDistance } from '../../../../shared/wrap'
 import { FarGroup } from '../../../core/farGroup'
 import { LateJob, orTakenBack } from '../../../core/sliced'
-import { worldPeople, worldVehicles } from '../../people'
+import { ownPerson, worldPeople, worldVehicles } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
 import { daylightWhere, hourWhere } from '../../sky/hourWhere'
 import { alpineRevision } from '../../terrain/settings'
@@ -55,7 +55,7 @@ function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
     const eye = game.camera.position
     const eyePlaced = eye.x !== 0 || eye.y !== 0 || eye.z !== 0
     if (eyePlaced && away(eye) <= limit) return true
-    const driver = worldPeople()[0]
+    const driver = ownPerson()
     if (driver && away(driver) <= limit) return true
     for (const { p } of game.pendingResumes?.() ?? []) {
       if (away({ x: p[0], z: p[2] }) <= limit) return true
