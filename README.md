@@ -81,6 +81,8 @@ npm run dev
 
 Open the printed address; the Vite plugin runs a local room server alongside it so multiple browser tabs share one room. New visits default to Flat glass (65% tint) and unlock Liquid glass (25% tint) at Medium graphics or higher.
 
+To drive a car past the animals of a planet with real keys, with pictures of each and a list of what a player would call a fault: `node tools/real-drive.mjs LINK OUT [X,Z]`. X,Z is where the drive begins, for animals that no `meet=` link can name.
+
 ## Diagnostics
 
 Mira can be taken apart from its address bar. Each switch below is a query parameter that
