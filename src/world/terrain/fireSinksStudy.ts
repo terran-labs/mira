@@ -146,7 +146,7 @@ function pressureRidges(
   // Bin eligible columns by row and duplicate the indices at the seam.
   const cols = new Uint16Array(2 * m * m),
     limits = new Uint32Array(m + 1)
-  let total = 0
+  let total = 0, minBend = 0, maxBend = 0
   for (let j = 0; j < m; j++) {
     limits[j] = total
     for (let i = 0; i < m; i++) {
@@ -162,6 +162,8 @@ function pressureRidges(
       if (inland[k] >= 90 || !ramp || space[k] < 6) continue
       cols[total++] = i
       bending[k] += 18 * (1 - ease(8, 72, apron[k]))
+      minBend = Math.min(minBend, bending[k])
+      maxBend = Math.max(maxBend, bending[k])
     }
     const end = total
     for (let i = limits[j]; i < end; i++) cols[total++] = cols[i] + m
@@ -171,6 +173,9 @@ function pressureRidges(
   // across by the greatest slope of the quadratic and evaluate only
   // those candidates on the full height grid, including the lee.
   const candidates = new Uint8Array(72 * 144)
+  const extent = Math.floor(366 / cell)
+  const leftEdge = new Int32Array(2 * extent + 1)
+  const rightEdge = new Int32Array(leftEdge.length)
   // Visit each cooling tongue once. Within it, a traveller crosses
   // several unevenly spaced crests, then a break before the next field.
   const ridges = rng(subSeed(seed, 19929))
@@ -196,6 +201,12 @@ function pressureRidges(
         folds.push({ length, tall, bow, tip, tilt, fork, shift })
       }
       candidates.fill(0)
+      const cz = ix(z), first = ix(x) - extent
+      const left = first < 0 ? first + m : first
+      const origin = x + half + (first < 0 ? size : 0)
+      const z0 = dist(cz * cell - half - z, size)
+      leftEdge.fill(2 * m)
+      rightEdge.fill(-1)
       for (let r = 0; r < count; r++) {
         const f = folds[r]
         for (let i = 0; i < 72; i++) {
@@ -206,26 +217,36 @@ function pressureRidges(
           const lo = Math.floor((crest - 23 - 5 + 320) / 8)
           const hi = Math.floor((crest + (f.fork ? 48 : 14) + 5 + 320) / 8)
           for (let u = Math.max(lo, 0); u <= hi && u < 144; u++) candidates[i * 144 + u] |= 1 << r
+          // Project this band back into height rows, including every
+          // bend. Skip the empty corners of the 732 m search square.
+          const low = lo * 8 - 320 - maxBend, high = (hi + 1) * 8 - 320 - minBend
+          const centre = (high + low) / 2, span = (high - low) / 2
+          const ax = (origin + centre * dx - (i * 8 - 284) * dz) / cell
+          const az = extent + (centre * dz + (i * 8 - 284) * dx - z0) / cell
+          const rx = (span * Math.abs(dx) + 4 * Math.abs(dz)) / cell
+          const rz = (span * Math.abs(dz) + 4 * Math.abs(dx)) / cell
+          const start = Math.max(left, Math.floor(ax - rx)), end = Math.min(left + extent * 2, Math.ceil(ax + rx))
+          for (let row = Math.max(0, Math.floor(az - rz)); row <= Math.min(extent * 2, Math.ceil(az + rz)); row++) {
+            leftEdge[row] = Math.min(leftEdge[row], start)
+            rightEdge[row] = Math.max(rightEdge[row], end)
+          }
         }
       }
-      const cz = ix(z),
-        extent = Math.floor(366 / cell)
-      const first = ix(x) - extent
-      const left = first < 0 ? first + m : first
-      const origin = x + half + (first < 0 ? size : 0)
       for (let y = cz - extent; y <= cz + extent; y++) {
+        const start = leftEdge[y - cz + extent], end = rightEdge[y - cz + extent]
+        if (start > end) continue
         const row = y - m * Math.floor(y / m),
           b = dist(y * cell - half - z, size)
         let a0 = limits[row],
           a1 = limits[row + 1]
         while (a0 < a1) {
           const mid = (a0 + a1) >>> 1
-          if (cols[mid] < left) a0 = mid + 1
+          if (cols[mid] < start) a0 = mid + 1
           else a1 = mid
         }
         for (let slot = a0; slot < limits[row + 1]; slot++) {
           const col = cols[slot]
-          if (col > left + extent * 2) break
+          if (col > end) break
           const k = row * n + (col < m ? col : col - m)
           const a = col * cell - origin
           const along = a * dx + b * dz + bending[k],
@@ -234,9 +255,8 @@ function pressureRidges(
           let bits = candidates[Math.floor((across + 288) / 8) * 144 + Math.floor((along + 320) / 8)]
           if (!bits) continue
           let peak = 0
-          for (let r = 0; bits; r++, bits >>= 1) {
-            if (!(bits & 1)) continue
-            const f = folds[r]
+          for (; bits; bits &= bits - 1) {
+            const f = folds[31 - Math.clz32(bits & -bits)]
             const v = across - f.tip
             if (Math.abs(v) >= f.length) continue
             const turn = along - f.shift - f.bow * v * v - f.tilt * v
@@ -274,7 +294,7 @@ export function newLand(d: TerrainData, mix: Mix) {
   })
   const start = d.spaceBases?.[0]?.featured ?? d.layout.spawns[0]
   const gap = (a: XZ, b: XZ) => length2D(dist(a.x - b.x, size), dist(a.z - b.z, size))
-  const { free, ground } = reserves(d, true)
+  const { free, ground, terminal } = reserves(d, true)
   const stop = new Uint8Array(N),
     shore = new Uint8Array(N)
   for (let k = 0; k < N; k++) {
@@ -325,7 +345,11 @@ export function newLand(d: TerrainData, mix: Mix) {
         const x = i * cell - half,
           z = j * cell - half
         for (const axis of bearings) {
-          const mid = { x, z, ...axis }
+          const edge = Math.max(Math.abs(x) + Math.abs(axis.dx) * 345, Math.abs(z) + Math.abs(axis.dz) * 345)
+          const penalty = Math.max(0, edge - half + 156) * 0.45
+          // Both halves together contribute at most 56 dry samples of
+          // 100 m. No other sample can improve the tightest roof fit.
+          if (space[j * n + i] - 112 + 28 - penalty <= best) continue
           let fit = Infinity,
             dry = 0
           // Each sample guards half the width of the roof and both
@@ -338,11 +362,10 @@ export function newLand(d: TerrainData, mix: Mix) {
               dry += Math.min(100, sea[k])
             }
           // Keep the first study's long tunnel inside the central tile.
-          const edge = Math.max(Math.abs(x) + Math.abs(axis.dx) * 345, Math.abs(z) + Math.abs(axis.dz) * 345)
-          const score = fit + dry * 0.005 - Math.max(0, edge - half + 156) * 0.45
+          const score = fit + dry * 0.005 - penalty
           if (score > best) {
             best = score
-            site = mid
+            site = { x, z, ...axis }
           }
         }
       }
@@ -405,7 +428,6 @@ export function newLand(d: TerrainData, mix: Mix) {
   }
   // Only the last few metres of an estuary can open into a receiver.
   // Preserve the old river bed and exclude every other reservation.
-  const terminal = reserves(d, true, true).free
   const receivers = new Set<XZ>()
   // The terminal cell is already seated at the river's free surface.
   // Grow its receiver on the downstream side, never move the channel.
@@ -557,15 +579,17 @@ export function newLand(d: TerrainData, mix: Mix) {
     const salt = subSeed(noise, 190 + country.sinks.length)
     const stretch = 1.04 + 0.28 * draws()
     const slump = draws() > 0.5 ? 1 : -1
-    const extent = radius * 2 + 54
     patch(toe, -run - 100, main ? 54 : 135, radius + 96, (k, u, v) => {
       if (!main && (free[k] <= 0 || road[k] < 12 || protectedLand[k])) return
       const span = Math.abs(v)
       // Keep a straight portal and its roof. Away from it the blocks
       // drop along a pair of offset faults, with a remnant on the floor.
       const broken = ease(21, 58, span) * ease(0, -32, u)
-      const shear = perlin(u / 72, v / 58, salt),
-        chip = perlin(u / 29, v / 24, salt + 1)
+      // On the rock behind an ordinary entrance both fault weights
+      // vanish. The trench alone keeps its rough banks here.
+      const fractured = trench || u < 0
+      const shear = fractured ? perlin(u / 72, v / 58, salt) : 0,
+        chip = fractured ? perlin(u / 29, v / 24, salt + 1) : 0
       const tail = ease(-25, -radius, u)
       const aim = -u / radius
 
@@ -589,32 +613,37 @@ export function newLand(d: TerrainData, mix: Mix) {
         side += (Math.min(side, far + 10 * chip) - side) * neck
         side += broken * (17 * ease(45, 0, Math.abs(u + radius)) * slump)
       }
-      const upper = ease(4, 20, side)
-      const block =
-        ease(26, 9, length2D(u + 0.86 * radius, v - slump * 0.63 * radius) + 11 * chip) +
-        ease(22, 9, length2D(u + 1.45 * radius, v + slump * 0.33 * radius) + 8 * shear)
-      const terrace = 0.32 * ease(-8, 4, side) + 0.42 * ease(5, 16, side) + 0.26 * ease(22, 29, side)
-      const fall = 8 * ease(-0.32, 0.08, shear) + 5 * ease(-0.18, 0.26, chip)
-      const rock = (depth + 3 - fall) * terrace + block * 8 + 1.9 * chip
-      const open = count === 2 || count === 5 ? 0.82 * ease(-18, -radius, u) * ease(10, 49, slump * v) : 0
-      const face = floor + depth * upper + broken * (rock - depth * upper) - open * depth * upper
       const behind = main && u >= 0
       const back = main ? 0 : ease(0, 20, u) * ease(135, 86, u) * ease(66, 23, span)
       const wall = behind ? ease(49, 23, side) : Math.max(back, ease(73, 24, side))
-      const levee = 4.3 * runUp(Math.abs(side - 24)) * ease(26, 54, span)
       const t = Math.max(0, Math.min(1, (-u - 32) / run))
       const lane = Math.abs(v - curve(t))
       const path =
         ease(trench ? 30 : 33 + 31 * ease(-radius, -radius * 2, u) + 12 * shear, 10, lane) *
         ease(-run - 100, -run - 32, u) *
         ease(-10, -32, u)
+      if (!wall && !path) return
       let y = h[k]
-      if (u >= -extent || wall > 0) y += (face + levee - y) * wall
-      // A constant grade between eased ends, merging into the saddle.
-      const bank = 0.004 * sq(Math.min(lane, 13)) * ease(0.02, 0.14, t) * ease(1, 0.88, t)
-      y += (grade(t) + bank - y) * path
+      if (wall) {
+        const upper = ease(4, 20, side)
+        const block =
+          ease(26, 9, length2D(u + 0.86 * radius, v - slump * 0.63 * radius) + 11 * chip) +
+          ease(22, 9, length2D(u + 1.45 * radius, v + slump * 0.33 * radius) + 8 * shear)
+        const terrace = 0.32 * ease(-8, 4, side) + 0.42 * ease(5, 16, side) + 0.26 * ease(22, 29, side)
+        const fall = 8 * ease(-0.32, 0.08, shear) + 5 * ease(-0.18, 0.26, chip)
+        const rock = (depth + 3 - fall) * terrace + block * 8 + 1.9 * chip
+        const open = count === 2 || count === 5 ? 0.82 * ease(-18, -radius, u) * ease(10, 49, slump * v) : 0
+        const face = floor + depth * upper + broken * (rock - depth * upper) - open * depth * upper
+        const levee = 4.3 * runUp(Math.abs(side - 24)) * ease(26, 54, span)
+        y += (face + levee - y) * wall
+      }
+      if (path) {
+        // A constant grade between eased ends, merging into the saddle.
+        const bank = 0.004 * sq(Math.min(lane, 13)) * ease(0.02, 0.14, t) * ease(1, 0.88, t)
+        y += (grade(t) + bank - y) * path
+      }
       h[k] += (y - h[k]) * free[k] * ease(11, 21, road[k])
-      if (wall > 0 || path > 0) protectedLand[k] = 1
+      protectedLand[k] = 1
     })
     return s
   }
@@ -808,17 +837,15 @@ export function newLand(d: TerrainData, mix: Mix) {
         for (const b of country.basins) spacing = Math.min(spacing, gap(b, p))
         if (spacing < 370) continue
 
+        const room = Math.min(115, clear - radius)
+        const proximity = near ? -from * 0.45 : Math.min(720, spacing) * 0.15
+        const penalty = Math.max(0, Math.max(Math.abs(p.x), Math.abs(p.z)) + radius + 45 - half)
+        if (room + 35 + proximity - penalty <= best) continue
         for (const axis of cardinal) {
-          const q = { ...p, ...axis }
-          const edge = off(q, radius, 0),
-            bank = h[at(edge.x, edge.z)]
-          const s =
-            Math.min(115, clear - radius) +
-            Math.min(35, bank - h[k]) +
-            (near ? -from * 0.45 : Math.min(720, spacing) * 0.15) -
-            Math.max(0, Math.max(Math.abs(p.x), Math.abs(p.z)) + radius + 45 - half)
+          const bank = h[at(p.x + axis.dx * radius, p.z + axis.dz * radius)]
+          const s = room + Math.min(35, bank - h[k]) + proximity - penalty
           if (s > best) {
-            pick = q
+            pick = { ...p, ...axis }
             best = s
           }
         }

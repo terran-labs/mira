@@ -1,7 +1,8 @@
 import { isLandlocked } from '../settings'
 import { wrapCoord } from '../../../../shared/wrap'
 import { drain, type SliceStep } from '../../../core/sliced'
-import { adoptChimePlan, chimePlan, clearOfPlates, singerClearings } from '../../chime/sites'
+import { adoptChimePlan, chimePlan, plateClearings, singerClearings } from '../../chime/sites'
+import { surveyDistance } from '../../chime/survey'
 import { clipRiverAboveLevel, waterRiverLines } from '../../water/falls'
 import { nearCavern } from '../caves/cavernLayout'
 import { cavernPoolAt, type CavernHit } from '../caves/cavernShape'
@@ -11,7 +12,7 @@ import { bankAt, bankMarginNow, clearOfBanks, type BankSources } from '../lavaBa
 import { keepPlants, laidOnceSteps, madeGround, roundStands, standing } from '../madeGround'
 import { hash2, length2D, rng, smoothstep, subSeed } from '../noise'
 import { ROAD_FLAT_HALF } from '../roadConstants'
-import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
+import { SceneryOccupancy, structuralOccupancy, type Footprint } from '../sceneryOccupancy'
 import { HeightSampler } from '../sampler'
 import { permitsRoot, sampleGrid } from '../surface'
 import { materializationPointOf } from '../spawn'
@@ -41,17 +42,19 @@ const channels = (data: TerrainData): BankSources =>
 
 /** Only roots near a bank need to walk both sets of river segments. Each
  * bounding disc covers a whole segment and its end caps, also across a seam. */
-function bankBounds(size: number, ...sources: BankSources[]) {
-  const bounds = new SceneryOccupancy(size)
-  function cover(x: number, z: number, radius: number) {
-    bounds.register({ x, z, radius, clearance: .01, category: 'bank' })
+const ROOT_REACH = 12
+function bankBounds(size: number, indexed: boolean, ...sources: BankSources[]) {
+  const bounds = new SceneryOccupancy<Footprint & { bank?: BankSources }>(size)
+  function cover(x: number, z: number, radius: number, bank?: BankSources) {
+    bounds.register({ x, z, radius, clearance: indexed ? ROOT_REACH : .01, category: 'bank', bank })
   }
   for (const { discs, strips } of sources) {
-    for (const d of discs) cover(d.x, d.z, d.radius)
+    for (const d of discs) cover(d.x, d.z, d.radius, indexed ? { worldSize: size, discs: [d], strips: [] } : undefined)
     for (const { points, half } of strips) for (let i = 1; i < points.length; i++) {
       const a = points[i - 1], b = points[i]
       const dx = b.x - a.x, dz = b.z - a.z
-      cover(a.x + dx / 2, a.z + dz / 2, half + Math.sqrt(dx * dx + dz * dz) / 2)
+      cover(a.x + dx / 2, a.z + dz / 2, half + Math.sqrt(dx * dx + dz * dz) / 2,
+        indexed ? { worldSize: size, discs: [], strips: [{ points: [a, b], half }] } : undefined)
     }
   }
   return bounds
@@ -278,19 +281,24 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   for (const pool of lava.pools) if (pool.liquid !== 'water') reserve(pool, pool.radius + FIRE_BANK_MARGIN)
   if (lava.lake && lava.lake.liquid !== 'water') reserve(lava.lake, lava.lake.radius + FIRE_BANK_MARGIN)
   const planned = channels(data)
-  const banks = bankBounds(size, baseBanks, planned)
+  const banks = bankBounds(size, !!data.fireCountry, baseBanks, planned)
   const normal = { x: 0, y: 1, z: 0 },
     hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
   // An oceanless world has no global liquid level. If a whole root ball
   // misses the conservative bounds of every liquid, none of the nine
   // individual height and bank queries can reject the plant.
   const water = data.fireCountry && isLandlocked(data.settings)
-    ? bankBounds(size,baseBanks,planned) : undefined
+    ? bankBounds(size, false, baseBanks, planned) : undefined
   if (water) {
     const add = (p: {x:number; z:number; radius:number}) =>
       water.register({x:p.x,z:p.z,radius:p.radius/.64,category:'liquid',clearance:0})
-    for(const pool of lava.pools)add(pool)
-    for(const river of lava.rivers)if(river.source)add(river.source)
+    // Standing surface queries stop at the supplied radius. Only caves
+    // need the expanded bound for irregular underground pools.
+    const still = (p: { x: number; z: number; radius: number }) =>
+      water.register({ x: p.x, z: p.z, radius: p.radius, category: 'liquid', clearance: 0 })
+    for (const pool of lava.pools) still(pool)
+    if (lava.lake) still(lava.lake)
+    for (const river of lava.rivers) if (river.source) still(river.source)
     for(const cave of actual.caves??[]){
       add({x:cave.poolX,z:cave.poolZ,radius:cave.poolRadius+2})
       if(cave.outletHalfWidth)add({x:cave.x,z:cave.z,radius:Math.max(cave.poolCenterBack,cave.depthFront)+cave.outletHalfWidth+3})
@@ -317,8 +325,12 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     ) return null
     const reach = FIRE_BANK_MARGIN + radius
     if (water && !water.overlaps(x,z,reach+5))return y
+    // A root only needs a yes or no. Test the same bank segments as the
+    // full scan, skipping those beyond its cell even across a world seam.
+    if (data.fireCountry && reach <= ROOT_REACH) {
+      for (const p of banks.candidates(x, z)) if (p.bank && bankAt(p.bank, x, z, reach, hit)) return null
+    } else if (banks.overlaps(x, z, reach) && (bankAt(baseBanks, x, z, reach, hit) || bankAt(planned, x, z, reach, hit))) return null
     if (y - baseLiquid(x, z) < FIRE_SEA_CLEARANCE) return null
-    if (banks.overlaps(x, z, reach) && (bankAt(baseBanks, x, z, reach, hit) || bankAt(planned, x, z, reach, hit))) return null
     // Check the entire root neighbourhood against the base sea and inland surface.
     for (let i = 0; i < 8; i++) {
       const ax = x + reach * Math.cos((i * Math.PI) / 4),
@@ -612,18 +624,19 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     }
   }
   // Last, and never inside plant(): a plant refused there would move every one after it (#1095).
-  const clear = clearOfPlates(data, sites, p => fireFootprint(p).reach)
-    .filter(p => !nearCavern(actual, p.x, p.z, 8 + fireRadius(p.kind, p.scale)))
+  // The same court protects every candidate, including shifted stems.
+  const plates = plateClearings(data)
   const paths = singerClearings(data)
   function besidePaths(p: FireSite) {
     const { reach } = fireFootprint(p)
+    for (const at of plates) if (surveyDistance(p.x, p.z, at.x, at.z, size) < at.radius + reach) return false
     // A shifted stem can clear the run while the crown still reaches it.
     if (country) for (const c of country.corridors) {
       if (touchesLaunch(c, p.x, p.z, reach, size)) return false
     }
     return paths.every(c => (p.x-c.x)**2 + (p.z-c.z)**2 >= (c.radius+reach)**2)
   }
-  const wild = paths.length || country ? clear.filter(besidePaths) : clear
+  const wild = sites.filter(p => !nearCavern(actual, p.x, p.z, 8 + fireRadius(p.kind, p.scale)) && besidePaths(p))
   if (options.unfiltered) return wild
 
   const space = new PlantSpace(size)
@@ -636,8 +649,7 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
       const y = rooted(x, z, tallPlant(site.kind), fireRadius(site.kind, site.scale))
       if (y === null || nearCavern(actual, x, z, 8 + fireRadius(site.kind, site.scale))) return null
       const next = { ...site, x, y, z }
-      if (!besidePaths(next) || !clearOfPlates(data, [next], p => fireFootprint(p).reach).length) return null
-      return next
+      return besidePaths(next) ? next : null
     },
   }
   if (!country) return yield* seatSteps(wild, landKinds.fire, p => p.kind, firePlantStack, space, slide)
