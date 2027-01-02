@@ -68,14 +68,14 @@ export function nameAsks() {
   return true
 }
 
-/** Runs in the page: everything noted from one moment of its clock to another. */
-export function readAsks({ from, to }) {
-  const { pipelines, texts, workers } = window.__archAsks, inside = r => r.at >= from && r.at < to, ago = r => ({ ...r, at: r.at - from })
+/** Runs in the page: everything noted from `before` ms ahead of one moment of its clock to another. Times count from that moment. */
+export function readAsks({ from, before = 0, to }) {
+  const { pipelines, texts, workers } = window.__archAsks, inside = r => r.at >= from - before && r.at < to, ago = r => ({ ...r, at: r.at - from })
   return {
     pipelines: pipelines.filter(inside).map(r => ({ ...ago(r), ready: r.ready === null ? null : r.ready - from, texts: r.texts.map(i => ({ ...ago(texts[i]), i })) })),
     workers: workers.filter(inside).map(ago),
     files: performance.getEntriesByType('resource').filter(r => r.startTime + r.duration >= from && r.startTime < to).map(r => ({ name: r.name.split('/').pop().split('?')[0], at: r.startTime - from, ms: r.duration, bytes: r.transferSize })),
-    frames: window.__archProbe.frames.filter(t => t >= from && t < to).map(t => t - from),
+    frames: window.__archProbe.frames.filter(t => t >= from - before && t < to).map(t => t - from),
     graphs: (window.__archProbe.work ?? []).filter(w => w.kind === 'graph' && inside(w)).map(ago),
     stages: performance.getEntriesByType('measure').filter(m => m.name.startsWith('mira:terrain ') && m.startTime + m.duration >= from && m.startTime < to)
       .map(m => ({ name: m.name.slice(13), at: m.startTime - from, ms: m.duration })),
@@ -88,16 +88,18 @@ const sum = list => list.reduce((a, b) => a + b, 0)
 /** The pipelines of a crossing as lines, by the moments of its hold (archTransit.ts `ArchHoldReport`). */
 export function describeAsks(asks, hold) {
   const lines = [], swapped = hold.groundSwapped ?? 0, ground = hold.groundReady ?? hold.released, drawn = hold.drawn ?? hold.released
-  const fresh = (row, from) => row.texts.some(t => t.at >= 0 && t.at >= from)
-  for (const [name, from, to] of [['to the swap', 0, swapped], ['swap to ground built', swapped, ground], ['ground built to all drawable', ground, drawn], ['after that', drawn, Infinity]]) {
+  const fresh = (row, from) => row.texts.some(t => t.at >= from)
+  const way = asks.frames.filter(t => t < 0), slow = way.slice(1).map((t, i) => ({ at: way[i], ms: t - way[i] })).filter(f => f.ms > 50)
+  lines.push(`WAY IN ${way.length} frames in the last ${ms(way.length ? -way[0] : 0)} before the plane, over 50 ms: ${slow.map(f => `${ms(f.ms)} from ${ms(f.at)}`).join(', ') || 'none'}`)
+  for (const [name, from, to] of [['on the way in', -Infinity, 0], ['to the swap', 0, swapped], ['swap to ground built', swapped, ground], ['ground built to all drawable', ground, drawn], ['after that', drawn, Infinity]]) {
     const rows = asks.pipelines.filter(p => p.at >= from && p.at < to), graphs = asks.graphs.filter(g => g.at >= from && g.at < to)
-    const texts = new Map(rows.flatMap(p => p.texts.filter(t => t.at >= from).map(t => [t.i, t])))
-    lines.push(`ASKED ${name}, ${ms(from)} to ${to === Infinity ? 'the end' : ms(to)}: ${rows.length} pipelines (${rows.filter(p => p.ahead).length} ahead of being seen, ${rows.filter(p => !p.beside).length} in the frame), ${texts.size} shader texts new to the page, ${sum([...texts.values()].map(t => t.chars))} characters; ${graphs.length} shader graphs made, ${ms(sum(graphs.map(g => g.ms)))} in the page`)
+    const texts = new Map(rows.flatMap(p => p.texts.filter(t => t.at >= (from === -Infinity ? -6000 : from)).map(t => [t.i, t])))
+    lines.push(`ASKED ${name}, ${from === -Infinity ? 'the last 6 s' : ms(from)} to ${to === Infinity ? 'the end' : ms(to)}: ${rows.length} pipelines (${rows.filter(p => p.ahead).length} ahead of being seen, ${rows.filter(p => !p.beside).length} in the frame), ${texts.size} shader texts new to the page, ${sum([...texts.values()].map(t => t.chars))} characters; ${graphs.length} shader graphs made, ${ms(sum(graphs.map(g => g.ms)))} in the page`)
     const by = new Map()
     for (const p of rows) { const key = `${p.material ?? p.label} | ${(p.object ?? 'not by a draw').split(' / ').slice(0, 3).join(' / ')}${p.ahead ? ' | ahead' : ''}${p.pass && p.pass !== 'world' ? ` | ${p.pass}` : ''}`, list = by.get(key) ?? []; list.push(p); by.set(key, list) }
     for (const [key, list] of [...by].sort((a, b) => Math.max(...b[1].map(p => p.ready ?? Infinity)) - Math.max(...a[1].map(p => p.ready ?? Infinity)) || 0)) {
       const asked = list.map(p => p.at), ready = list.map(p => p.ready), last = ready.includes(null) ? null : Math.max(...ready)
-      lines.push(`  ASK ${key}: ${list.length}, ${list.filter(p => fresh(p, 0)).length} with a text first made in this crossing; asked ${ms(Math.min(...asked))}${list.length > 1 ? ` to ${ms(Math.max(...asked))}` : ''}, ready ${ms(last)}, longest wait ${ms(Math.max(...list.map(p => (p.ready ?? p.at) - p.at)))}`)
+      lines.push(`  ASK ${key}: ${list.length}, ${list.filter(p => fresh(p, from === -Infinity ? -6000 : 0)).length} with a text first made ${from === -Infinity ? 'then' : 'in this crossing'}; asked ${ms(Math.min(...asked))}${list.length > 1 ? ` to ${ms(Math.max(...asked))}` : ''}, ready ${ms(last)}, longest wait ${ms(Math.max(...list.map(p => (p.ready ?? p.at) - p.at)))}`)
     }
   }
   return lines

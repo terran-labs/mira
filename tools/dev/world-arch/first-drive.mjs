@@ -36,7 +36,8 @@
  * $ARCH_PROFILE=1 also records the page's own work from 8 m out to the end of the hold
  * (hold.cpuprofile, and the busiest functions on PROFILE lines); it slows the run.
  * $ARCH_ASKS=1 names every pipeline of the crossing, who asked for it and when it was there, and what the page waited
- * for in each long stage of the ground (ASKED, ASK and STAGE lines, all of it in asks.json; arrival-asks.mjs).
+ * for in each long stage of the ground (ASKED, ASK and STAGE lines, all of it in asks.json; arrival-asks.mjs), and the
+ * same for the last six seconds of the way in, on which no picture is taken then.
  * With $ARCH_PROFILE=1 too, and the build in dist/, it says what ran in those stages by the lines of the source.
  *
  * With --clip it films the crossing instead: clip.mp4 at 30 frames a second from the game's own
@@ -628,7 +629,8 @@ try {
       if (marks.length && last.front <= marks[0][0]) {
         const [, name] = marks.shift()
         result.framesAt[name] = { front: last.front, side: last.side, speed: last.speed }
-        if (!driveOn) await frame(name)
+        // A screenshot stops the page, and the way in is listened to as well.
+        if (!driveOn && !asking) await frame(name)
         if (!marks.length) { result.sunBefore = await sunUp(); await cdp?.send('Profiler.start') }
       } else await sleep(last.front < 12 ? 30 : 100)
     }
@@ -673,7 +675,7 @@ try {
     const movedLines = await moved(last.lastHold)
     await frame('far-10s')
     if (asking) {
-      const hold = last.lastHold, asks = await page.evaluate(readAsks, { from: hold.startedAt, to: hold.startedAt + hold.released + AFTER_MS })
+      const hold = last.lastHold, asks = await page.evaluate(readAsks, { from: hold.startedAt, before: 6000, to: hold.startedAt + hold.released + AFTER_MS })
       await writeFile(path.join(out, 'asks.json'), JSON.stringify({ hold, ...asks }))
       result.askLines = [`MOMENTS swapped ${hold.groundSwapped?.toFixed(0)}, room ${hold.roomReady?.toFixed(0)}, ground built ${hold.groundReady?.toFixed(0)}, all drawable ${hold.drawn?.toFixed(0)}, let go ${hold.released.toFixed(0)} ms`, ...describeStages(asks), ...describeAsks(asks, hold),
         ...(profileHeld ? describeProfile(profileHeld.profile, profileHeld.offset, hold.startedAt, asks.stages, path.resolve('dist')) : [])]
