@@ -293,19 +293,8 @@ describe('Spaceport lift suspension contact and stowed CAA upper exit (#2166)', 
       // Tower 0 catches at t = 0 and Tower 1 catches at t = 180, so age = 10 s keeps CAA strictly stowed (deploy === 0).
       const stowedClock = tower === 0 ? 10 : 190
 
-      // Raise elevator to the top stop before spawning the truck on the upper deck.
-      ctrl.trigger('top')
-      for (let i = 0; i < 900; i++) {
-        port.update(stowedClock, FIXED_DT, [])
-        h.world.step()
-        if (ctrl.snapshot().state === 'at_top') break
-      }
-      expect(ctrl.snapshot().state).toBe('at_top')
-      expect(ctrl.snapshot().deckY).toBeCloseTo(CAA_DECK_Y, 2)
-      expect(caa.snapshot().deploy).toBe(0)
-
-      const topSnap = ctrl.snapshot()
-      const startWorld = canonical(site, { x: topSnap.localX, y: CAA_DECK_Y + 1.15, z: topSnap.localZ })
+      const bottomSnap = ctrl.snapshot()
+      const startWorld = canonical(site, { x: bottomSnap.localX, y: bottomSnap.deckY + 1.15, z: bottomSnap.localZ })
       // Facing -Z (heading = 0), matching a truck driven straight onto the elevator from the +Z plaza.
       const vehicle = createVehicle(
         h.game,
@@ -318,19 +307,30 @@ describe('Spaceport lift suspension contact and stowed CAA upper exit (#2166)', 
       )
       vehicle.isLocal = true
 
-      const stepDrive = (throttle: number, brakes: boolean) => {
+      const stepDrive = (throttle: number, brakes: boolean, passRider = true) => {
         h.game.input.state.y = throttle
         h.game.input.state.x = 0
         h.game.input.state.brakes = brakes
-        port.update(stowedClock, FIXED_DT, [riderOf(vehicle)])
+        port.update(stowedClock, FIXED_DT, passRider ? [riderOf(vehicle)] : [])
         vehicle.fixedUpdate(FIXED_DT)
         h.world.step()
         vehicle.postPhysics(FIXED_DT)
       }
 
       try {
-        // Settle on top elevator deck.
-        for (let i = 0; i < 60; i++) stepDrive(0, true)
+        // Settle on bottom deck, then ride the elevator all the way up to the upper landing with CAA stowed
+        // so `arrivedWithRider` holds the lift parked at `at_top` while the driver exits onto the upper landing.
+        for (let i = 0; i < 60; i++) stepDrive(0, true, false)
+        expect(vehicle.wheelsGrounded).toBe(wheels)
+        ctrl.trigger('top')
+        for (let i = 0; i < 900; i++) {
+          stepDrive(0, true, true)
+          if (ctrl.snapshot().state === 'at_top') break
+        }
+        for (let i = 0; i < 30; i++) stepDrive(0, true, true)
+        expect(ctrl.snapshot().state).toBe('at_top')
+        expect(ctrl.snapshot().deckY).toBeCloseTo(CAA_DECK_Y, 2)
+        expect(caa.snapshot().deploy).toBe(0)
         expect(vehicle.wheelsGrounded).toBe(wheels)
         const deckWorldY = site.origin.y + CAA_DECK_Y
         const restOverDeck = vehicle.body.translation().y - deckWorldY
