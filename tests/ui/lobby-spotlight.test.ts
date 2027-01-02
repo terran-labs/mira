@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { spatialGuide, welcomeOnEntry, type GuideVehicle } from '../../src/ui/help/spatialGuide'
+import { HELP_ICON, resetWelcomeSessionFallback, spatialGuide, welcomeOnEntry, type GuideVehicle } from '../../src/ui/help/spatialGuide'
 import { command } from '../../src/ui/searchVocabulary'
 import { LobbySpotlight, rankSpotlightResults } from '../../src/ui/galaxy/LobbySpotlight'
 
@@ -75,7 +75,10 @@ function openSpotlight(quick = false, touch = false, leftHanded = false, guideVe
   return { spotlight, dialog, opener, input: dialog.querySelector('input'), abort, closed, control, slot }
 }
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  resetWelcomeSessionFallback()
+  vi.unstubAllGlobals()
+})
 
 it.each(['result', 'heading', 'command'])('carries the trimmed query through a Settings %s after closing Search', route => {
   const dialog = new SpotlightElement()
@@ -264,23 +267,23 @@ it('keeps touch free of keyboard hints and only offers available vehicle actions
   expect(views[4]).toContain('Surface')
 })
 
-it('offers Help once on first world entry and only remembers a successful opening', () => {
-  const storage = new Map<string, string>()
-  vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key), setItem: (key: string, value: string) => storage.set(key, value) })
+it('offers Help once per browser session on first world entry and only remembers a successful opening', () => {
+  const session = new Map<string, string>()
+  const persistent = new Map<string, string>([['mira.touch.driven', '1'], ['mira.touch.welcome', '1']])
+  vi.stubGlobal('sessionStorage', { getItem: (key: string) => session.get(key) ?? null, setItem: (key: string, value: string) => session.set(key, value) })
+  vi.stubGlobal('localStorage', { getItem: (key: string) => persistent.get(key) ?? null, setItem: (key: string, value: string) => persistent.set(key, value) })
   vi.stubGlobal('navigator', { webdriver: true })
   const open = vi.fn(() => true)
   welcomeOnEntry(open)
-  vi.stubGlobal('navigator', { webdriver: false })
-  storage.set('mira.touch.driven', '1')
-  welcomeOnEntry(open)
   expect(open).not.toHaveBeenCalled()
-  storage.clear()
-  welcomeOnEntry(() => false)
-  expect(storage.size).toBe(0)
-  welcomeOnEntry(open)
-  welcomeOnEntry(open)
+  vi.stubGlobal('navigator', { webdriver: false })
+  expect(welcomeOnEntry(() => false)).toBe(false)
+  expect(session.size).toBe(0)
+  expect(welcomeOnEntry(open)).toBe(true)
+  expect(welcomeOnEntry(open)).toBe(true)
   expect(open).toHaveBeenCalledOnce()
-  expect(storage.size).toBe(1)
+  expect(session.size).toBe(1)
+  expect(spatialGuide(false, false)).toContain(HELP_ICON)
 })
 it.each(['', 'frame rate'])('closes Spotlight and restores focus on the first Escape (%s)', query => {
   const f = openSpotlight()

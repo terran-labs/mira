@@ -1,18 +1,64 @@
 import type { VehicleKind } from '../../vehicles'
+import { flashSwitches } from '../../core/flashSwitches'
 import { keycapHtml, shortcutHtml } from '../keycap'
 import { KEYS, keyFor, keyLabel } from './bindings'
 
-// Keep the original key so returning touch players don't see the guide a second time.
-const WELCOME_KEY = 'mira.touch.welcome'
+/** Upper-right rail help button icon path, shared with Shell.ts so the guide shows the exact button glyph. */
+export const HELP_ICON = 'M8 8.5C8.25 4 16 3.9 16 8.3C16 11.6 12 11 12 14.3M12 18.2v.2'
 
-/** A direct link can enter automatically. Only automated browsers skip the first reveal. */
-export function welcomeOnEntry(open: () => boolean): void {
-  if (navigator.webdriver) return
+/** Per-session flag: show Help & Controls on the first world entered in each browser or app session (#2098). */
+export const WELCOME_SESSION_KEY = 'mira.help.welcome.session'
+
+// In-memory fallback used only when sessionStorage is unavailable or refuses writes.
+let welcomeFallbackShown = false
+
+/** Reset the in-memory fallback for tests simulating a fresh session without sessionStorage. */
+export function resetWelcomeSessionFallback(): void {
+  welcomeFallbackShown = false
+}
+
+function isHelpSuppressedByUrl(): boolean {
   try {
-    if (localStorage.getItem(WELCOME_KEY) || localStorage.getItem('mira.touch.driven')) return
-  } catch { /* Private browsing may deny storage. */ }
-  if (!open()) return
-  try { localStorage.setItem(WELCOME_KEY, '1') } catch { /* Remembered for this session only. */ }
+    return typeof location !== 'undefined' && typeof location.search === 'string'
+      && new URLSearchParams(location.search).get('help') === '0'
+  } catch {
+    return false
+  }
+}
+
+function readWelcomeSession(): boolean | null {
+  try {
+    if (typeof sessionStorage === 'undefined') return null
+    return sessionStorage.getItem(WELCOME_SESSION_KEY) === '1'
+  } catch {
+    return null
+  }
+}
+
+function writeWelcomeSession(): boolean {
+  try {
+    if (typeof sessionStorage === 'undefined') return false
+    sessionStorage.setItem(WELCOME_SESSION_KEY, '1')
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Auto-show Help & Controls once per browser or app session on the first world entered.
+ * Skips automated browsers, capture mode, and explicit ?help=0 links. Returns true once
+ * handled (already seen, suppressed, or opened) and false if opening was transiently blocked.
+ */
+export function welcomeOnEntry(open: () => boolean): boolean {
+  if ((typeof navigator !== 'undefined' && navigator.webdriver) || flashSwitches.capture || isHelpSuppressedByUrl()) {
+    return true
+  }
+  const seen = readWelcomeSession()
+  if (seen === true || welcomeFallbackShown) return true
+  if (!open()) return false
+  if (!writeWelcomeSession()) welcomeFallbackShown = true
+  return true
 }
 
 const stick = `<svg aria-hidden="true" viewBox="0 0 90 90">
@@ -65,6 +111,14 @@ type Row = [label: string, control: string]
 function card(title: string, symbol: string, rows: Row[]): string {
   return `<section><h3>${icon(symbol)}${title}</h3>${rows.map(([label, control]) =>
     `<div><span>${label}</span><strong>${control}</strong></div>`).join('')}</section>`
+}
+
+function helpButtonGlyph(): string {
+  return `<span class="guide-help-button" aria-hidden="true"><svg class="guide-help-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${HELP_ICON}"/></svg></span>`
+}
+
+function reopenCard(touch: boolean): string {
+  return `<section class="guide-reopen"><div><span>Reopen anytime to learn how to drive each vehicle</span><strong class="guide-reopen-action">${helpButtonGlyph()}<span>${touch ? 'Tap' : 'Click'} in upper right</span></strong></div></section>`
 }
 
 // Only show actions this vehicle actually has. Each pair names the key and its on-screen counterpart.
@@ -122,7 +176,7 @@ function desktopGuide(vehicle: GuideVehicle): string {
     </div>
     <div class="guide-actions">${shortcuts}</div>
   </div>
-  <div class="guide-cards">${card('Camera', camera, view)}${card('Tips &amp; Extras', bulb, tips)}</div>`
+  <div class="guide-cards">${card('Camera', camera, view)}${card('Tips &amp; Extras', bulb, tips)}${reopenCard(false)}</div>`
 }
 
 function touchGuide(vehicle: GuideVehicle, leftHanded: boolean): string {
@@ -147,7 +201,7 @@ function touchGuide(vehicle: GuideVehicle, leftHanded: boolean): string {
     <div class="guide-halves">${leftHanded ? orbit + drive : drive + orbit}</div>
     <div class="guide-actions">${buttons}</div>
   </div>
-  <div class="guide-cards">${card('Tips &amp; Extras', bulb, tips)}${card(leftHanded ? 'Camera' : 'On the Right Side', camera, view)}</div>`
+  <div class="guide-cards">${card('Tips &amp; Extras', bulb, tips)}${card(leftHanded ? 'Camera' : 'On the Right Side', camera, view)}${reopenCard(true)}</div>`
 }
 
 export function spatialGuide(touch: boolean, leftHanded: boolean, vehicle: GuideVehicle = { kind: 'buggy' }): string {
