@@ -29,7 +29,7 @@ import { cameraInWaterNode } from '../../world/water/daylight'
 import { waterFieldParams } from '../../world/water/localSurface'
 import { SIDE_BAND, splitBedHeightNode, surfaceOffsetNode } from '../../world/water/sideOfSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
-import { MAX_SPREAD, lampDepth, lampPitch, lampRangeScale, underwaterBeam, type LampPose } from './lamps'
+import { lampDepth, lampHere, lampPitch, type LampPose } from './lamps'
 import { lightTwilightReadability, underwaterReachScale } from '../../../shared/previewParams'
 import { waterClarity } from '../../world/water/params'
 import { toneMappingExposure } from 'three/tsl'
@@ -466,7 +466,7 @@ let cachedSpreadAngle = Number.NaN, cachedSpreadTan = 0
  * `brightness` (the lamp's, before haze). Each follows the lamp's full outer angle, along the
  * pose's axis, `lengths[k]` metres long for the k-th front lamp (to
  * where its axis meets the ground, or the reach). Under water a lamp's cone is wider, longer
- * when it meets no ground, and brighter, as its spot light is (lamps.ts underwaterBeam).
+ * when it meets no ground, and brighter, as its spot light is (lamps.ts lampHere).
  * `water` holds two numbers per front lamp for the shader's waterline clip (the lampWater
  * attribute): the lamp's wetness, and 1 where its beam meets the sea. Left out, nothing is clipped.
  * Returns the next free index.
@@ -507,15 +507,13 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     const pe = points[i].matrixWorld.elements
     // The lamp's world height is the translation row of its matrix.
     const depth = depths?.[k] ?? lampDepth(pe[13])
-    const pitch = -lampPitch(pose, lampRangeScale(depth))
+    const { spread: spreadAngle, reach, aim } = lampHere(pose, depth)
+    const pitch = -lampPitch(pose, aim)
     if (pitch !== cachedPitch) { cachedPitch = pitch; cachedPitchCos = Math.cos(pitch); cachedPitchSin = Math.sin(pitch) }
     const cp = cachedPitchCos, sp = cachedPitchSin
-    const boost = underwaterBeam(depth)
-    const spreadAngle = Math.min(MAX_SPREAD, pose.spread * boost.spread)
     if (spreadAngle !== cachedSpreadAngle) { cachedSpreadAngle = spreadAngle; cachedSpreadTan = Math.tan(spreadAngle) }
     const slope = cachedSpreadTan
     const wet = water?.[k * 2] ?? 0
-    const reach = pose.reach * boost.reach
     const axisLength = Math.max(.1, lengths[k] ?? reach)
     const rootMetres = underwaterConeRoot.value
     // Near the bed the axis can hit almost at the lamp while the upper beam still lights open
@@ -560,7 +558,7 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     const dryShare = froxelLampDryShare(depth)
     if (dryShare > 0) {
       const light = brightness * dryShare, il = -1 / length
-      const drySlope = Math.tan(Math.min(MAX_SPREAD, pose.spread))
+      const drySlope = Math.tan(lampHere(pose, -Infinity).spread)
       const waterY = depth > 0 ? pe[13] + depth : FROXEL_NO_WATER_CEIL
       addFroxelLamp(pe[12], pe[13], pe[14], se[8] * il, se[9] * il, se[10] * il, pose.reach * LAMP_REACH_SCALE, drySlope, colour.r * light, colour.g * light, colour.b * light, waterY)
     }
@@ -583,7 +581,7 @@ export function writeVehicleFroxelLamps(object: T.Object3D, points: readonly T.O
     const pitch = -lampPitch(pose, 1)
     if (pitch !== cachedPitch) { cachedPitch = pitch; cachedPitchCos = Math.cos(pitch); cachedPitchSin = Math.sin(pitch) }
     const cp = cachedPitchCos, sp = cachedPitchSin
-    const spreadAngle = Math.min(MAX_SPREAD, pose.spread)
+    const spreadAngle = lampHere(pose, -Infinity).spread
     if (spreadAngle !== cachedSpreadAngle) { cachedSpreadAngle = spreadAngle; cachedSpreadTan = Math.tan(spreadAngle) }
     const dx = pe[4] * sp - pe[8] * cp
     const dy = pe[5] * sp - pe[9] * cp
