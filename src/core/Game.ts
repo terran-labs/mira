@@ -2530,7 +2530,13 @@ export class Game {
           // quality veil. Skip compiling lower shading tiers (shade < entryShade) during Medium+
           // cold entry so Desktop High Auto drops keep tier 2 under High's latched CloudBackdrop
           // graph and Minimal's direct-to-canvas warm matches the exact tier kept at Minimal (#962, #151).
-          const skipLowerShade = entryLevel >= 2 && shade < entryShade
+          // A player who climbed from High still owns the original clearcoat
+          // set. Draw it on both High targets with Cinematic's velocity MRT.
+          // A cold Cinematic entry shares the flake program and skips this (#1932).
+          const last = this.quality.levelChanges?.at(-1)
+          const returning = entryShade === 3 && shade === 2 && last?.by === 'governor' &&
+            last.covered && last.from === level && last.to === entryLevel
+          const skipLowerShade = entryLevel >= 2 && shade < entryShade && !returning
           const existingPreview = entryLevel > 3 || (entryLevel < 3 && lower === entryLevel - 1)
           const drawView = () => draw(undefined, existingPreview ? 'relief' : 'quality')
           const drawVariants = () => (!skipLowerShade && (shade === 0 || shade === 1 || shade === 2))
