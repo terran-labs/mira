@@ -1,9 +1,8 @@
 /**
  * Compact WebGPU snow-indentation normal field (extending #1286).
  *
- * Keeps the nearest snow footprints (Yeti camp trails, Rey boots) and dynamic vehicle tire ruts
- * in one bounded 12 KiB read-only StorageBufferAttribute (16x16 coarse spatial grid + up to 128
- * analytic capsule records). Evaluated inline inside the snowy terrain normalNode and camp hearth
+ * Keeps the nearest snow footprints (Yeti camp trails, Rey boots) in one bounded 12 KiB read-only
+ * StorageBufferAttribute (16x16 coarse spatial grid + up to 128 analytic capsule records). Evaluated inline inside the snowy terrain normalNode and camp hearth
  * snow pool strictly on WebGPU (`builder.isAvailable('storageBuffer')`):
  *
  *  - ZERO extra fragment texture samplers or sampled textures (safe on 16/16 Fire Ultra).
@@ -11,7 +10,11 @@
  *  - ZERO WGSL loops (8 unrolled calls to one shared slot helper, immediate empty-cell early-out).
  *  - ZERO cost on WebGL 2 (compile-time constant vec3(0) / float(1) fallback).
  *  - Analytic C1 bowl + pushed-up snow rim gradients so headlights, firelight and moonlight
- *    physically rake across footprint rims and tire ruts without dFdx/dFdy zebra streaks (#1278).
+ *    physically rake across footprint rims without dFdx/dFdy zebra streaks (#1278).
+ *
+ * Vehicles record nothing here (#2058): their ruts reached only the metres round the camera and
+ * jumped with its grid, so a wheel's track on snow is its ribbon alone. The rut kind stays for the
+ * rebuild on #1802.
  */
 import * as THREE from 'three/webgpu'
 import {
