@@ -2102,7 +2102,8 @@ export class AlienSkyMesh extends Mesh {
           // and twilight terms. Clear it above the rim but preserve the core.
           const upper = smoothstep(-0.12, 0.27, direction.y)
           // Left open round the sun, this showed Fire's plain grey air as a solid ball (#1994): there the dome closes.
-          const keep = smoothstep(0.994, 1, cosTheta).mul(float(1).sub((this.volcanicCosmic as N).x)).toVar()
+          const oldSun = typeof location !== 'undefined' && location.search.includes('oldsun=1') // PROBE
+          const keep = oldSun ? smoothstep(0.994, 1, cosTheta) : smoothstep(0.994, 1, cosTheta).mul(float(1).sub((this.volcanicCosmic as N).x)).toVar()
           const tint = mix(vec3(0.68, 0.34, 0.23), vec3(0.018, 0.065, 0.25), upper)
           const bounce = vec3(0.105, 0.026, 0.012).mul(exp(abs(direction.y).mul(-11)))
           const strength = volcanic === 1 ? float(1) : (this.volcanicObsidian as N).mul(volcanic === 4 ? 0.76 : 1)
@@ -2151,7 +2152,7 @@ export class AlienSkyMesh extends Mesh {
             sunItself.mulAssign(cClear)
             // The star in place of the sun's small disc: behind storm ash, in the dark of an eclipse and above the air it is gone.
             const shows = cosmic.x.mul((this.volcanicVent as N).w).mul(open).mul(float(1).sub(cStorm)).mul(float(1).sub(min(eclipseU.y, 1))).toVar()
-            If(shows.greaterThan(0.001), () => {
+            if (!oldSun) If(shows.greaterThan(0.001), () => {
               const star = fireStarNode(noise, time, direction, sunDir, cosTheta, leanMilkyWay)
               // The disc is thousands of times brighter than the star's face: a trace of it is a white dot there. So it stays
               // out until the star is a faint one, and comes up steeply as that goes.
