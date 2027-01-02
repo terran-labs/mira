@@ -120,8 +120,11 @@ describe('unified smart orbit camera and tight aim framing (#554)', () => {
           const camUp = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion)
           const toVehicle = veh.object.position.clone().sub(camera.position)
           const originUp = toVehicle.dot(camUp)
-          // Reticle sits strictly above the vehicle roof (originUp < -roof).
-          expect(originUp, `${kind} zorb=${zorbR} d=${dist} pitch=${pitchDeg}`).toBeLessThan(-roof)
+          const roofWorld = veh.object.position.clone().add(new THREE.Vector3(0, roof, 0))
+          // True world-up orbit pivot (#2104): the center aim reticle sits strictly above the
+          // vehicle's actual world roof point at every pitch without tilting the pivot off-center.
+          expect(roofWorld.sub(camera.position).dot(camUp), `${kind} zorb=${zorbR} d=${dist} pitch=${pitchDeg}`).toBeLessThan(0)
+          expect(originUp, `${kind} zorb=${zorbR} d=${dist} pitch=${pitchDeg}`).toBeLessThan(-roof * Math.cos(pitchRad))
 
           // For non-Zorb wheeled/ground craft at level view, tires (-0.95 m) stay comfortably above bottom edge.
           if (zorbR === 0 && pitchDeg === 0) {
