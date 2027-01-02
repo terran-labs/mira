@@ -45,6 +45,7 @@ const visits = {
   dolphin: ['Spinner Dolphins', 'Keep pace with a pod of spinner dolphins off Tropic.'],
   turtle: ['Green Sea Turtles', 'Swim beside a green sea turtle in Tropic’s lagoon.'],
   'golden-eagle': ['Golden Eagles', 'Soar beside a golden eagle over the crags of Alpine.'],
+  'red-tailed-hawk': ['Red-tailed Hawk', 'Wave from below its perch on Alpine, and it leads the way for somebody on foot.'],
   beluga: ['Belugas', 'Swim with a beluga mother and her calf under Glacial’s ice.'],
   booby: ['Blue-Footed Boobies', 'Watch a pair dance on the beach of Tropic, blue feet first.'],
   frigatebird: ['Frigatebirds', 'Hang in the wind as three frigatebirds bank over Tropic.'],
