@@ -24,6 +24,7 @@ import { ContactNormalSmoother, DEFAULT_GROUND_MIN, castWheelVolume, createWheel
 import { OMNI_SUSPENSION_HANDOFF, createOmniTireResult, createOmniTireWheels, omniSuspensionGroundMin, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from '../chassis/OmniTireContact'
 import { gripAt } from '../surfaceGrip'
 import { inHullBand } from '../lava'
+import { BrakeSpinState, type SpinTyreOut } from '../chassis/BrakeSpin'
 import { DriftTrialState, driftForceProbe, type DriftBuild } from '../chassis/DriftTrial'
 import { LAUNCH_UPRIGHT, LaunchState, launchSpringOffset, stepLaunch, type LaunchInput } from '../chassis/LaunchControl'
 import { TRACK_POD_LIFT, TRACK_POD_MAX_STEER_DEG, TRACK_POD_TARGET_LENGTH } from '../trackPod'
@@ -356,6 +357,7 @@ const FORCE = new THREE.Vector3()
 const TORQUE = new THREE.Vector3()
 const ARM = { x: 0, y: 0, z: 0 }
 const BRAKE_OUT: BrakeSteerOut = { side: 0, along: 0, sideKeep: 1, alongKeep: 1 }
+const SPIN_OUT: SpinTyreOut = { side: 0, along: 0, drive: 0 }
 const RATES: SpringRates = { spring: 0, damper: 0 }
 const STEER_LIMITS: SteerLimits = {
   steerAngle: 32, rearSteer: 10, crabAngle: 15, grip: 1.6,
@@ -433,7 +435,9 @@ export class Cyber extends Vehicle {
   lift = 0
   /** High-speed Shift + throttle rear handbrake drift (issue 463). */
   handbrake = false
-  get handbraking(): boolean { return this.handbrake }
+  get handbraking(): boolean { return this.handbrake || this.brakeSpin.active }
+  /** Brake and steer spins on ice and snow (#2059). */
+  private readonly brakeSpin = new BrakeSpinState()
   /** The powered drift trial's per-pull state (#550; stock unless vehicle.ebrakeDriftTrial is on). */
   private readonly driftTrial = new DriftTrialState()
   /** Launch mode (#922): the squat and the surge of a standing start. */
@@ -852,7 +856,8 @@ export class Cyber extends Vehicle {
     const handbrakeGate = this.creep ? Math.max(HANDBRAKE_STOP, CYBER_CREEP_SPEED + 1) : HANDBRAKE_STOP
     this.handbrake = brakes && human && Math.abs(rawThrottle) > DEADZONE && horizSpeedSq > handbrakeGate * handbrakeGate
     this.creep = brakes && !this.handbrake && !this.launch.holding && human && Math.abs(rawThrottle) > DEADZONE
-    const handbrakeEase = this.handbrake ? 1 - HANDBRAKE_EASE : 1
+    this.brakeSpin.step(brakes && human && !this.creep && !this.launch.holding, this.input.x, horizSpeed, yawRate, dt)
+    const handbrakeEase = (this.handbrake ? 1 - HANDBRAKE_EASE : 1) * this.brakeSpin.assist
     this.driftTrial.step(CYBER_DRIFT_BUILD[build.config] ?? null, this.handbrake, brakes && !this.handbrake && !this.creep, dt)
     const driftLock = this.driftTrial.lock()
     const driftFront = this.driftTrial.frontSteer()
@@ -1094,9 +1099,11 @@ export class Cyber extends Vehicle {
       const hbBase = n > 4
         ? HANDBRAKE_GRIP + (1 - HANDBRAKE_GRIP) * (wheel.steerShare < 1 ? 0.5 : 0.35)
         : HANDBRAKE_GRIP
-      const hbFloor = rearLoose ? this.driftTrial.rearGrip(hbBase) : hbBase
+      const hbFloor = rearLoose ? this.driftTrial.rearGrip(this.brakeSpin.rearGrip(hbBase)) : hbBase
       const wheelGrip = rearLoose ? grip * (hbFloor + (1 - hbFloor) * recovery) : wheel.front ? grip : grip * this.driftTrial.releaseGrip(hbBase)
-      const cap = wheelGrip * this.launch.gripScale * gripAt(this.terrain, POINT.x, POINT.z, POINT.y) * support
+      const ground = gripAt(this.terrain, POINT.x, POINT.z, POINT.y)
+      this.brakeSpin.feel(ground)
+      const cap = wheelGrip * this.launch.gripScale * ground * support
       if (serviceBrake) {
         const brakeShare = wheel.front ? cyberFrontBrakeBias.value : 1
         const sideCap = wheel.front ? 0.72 : 0.58
@@ -1116,6 +1123,12 @@ export class Cyber extends Vehicle {
         }
       }
 
+      if (this.brakeSpin.weight > 0) {
+        SPIN_OUT.side = side; SPIN_OUT.along = along; SPIN_OUT.drive = 0
+        const pull = rawThrottle !== 0 ? motorForce(rawThrottle, vF, share, G0, top, power, MOTOR) : 0
+        this.brakeSpin.tyre(SPIN_OUT, lx - c.x, lz - c.z, cy, sy, vS, vF, share, dt, pull, grip * this.launch.gripScale * ground * support)
+        side = SPIN_OUT.side; along = SPIN_OUT.along
+      }
       const sx = NORMAL.x * support, syF = NORMAL.y * support, sz = NORMAL.z * support
       fx += sx; fy += syF; fz += sz
       tx += ry * sz - rz * syF; ty += rz * sx - rx * sz; tz += rx * syF - ry * sx
@@ -1607,6 +1620,7 @@ export class Cyber extends Vehicle {
     this.thrusterFuel = 1
     this.handbrake = false
     this.driftTrial.reset()
+    this.brakeSpin.reset()
     this.creep = false
     this.launch.reset()
     this.airReach = 0
