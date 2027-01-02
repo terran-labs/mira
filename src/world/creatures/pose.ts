@@ -498,3 +498,53 @@ export function creatureHip(pose: CreaturePose, member: CreatureMember, index: n
   out.y = pose.y + mid * scale + qy
   out.z = pose.z + px * pose.hz + qz * pose.hx
 }
+
+/**
+ * A long leg clears a whole root, rather than tracing its top with a toe.
+ * walkPose has already reconstructed the world prints, including the turn at
+ * either end. Keep its planted feet exactly. Read the same two prints to set
+ * the height of each arc before lift off. A gap without two sound landings is
+ * rejected when planning the route, never crossed by extending a shin.
+ */
+export function archedWalkPose(member: CreatureMember, leg: CreatureLeg, into: number,
+  start: CreatureSeat, ground: CreatureGround, out: CreaturePose, probes: readonly number[], phase = 0): void {
+  walkPose(member, leg, into, start, ground, out)
+  const { gait } = leg
+  for (let i = 0; i < out.feet.length; i++) {
+    const foot = out.feet[i]
+    if (foot.stance) continue
+    const k = Math.floor(out.stride - gait.phases[i])
+    footfall(member, leg, i, k, gait, from)
+    footfall(member, leg, i, k + 1, gait, to)
+    const a = ground(from.x, from.z), b = ground(to.x, to.z)
+    const dx = to.x - from.x, dz = to.z - from.z
+    let rise = 0
+    for (let j = 1; j < 10; j++) {
+      const part = j / 10
+      const h = ground(from.x + dx * part, from.z + dz * part)
+      rise = Math.max(rise, (h - a - (b - a) * part) / (4 * part * (1 - part)))
+    }
+    const t = ease(foot.swing), line = a + (b - a) * t
+    const lift = Math.min(gait.lift * member.spec.scale, .55 * Math.hypot(dx, dz))
+    foot.y = Math.max(foot.y, line + (rise + lift) * 4 * t * (1 - t))
+    foot.lift = foot.y - line
+  }
+  // The second pair feel ahead. Their tips tap the surface in turn, independent
+  // of the two supporting tripods. They never contribute to the body's balance.
+  for (let j = 0; j < probes.length; j++) {
+    const i = probes[j], foot = out.feet[i], spec = member.spec.species.legs[i]
+    const p = mod(phase + out.stride + j * .5, 1), wave = Math.sin(p * Math.PI) ** 2
+    const scale = member.spec.scale
+    const x = (spec.footX - .19 * wave) * scale
+    const z = spec.footZ * (1 + .24 * Math.sin(2 * Math.PI * p)) * scale
+    foot.x = out.x + x * out.hx - z * out.hz
+    foot.z = out.z + z * out.hx + x * out.hz
+    foot.lift = .18 * wave * scale
+    foot.y = ground(foot.x, foot.z) + foot.lift
+    foot.stance = 0
+    foot.swing = p
+    foot.hx = out.hx
+    foot.hz = out.hz
+  }
+  settlePose(member, ground, out)
+}

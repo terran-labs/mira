@@ -213,7 +213,7 @@ function firstRise({ data, sampler, clear, arrival }: WorldFaunaContext, water: 
 // another water level moves every plant after it: the game hands over the grove's
 // own levels and grottos. Without them (tests, tools) the sea stands in for both,
 // never an animated wave, which must not decide what a late joiner finds here.
-function vegetation({data, sampler, grove}: WorldFaunaContext, water: number) {
+export function vegetation({data, sampler, grove}: WorldFaunaContext, water: number) {
   if (grove) {
     // The game has them at hand. On their own they are planted afresh, by the same rule.
     const { plants, lobes } = grove.plants && grove.lobes ? { plants: grove.plants, lobes: grove.lobes } : mirePlants(sampler, grove.waterAt, grove.grottos)

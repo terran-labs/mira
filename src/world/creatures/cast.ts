@@ -34,6 +34,8 @@ import type { Keepsakes } from './keepsakes'
 import type { Whereabouts } from './meet'
 import type { CreatureGroup } from './plan'
 import { MIRE_CAST } from './mireFauna'
+import { harvestmanSteps } from './harvestman'
+import type { OtherHomes } from './harvestman/site'
 import { manateeSteps } from './mireFauna/manatees'
 import { MONK_SEALS, type MonkFamily } from './monkSeals'
 import type { SeaFamilyHandle } from './seaFauna/family'
@@ -104,6 +106,8 @@ export interface CastFamily {
 }
 
 const WAFT = { id: 'waft', matches: MIRE_CAST.matches, create: gardenerSteps, ahead: homeAhead(WAFT_HOME) }
+const LILIES = { id: 'mire-water-life', matches: MIRE_CAST.matches, create: lilySteps }
+const HARVESTMEN = { id: 'harvestmen', matches: MIRE_CAST.matches, create: harvestmanSteps }
 const MANATEES = { id: 'manatees', matches: MIRE_CAST.matches, create: manateeSteps }
 
 /** Every family, in mount order. A new family adds its import above and one entry here. The ice animals come after the Yeti
@@ -113,7 +117,8 @@ export const CAST: readonly CastFamily[] = [
   DEW_CARRIERS, CHIME_CAST, FIRE_GLASS_BIRDS,
   WAFT,
   MANATEES,
-  { id: 'mire-water-life', matches: MIRE_CAST.matches, create: lilySteps },
+  LILIES,
+  HARVESTMEN,
   TROPIC_SEA_FAMILY, MONK_SEALS, TROPIC_SHORE_BIRDS,
   ALPINE_SKY_FAMILY,
   ALPINE_BIG_CAST, BIGFOOT_CAST, GOLDEN_TROUT,
@@ -334,6 +339,11 @@ function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Kee
   const made = (family: CastFamily, habitat: WorldFaunaContext) => {
     // The tortoises chose their bank first. The glass flock must not land on their walk.
     if (family === FIRE_GLASS_BIRDS) return FIRE_GLASS_BIRDS.create(habitat, mounted.get(VOLCANIC_CAST)?.member)
+    if (family === HARVESTMEN) return harvestmanSteps(habitat, {
+      garden: (mounted.get(WAFT)?.member as Gardeners | undefined)?.route,
+      pool: mounted.get(MANATEES)?.member.round() as OtherHomes['pool'],
+      lilies: mounted.get(LILIES)?.member.round() as OtherHomes['lilies'],
+    })
     if (family === MANATEES) return manateeSteps(habitat, mounted.get(WAFT)?.member as Gardeners | undefined)
     if (family === MONK_SEALS) return MONK_SEALS.create(habitat, mounted.get(TROPIC_SEA_FAMILY)?.member as SeaFamilyHandle<TropicSeaPlan> | undefined)
     return family.create(habitat)

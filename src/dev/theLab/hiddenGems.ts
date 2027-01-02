@@ -31,6 +31,7 @@ const visits = {
   emberling: ['Emberlings', 'Join the Emberlings warming their feathers on Fire’s glass banks.'],
   chime: ['The Chime', 'Listen for a reply from the singing Chime on Fire.'],
   capybara: ['Capybaras', 'Join the capybaras in the wetlands of Mire.'],
+  harvestman: ['Mire Harvestmen', 'Park by the root and watch the smallest harvestman answer with two dips.'],
   manatee: ['Mire Manatees', 'Look under the water for a calf tucked beneath its mother’s flipper.'],
   'mire-gecko': ['Gecko Rave', 'Watch the crowd copy the bass geckos on a moonlit bank.'],
   'glow-shrimp': ['Glow Shrimp', 'Look through a shell at the little lamp inside. Stir the water and watch the ripple travel through the cloud.'],
