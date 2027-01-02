@@ -2126,6 +2126,8 @@ export class ProceduralTerrain implements Terrain {
   private lightLake(): void {
     const lake = this.data.lava.lake
     const hot = (lake?.liquid ?? defaultLiquid(this.data.settings)) === 'lava'
+    const lavaSea = this.lavaSeaHere()
+    const moltenInland = hasInland(this.data, 'lava')
     // The adopted terrain seed can still differ from the next requested seed. Glacial ice
     // fields and Sierra granite faces (#762) both read these seeded phases.
     {
@@ -2138,7 +2140,7 @@ export class ProceduralTerrain implements Terrain {
     const valley = alpineValleyActive(this.data)
     const landscape = alpineLandscapeEnabled(this.data)
     if (this.clip) {
-      this.clip.look.setLook(this.data.settings.look, worldSeaKind.value === 0, hot && !!lake, this.snowHeight(), valley, landscape, this.data.settings.alpineRelief)
+      this.clip.look.setLook(this.data.settings.look, lavaSea, moltenInland, this.snowHeight(), valley, landscape, this.data.settings.alpineRelief)
       if (lake && hot) this.clip.look.setLake(lake.x, lake.z, lake.radius, lake.surface)
       else this.clip.look.setLake(0, 0, 0, -1000)
     }
@@ -2150,7 +2152,7 @@ export class ProceduralTerrain implements Terrain {
     this.look.setInlandWater(inland, this.data); this.clip?.look.setInlandWater(inland, this.data)
     // Snow starts at a share of the summit's height set by the recipe: alpine worlds carry
     // it from a third of the way up, an ice moon from the shore, most worlds not at all.
-    this.look.setLook(this.data.settings.look, worldSeaKind.value === 0, hot && !!lake, this.snowHeight(), valley, landscape, this.data.settings.alpineRelief)
+    this.look.setLook(this.data.settings.look, lavaSea, moltenInland, this.snowHeight(), valley, landscape, this.data.settings.alpineRelief)
   }
 
   /** Height where snow starts, or a huge number on a world with none. */
@@ -2231,7 +2233,7 @@ export class ProceduralTerrain implements Terrain {
     q.slope = 1 - this.surfaceNormal.y
     q.height = height
     q.sea = seaLevel()
-    q.lavaSea = worldSeaKind.value === 0
+    q.lavaSea = this.lavaSeaHere()
     q.snowHeight = this.snowHeight()
     q.volcanic = vTop + (vBot - vTop) * fz
     q.roadDist = rTop + (rBot - rTop) * fz
@@ -4121,6 +4123,10 @@ export class ProceduralTerrain implements Terrain {
   }
 
   ddgiLavaSea(): boolean {
+    return this.lavaSeaHere()
+  }
+
+  private lavaSeaHere(): boolean {
     return (worldSeaKind.value as number) === 0 && this.seaHere() !== NO_SEA
   }
 

@@ -38,7 +38,7 @@ function fire(radius = 60) {
   // Exercise the real ring cache, surface, waves and callers without constructing a GPU scene.
   const terrain: ProceduralTerrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
     data, sampler, version: 1, inlandBoundsVer: -1, iceTop: -Infinity, heightAt: () => 14,
-    listeners: new Set(), vents: () => [], bodies: {
+    listeners: new Set(), vents: () => [], volcanics: { visitLensWater: () => {} }, bodies: {
       sea: { kind: 'sea', liquid: 'lava', frozen: false },
       inland: { kind: 'inland', liquid: 'water', frozen: false },
       spring: { kind: 'inland', liquid: 'water', frozen: false, still: true },
@@ -81,6 +81,27 @@ describe('Fire with a freshwater and a molten catchment', () => {
     expect(terrain.liquidKindAt(175, wrapped)).toBe('water')
     expect(terrain.liquidLevelAt(175, wrapped)).toBe(river.pool.surface)
     expect(terrain.liquidFlowAt(175, wrapped, out)).toEqual({ x: 0, z: 0 })
+  })
+
+  it('keeps freshwater out of the molten sea lighting on both terrain meshes', () => {
+    const { terrain, data } = fire()
+    const material = () => ({ setGlacialField: vi.fn(), setLook: vi.fn(), setLake: vi.fn(), setInlandWater: vi.fn() })
+    const near = material(), far = material()
+    Object.assign(terrain, { look: far, clip: { look: near } })
+    const sea = worldSeaKind.value
+    try {
+      worldSeaKind.value = 0
+      const refresh = () => (terrain as unknown as { lightLake(): void }).lightLake()
+      refresh()
+      for (const m of [near, far]) {
+        expect(m.setLook.mock.calls[0].slice(1, 3)).toEqual([false, true])
+        expect(m.setInlandWater.mock.calls[0][0]).toContainEqual(expect.objectContaining({ x: 200, z: 200 }))
+        expect(m.setLake).toHaveBeenCalledWith(200, -200, 60, 32)
+      }
+      data.settings.landlocked = 0
+      refresh()
+      for (const m of [near, far]) expect(m.setLook.mock.calls[1].slice(1, 3)).toEqual([true, true])
+    } finally { worldSeaKind.value = sea }
   })
 
   it('floats the wheels in water alone', () => {
