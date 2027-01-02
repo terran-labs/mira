@@ -1547,7 +1547,7 @@ export class NetClient implements System {
    * A vehicle swap releases the player's gear and cancels held grapple input.
    * Other players' cords still belong to the same world.
    */
-  resetGear(scope: 'all' | 'own' | 'swap' = 'all', options: { keepPortals?: boolean } = {}): void {
+  resetGear(scope: 'all' | 'own' | 'swap' = 'all', options: { keepPortals?: boolean; keepTies?: boolean } = {}): void {
     if (scope !== 'all') {
       if (scope === 'swap') this.bungee.cancel()
       else this.bungee.letGo('released')
@@ -1559,8 +1559,10 @@ export class NetClient implements System {
     this.lasers.reset()
     this.clearThunderTimers()
     this.blast.reset()
-    this.bungee.reset()
-    this.yoink.reset()
+    if (!options.keepTies) {
+      this.bungee.reset()
+      this.yoink.reset()
+    }
     this.bigRed.reset()
     this.pesters.reset()
     if (options.keepPortals) this.portals?.resetCrossingTracking()
@@ -3311,7 +3313,7 @@ export class NetClient implements System {
     const sameGround = groundKey === this.portalGroundKey && worldKey === this.portalWorldKey
     this.portalGroundKey = groundKey
     this.portalWorldKey = worldKey
-    this.resetGear('all', { keepPortals: sameGround })
+    this.resetGear('all', { keepPortals: sameGround, keepTies: sameGround })
     // New ground: a stuck state from before is void (noticed afresh if it is still in the
     // lava), so the room counts the player on the hill again meanwhile.
     if (this.seat.rescue.stuck && this.connected) this.send({ type: 'freed' })
@@ -3910,6 +3912,23 @@ export class NetClient implements System {
             this.portals?.applyRemote(entry.from, { slot: entry.slot, p: entry.p, n: entry.n, up: entry.up })
           }
         }
+        // Replay active Bungee cords and Yoink carries immediately for late joiners (#2061).
+        this.bungee?.reset()
+        this.yoink?.reset()
+        if (Array.isArray(msg.cords)) {
+          for (const entry of msg.cords) {
+            if (!entry || entry.from === this.id || !this.players.has(entry.from) || entry.cord?.s !== 'on') continue
+            if (entry.cord.to !== undefined && !this.players.has(entry.cord.to)) continue
+            ;(this.botGear?.get(entry.from)?.bungee ?? this.bungee)?.applyRemote(entry.from, entry.cord, 0)
+          }
+        }
+        if (Array.isArray(msg.carries)) {
+          for (const entry of msg.carries) {
+            if (!entry || entry.from === this.id || entry.to === this.id) continue
+            if (!this.players.has(entry.from) || !this.players.has(entry.to)) continue
+            ;(this.botGear?.get(entry.from)?.yoink ?? this.yoink)?.applyRemote(entry.from, { s: 'grab', to: entry.to })
+          }
+        }
         this.ctx.proposeAlpineCreation = false
         this.mapTimer = 0
         if (this.everWelcomed && !this.welcomed) this.sessionRejoins++
@@ -3974,6 +3993,8 @@ export class NetClient implements System {
         this.botKinds.delete(msg.id)
         this.botPlay?.delete(msg.id)
         this.players.delete(msg.id)
+        this.bungee?.forget(msg.id)
+        this.yoink?.forget(msg.id)
         this.syncBotPlayerCount()
         // #993: a vehicle that drove into the world arch is gone through it, with no departure effect.
         this.removeRemote(msg.id, !this.leftThroughArch(msg.id))
@@ -4127,6 +4148,8 @@ export class NetClient implements System {
         forgetClouds()
         roomBuild.onReset()
         this.portals?.clearAll()
+        this.bungee?.reset()
+        this.yoink?.reset()
         this.portalGroundKey = terrainGroundKey()
         this.portalWorldKey = worldIdentity()
         // The room forgot the old world's animal trips with it.
