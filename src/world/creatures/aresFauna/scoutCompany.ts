@@ -201,7 +201,7 @@ const partAt = (parts: readonly Part[], t: number) => {
 }
 
 /** The scout on a leg at room time `t`, and round the vehicles `parked` in its way since. */
-export function sampleLeg(aresPlan: AresPlan, leg: ScoutLeg, t: number, world: ScoutWorld, out: ScoutState, parked?: readonly Parked[]): ScoutState {
+export function sampleLeg(aresPlan: AresPlan, leg: ScoutLeg, t: number, world: ScoutWorld, out: ScoutState, parked?: readonly Parked[], driving?: readonly Parked[], sides?: Sides): ScoutState {
   if (leg.course && t >= leg.leave - SETTLE) {
     const home = homeward(aresPlan, world, leg.event, { course: leg.course, leave: leg.leave })
     if (home) { leg.parts = home.parts; leg.leave = home.leave; leg.built = undefined }
@@ -210,7 +210,8 @@ export function sampleLeg(aresPlan: AresPlan, leg: ScoutLeg, t: number, world: S
   const part = leg.parts[partAt(leg.parts, t)]
   samplePart(aresPlan, part, t, world, out)
   if (parked?.length) stepAside(leg.parts, t, parked, leg.event.who, out)
-  out.lift = part.kind === 'roll' && out.speed > SCOUT.spins ? hop(t, t - leg.event.start, out, part.near, parked) : 0
+  if (driving?.length && sides) letPass(aresPlan, leg, t, driving, world, out, sides)
+  out.lift = part.kind === 'roll' && out.speed > SCOUT.spins ? hop(t, t - leg.event.start, out, part.near, parked, driving) : 0
   out.y = world.now(out.x, out.z) + out.lift
   out.slope = tumblerSlope(out, world.now)
   const wink = mod(t, 4.3)
@@ -222,13 +223,13 @@ export function sampleLeg(aresPlan: AresPlan, leg: ScoutLeg, t: number, world: S
  * How high it is, by the room's clock. Faster than it can turn over it goes in long low hops, as a ball does on Mars. It
  * stays down beside whatever stands there and close to Rey, and the faster it goes the higher, so that nothing jumps.
  */
-function hop(t: number, age: number, at: ScoutState, rey: Runner, parked?: readonly Parked[]): number {
+function hop(t: number, age: number, at: ScoutState, rey: Runner, parked?: readonly Parked[], driving?: readonly Parked[]): number {
   const u = mod(t, SCOUT.air + SCOUT.lands) / SCOUT.air
   if (u >= 1) return 0
   let high = 4 * u * (1 - u) * SCOUT.hop * ease((at.speed - SCOUT.spins) / 2.5)
   const { before, since = 0 } = rey, news = before ? ease(age / .8) : 1
   high *= news * off(rey, age, at) + (before && news < 1 ? (1 - news) * off(before, age + since, at) : 0)
-  if (parked) for (const car of parked) high *= ease((hypot(car.x - at.x, car.z - at.z) - car.radius - 1) / 3)
+  for (const cars of [parked, driving]) if (cars) for (const car of cars) high *= ease((hypot(car.x - at.x, car.z - at.z) - car.radius - 1) / 3)
   return high
 }
 /** 0 close to where somebody who goes on like that is by now, and 1 a few steps from there. */
@@ -416,6 +417,8 @@ const LEAD = CREATURE_EVENT_LEAD + .1, PIECES = 4
 const KIN = 10
 /** Who stands by its dune for so long, seconds, hears goodbye even where it could not come nearer. */
 const LINGERS = 14
+/** How far ahead it looks for somebody who drives to where it stands, seconds, and how often. */
+const GIVES = 5, WATCHES = .2
 /** How long after Rey stops or turns the scout can be on another leg. */
 const ANSWER = LEAD + .6
 
@@ -669,6 +672,11 @@ export class ScoutCompany {
   private going?: ScoutLeg
   private blocked = false
   private looked = 0
+  private watched = 0
+  /** Who drives to where it stands. */
+  private crossing?: Parked
+  private readonly soon = newScoutState()
+  private readonly sides: Sides = new Map()
   /** Where Rey was to be when the last leg it sent off begins, and how fast they went. */
   private readonly told: Runner = { x: 0, z: 0, vx: 0, vz: 0 }
   /** How many times in a row it found no way after Rey. */
@@ -676,17 +684,18 @@ export class ScoutCompany {
   private invite = 0
   private restUntil = 0
   private lastWho = -1
+  private driving: readonly Parked[] = NOBODY
   constructor(private readonly aresPlan: AresPlan, private readonly world: ScoutWorld, private readonly offered: boolean) {
     const down = duneLegs(aresPlan)?.down
     if (down) { this.lip = { x: down.ax, z: down.az }; this.foot = { x: down.bx, z: down.bz } }
   }
 
   /** True while it is away from its round, and then where it is. */
-  sample(t: number, out: ScoutState, parked?: readonly Parked[]): boolean {
+  sample(t: number, out: ScoutState, parked?: readonly Parked[], driving?: readonly Parked[]): boolean {
     const { pending, leg, before } = this
     const now = pending && t >= pending.event.start ? pending : leg && t >= leg.event.start ? leg : before
     if (!now || t < now.event.start || t >= now.event.end) return false
-    sampleLeg(this.aresPlan, now, t, this.world, out, parked)
+    sampleLeg(this.aresPlan, now, t, this.world, out, parked, driving, this.sides)
     waitBefore(now, t, this.world, out)
     return true
   }
@@ -713,8 +722,8 @@ export class ScoutCompany {
     }
   }
 
-  /** `parked`: the vehicles that stand still. Only the one who asks looks at those. */
-  update(t: number, dt: number, rey: WorldPerson | undefined, parked: readonly Parked[] = []) {
+  /** `parked`: the vehicles that stand still, and `driving`: those on the move. Only the one who asks looks at those. */
+  update(t: number, dt: number, rey: WorldPerson | undefined, parked: readonly Parked[] = NOBODY, driving: readonly Parked[] = NOBODY) {
     this.read(t)
     this.now = t
     this.inviting = false
@@ -742,6 +751,8 @@ export class ScoutCompany {
     this.gone = apart > SCOUT.lost && apart > this.apart - .01 * dt ? this.gone + dt : 0
     this.apart = apart
     if (this.pending) this.asking = undefined
+    this.driving = driving
+    if (t > this.watched + WATCHES || t < this.watched) { this.watched = t; this.crossing = claim && this.meets(t, rey.id) }
     if (this.asking) {
       for (let n = 0; n < PIECES; n++) if (this.asking.next().done) { this.asking = undefined; break }
       return
@@ -763,6 +774,7 @@ export class ScoutCompany {
     }
     const { event: last } = prior, age = start - last.start
     if (last.cue === COMPANY.goodbye || age < 1 || start >= last.end || prior.count >= COMPANY_HOPS) return
+    const { crossing } = this
     const s = sampleLeg(aresPlan, prior, start, world, this.then)
     if (start >= prior.leave - SETTLE) return
     const walking = speed >= .45
@@ -777,6 +789,8 @@ export class ScoutCompany {
       this.ask(start, rey, parked, pos, COMPANY.goodbye, rey.heading ?? 0, prior)
       return
     }
+    // It stands where somebody is about to drive.
+    if (crossing && s.speed === 0 && (!walking || (apart < SCOUT.reach && this.refused % 4 < 2))) { if (s.tuck === 0) this.giveWay(start, rey, parked, prior, crossing, s); return }
     if (walking) {
       const runs = this.runs > 0
       // A stumble or a tight corner is no walk yet.
@@ -821,22 +835,43 @@ export class ScoutCompany {
 
   /** As short as it can, along the way it is rolling. */
   private stop(start: number, rey: WorldPerson, parked: readonly Parked[], prior: ScoutLeg) {
-    const now = sampleLeg(this.aresPlan, prior, start, this.world, this.then), dx = cos(now.yaw), dz = -sin(now.yaw)
-    const lead = brakes(now.speed) - GUIDES
-    const at = { x: now.x + dx * lead + dz * SCOUT.beside, z: now.z + dz * lead - dx * SCOUT.beside }
+    const now = sampleLeg(this.aresPlan, prior, start, this.world, this.then)
+    this.goTo(start, rey, parked, prior, now, cos(now.yaw), -sin(now.yaw), brakes(now.speed))
+  }
+
+  /** Out of the track of somebody who drives, to the nearer side of it, or to the other where there is no way. */
+  private giveWay(start: number, rey: WorldPerson, parked: readonly Parked[], prior: ScoutLeg, car: Parked, now: Spot) {
+    const vx = car.vx ?? 0, vz = car.vz ?? 0, v = hypot(vx, vz) || 1, off = ((now.x - car.x) * -vz + (now.z - car.z) * vx) / v
+    const side = (off < 0 ? -1 : 1) * (this.refused++ % 2 ? -1 : 1), metres = car.radius + SCOUT.parked + 1 - side * off
+    this.goTo(start, rey, parked, prior, now, -vz / v * side, vx / v * side, max(SCOUT.trot + .3, metres))
+  }
+
+  /** So many metres on that way, and there it stands. */
+  private goTo(start: number, rey: WorldPerson, parked: readonly Parked[], prior: ScoutLeg, now: Spot, dx: number, dz: number, metres: number) {
+    const lead = metres - GUIDES
     this.aside = 0
-    this.ask(start, rey, parked, at, COMPANY.guide, atan2(-dx, -dz), prior, true)
+    this.ask(start, rey, parked, { x: now.x + dx * lead + dz * SCOUT.beside, z: now.z + dz * lead - dx * SCOUT.beside }, COMPANY.guide, atan2(-dx, -dz), prior, true)
+  }
+
+  /** Who drives to where it stands, in the next seconds. */
+  private meets(t: number, who: number): Parked | undefined {
+    const { driving, soon, world } = this, { x, z } = this.here
+    for (const car of driving) {
+      const reach = GIVES * (hypot(car.vx ?? 0, car.vz ?? 0) + SCOUT.fastest) + car.radius
+      if (car.id === who || abs(nearestImage(car.x, x, world.size) - x) > reach || abs(nearestImage(car.z, z, world.size) - z) > reach) continue
+      for (let ahead = 0; ahead < GIVES && this.sample(t + ahead, soon); ahead += .15) if (soon.speed === 0 && drives(car, soon, ahead)) return car
+    }
   }
 
   private ask(start: number, { id, vx = 0, vz = 0 }: WorldPerson, parked: readonly Parked[], at: Spot, cue: number, heading: number, prior?: ScoutLeg, stops = false) {
     this.next = start - LEAD + .15
     if (cue !== COMPANY.goodbye && gap(at, this.aresPlan.site) > SCOUT.far) return
     // Whoever lists the vehicles writes over the list in every frame.
-    this.asking = this.plan(start, { id, vx, vz, turn: this.turn }, near(this.seen, this.here, this.world.size), parked.filter(car => car.id !== id).map(car => ({ ...car })), { x: at.x, z: at.z }, cue, heading, prior, stops)
+    this.asking = this.plan(start, { id, vx, vz, turn: this.turn }, near(this.seen, this.here, this.world.size), parked.filter(car => car.id !== id).map(car => ({ ...car })), this.driving.filter(car => car.id !== id).map(car => ({ ...car })), { x: at.x, z: at.z }, cue, heading, prior, stops)
   }
 
   /** One try. What is in the way here may not be a little to one side, a moment later. */
-  private *plan(start: number, rey: { id: number; vx: number; vz: number; turn: number }, pos: Spot, parked: readonly Parked[], at: Spot, cue: number, heading: number, prior?: ScoutLeg, stops = false): Generator<void, void> {
+  private *plan(start: number, rey: { id: number; vx: number; vz: number; turn: number }, pos: Spot, parked: readonly Parked[], driving: readonly Parked[], at: Spot, cue: number, heading: number, prior?: ScoutLeg, stops = false): Generator<void, void> {
     const { aresPlan, world } = this, t = start - LEAD
     const from = prior ? sampleLeg(aresPlan, prior, start, world, this.body) : this.here
     // Somebody who came closer than that by themselves is only not rolled at.
@@ -879,7 +914,7 @@ export class ScoutCompany {
       yield
       if (!leg || ((best || haste) && !overDune(leg) && (best || leg.hastes))) continue
       tries++
-      const until = this.stillGood(leg.parts) ? yield* this.free(leg, rey, pos, room, start, parked) : start
+      const until = this.stillGood(leg.parts) ? yield* this.free(leg, rey, pos, room, start, parked, driving) : start
       // In somebody's way before it even leaves: that is the same whenever it does. Later, it may leave at another time.
       if (until < first.leave && !this.kin) return
       // Somebody of its own is there just then. They are off again in a few seconds.
@@ -943,7 +978,7 @@ export class ScoutCompany {
   }
 
   /** It keeps off Rey, where they will both be, off every vehicle that stands, and off the other tumblers at home. Returns until when. */
-  private *free(leg: ScoutLeg, { vx, vz, turn }: { vx: number; vz: number; turn: number }, pos: Spot, room: number, start: number, parked: readonly Parked[]): Generator<void, number> {
+  private *free(leg: ScoutLeg, { vx, vz, turn }: { vx: number; vz: number; turn: number }, pos: Spot, room: number, start: number, parked: readonly Parked[], driving: readonly Parked[]): Generator<void, number> {
     const { aresPlan, world, body: s, other } = this, { site } = aresPlan, stands = hypot(vx, vz) < .45
     let met = Infinity
     this.kin = false
@@ -970,6 +1005,8 @@ export class ScoutCompany {
           if (pathGap(s, guess, bent.x - guess.x, bent.z - guess.z) < room || pathGap(s, bent, pos.x + vx * ahead - bent.x, pos.z + vz * ahead - bent.z) < room) return t
         }
       }
+      // While it rolls it makes way by itself (`letPass`).
+      if (ahead < GIVES && s.speed === 0) for (const car of driving) if (drives(car, s, ahead)) return t
       // Where no way passes wide of them it rolls round them as it does round one that stops there later.
       if (this.refused > 2 && parked.length) {
         stepAside(leg.parts, t, parked, leg.event.who, s)
@@ -997,7 +1034,14 @@ const VEERS = [-.4, -.2, .2, .4]
 const RESTLESS = .9
 
 /** `id`: whose it is, if it is a vehicle or somebody on foot. */
-export interface Parked extends Spot { radius: number; id?: number }
+export interface Parked extends Spot { radius: number; id?: number; vx?: number; vz?: number }
+const NOBODY: readonly Parked[] = []
+
+/** Whether somebody who drives on as now, or a little faster or slower, is in this place so many seconds from now. */
+function drives({ x, z, vx = 0, vz = 0, radius }: Parked, p: Spot, seconds: number): boolean {
+  guess.x = x + vx * .9 * seconds; guess.z = z + vz * .9 * seconds
+  return pathGap(p, guess, vx * .2 * seconds, vz * .2 * seconds) < radius + SCOUT.parked
+}
 
 const guess: Spot = { x: 0, z: 0 }, bent: Spot = { x: 0, z: 0 }
 const beside: OnTrail = { x: 0, z: 0, dx: 1, dz: 0 }
@@ -1039,6 +1083,55 @@ function stepAside(parts: readonly Part[], t: number, parked: readonly Parked[],
     out.x = car.x + dx * r / d; out.z = car.z + dz * r / d
   }
 }
+
+/**
+ * Out of the way of whoever drives across it while it rolls: ahead of them or behind, whichever its way is nearer to, and back
+ * as they have gone by. It follows from the leg and from how they drive, so it also holds on the way home, when nobody asks.
+ */
+function letPass(aresPlan: AresPlan, leg: ScoutLeg, t: number, driving: readonly Parked[], world: ScoutWorld, out: ScoutState, sides: Sides) {
+  const moves = ease(out.speed / 4), { x, z } = out
+  if (moves <= 0) return
+  for (const car of driving) {
+    const { vx = 0, vz = 0 } = car, v = hypot(vx, vz), far = (PASSES_IN + 1) * (v + SCOUT.sprint)
+    // Whoever it travels with on foot it keeps off by itself.
+    if (v < .45 || (car.id === leg.event.who && car.radius < 1) || abs(x - car.x) > far || abs(z - car.z) > far) continue
+    // Where it will be as they are beside each other, or was: its way is known, and they drive straight on.
+    const dx = vx / v, dz = vz / v
+    let comes = 0, close = 0, over = 0
+    for (let k = 0; k < 4; k++) {
+      const then = max(leg.event.start, min(leg.event.end, t + comes)), before = min(0, t + comes - then)
+      samplePart(aresPlan, leg.parts[partAt(leg.parts, then)], then, world, met)
+      // Before the leg it came along the way it has as it begins.
+      const ex = cos(met.yaw) * met.speed, ez = -sin(met.yaw) * met.speed, gains = v - ex * dx - ez * dz
+      met.x += ex * before; met.z += ez * before; over = ez * dx - ex * dz
+      if (k === 3) break
+      close = gains < 0 ? min(-3, gains) : max(3, gains)
+      comes = max(-PASSED - 1, min(PASSES_IN + 1, comes + ((met.x - car.x) * dx + (met.z - car.z) * dz - v * comes) / close))
+    }
+    // Their length goes by while it crosses.
+    const r = car.radius + SCOUT.parked + min(CROSSES, abs(over) * car.radius / abs(close))
+    const left = max(0, abs(comes) - r / abs(close)), coming = comes > 0
+    if (left > (coming ? PASSES_IN : PASSED)) continue
+    const across = (met.x - car.x) * -dz + (met.z - car.z) * dx
+    if (abs(across) >= r) continue
+    // Once it has made up its mind it goes that way: where they would meet exactly, a little steering changes the nearer side.
+    const was = sides.get(car.id ?? -1), kept = was && abs(t - was.t) < 1 && across * was.side > -KEEPS
+    let side = kept ? was.side : across < 0 ? -1 : 1
+    const aside = () => side * r - across
+    if (!kept && !world.clear(met.x - dz * aside(), met.z + dx * aside(), .35)) {
+      side = -side
+      if (!world.clear(met.x - dz * aside(), met.z + dx * aside(), .35)) side = -side
+    }
+    if (was) { was.side = side; was.t = t } else sides.set(car.id ?? -1, { side, t })
+    const off = aside() * moves * ease(coming ? (PASSES_IN - left) / (PASSES_IN - .3) : (PASSED - left) / PASSED)
+    out.x -= dz * off; out.z += dx * off
+  }
+}
+/** How long before somebody comes by it begins to give way, and when it is back, seconds. */
+const PASSES_IN = 3.6, PASSED = 1.8, KEEPS = 2.5, CROSSES = 4
+const met = newScoutState()
+/** On which side it lets each of them pass, and when it last did. */
+type Sides = Map<number, { side: number; t: number }>
 
 /** The same on the straight roll down its dune: it still leaves from the lip, and arrives at the foot. */
 function roundOnDune(down: Leg, parked: readonly Parked[], who: number, out: ScoutState) {

@@ -330,7 +330,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   const parked = parking(site, wrapSize, land)
   let parks: Park[] = []
   const moving: WorldPerson[] = []
-  const standing: Parked[] = [], spare: Parked[] = []
+  const standing: Parked[] = [], spare: Parked[] = [], driving: Parked[] = [], drivers: Parked[] = []
   const self: WorldPerson = { id: 0, x: 0, y: 0, z: 0 }
   const alone = [self]
   const shieldActor: ShieldActor = { x: 0, y: 0, z: 0, radius: 1, naturalEscape: false }
@@ -453,7 +453,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     // A free camera may attract a glance. It has no hull or dust to follow.
     const vehicles = worldVehicles()
     if (!frozen) {
-      moving.length = standing.length = 0
+      moving.length = standing.length = driving.length = 0
       for (const person of vehicles) {
         if (!Number.isFinite(person.x + person.z)) continue
         const x = nearestImage(person.x, site.x, wrapSize), z = nearestImage(person.z, site.z, wrapSize)
@@ -472,6 +472,10 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
         // A parked car is an obstacle for the route, never a body for a shield to move.
         if (was.speed > .45) {
           moving.push(person)
+          const at = out ? abroad : site, car = drivers[driving.length] ??= { x: 0, z: 0, radius: 0 }
+          car.x = nearestImage(person.x, at.x, wrapSize); car.z = nearestImage(person.z, at.z, wrapSize)
+          car.radius = vehicleReach(person); car.id = person.id; car.vx = was.vx; car.vz = was.vz
+          driving.push(car)
         } else {
           const car = spare[standing.length] ??= { x: 0, z: 0, radius: 0, id: -1 }
           car.x = person.x; car.z = person.z; car.radius = vehicleReach(person); car.id = person.id
@@ -492,7 +496,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
         piece.x = x; piece.z = z; piece.radius = radius; piece.id = -1
         standing.push(piece)
       }
-      company.update(shown, dt, vehicles[0], standing)
+      company.update(shown, dt, vehicles[0], standing, driving)
       if (seen.size > vehicles.length + 16) for (const [id, entry] of seen) if (simTime - entry.seen > 30) seen.delete(id)
       if (cooldowns.size > 32) for (const [id, at] of cooldowns) if (simTime - at > 10) cooldowns.delete(id)
       if (dt > 0 && faunaShield.value > 0) { shotDt = dt; shotNow = simTime; forEachActiveShot(scanShot) }
@@ -515,7 +519,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     for (let i = 0; i < tumblers.length; i++) {
       const animal = tumblers[i], { root, state, drawn } = animal
       if (!frozen) {
-        const together = !i && company.sample(shown, abroad, standing)
+        const together = !i && company.sample(shown, abroad, standing, driving)
         if (together) Object.assign(state, abroad)
         else tumblerPose(plan, i, shown, land, state, gazing ? gaze : undefined, parks)
         // Home from before a hall, or on again when that is gone: it does not roll through whatever lies between.

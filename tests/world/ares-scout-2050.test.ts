@@ -6,28 +6,33 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { COMPANY, creatureFollows, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
-import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdentity'
 import { wrapDistance } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { drain } from '../../src/core/sliced'
 import { setVehicleDeflector, setWorldVehicles } from '../../src/world/people'
-import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planetRecipes'
+import { applyPlanet } from '../../src/world/planets'
+import { finishRift } from '../../src/world/riftTraffic/plan'
+import { snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
-import { HeightSampler } from '../../src/world/terrain/sampler'
+import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { riftPlanningSea } from '../../src/world/terrain/terrainWorkerClient'
 import { SceneryOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { plantMarsRocks } from '../../src/world/terrain/marsRockLayout'
 import { Arrival } from '../../src/world/creatures/arrival'
 import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
-import { aresKeepOut, createAresFauna } from '../../src/world/creatures/aresFauna'
+import { aresKeepOut, builtInto, createAresFauna } from '../../src/world/creatures/aresFauna'
 import { planAres, TUMBLER_RADIUS, TUMBLERS, type AresPlan } from '../../src/world/creatures/aresFauna/plan'
-import { newTumblerState, tumblerPose } from '../../src/world/creatures/aresFauna/pose'
+import { followRoll, newTumblerState, tumblerPose } from '../../src/world/creatures/aresFauna/pose'
 import { atHome, duneLegs, newScoutState, SCOUT, ScoutCompany, worthATrip, type ScoutLeg, type ScoutWorld } from '../../src/world/creatures/aresFauna/scoutCompany'
 import { laid, onTrail, trail, type Trail } from '../../src/world/creatures/aresFauna/trail'
 import { creatureFinds } from '../../src/world/guide/worldIndex'
 import { forEachWildlife } from '../../src/world/wildlifeRegistry'
 import { forEachWildlifeMark } from '../../src/world/wildlifeMarks'
-import { sharedTerrain } from './sharedTerrain'
 
 const START = 1_800_000_000, FRAME = 1 / 60
 const ares = PLANETS.find(recipe => recipe.id === 'ares')!
@@ -39,10 +44,24 @@ afterEach(() => {
   setWorldVehicles(() => []); setVehicleDeflector(() => false); setDayClock(() => Date.now() / 1000)
 })
 
+const worlds = new Map<number, ReturnType<typeof makeMars>>()
 function mars(seed: number) {
-  const data = sharedTerrain(seed, settingsForRecipe(ares)), sampler = new HeightSampler(data)
+  const world = worlds.get(seed) ?? makeMars(seed)
+  worlds.set(seed, world)
+  return world
+}
+/** With the canyon landing, the town, the port and their roads, as every visitor gets it. */
+function makeMars(seed: number) {
+  applyPlanet('ares', seed, { fresh: true, nameSeed: canonicalNameSeed('ares'), resetWorld: true })
+  snapSeaLevel()
+  const data = generateTerrain(seed, currentTerrainSettings())
+  sealSeam(data)
+  applyRealHoleOpenings(data)
+  finishRift(data, riftPlanningSea())
+  const sampler = new HeightSampler(data)
   const rocks = new SceneryOccupancy(data.size)
-  for (const r of plantMarsRocks(data, sampler)) if (r.solid) rocks.register({ x: r.x, z: r.z, radius: r.radius + .45, clearance: 0, category: 'rock' })
+  for (const b of builtInto(data)) rocks.register({ ...b, clearance: 0, category: 'built' })
+  for (const r of [...plantMarsRocks(data, sampler), ...data.riftTraffic?.fallen ?? []]) if (r.solid) rocks.register({ x: r.x, z: r.z, radius: r.radius + .45, clearance: 0, category: 'rock' })
   const clear = (x: number, z: number, radius: number) => !rocks.overlaps(x, z, radius)
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   const pad = new Arrival(data, sampler, clear)
@@ -411,6 +430,46 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
     expect(left).toBe(true)
     expect(late, 'somebody came later').toBeDefined()
     expect(company.sample(t, pose), 'home').toBe(false)
+  }, 60_000)
+
+  // The truck drives through the very place the scout would have at that moment, straight on and without braking.
+  it.each(['beside Rey', 'on its way home'])('lets a truck by that drives across its way %s', when => {
+    if (!plan || !offered) return
+    const home = meeting(plan, world, from => outing(world, from, 120, 20)), length = 3, width = 1.25
+    /** One trip, and with a truck the least room between the two. */
+    const trip = (truck?: { x: number; z: number; vx: number; vz: number; at: number }) => {
+      let { t } = home, began = 0, least = Infinity
+      const walk = walker(world, home.from.x, home.from.z), { rey } = walk, room = theRoom(rey, data.size, () => t), company = new ScoutCompany(plan, world, true)
+      const pose = newScoutState(), drawn = { x: 0, y: 0, z: 0, yaw: NaN }
+      resetCreatureEvents()
+      setCreatureRoom({ active: () => true, companions: () => true, speaksFor: id => id === 1, send: e => room.send(e) })
+      room.hear.push(receiveCreatureEvent)
+      for (let n = 0; n < 60 * 60; n++) {
+        t += FRAME
+        walk.step(FRAME); room.deliver()
+        const driving = truck && Math.abs(t - truck.at) < 8 ? [{ id: 9, x: truck.x + truck.vx * (t - truck.at), z: truck.z + truck.vz * (t - truck.at), vx: truck.vx, vz: truck.vz, radius: Math.hypot(length, width) }] : []
+        company.update(t, FRAME, rey, [], driving)
+        const away = company.sample(t, pose, [], driving)
+        if (!away) { if (began) throw Error('home too soon'); continue }
+        if (!Number.isNaN(drawn.yaw)) followRoll(pose, drawn, drawn.yaw, [], FRAME, ground, 1.3 * SCOUT.sprint)
+        Object.assign(drawn, { x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw })
+        if (!clear(pose.x, pose.z, .3)) throw Error('rolls into a stone as it makes way')
+        if (!began) { if (t > room.chain[0].start + 2) { began = t; walk.go(home.way.there, 7.5) } continue }
+        if (when !== 'beside Rey' && t > began + 5) { walk.stop(); rey.onFoot = false }
+        if (!truck && t > began + 8 && pose.speed > 5 && (when === 'beside Rey' || room.chain.at(-1)!.cue === COMPANY.goodbye)) return { t, x: pose.x, z: pose.z, yaw: pose.yaw, least }
+        for (const { x, z, vx, vz } of driving) {
+          const v = Math.hypot(vx, vz), dx = pose.x - x, dz = pose.z - z
+          least = Math.min(least, Math.hypot(Math.max(0, Math.abs(dx * vx + dz * vz) / v - length), Math.max(0, Math.abs(dz * vx - dx * vz) / v - width)) - TUMBLER_RADIUS)
+        }
+        if (truck && t > truck.at + 3) break
+      }
+      return { t, x: pose.x, z: pose.z, yaw: pose.yaw, least }
+    }
+    const met = trip()
+    for (const speed of [15, 30]) for (const angle of [.8, Math.PI / 2, 2.4]) {
+      const way = angle - met.yaw
+      expect(trip({ x: met.x, z: met.z, vx: speed * Math.cos(way), vz: speed * Math.sin(way), at: met.t }).least, `${speed} m/s, ${angle}`).toBeGreaterThan(.5)
+    }
   }, 60_000)
 })
 
