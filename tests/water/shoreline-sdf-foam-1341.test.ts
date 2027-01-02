@@ -83,6 +83,25 @@ describe('local breaking foam', () => {
     expect(a.pixels.every((v, i) => v === b.pixels[i])).toBe(true)
   })
 
+  it('keeps a draining wet mark fixed to the bank without making foam on land', () => {
+    const tile = new ShorelineTile(), scene = new T.Scene(), beach = bed(x => x / 5)
+    const sample = (i: number) => tile.pixels[2 * (128 * 256 + i)]
+    tile.update(0, 0, 0, 0, beach, scene, 1)
+    const peak = sample(140)
+    expect(peak).toBeGreaterThan(0)
+    expect(tile.density(140, 128)).toBe(0)
+    expect(sample(128)).toBe(0)
+    expect(sample(129)).toBe(0)
+    expect(sample(180)).toBe(0)
+    tile.update(2, 0, 0, 1 / 60, beach, scene)
+    expect(sample(132)).toBeGreaterThan(0)
+    expect(sample(132)).toBeLessThan(peak)
+    for (let i = 2; i <= 120; i += 3) tile.update(2, 0, 0, i / 60, beach, scene)
+    expect(sample(132)).toBeLessThan(peak / 2)
+    tile.update(2, 0, 0, 5, beach, scene)
+    expect(sample(132)).toBe(0)
+  })
+
   it('skips dry worlds, inland lakes and landlocked Alpine', () => {
     const settings = currentTerrainSettings()
     expect(hasCoast({ ...settings, dry: 1 })).toBe(false)

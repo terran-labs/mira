@@ -86,6 +86,23 @@ it('finds the glade behind two close caps between tall mushrooms', () => {
   expect(a.position.distanceTo(b.position)).toBeGreaterThan(1.6)
 })
 
+it('a tending gardener waves with one hand while the other stays on the cap', () => {
+  const body = createBody(42, ['phone'])
+  const pose = { cap: new Vector3(0, -.5, .7), tending: 1, look: 0, turn: 0, wave: 0 }
+  try {
+    const [left, right] = body.rig.arms
+    body.rig.pose(7, pose)
+    const working = left.chain.end.clone(), rest = right.chain.end.clone()
+    pose.wave = 1
+    body.rig.pose(7, pose)
+    expect(right.chain.end.y).toBeGreaterThan(rest.y)
+    expect(left.chain.end.distanceTo(working)).toBeLessThan(1e-5)
+    pose.wave = 0
+    body.rig.pose(7, pose)
+    expect(right.chain.end.distanceTo(rest)).toBeLessThan(1e-5)
+  } finally { body.dispose() }
+})
+
 it('keeps both gardeners within reach of their work beside a taller mushroom', () => {
   const low = sites[0].plants.map(p => ({ ...p, scale: .82 }))
   const plants = [...low, { ...low[0], x: -6.35, z: -.7, scale: 1.95 }]

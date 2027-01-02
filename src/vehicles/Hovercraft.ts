@@ -36,6 +36,8 @@ import {
 } from './chassis/BrushDrivetrain'
 import { addWheelSurface, reactAt, supportingVehicle, vehicleLoad } from './chassis/VehicleContact'
 import { castWheelGround } from './chassis/WheelContact'
+import { BrakeSpinState } from './chassis/BrakeSpin'
+import { gripAt } from './surfaceGrip'
 import { MAX_ATMOSPHERE } from '../world/weather/params'
 
 // Submarine mode takes the hovercraft down under water on its own controls (seabed domes, #542).
@@ -407,6 +409,8 @@ export class Hovercraft extends Vehicle {
   private readonly duneNormal = new THREE.Vector3(0, 1, 0)
   private yawCmd = 0
   private yawBrakeRelease = false
+  /** Brake and steer spins on ice and snow (#2059): the field has no tyres, so only the weight is used. */
+  private readonly brakeSpin = new BrakeSpinState()
   private lastRevEngage = 0
   private lastFrontGlow = 0
   private lastLeftGlow = 0
@@ -1214,6 +1218,10 @@ export class Hovercraft extends Vehicle {
     // pads push; maglevRollTorque converts a bounded share into off-CoM roll into the pull.
     const strafeSlip = strafeRight === right ? slip : v.dot(strafeRight)
     const rightAlign = strafeRight === right ? 1 : strafeRight.dot(right)
+    // Brake and steer over ice or snow: nothing to carve on, so it slides on and turns right round (#2059).
+    const spinAsked = this.input.brakes && !creeping && this.input.x !== 0 && !this.botDriven && !this.object.userData.autopilot
+    if (total > 0 && (spinAsked || this.brakeSpin.weight > 0)) this.brakeSpin.feel(gripAt(this.terrain, pos.x, pos.z, pos.y - this.verticalGap(pos.x, pos.y, pos.z)))
+    this.brakeSpin.step(spinAsked, this.input.x, speed, w.dot(up), dt)
     let strafeForceRight = 0
     if (strafe) {
       const authority = THREE.MathUtils.clamp(1 - strafeSlip * strafe / hoverReverseSpeed.value, 0, 1)
@@ -1232,7 +1240,7 @@ export class Hovercraft extends Vehicle {
         if(ax>=1)brakeSteer=1
         else if(ax>.05){const u=(ax-.05)*(1/.95);brakeSteer=u*u*(3-2*u)}
       }
-      const gScale=grip*THREE.MathUtils.lerp(1,hoverBrakeGripScale.value,brakeSteer)
+      const gScale=grip*THREE.MathUtils.lerp(1,hoverBrakeGripScale.value,brakeSteer)*this.brakeSpin.slide
       sumFx+=strafeRight.x*gScale;sumFy+=strafeRight.y*gScale;sumFz+=strafeRight.z*gScale
       gripForceRight = gScale * rightAlign
       if (strafeRight !== right && this.input.y === 0 && !this.input.brakes) {
@@ -1346,7 +1354,7 @@ export class Hovercraft extends Vehicle {
       const slipRatio = Math.min(1, Math.abs(slip) / Math.max(speed, 1))
       const ease = THREE.MathUtils.clamp((slipRatio - 0.35) / 0.45, 0, 1)
       const speedMix = THREE.MathUtils.clamp((speed - 18) / 10, 0, 1)
-      boost = THREE.MathUtils.lerp(boost, 1.0, ease * speedMix * 0.85)
+      boost = THREE.MathUtils.lerp(boost, 1.0, ease * speedMix * 0.85 * this.brakeSpin.assist)
     }
     const yawRateNow=w.dot(up)
     const normalRate=Math.max(0,hoverTurnRate.value*Math.PI/180)
@@ -1826,6 +1834,7 @@ export class Hovercraft extends Vehicle {
     resetAirGyroState(this.airArm)
     this.wasHoverAirborne = false
     this.cliffDropLaunch = false
+    this.brakeSpin.reset()
     this.yawCmd = 0
     this.yawBrakeRelease = false
     this.lastRevEngage = 0
