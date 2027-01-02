@@ -9,6 +9,8 @@ import {
 } from '../shared/publicSearch'
 import { cleanSearchPrefixes, PublicPrefixIndex, searchPlayerHint } from './publicSearch'
 import { REJOIN_GRACE } from '../src/modes/params'
+// The settings a room's clock is kept inside the limits of (`publicRoomClock`).
+import '../src/world/sky/dayParams'
 import {
   createdPublicRoom, publicRoomClock, PUBLIC_EMPTY_MS, MAX_PUBLIC_DIRECTORY_SLOT, MAX_PUBLIC_ROOMS, PUBLIC_ROOM_PAGE_SIZE, PUBLIC_ROOM_TTL_MS,
   exactPublicRoom, PUBLIC_ROOM_AVAILABILITY_TTL_MS, publicAvailabilitySlot, publicDirectorySlot, publicRoomId, publicSlot,

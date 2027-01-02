@@ -228,7 +228,7 @@ export class WorldArch implements System {
   }
 
   reserve(held: ArchDestination | null): void {
-    for (const [recipe, preview] of this.publicViews) preview.reserve(recipe === held?.recipe)
+    for (const [recipe, preview] of this.publicViews) preview.reserve(recipe === held?.recipe, held !== null)
   }
 
   /** Another player's vehicle has left this world through the arch, at `at`: the opening shimmers there once. */

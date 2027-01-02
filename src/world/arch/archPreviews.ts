@@ -11,10 +11,13 @@ import type { ArchDestination } from './contract'
 export class ArchPreviews {
   private request?: AbortController
   private until = 0
+  private asked = 0
   private near = false
   private recipe = ''
   private reserved = false
+  private held = false
   private pending?: ArchDestination
+  private answer?: () => void
   private preferred: string | null = null
   private returnUntil = 0
   private again?: ReturnType<typeof setTimeout>
@@ -52,13 +55,21 @@ export class ArchPreviews {
     }
   }
 
-  /** A directory report can count our own reservation as the last place taken. */
-  reserve(on: boolean): void {
+  /**
+   * A directory report can count our own reservation as the last place taken, so the picture waits. `held`: a place
+   * is reserved, in this world or in the other ring's. One answer tells of both, so until it is given up nothing is
+   * asked and an answer on its way waits: the driver goes in with the planet and the hour they see.
+   */
+  reserve(on: boolean, held = on): void {
+    const was = this.held, { answer, pending } = this
     this.reserved = on
-    if (!on && this.pending) {
-      this.show(this.pending)
-      this.pending = undefined
-    }
+    this.held = held
+    if (!on) this.pending = undefined
+    if (held) clearTimeout(this.again)
+    else if (was) this.answer = undefined
+    if (was && !held && answer) answer()
+    else if (!on && pending) this.show(pending)
+    if (was && !held) this.lookAgain()
   }
 
   private paint(): void {
@@ -71,8 +82,9 @@ export class ArchPreviews {
   }
 
   private refresh(): void {
-    if (this.request) return
+    if (this.request || this.held) return
     if (Date.now() < this.until) { this.lookAgain(); return }
+    this.asked = Date.now()
     const request = this.request = new AbortController()
     const recipe = this.recipe, base = publicRoomFor(recipe), preferred = this.preferred
     void this.read(request.signal, recipe, preferred).then(async summary => {
@@ -90,20 +102,24 @@ export class ArchPreviews {
         slot = publicSeat(null, rows)
         after = page.next !== null && page.next > after ? page.next : null
       }
-      this.until = summary.generatedAt + summary.ttlMs
-      const { previews } = this.seats
-      if ('byRecipe' in summary) previews.update(summary)
-      else if ('addresses' in summary) for (const address of summary.addresses) {
-        const asked = exactPublicRoom(address)
-        if (asked && !rows.some(r => r.room === asked)) previews.quiet(asked)
+      const take = (): void => {
+        this.until = summary.generatedAt + summary.ttlMs
+        const { previews } = this.seats
+        if ('byRecipe' in summary) previews.update(summary)
+        else if ('addresses' in summary) for (const address of summary.addresses) {
+          const asked = exactPublicRoom(address)
+          if (asked && !rows.some(r => r.room === asked)) previews.quiet(asked)
+        }
+        const room = slot === null ? null : publicRoomId(base, slot)
+        const row = rows.find(r => r.room === room)
+        this.preferred = room === base && !preferred ? null : room
+        if (row && row.seed !== undefined && row.nameSeed !== undefined && Number.isSafeInteger(row.seed) && Number.isSafeInteger(row.nameSeed)) {
+          previews.show(row.room, { seed: row.seed, nameSeed: row.nameSeed, clock: row.clock })
+        }
+        this.paint()
       }
-      const room = slot === null ? null : publicRoomId(base, slot)
-      const row = rows.find(r => r.room === room)
-      this.preferred = room === base && !preferred ? null : room
-      if (row && row.seed !== undefined && row.nameSeed !== undefined && Number.isSafeInteger(row.seed) && Number.isSafeInteger(row.nameSeed)) {
-        previews.show(row.room, { seed: row.seed, nameSeed: row.nameSeed, clock: row.clock })
-      }
-      this.paint()
+      if (this.held) this.answer = take
+      else take()
     }).catch(() => {
       // Offline or stale. The room still has the last word at welcome.
     }).finally(() => {
@@ -113,15 +129,18 @@ export class ArchPreviews {
     })
   }
 
+  /** Once the last answer has expired, and never sooner after the last question than a directory lasts. */
   private lookAgain(): void {
     clearTimeout(this.again)
-    if (this.near) this.again = setTimeout(() => this.select(this.recipe), Math.max(PUBLIC_ROOM_TTL_MS, this.until - Date.now()))
+    if (!this.near || this.held) return
+    const next = Math.max(this.until, this.asked + PUBLIC_ROOM_TTL_MS)
+    this.again = setTimeout(() => this.select(this.recipe), Math.max(1000, next - Date.now()))
   }
 
   /** Before the hold starts, or when the arch goes away. */
   close(): void {
     clearTimeout(this.again)
     this.request?.abort()
-    this.request = undefined
+    this.request = this.answer = undefined
   }
 }

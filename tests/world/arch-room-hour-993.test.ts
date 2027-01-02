@@ -63,13 +63,14 @@ function farWorld(recipe: RecipeId) {
     async () => JSON.parse(JSON.stringify(registry.publicDirectory(new URLSearchParams(), Date.now(), MAX_ROOM_PLAYERS))) as PublicRoomSummary)
   const look = async () => { ring.select(recipe); await vi.advanceTimersByTimeAsync(0) }
   const near = (on: boolean) => ring.approach(on)
+  const goingIn = (on: boolean) => ring.reserve(on)
   const pictured = () => seats.hour(shown!, Date.now() / 1000)
   /** What a driver's own page makes of the welcome they get there now. */
   const found = (world: Record<string, number>) => {
     const of = (id: string) => Number(world[id] ?? params.get(id)!.def.default)
     return hourAt(of('sun.timeOfDay'), of('sun.dayEpoch'), effectiveDayLength(of('sun.dayLength'), recipe, of('sun.dayFloor')), Date.now() / 1000)
   }
-  return { join, stay, say, look, near, pictured, found }
+  return { join, stay, say, look, near, goingIn, pictured, found }
 }
 
 it.each([
@@ -103,6 +104,35 @@ it('follows an hour somebody in the far world sets, with nobody coming or going'
   far.near(false)
   expect(far.pictured()!).toBeCloseTo(far.found(far.join(3).world), 1)
   expect(far.pictured()!).toBeCloseTo((23 + 100 / 720 * 24) % 24, 1)
+})
+
+it('tells a driver who comes back soon of an hour set meanwhile as soon as the last answer is old', async () => {
+  const far = farWorld('ares'), host = far.join(11.25)
+  await far.look()
+  await far.stay(host.peer, 20)
+  far.say(host.peer, { type: 'param', id: 'sun.timeOfDay', value: 23 })
+  far.say(host.peer, { type: 'param', id: 'sun.dayEpoch', value: Date.now() / 1000 })
+  await far.stay(host.peer, 20)
+  far.near(true)
+  await far.stay(host.peer, 10)
+  far.near(false)
+  expect(far.pictured()!).toBeCloseTo((23 + 30 / 720 * 24) % 24, 1)
+})
+
+it('keeps its hour while the driver goes in, also when the far world starts over just then', async () => {
+  const far = farWorld('ares'), host = far.join(11.25), start = Date.now()
+  await far.look()
+  far.near(true)
+  await far.stay(host.peer, 280, false)
+  far.goingIn(true)
+  await far.stay(host.peer, 100, false)
+  expect(far.pictured()).not.toBeNull()
+  expect(far.pictured()!).toBeCloseTo((11.25 + (Date.now() - start) / 1000 / 720 * 24) % 24, 1)
+  // The driver turned away, and the ring follows again.
+  far.goingIn(false)
+  await far.stay(host.peer, 5, false)
+  far.near(false)
+  expect(far.pictured()!).toBeCloseTo(far.found(far.join(3).world), 1)
 })
 
 it('leaves the hour to the ring when the far world is empty or its room does not tell a sensible one', () => {

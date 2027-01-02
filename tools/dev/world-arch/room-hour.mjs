@@ -3,11 +3,14 @@
  *
  *   NEXUS_URL=<a build in the real Workers runtime, its public rooms empty> node tools/dev/world-arch/room-hour.mjs <out-dir>
  *
- * For each pair of public worlds a first player enters the far one as from the lobby and stays there for
- * $ROOM_HOUR_STAY_S seconds (default 180). A second enters the near one, is seated in front of its ring by
- * the test, and drives through. Said and compared: the hour and the height of the sun in the opening at the
- * plane, the same after the arrival, and the clock the first player has on their own page at that moment.
- * Also how far off the picture would have been by the rule for an empty world, and what the directory says.
+ * For each pair of public worlds a first player enters the far one as from the lobby, sets its hour and stays
+ * there for $ROOM_HOUR_STAY_S seconds (default 180). A second enters the near one, is seated in front of its
+ * ring by the test, and drives through. The truth is the far page's own clock: the hour its sky is drawn for,
+ * written down on the first player's page all the while. Compared with it, at the same moment each: the hour in
+ * the opening at the plane, and the hour the driver's page has after the arrival. Then the whole direction of
+ * the sun in the opening against the one over the driver, for its height alone is the same before noon and after.
+ * The far hour is set so that the rule for an empty world, which the opening followed before it knew of rooms,
+ * is hours off at the plane. Where it comes out close all the same, the pair proves nothing, and fails.
  * The test places the driver's vehicle at rest on the ring's deck. From there it drives, and the crossing is the game's own.
  * before.png and after.png of each pair are the driver's own view. Prints PASS or FAIL lines. The two pages
  * share the machine: read no time from this run.
@@ -29,6 +32,10 @@ const PAIRS = [
 ].filter(pair => !process.env.ROOM_HOUR_TO || process.env.ROOM_HOUR_TO.split(' ').includes(pair.to))
 /** Game hours two readings may differ by: the clock's last digits. */
 const CLOSE_H = 0.05
+/** The least the rule for an empty world must be off at the plane, or a pair cannot tell the two apart. */
+const TELLING_H = 3
+/** About how long after the far hour is set the driver crosses, beyond STAY_S: a page load, the wait at the ring, the drive. */
+const DRIVE_IN_S = 110
 /** Metres out on the deck where the driver waits, on the centre line. */
 const WAIT_M = 13
 const sleep = ms => new Promise(r => setTimeout(r, ms))
@@ -49,27 +56,65 @@ async function enter(browser, recipe) {
     && window.mira.terrain.ready !== false && !window.mira.materialize.isMaterializing(window.mira.player), null, { timeout: ENTER_MS })
   await page.evaluate(() => window.mira.params.set('world.arch', true))
   await page.waitForFunction(() => window.mira.terrain.ready !== false && !!window.mira.terrain.worldArchSite?.() && !!window.mira.worldArch.view, null, { timeout: 60000 })
+  await keepHours(page)
   return page
 }
 
 /** The room's day as this page holds it, its seed, and the sun over this page. */
 const day = page => page.evaluate(() => {
   const { params, planets, shell } = window.mira, of = id => params.get(id).value, sky = shell.skyEnvironment()
-  return { recipe: planets.currentPlanet().id, room: (window.miraNet ?? window.miraChat.net).room, seed: of('world.seed'), hour: of('sun.timeOfDay'), epoch: of('sun.dayEpoch'), length: of('sun.dayLength'), up: Math.asin(sky.sunDirection.y) * 180 / Math.PI, local: sky.hour, at: Date.now() / 1000 }
+  return { recipe: planets.currentPlanet().id, room: (window.miraNet ?? window.miraChat.net).room, seed: of('world.seed'), hour: of('sun.timeOfDay'), epoch: of('sun.dayEpoch'), length: of('sun.dayLength'), sun: sky.sunDirection.toArray(), ...window.roomHourNow() }
 })
+/**
+ * In the page: the hour its sky is drawn for, without what the camera's place adds to it (solarCoordinates in
+ * skyMath.ts), so the hour of the room's clock as this player sees it. Written down ten times a second.
+ */
+const keepHours = page => page.evaluate(() => {
+  const { params, shell, game, terrain } = window.mira
+  const placeHours = window.roomHourPlace = x => 24 * Math.round(params.get('sun.spatialScale').value) * x / terrain.wrapSize
+  window.roomHourNow = () => ({ clock: ((shell.skyEnvironment().hour - placeHours(game.camera.position.x)) % 24 + 24) % 24, at: Date.now() / 1000 })
+  window.roomHours = []
+  setInterval(() => window.roomHours.push(window.roomHourNow()), 100)
+})
+/** What that page had at a moment: of its two notes round it, the nearer one. Null when it wrote none within half a second. */
+const noted = (page, at) => page.evaluate(at => {
+  const near = window.roomHours.reduce((best, one) => Math.abs(one.at - at) < Math.abs(best.at - at) ? one : best, { at: -Infinity, clock: null })
+  return Math.abs(near.at - at) < 0.5 ? near.clock : null
+}, at)
 /** What the opening shows now: the hour it is lit by, the sun in it, and the hour an empty world would have given. */
 const opening = page => page.evaluate(() => {
   const arch = window.mira.worldArch, to = arch.destination(true), sun = arch.view?.uSun?.value
   // A planet nobody has told about gets the hour of an empty world: what the opening showed before it knew of rooms.
-  return { to, hour: arch.hourOf(to), empty: arch.hourOf({ ...to, seed: -1 }), up: sun ? Math.asin(sun.y / Math.hypot(sun.x, sun.y, sun.z)) * 180 / Math.PI : null, picture: arch.pictureSite(true) !== null, at: Date.now() / 1000, arriving: window.mira.archTransit.arriving === true, lastHold: window.mira.archTransit.lastHold ?? null }
+  return { to, hour: arch.hourOf(to), empty: arch.hourOf({ ...to, seed: -1 }), sun: sun ? sun.toArray() : null, picture: arch.pictureSite(true) !== null, at: Date.now() / 1000, arriving: window.mira.archTransit.arriving === true, lastHold: window.mira.archTransit.lastHold ?? null }
 })
+/** Degrees between two directions. */
+const between = (a, b) => Math.acos(Math.max(-1, Math.min(1, (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / Math.hypot(...a) / Math.hypot(...b)))) * 180 / Math.PI
+const clockOf = (a, b) => ((a - b) % 24 + 36) % 24 - 12
+
+/**
+ * Sets the far room's hour so that, when the driver comes, its ring stands in daylight and the rule for an empty
+ * world is as far off as it can be. Both paces are read here, on the far page itself.
+ */
+async function setHour(host, to, stopped) {
+  const read = () => host.evaluate(to => ({ ...window.roomHourNow(), empty: window.mira.worldArch.hourOf({ recipe: to, seed: -1 }) }), to)
+  const a = await read()
+  await sleep(10000)
+  const b = await read(), ahead = (STAY_S + DRIVE_IN_S) / (b.at - a.at)
+  const empty = b.empty + clockOf(b.empty, a.empty) * ahead, goes = stopped ? 0 : clockOf(b.clock, a.clock) * ahead
+  const place = await host.evaluate(() => window.roomHourPlace(window.mira.terrain.worldArchSite().pose.p[0]))
+  const then = [7, 12.5, 18].map(local => local - place).sort((p, q) => apart(q, empty) - apart(p, empty))[0]
+  const hour = ((then - goes) % 24 + 24) % 24
+  await host.evaluate(({ hour, stopped }) => { const { params } = window.mira; if (stopped) params.set('sun.dayLength', 0); params.set('sun.timeOfDay', hour) }, { hour, stopped })
+  await sleep(3000)
+  console.log(`HOUR set in ${to}: ${hour.toFixed(2)} h, for ${((then % 24 + 24) % 24).toFixed(2)} h as the driver comes, where an empty world would have ${((empty % 24 + 24) % 24).toFixed(2)} h`)
+}
 
 async function pass({ from, to, day: kind }) {
   const name = `${from} to ${to}${kind === 'stopped' ? ', its day stopped' : ''}`, file = `${from}-${to}`
   const [hostBrowser, driverBrowser] = [await launch(), await launch()]
   try {
     const host = await enter(hostBrowser, to)
-    if (kind === 'stopped') await host.evaluate(() => { const { params } = window.mira; params.set('sun.dayLength', 0); params.set('sun.timeOfDay', 21) })
+    await setHour(host, to, kind === 'stopped')
     const first = await day(host)
     console.log(`HOST in ${first.room}: seed ${first.seed}, ${first.hour} h at ${first.epoch.toFixed(1)}, a day of ${first.length} s`)
     await sleep(STAY_S * 1000)
@@ -88,7 +133,6 @@ async function pass({ from, to, day: kind }) {
     await sleep(5000)
     await driver.evaluate(() => { try { window.mira.camera?.snapBehind?.(window.mira.player.body.rotation()) } catch { /* it follows by itself */ } })
     await driver.waitForFunction(() => window.mira.worldArch.pictureSite(true) !== null && window.mira.worldArch.view.settled, null, { timeout: 90000 })
-    const early = await opening(driver)
     await sleep(12000)
     await driver.screenshot({ path: path.join(out, `${file}-before.png`), timeout: 20000 }).catch(e => console.log(`no picture before: ${e.message}`))
     const shown = await opening(driver)
@@ -119,14 +163,23 @@ async function pass({ from, to, day: kind }) {
     say(there.room === hosts.room && there.seed === hosts.seed, `${name}: the driver came out in ${there.room} beside the first player, seed ${there.seed}`)
     const same = there.hour === hosts.hour && there.epoch === hosts.epoch && there.length === hosts.length
     say(same, `${name}: driver and first player hold one clock, ${there.hour} h at ${there.epoch.toFixed(1)}, a day of ${there.length} s`)
-    // Game hours a second. A day of -1 follows the orbit: only the game knows how long that is, so it is read off the opening. The sun below checks it.
-    const moved = (last.hour - early.hour + 24) % 24, pace = there.length < 0 ? moved / (last.at - early.at) : there.length > 0 ? 24 / there.length : 0
-    const far = (there.hour + (last.at - there.epoch) * pace) % 24
-    say(apart(last.hour, far) < CLOSE_H, `${name}: ${last.hour.toFixed(2)} h in the opening at the plane, ${far.toFixed(2)} h in that room at that moment`)
-    console.log(`${name}: as for an empty world the opening would have had ${last.empty.toFixed(2)} h, ${apart(last.empty, far).toFixed(2)} h off`)
-    // The picture takes the sun in steps of 2 degrees, of 10 in full night, and the day goes on while the vehicle is held.
-    const may = (last.up < -12 && there.up < -12 ? 10 : 2) + 1 + (there.at - last.at) * pace * 15
-    say(last.up !== null && Math.abs(last.up - there.up) < may, `${name}: the sun stood ${last.up?.toFixed(1)} degrees up in the opening and ${there.up.toFixed(1)} over the driver ${(there.at - last.at).toFixed(1)} s later, ${may.toFixed(1)} allowed`)
+    const far = await noted(host, last.at), then = await noted(host, there.at)
+    if (far === null || then === null) throw new Error(`${name}: the first player's page wrote down no hour at the plane or after it`)
+    say(apart(last.hour, far) < CLOSE_H, `${name}: ${last.hour.toFixed(2)} h in the opening at the plane, ${far.toFixed(2)} h on the first player's page at that moment`)
+    say(apart(there.clock, then) < CLOSE_H, `${name}: ${there.clock.toFixed(2)} h on the driver's page after the arrival, ${then.toFixed(2)} h on the first player's`)
+    const off = apart(last.empty, far)
+    say(off >= TELLING_H, `${name}: ${off >= TELLING_H ? 'the pair tells' : 'THIS PAIR PROVES NOTHING'}: as for an empty world the opening would have had ${last.empty.toFixed(2)} h, ${off.toFixed(2)} h off, and ${TELLING_H} are needed`)
+    // The picture takes the sun in steps of 2 degrees, of 10 in full night, and the day goes on while the vehicle is held. The
+    // opening has the sun of the ring's place and the page that of its camera. Three more for a sky that sets its sun by the planet's orbit.
+    const up = Math.asin(there.sun[1]) * 180 / Math.PI, dark = last.sun && last.sun[1] < -0.2 && up < -12
+    const beside = await driver.evaluate(() => {
+      const { terrain, game, params } = window.mira, p = terrain.worldArchSite().pose.p, size = terrain.wrapSize, c = game.camera.position
+      const wrap = d => d - Math.round(d / size) * size
+      return 360 * Math.abs(Math.round(params.get('sun.spatialScale').value)) * Math.hypot(wrap(c.x - p[0]), wrap(c.z - p[2])) / size
+    })
+    const may = (dark ? 10 : 2) + 3 + apart(then, far) * 15 + beside, turned = last.sun ? between(last.sun, there.sun) : Infinity
+    say(turned < may, `${name}: the sun in the opening stood ${turned.toFixed(1)} degrees from the one over the driver ${(there.at - last.at).toFixed(1)} s later, ${may.toFixed(1)} allowed (${beside.toFixed(1)} for the place)`)
+    say(off * 14 > 2 * may, `${name}: by the rule for an empty world it would have been about ${(off * 14).toFixed(0)} degrees`)
     results.push({ name, first, row, shown, last, there, hosts })
   } finally {
     await hostBrowser.close()
