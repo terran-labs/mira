@@ -5,6 +5,8 @@ import type { Site } from './habitat'
  * The lower nose of the stock Buggy is .041 m above its .69 m rest height. */
 export const SLAB_RIM = 3.2, RAMP_FOOT = 3.9
 export const CAIRN_COUNTS = [3,4,3,5,3,4] as const
+// Use the same facets for the grooved stone and the band that hugs it.
+export const hornSides=(fine:boolean,mobile:boolean)=>fine ? mobile ? 16 : 22 : 9
 const deck = .73
 type Point = { u: number; v: number }
 type Sun = { x: number; y: number; z: number }

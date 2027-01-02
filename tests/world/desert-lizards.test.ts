@@ -68,6 +68,29 @@ describe('Desert lizards',()=>{
     } finally { slings.geometry.dispose() }
   })
 
+  it.each([false,true])('keeps the drawn knots under load at the foot holds, mobile %s',mobile=>{
+    const sling=drain(hammockSteps(games.rock,true,mobile))
+    const pos=sling.geometry.getAttribute('position')
+    const point=new T.Vector3(), target=new T.Vector3()
+    try {
+      for(const side of [-1,1]) {
+        const grips={leftPull:Number(side<0),rightPull:Number(side>0)}
+        sling.settle(undefined,games.rock.beds.map(()=>({grips})))
+        for(const {cord} of games.rock.beds) for(let i=1;i<cord.count;i++) {
+          const k=cord.strand(side,i/cord.count)
+          target.set(k.u,k.h-k.give,k.v)
+          const back=.0125*Math.sin(cord.pitch)
+          target.x-=back*Math.cos(cord.heading)
+          target.z-=back*Math.sin(cord.heading)
+          target.y+=.0125*Math.cos(cord.pitch)
+          let miss=Infinity
+          for(let n=0;n<pos.count;n++) miss=Math.min(miss,point.fromBufferAttribute(pos,n).distanceToSquared(target))
+          expect(Math.sqrt(miss)).toBeLessThan(.001)
+        }
+      }
+    } finally { sling.geometry.dispose() }
+  })
+
   it('settles four separate beds at night, wakes with a stretch and seeks shade in a fixed noon',()=>{
     const previous=[sunTimeOfDay.value,sunDayLength.value]
     const home=schedule(site.seed,site,1024)

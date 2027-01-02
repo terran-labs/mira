@@ -6,7 +6,7 @@ import { paletteFor } from '../../../terrain/palettes'
 import type { WorldFaunaContext } from '../../worldFauna'
 import type { Ground } from '../../worldFauna/sculpt'
 import { world, type Site } from './habitat'
-import { insideRim, slabPlan, type SlabPlan } from './slabPlan'
+import { hornSides, insideRim, slabPlan, type SlabPlan } from './slabPlan'
 
 // The meeting lens can see over the deck before it clears the back wall.
 type SlabObstacle = TerrainStaticObstacle & { deck?: true }
@@ -649,7 +649,7 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
     [.058,-.004,.09,.087],[.073,-.006,.092,.091],[.09,-.007,.085,.084],
     [.108,-.009,.068,.068],[.121,-.011,.042,.042],[.126,-.012,.021,.021],
   ]
-  const around=fine ? mobile ? 16 : 22 : 9
+  const around=hornSides(fine,mobile)
   for (const bed of plan.beds) {
     for (const {u,h,v} of bed.anchors) {
       const key=seed+v*4.35+h*8

@@ -1,9 +1,9 @@
 import * as T from 'three/webgpu'
 import { rng, subSeed } from '../../../terrain/noise'
-import type { SlabPlan } from './slabPlan'
+import { hornSides, type SlabPlan } from './slabPlan'
 
-/** Four grass slings in a single draw. Long blades run from horn to
- * horn. Each cross strand goes under the blades its neighbours go over. */
+/** Four grass slings in one draw. Split grass takes the load between
+ * the stone horns. Curved leaves overlap it and tuck under the braid. */
 export function* hammockSteps(plan: SlabPlan, fine: boolean, mobile: boolean, heap?: T.InstancedMesh) {
   const p:number[]=[], c:number[]=[], weight:number[]=[], indices:number[]=[]
   const first:number[]=[], give:number[]=[]
@@ -11,8 +11,8 @@ export function* hammockSteps(plan: SlabPlan, fine: boolean, mobile: boolean, he
   const leaf = [0x8fa234,0x9dad4b,0xabb03a,0x839137]
   const tint = new T.Color()
   const {sin,cos,PI} = Math
-  const warp = fine ? mobile ? 7 : 9 : 4
-  const weft = fine ? mobile ? 14 : 19 : 7
+  const blades=fine ? mobile ? 26 : 34 : 12
+  const steps=fine ? mobile ? 6 : 7 : 4
 
   function stitch(u:number,h:number,v:number,drop:number,shade:number,pull=0) {
     p.push(u,h,v)
@@ -36,7 +36,7 @@ export function* hammockSteps(plan: SlabPlan, fine: boolean, mobile: boolean, he
     const side = Math.sign(v)
     const pick=rng(subSeed(plan.seed,id+1470))
     const reed=Math.floor(pick()*grass.length)
-    const patch=Math.floor(pick()*weft)
+    const patch=Math.floor(pick()*blades)
     // q across the sling, s along it. The edge cords rise into the
     // knots. A sleeper loads the centre, leaving both lashings still.
     function basket(s:number,q:number,lift:number,shade:number,overhang=0) {
@@ -45,56 +45,70 @@ export function* hammockSteps(plan: SlabPlan, fine: boolean, mobile: boolean, he
       const rim=q**4*(.046+.005*sin(9*s+id))
       const skew=.005*load*sin(4*s+id)
       const y=h+.205*rise+load*(rim+.003*sin(11*s+q*3+id))
-      stitch(u+q*width+skew+overhang,y+lift,v+side*.68*s,sag*load,shade)
+      // Gather the ends at the inside face of the band. The anchors
+      // are measured at the centre of the knob, 7 cm farther out.
+      const gather=Math.max(0,(Math.abs(s)-.75)*4)
+      const end=.68*s-Math.sign(s)*.070*gather*gather
+      stitch(u+q*width+skew+overhang,y+lift,v+side*end,sag*load,shade)
     }
-    const offset = (x:number) => .043*sin(1.43*x+id)
-    for (let i=0;i<warp;i++) {
-      const q=(i+.5)*2/warp-1
-      ribbon(weft*2,grass[(i+reed)%grass.length],(t,b)=>{
-        const lift=.009*sin((t*weft+i)*PI)
-        const span=.83+.10*cos(4.6*i+id)+.05*sin(11*t+i)
-        basket(2*t-1,q+(span*b+offset(t*13))/warp,lift,.91+.056*b+lift*12)
-      })
-    }
-    for (let j=0;j<weft;j++) {
+    // Three wide strips beneath the leaves close the narrow gaps.
+    for (const q of [-2/3,0,2/3]) ribbon(fine ? 15 : 8,grass[reed],(t,b)=>{
+      basket(t*2-1,q+b/3,-.007,.78+.04*b)
+    })
+    for (let j=0;j<blades;j++) {
       const fresh=j===patch || j===patch+1
-      ribbon(warp*2,fresh ? 0xe8cd80 : grass[(j*3+reed+2)%grass.length],(t,b)=>{
-        const lift=-.009*sin((t*warp+j)*PI)
-        const span=fresh ? .45 : .39+.06*sin(j*8+id)
-        basket((j+.5+span*b+offset(6*t+j))*2/weft-1,2*t-1,lift,.93+.06*b+lift*14)
-      })
+      tint.set(fresh ? 0xe8cd80 : grass[(j*3+reed+2)%grass.length])
+      const from=j%2 ? -1 : 1
+      const lean=.19*sin(4.6*j+id)
+      for(let i=0;i<=steps;i++) {
+        const t=i/steps, arc=sin(PI*t)
+        const span=(.58+.07*sin(j*8+id))*(.76+.24*arc)*Math.min(1,3.3*(1-t))
+        const mid=j+.5+arc*(lean+.12*sin(5*t+j))
+        // The soft fold runs all the way to a pale pointed tip.
+        const k=p.length/3
+        for (const edge of [-1,0,1]) {
+          const s=Math.max(-1,Math.min(1,(mid+span*edge)*2/blades-1))
+          const q=from*(2*t-1+.060*t*t-.028*edge*edge*t)
+          const lift=.003*arc+.006*(1-edge*edge)*arc+.004*edge*(1-t*t)+.004*t*t
+          basket(s,q,lift,.91+.08*edge+.16*t*t+.055*edge*edge)
+        }
+        if (i) for(const l of [k,k+1]) indices.push(l-3,l-2,l,l-2,l+1,l)
+      }
     }
     for (const sign of [-1,1]) {
       // Split grass is doubled back to bind both long edges.
-      for (const turn of [0,PI]) ribbon(fine ? 40 : 12,turn ? 0x966228 : 0xedc260,(t,b)=>{
+      for (const turn of [0,PI]) ribbon(fine ? mobile ? 24 : 32 : 10,turn ? 0x966228 : 0xedc260,(t,b)=>{
         const a=t*14*PI+turn+id
         basket(2*t-1,sign*(1+.062*b+.033*cos(a)),.008*sin(a),.96+.16*b)
       })
       const z=v+side*sign*.68
-      // Two turns round the rock, the short end pulled under itself.
-      ribbon(fine ? 34 : 15,0xd7b257,(t,b)=>{
-        const a=t*5.12*PI+.29*id
-        stitch(u+.075*cos(a),h+.178+t*.060+.011*b,z+.074*sin(a),0,.86+.20*b)
-      })
-      // Lead the end of the lashing back under the first turn.
-      ribbon(fine ? 12 : 6,0xb88b3b,(t,b)=>{
-        const a=PI*(t-.5)
-        stitch(u+.065+.025*cos(a)+b*.006,h+.204-.044*sin(a)+.006*b,
-          z+.041*sign*sin(2*a),0,.91+.11*b)
-      })
+      const around=hornSides(fine,mobile)
+      for(const turn of [-1,1]) {
+        // Register the seams of both turns with the vertices in the
+        // groove. A coarse helix cuts through the stone between them.
+        ribbon(around,turn<0 ? 0xb88b3b : 0xe2bd71,(t,b)=>{
+          const a=2*PI*t, r=turn<0 ? .0745 : .075
+          stitch(u+r*cos(a),h+.201+turn*.012+.013*b+.002*sin(a+id),z+r*sin(a),0,.97+.11*b)
+        })
+        // Bring each side of the sling up round its half of the horn.
+        ribbon(fine ? mobile ? 7 : 9 : 5,0xd7b257,(t,b)=>{
+          const a=turn*(.24+1.32*t)+.086*b
+          const r=.0745+.008*sin(PI*t)
+          stitch(u+r*sin(a),h+.183+.042*t+.004*b,z-side*sign*r*cos(a),0,.94+.12*b)
+        })
+      }
     }
-    // Bind each climbing cord through the lip. At the deck the doubled
-    // end lies flat under a stopper knot, with its two cut tips free.
+    // Bind each climbing cord through the lip and bury its loose end.
     const {strand,count,heading,pitch}=bed.cord
     const du=cos(heading),dv=sin(heading)
     for (const hand of [-1,1]) {
       const start=p.length/3, around=fine ? 6 : 4
-      function turn(t:number,r:number,shade:number) {
+      function turn(t:number,r:number,shade:number,dy=0) {
         const a=strand(hand,t), j=p.length/3
         for(let k=0;k<around;k++) {
-          const b=2*PI*k/around+t*PI*count
+          const b=2*PI*k/around+PI/2
           const x=-sin(pitch)*r*sin(b),z=r*cos(b)
-          stitch(a.u+du*x-dv*z,a.h+r*sin(b)*cos(pitch),a.v+dv*x+du*z,
+          stitch(a.u+du*x-dv*z,a.h+dy+r*sin(b)*cos(pitch),a.v+dv*x+du*z,
             a.drop,shade*(.94+.12*sin(b)),hand*a.give)
           if(j>start) {
             const l=j+k,m=j+(k+1)%around
@@ -103,22 +117,22 @@ export function* hammockSteps(plan: SlabPlan, fine: boolean, mobile: boolean, he
         }
       }
       tint.set(grass[(id+hand+2)%grass.length])
+      // The bottom turn disappears into the sand beneath the stopper.
+      turn(0,.007,.64,-.024)
       for(let j=0;j<=count;j++) {
-        const thick=j===0 || j===count
-        if(j) turn((j-.17)/count,.006,.8)
-        turn(j/count,thick ? .015 : .0125,1.1)
-        if(j<count) turn((j+.12)/count,.006,.98)
+        const r=j===0 ? .020 : j===count ? .016 : .0125
+        if(j) turn((j-.115)/count,.0058,.84)
+        if(fine && !mobile) turn((j-.052)/count,r*.89,.86)
+        turn(j/count,r,1.27)
+        if(fine) turn((j+.046)/count,r*.92,.88)
+        if(j<count) turn((j+.115)/count,.0058,.95)
       }
-      for (const end of [0,1]) {
-        const a=strand(hand,end)
-        ribbon(fine ? 22 : 9,0xe2bd71,(t,b)=>{
-          const angle=(end ? 4 : 3)*PI*t
-          const x=.021*cos(angle), y=end ? .017*sin(angle) : -.002+.006*sin(2*angle)
-          const z=end ? .036*(t-.5) : .018*sin(angle)+hand*.041*t
-          stitch(a.u+du*x-dv*(z+.006*b),a.h+y+.002*b,a.v+dv*x+du*(z+.006*b),
-            a.drop,.87+.16*b)
-        })
-      }
+      const a=strand(hand,1)
+      ribbon(fine ? mobile ? 15 : 18 : 9,0xe2bd71,(t,b)=>{
+        const angle=4*PI*t
+        const x=.021*cos(angle),z=.036*(t-.5)+.006*b
+        stitch(a.u+du*x-dv*z,a.h+.017*sin(angle)+.002*b,a.v+dv*x+du*z,a.drop,.87+.16*b)
+      })
     }
     // The mender tucks a leaf in at the same place on each sling.
     // Older repairs follow other strands, which vary with the home.
