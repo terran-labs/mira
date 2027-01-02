@@ -9,6 +9,7 @@ import {
 import { tropicWhaleGlow, tropicWhaleGlowBreath } from '../../../../../shared/faunaParams'
 import { skipInNormalsPrePass } from '../../../../core/prePassSkip'
 import { deferTextureDispose } from '../../../../core/textureLifecycle'
+import { lampsAsPainted } from '../../../../vehicles/effects/lampDarkGround'
 import { liquidDaylightNode } from '../../../water/daylight'
 import { randomStream, smooth } from '../../worldFauna/sculpt'
 import { strokePhase } from '../swimBody'
@@ -107,8 +108,16 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
   // continuous surface as the stripe, so no separate rim catches light.
   const aperture = uniform(.005)
   const runVent = p.x.sub(CROWN)
-  const slot = vec2(runVent.div(.25), z.sub(.225).add(runVent.mul(.31)).div(aperture))
-  const slit = smoothstep(.55, 1.14, slot.dot(slot)).oneMinus().mul(smoothstep(1.6, 2, p.y))
+  // The slits are pigment on curved skin. Use the footprint across each
+  // stroke in rest metres, including foreshortening, as its minimum width.
+  const acrossVent = z.sub(.225).add(runVent.mul(.31))
+  const pixel = acrossVent.fwidth().min(.066)
+  const halfWidth = aperture.add(pixel.mul(.94))
+  const vent = (width: typeof halfWidth) => {
+    const slot = vec2(runVent.div(.25), acrossVent.div(width))
+    return smoothstep(.55, 1.14, slot.dot(slot)).oneMinus().mul(smoothstep(1.6, 2, p.y))
+  }
+  const slit = vent(halfWidth)
   const hide = slit.mul(.96).oneMinus()
   // Rigid eye vertices are in their own local frame, close to z=0.
   const light = uniform(0)
@@ -155,7 +164,7 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
   // pixel footprint itself would be undefined on both graphics paths.
   // A uniform, so one shader draws both ages (#1113).
   const pleat = uniform(age === 'calf' ? .0055 : .022)
-  const depth = grooves.mul(pleat).add(slit.mul(aperture).mul(.3))
+  const depth = grooves.mul(pleat).add(vent(aperture).mul(aperture).mul(.3))
   const dx = positionView.dFdx(), dy = positionView.dFdy()
   const across = dy.cross(normalView), along = normalView.cross(dx)
   const det = dx.dot(across)
@@ -266,6 +275,10 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
   coat.colorNode = skipInNormalsPrePass(albedo.mul(hide).mul(shadow.mul(.21).oneMinus()), materialColor.rgb)
   // The eye joins the coat at middle distance. Its two reflection masks
   // follow the iris through that switch and fold under the lid in a blink.
+  // The headlamps lift dark ground. On a pupil that gain washes out the
+  // iris. Both materials carry the eye, on opposite sides of the LOD cut.
+  lampsAsPainted(gloss)
+  lampsAsPainted(coat)
   const reflected = vec3(.39, .53, .68).mul(uv().x).mul(night).mul(direct.mul(.45).add(.63))
     .add(vec3(.16, .067, .021).mul(uv().y).mul(light))
   // Keep the established distant brightness. At arm's length suppress

@@ -484,7 +484,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         }
         root.userData.visiting=visiting ? guest.id : undefined
         a.drawn=move
-        stand(p,site,move,t+i*.029,ground,land.liquidHeightAt,shown && t>last && t-last<.2 ? hit : undefined,games.rock)
+        stand(p,site,move,t+i*.029,ground,land.liquidHeightAt,shown && t>last && t-last<.2 ? hit : undefined,games.rock,a.self.coat.size)
         const x=p.x+offsetX,z=p.z+offsetZ
         const dist=Math.hypot(x-eye.x,p.y-eye.y,z-eye.z)
         root.visible=shown && (arriving || dist<reach)
@@ -509,7 +509,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         }
         root.position.set(x,y,z)
         root.rotation.y=p.yaw
-        rig.pose(p,rider?.handling,inView ? t : undefined)
+        rig.pose(p,rider?.handling,inView ? t : undefined,drawn)
         if (p.flick && continuous && t>last && !p.wet && Math.floor(t*9)!==Math.floor(last*9)) {
           const side=Math.cos(p.phase*.47-6*.63)>0 ? 1 : -1
           rig.tailTip.getWorldPosition(at)

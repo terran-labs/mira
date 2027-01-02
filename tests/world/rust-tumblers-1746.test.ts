@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Activity, ARES, planAres, TUMBLERS, type AresWorld, type Routine } from '../../src/world/creatures/aresFauna/plan'
-import { newTumblerState, tumblerPose } from '../../src/world/creatures/aresFauna/pose'
+import { followRoll, newTumblerState, tumblerPose, tumblerSlope } from '../../src/world/creatures/aresFauna/pose'
 
 const pad = { x: 0, z: 0 }
 const sand: AresWorld = {
@@ -17,6 +17,24 @@ const timeOf = (r: Routine, activity: Activity) => {
 }
 
 describe('individual Rust Tumblers (#1746)', () => {
+  it('keeps the tilt on the near bank as a delayed tumbler turns back onto its route', () => {
+    const bank = (x: number) => .35 * Math.abs(x - 4)
+    const dt = 1 / 60
+    const from = { x: 0, y: bank(0), z: 0 }
+    let heading = 1.5 * ARES.tumbleTurn * dt
+    // The timetable is already over the ridge. The heading catches
+    // up in frame two, well before the feet can reach the other slope.
+    for (let frame = 0; frame < 3; frame++) {
+      const next = { ...newTumblerState(), x: 8, y: bank(8) }
+      next.slope = tumblerSlope(next, bank)
+      followRoll(next, from, heading, [], dt, bank)
+      expect(next.y).toBeCloseTo(bank(next.x), 8)
+      expect(next.slope).toBeCloseTo(tumblerSlope(next, bank), 8)
+      Object.assign(from, { x: next.x, y: next.y, z: next.z })
+      heading = next.yaw
+    }
+  })
+
   it('replays individual temperaments and independent wake times from the world seed', () => {
     const rs = hill.routines
     expect(rs).toEqual(planAres(ridge, pad)!.routines)

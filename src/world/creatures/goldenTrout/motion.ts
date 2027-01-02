@@ -109,7 +109,11 @@ export function troutAt(pool: Pool, i: number, now: number, light: number,
   const x = r.x + r.dx * u - r.dz * v, z = r.z + r.dz * u + r.dx * v
   const level = pool.drop ? water(x, z) : pool.y
   const turn = look - p.heading
-  const angle = Math.atan2(r.dz, r.dx) + p.heading + watch * Math.atan2(sin(turn), cos(turn))
+  // A visitor directly behind crosses from +π to -π. Keep the full glance
+  // in front, then let it go smoothly on either flank before the sides meet.
+  const glance = Math.atan2(sin(turn), cos(turn))
+  const attention = ease(2 * (1 - Math.abs(glance) / PI))
+  const angle = Math.atan2(r.dz, r.dx) + p.heading + watch * glance * attention
   const phase = i * 2.41 + CREATURE_PLANS.goldenTrout
   const air = p.air * stretch
   return {
