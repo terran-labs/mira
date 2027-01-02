@@ -63,13 +63,15 @@ for (const mode of ['desktop', 'phone']) {
     await page.waitForTimeout(800)
     const rail = page.locator('aside.world-inspector')
     const press = locator => touch ? locator.tap() : locator.click()
-    // Whatever close control the player can see: the open panel's own X (a phone with one panel
-    // open, from v26.11.2202), else Close panels.
+    // Closing an open card returns to the card list (#2160); Close controls dismisses the rail.
     const closePanels = async () => {
-      for (const selector of ['.world-inspector .wi-card.is-open > .wi-card-close', '.world-inspector .panels-close']) {
-        const control = page.locator(selector).first()
-        if (await control.isVisible()) { await press(control); await rail.waitFor({ state: 'hidden' }); return }
+      const cardClose = page.locator('.world-inspector .wi-card.is-open > .wi-card-close').first()
+      if (await cardClose.isVisible()) {
+        await press(cardClose)
+        await page.locator('.world-inspector .panels-close').waitFor({ state: 'visible' })
       }
+      const closeAll = page.locator('.world-inspector .panels-close').first()
+      if (await closeAll.isVisible()) { await press(closeAll); await rail.waitFor({ state: 'hidden' }); return }
       assert.fail(`${mode}: no visible control closes the open panels`)
     }
     const openPanels = async () => { await press(page.locator('.inspector-toggle')); await rail.waitFor({ state: 'visible' }); await settled(page) }

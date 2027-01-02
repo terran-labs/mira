@@ -32,11 +32,14 @@ const steady = (page, ready, what) => page.waitForFunction(([ready]) => {
   return w.__steady >= 6
 }, [ready.toString()], { polling: 'raf', timeout: 60000 }).catch(error => { throw new Error(`${what}: never steady (${error.message.split('\n')[0]})`) })
 const overlaps = (a, b) => !!a && !!b && a.x < b.x + b.width - 1 && a.x + a.width > b.x + 1 && a.y < b.y + b.height - 1 && a.y + a.height > b.y + 1
-// On a phone an open panel's own X goes back to driving; with the list showing, Close panels does.
+// On touch, an open panel's X returns to the card list (#2160); Close controls returns to driving.
 async function closePanels(page) {
   const x = page.locator('aside.world-inspector .wi-card.is-open > .wi-card-close')
-  if (await x.count() && await x.first().isVisible()) await x.first().tap()
-  else await page.locator('.panels-close').tap()
+  if (await x.count() && await x.first().isVisible()) {
+    await x.first().tap()
+    await page.locator('.panels-close').waitFor({ state: 'visible' })
+  }
+  await page.locator('.panels-close').tap()
   await page.locator('aside.world-inspector').waitFor({ state: 'hidden' })
 }
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })

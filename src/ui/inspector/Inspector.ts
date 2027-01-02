@@ -271,8 +271,6 @@ export interface InspectorOptions {
    */
   phonePanels?(): boolean
   cursorCaptured?(): boolean
-  /** Phones: the open panel's X closes the panels and goes back to driving, as Close panels did. */
-  closePanels?(): void
   /** A localStorage key: which cards are open is kept there and restored on the next visit. */
   rememberOpen?: string
   /**
@@ -956,7 +954,7 @@ export class Inspector {
         const phoneHomeButton = (this.phoneHomeButton ??= makePhoneHomeButton(this.abort.signal))
         body.append(phoneHomeButton)
       }
-      card.append(head, this.panelClose(), body)
+      card.append(head, this.panelClose(card, section.title), body)
       const sectionRows = new Map<string, { row: HTMLElement; sync(value: ParamValue): void; def: PropertyDef }>()
       for (const [id, entry] of this.rows) if (!beforeRows.has(id)) sectionRows.set(id, entry)
       const sectionSyncs = this.presetSyncs.slice(beforeSyncs)
@@ -1178,7 +1176,7 @@ export class Inspector {
     const head = document.createElement('button'); head.type = 'button'; head.className = 'wi-head'; head.dataset.wi = 'toggle'; head.setAttribute('aria-expanded', 'false')
     head.innerHTML = CARD_HEAD; head.querySelector('h3')!.textContent = title
     body.classList.add('wi-body'); body.hidden = true; body.inert = true
-    card.append(head, this.panelClose(), body)
+    card.append(head, this.panelClose(card, title), body)
     const extra = { ...options, id, card, summary }
     this.extras.set(id, extra)
     this.place(extra)
@@ -2113,11 +2111,14 @@ export class Inspector {
     }
     frame = requestAnimationFrame(step)
   }
-  /** The X an open panel shows on a phone (hidden elsewhere by phone-panels.css). */
-  private panelClose(): HTMLButtonElement {
+  /** The X an open panel shows on a touch screen to return to the card list (hidden elsewhere by phone-panels.css). */
+  private panelClose(card: HTMLElement, title: string): HTMLButtonElement {
     const close = document.createElement('button'); close.type = 'button'; close.className = 'wi-card-close card-close'
-    close.setAttribute('aria-label', 'Close controls'); close.dataset.tip = 'Close controls'; close.innerHTML = CARD_CLOSE
-    close.addEventListener('click', () => this.options.closePanels?.(), { signal: this.abort.signal })
+    const label = `Close ${title}`
+    close.setAttribute('aria-label', label); close.dataset.tip = label; close.innerHTML = CARD_CLOSE
+    close.addEventListener('click', () => {
+      if (card.classList.contains('is-open')) this.tap(card)
+    }, { signal: this.abort.signal })
     return close
   }
   /** Single-panel mode is on: one card at a time, alone on screen. Not while searching, which opens every card with a match. */
@@ -2186,6 +2187,7 @@ export class Inspector {
    */
   private backToList(card: HTMLElement): void {
     this.panelMotion?.(); this.glideStop?.(); this.settle()
+    if (!card.classList.contains('is-open')) return
     const stack = this.element.querySelector<HTMLElement>('.wi-cards')!
     const land = () => { this.toggle(card, false); stack.scrollTop = this.listScroll; this.syncSingle() }
     if (!this.open || this.element.hidden || this.reduced || card.dataset.section === 'performance') { land(); return }

@@ -53,8 +53,10 @@ for(const device of ['iPhone 14','iPad Pro 11 landscape']) {
   assert.ok(await page.evaluate(()=>(visualViewport?.scale??1)<=1.01))
   await page.screenshot({path:`tests/ui/artifacts/selection-controls/${device.replaceAll(' ','-')}-editing.png`})
   await page.locator('aside.world-inspector .wi-search').fill('');await page.locator('aside.world-inspector .wi-search').blur()
-  // Panels hides while they are open (v26.11.2117): close them with the control a player has.
-  await page.locator('aside.world-inspector .wi-card.is-open > .wi-card-close, aside.world-inspector .panels-close').filter({visible:true}).first().tap()
+  // Closing an open card returns to the card list (#2160); Close controls dismisses the rail.
+  const cardClose=page.locator('aside.world-inspector .wi-card.is-open > .wi-card-close').first()
+  if(await cardClose.isVisible()){await cardClose.tap();await page.locator('aside.world-inspector .panels-close').waitFor({state:'visible'})}
+  await page.locator('aside.world-inspector .panels-close').tap()
   await page.locator('aside.world-inspector').waitFor({state:'hidden'})
   const gear=page.locator('.gear-selector button:visible').first()
   if(await gear.count())await gear.tap()

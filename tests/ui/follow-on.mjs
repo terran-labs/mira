@@ -126,9 +126,10 @@ for (const mode of (process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop','ip
       await page.mouse.click(at[0],at[1])
     }
     else {
-      // Panels hides while they are open (v26.11.2117): close them with the control a player has.
-      const close=page.locator('aside.world-inspector .wi-card.is-open > .wi-card-close, aside.world-inspector .panels-close').filter({visible:true}).first()
-      await close.tap()
+      // Closing an open card returns to the card list (#2160); Close controls dismisses the rail.
+      const cardClose=page.locator('aside.world-inspector .wi-card.is-open > .wi-card-close').first()
+      if(await cardClose.isVisible()){await cardClose.tap();await page.locator('aside.world-inspector .panels-close').waitFor({state:'visible'})}
+      await page.locator('aside.world-inspector .panels-close').tap()
     }
     await page.locator('aside.world-inspector').waitFor({state:'hidden'})
     assert.ok(await page.locator('.performance-recommendation').isVisible(),'notice remains visible while driving')
