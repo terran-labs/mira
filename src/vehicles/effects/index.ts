@@ -577,7 +577,9 @@ class EffectWorld implements System {
     this.syncHeadlightsImmediate()
   }
   prepareWorldDraw(){
+    // A graphics change prepares both halves of the ground light, whatever this frame needs.
     if(this.game.isApplyingQuality)this.syncHeadlightsImmediate()
+    else this.pools.leaveIdleHalf(mayHaveWaterSplit())
   }
   private syncHeadlightsImmediate(){
     for(let i=0;i<this.vehicleList.length;i++)this.vehicleList[i].syncHeadlightAttachmentImmediate()

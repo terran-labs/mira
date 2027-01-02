@@ -53,6 +53,7 @@
 import * as T from 'three/webgpu'
 import { Fn, If, attribute, clamp, dot, float, inverseSqrt, max, min, mix, positionGeometry, uniform, varying, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
+import { WAVE_MAX_AMPLITUDE } from '../../../shared/water/waves'
 import { applyCurve } from '../../world/curve'
 import { cameraInPocket, cameraInWater, cameraInWaterNode } from '../../world/water/daylight'
 import { lampLightThroughWater, waterSight } from '../../world/water/sight'
@@ -429,6 +430,9 @@ export class GroundPools {
   private cachedGroundAt: ((x: number, z: number) => number) | undefined = undefined
   /** Pools drawn last frame, for checks. */
   drawn = 0
+  /** Whether any of the last light laid can fall under water, and whether any above it or less than a wave below. */
+  private wet = false
+  private dry = true
   /** Stationary frames served directly from the cached vertex/index buffers, for checks (#1560). */
   cacheHits = 0
   /** Vertex count written on the most recent buffer rebuild, for checks (#1560). */
@@ -470,7 +474,8 @@ export class GroundPools {
     // Pools on the far side of the water from the camera (a submerged lamp's pool on the bed seen
     // from above, or a pool on land seen from under the water): drawn before the water, so the
     // water refracts and tints them as it does the bed itself. Same geometry and material, drawn
-    // twice, each pool in exactly one of the two via object.userData.waterFarHalf.
+    // twice, each pool in exactly one of the two via object.userData.waterFarHalf. A half with
+    // nothing to draw is left out (leaveIdleHalf).
     this.beyond = new T.Mesh(geometry, mat)
     this.beyond.userData.waterFarHalf = true
     this.beyond.name = "Other vehicles' headlight pools beyond the water"
@@ -627,7 +632,7 @@ export class GroundPools {
       }
     }
     let n = kept.room, vertexCount = kept.corners, indexCount = kept.indices
-    let anyWater = false
+    let anyWater = false, anyShallow = false
     const d = this.data, indices = this.indices, gridMap = this.gridMap
     for (let si = 0; si < activeCount; si++) {
       if (n >= this.capacity) break
@@ -791,6 +796,7 @@ export class GroundPools {
             const waterSurface = !onFloor && hasGroundAt ? heightAt(x, z) : y
             const isUnder = !onFloor && hasGroundAt && y < waterSurface - 0.01
             if (isUnder) anyWater = true
+            if (!(waterSurface - y > WAVE_MAX_AMPLITUDE)) anyShallow = true
             d[o + POS] = x; d[o + POS + 1] = y + patchLift; d[o + POS + 2] = z
             d[o + UP] = 1
             // The driver's own pool from the seat eases in over its first metres (#858) and recovers
@@ -1126,7 +1132,7 @@ export class GroundPools {
       }
       if (mouth !== null) kept.shine(mouth, cave!, this.capacity - 1, lx, ly, lz, ax, ay, az, cosSpread, reach, strength, near0, near1, farRatio, submerged === 0 ? 1 : scale, tintAt, hillAt)
     }
-    const first = kept.lit ? 0 : kept.indices, corners = kept.corners
+    const first = kept.lit ? 0 : kept.indices, corners = kept.corners, patches = kept.indices
     if (!kept.lit) n -= kept.room
     kept.end()
     if (!n) {
@@ -1165,6 +1171,9 @@ export class GroundPools {
       }
     }
     this.drawn = n
+    this.wet = anyWater && !anyShallow
+    this.dry = !anyWater || kept.lit
+    if (anyWater && anyShallow) this.findSides(patches, indexCount)
     this.lastVertexCount = vertexCount
     const geometry = this.mesh.geometry
     geometry.setDrawRange(n ? first : 0, n ? indexCount - first : 3)
@@ -1178,6 +1187,37 @@ export class GroundPools {
     index.clearUpdateRanges()
     index.addUpdateRange(fromIndex, indexCount - fromIndex)
     index.needsUpdate = true
+  }
+
+  /**
+   * Light that lies wholly on one side of the water is black in one of the two meshes: that one is left out (#1549).
+   * Each pixel takes its side from the corners' own depths and from the camera's side, so those two decide here as well.
+   * Ask after every system's update, when the camera's side is the one this frame is drawn with. `split` is false in a
+   * world without water. With no light laid both stay as they are: a covered preparation may be showing them.
+   */
+  leaveIdleHalf(split: boolean): void {
+    if (this.drawn === 0) return
+    const inWater = cameraInWater.value > 0
+    this.mesh.visible = !split || (inWater ? this.wet : this.dry)
+    this.beyond.visible = split && (inWater ? this.dry : this.wet)
+  }
+
+  /**
+   * On which sides of the water these triangles can show light. A patch is a whole rectangle round its light, so its corners
+   * often stand on a shore that the lamp does not reach: only triangles that may be lit count. Less than the highest wave
+   * under water counts as both sides.
+   */
+  private findSides(from: number, to: number): void {
+    const d = this.data, index = this.indices
+    for (let k = from; k < to && !(this.wet && this.dry); k += 3) {
+      const a = index[k] * STRIDE, b = index[k + 1] * STRIDE, c = index[k + 2] * STRIDE
+      const da = d[a + WATER_DELTA], db = d[b + WATER_DELTA], dc = d[c + WATER_DELTA]
+      const wet = !this.wet && (da > 0 || db > 0 || dc > 0)
+      const dry = !this.dry && !(da > WAVE_MAX_AMPLITUDE && db > WAVE_MAX_AMPLITUDE && dc > WAVE_MAX_AMPLITUDE)
+      if (!(wet || dry) || unlit(d, a, b, c)) continue
+      if (wet) this.wet = true
+      if (dry) this.dry = true
+    }
   }
 
   /**
@@ -1200,6 +1240,31 @@ export class GroundPools {
     clearActivePoolLight()
     this.mesh.removeFromParent(); this.beyond.removeFromParent(); this.mesh.dispose(); this.beyond.dispose(); this.mesh.geometry.dispose(); (this.mesh.material as T.Material).dispose()
   }
+}
+
+/** Metres a triangle has to stand clear of the light before it counts as outside: far more than rounding can move a corner. */
+const UNLIT_CLEAR = 0.05
+/**
+ * Whether none of a triangle is in its lamp's light, which ends at the spread and at the reach (poolMaterial). The light is
+ * convex, so a plane with all of it on one side and the triangle on the other proves that: one across the reach, or one
+ * that touches the cone. Both face the triangle's middle. False when neither proves it, lit or not.
+ */
+function unlit(d: Float32Array, a: number, b: number, c: number): boolean {
+  const lx = d[a + LAMP], ly = d[a + LAMP + 1], lz = d[a + LAMP + 2], cos = d[a + LAMP + 3]
+  const ax = d[a + AXIS], ay = d[a + AXIS + 1], az = d[a + AXIS + 2], reach = d[a + AXIS + 3]
+  const mx = (d[a + POS] + d[b + POS] + d[c + POS]) / 3 - lx, my = (d[a + POS + 1] + d[b + POS + 1] + d[c + POS + 1]) / 3 - ly, mz = (d[a + POS + 2] + d[b + POS + 2] + d[c + POS + 2]) / 3 - lz
+  const length = Math.sqrt(mx * mx + my * my + mz * mz)
+  if (length > reach && cornersPast(d, a, b, c, mx / length, my / length, mz / length) > reach + UNLIT_CLEAR) return true
+  const along = mx * ax + my * ay + mz * az, sx = mx - ax * along, sy = my - ay * along, sz = mz - az * along, side = Math.sqrt(sx * sx + sy * sy + sz * sz)
+  // A cone of 90 degrees or more to a side would not be convex; no lamp opens that wide.
+  if (!(cos > 0) || side < 1e-4) return false
+  const sin = Math.sqrt(1 - cos * cos), out = cos / side
+  return cornersPast(d, a, b, c, sx * out - ax * sin, sy * out - ay * sin, sz * out - az * sin) > UNLIT_CLEAR
+}
+/** How far the nearest corner of a triangle lies in a direction, from its lamp. */
+function cornersPast(d: Float32Array, a: number, b: number, c: number, nx: number, ny: number, nz: number): number {
+  return Math.min(nx * d[a + POS] + ny * d[a + POS + 1] + nz * d[a + POS + 2], nx * d[b + POS] + ny * d[b + POS + 1] + nz * d[b + POS + 2], nx * d[c + POS] + ny * d[c + POS + 1] + nz * d[c + POS + 2])
+    - nx * d[a + LAMP] - ny * d[a + LAMP + 1] - nz * d[a + LAMP + 2]
 }
 
 function dryAt(d: Float32Array, map: Int32Array | null, first: number, g: number): boolean {
