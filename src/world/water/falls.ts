@@ -880,13 +880,14 @@ export function suppressFallRibbonSpans(
       const dist = Math.hypot(pts[i].x - span.lip.x, (pts[i].y - lipY) * 1.5, pts[i].z - span.lip.z)
       if (dist < bestLip) { bestLip = dist; lipIdx = i }
     }
-    // Match foot point downstream of lipIdx.
+    // Match foot point downstream of lipIdx, never stopping while still above the plunge foot.
     const run = Math.hypot(span.foot.x - span.lip.x, span.foot.z - span.lip.z)
+    while (lipIdx > 0 && pts[lipIdx].y < lipY - 0.15) lipIdx--
     let footIdx = Math.min(pts.length - 1, lipIdx + 1)
     let bestFoot = Infinity
     for (let i = lipIdx + 1; i < pts.length; i++) {
       const horiz = Math.hypot(pts[i].x - span.lip.x, pts[i].z - span.lip.z)
-      if (pts[i].y <= span.foot.y + 0.25) {
+      if (pts[i].y <= span.foot.y + 0.15) {
         const dist = Math.hypot(pts[i].x - span.foot.x, (pts[i].y - span.foot.y) * 1.5, pts[i].z - span.foot.z)
         if (dist < bestFoot) { bestFoot = dist; footIdx = i }
         if (horiz > run + 3.0) break
@@ -894,18 +895,19 @@ export function suppressFallRibbonSpans(
         footIdx = i
       }
     }
+    while (footIdx + 1 < pts.length && pts[footIdx].y > span.foot.y + 0.15) footIdx++
     if (footIdx <= lipIdx) continue
     const lipS = baseArc[lipIdx]
     const footS = baseArc[footIdx]
     const totalS = baseArc[baseArc.length - 1]
     const dropLen = footS - lipS
     if (dropLen < 0.8) continue
-    // Fade the ribbon out upstream BEFORE the lip shoulder (inside the fall sheet's 1.4 m rounded lead-in)
-    // and hold strict 0 across the entire drop face [lipS - 0.5, footS + 0.5], resuming past the plunge foot.
-    const zeroStart = Math.max(0, lipS - 0.5)
-    const zeroEnd = Math.min(totalS, footS + 0.5)
-    const fadeInStart = Math.max(0, zeroStart - 1.2)
-    const fadeOutEnd = Math.min(totalS, zeroEnd + 1.2)
+    // Fade the ribbon out upstream BEFORE the lip shoulder (inside the fall sheet's rounded lead-in)
+    // and hold strict 0 across the entire drop face [lipS - 0.65, footS + 0.65], resuming past the plunge foot.
+    const zeroStart = Math.max(0, lipS - 0.65)
+    const zeroEnd = Math.min(totalS, footS + 0.65)
+    const fadeInStart = Math.max(0, zeroStart - 1.1)
+    const fadeOutEnd = Math.min(totalS, zeroEnd + 1.1)
     intervals.push({ lipS, footS, fadeInStart, zeroStart, zeroEnd, fadeOutEnd })
     splitTargets.push(fadeInStart, zeroStart, zeroEnd, fadeOutEnd)
   }
@@ -919,8 +921,8 @@ export function suppressFallRibbonSpans(
   for (let i = 1; i < pts.length; i++) {
     const s0 = baseArc[i - 1], s1 = baseArc[i], seg = s1 - s0
     const a = pts[i - 1], b = pts[i]
-    while (ti < splitTargets.length && splitTargets[ti] <= s0 + 0.08) ti++
-    while (ti < splitTargets.length && splitTargets[ti] < s1 - 0.08 && seg > 1e-5) {
+    while (ti < splitTargets.length && splitTargets[ti] <= s0 + 0.005) ti++
+    while (ti < splitTargets.length && splitTargets[ti] < s1 - 0.005 && seg > 1e-5) {
       const f = (splitTargets[ti] - s0) / seg
       outPts.push({
         x: a.x + (b.x - a.x) * f,
@@ -953,7 +955,7 @@ export function suppressFallRibbonSpans(
     for (let k = 0; k < intervals.length; k++) {
       const iv = intervals[k]
       if (s <= iv.fadeInStart || s >= iv.fadeOutEnd) continue
-      if (s >= iv.zeroStart - 1e-4 && s <= iv.zeroEnd + 1e-4) {
+      if (s >= iv.zeroStart - 0.02 && s <= iv.zeroEnd + 0.02) {
         keep = 0
         break
       }
@@ -1098,7 +1100,7 @@ export function buildFallSheet(
     else { uDirX = outDirX; uDirZ = outDirZ }
     // Avoid sharp backward hooks when a river bends violently right at a lip.
     if (uDirX * outDirX + uDirZ * outDirZ < 0.35) { uDirX = outDirX; uDirZ = outDirZ }
-    const desiredLead = Math.min(1.4, Math.max(0.5, run * 0.26))
+    const desiredLead = Math.min(1.5, Math.max(0.85, run * 0.28))
     let leadIn = desiredLead
     for (let step = 1; step <= 6; step++) {
       const d = (desiredLead * step) / 6

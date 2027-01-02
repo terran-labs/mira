@@ -105,6 +105,7 @@ describe('#2094 universal single-surface waterfalls across Tropic, Alpine, and M
           if (drop < 2.5 || run < 0.2) continue
           const dirX = dx / run, dirZ = dz / run
           let overlapping = 0
+          let sampleDiag = ''
           for (let t = 0; t < idx.count; t += 3) {
             const a = idx.getX(t), b = idx.getX(t + 1), c = idx.getX(t + 2)
             const cx = (pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3
@@ -117,10 +118,15 @@ describe('#2094 universal single-surface waterfalls across Tropic, Alpine, and M
             const lat = Math.abs(-rx * dirZ + rz * dirX)
             if (along > -1 && along < run + 1 && lat < span.width * 0.5) {
               const avgFade = (conf.getY(a) + conf.getY(b) + conf.getY(c)) / 3
-              if (avgFade > 0.05) overlapping++
+              if (avgFade > 0.05) {
+                overlapping++
+                if (!sampleDiag) {
+                  sampleDiag = ` (lip=${span.lip.y.toFixed(2)} foot=${span.foot.y.toFixed(2)} run=${run.toFixed(2)} triY=${cy.toFixed(2)} along=${along.toFixed(2)} lat=${lat.toFixed(2)} fade=${avgFade.toFixed(3)})`
+                }
+              }
             }
           }
-          expect(overlapping, `${planet} ${seed} river ${ri} ribbon overlap behind fall`).toBe(0)
+          expect(overlapping, `${planet} ${seed} river ${ri} ribbon overlap behind fall${sampleDiag}`).toBe(0)
         }
 
         ribbon.dispose()
