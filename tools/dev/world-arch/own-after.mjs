@@ -3,6 +3,7 @@
  *
  *   node tools/dev/world-arch/own-after.mjs <out-dir> sky <alpine|volcanic> <desktop|phone>
  *   node tools/dev/world-arch/own-after.mjs <out-dir> pair <desktop|phone> [night] [dusk] [day]
+ *   node tools/dev/world-arch/own-after.mjs <out-dir> ground <volcanic|ice> <desktop|phone> [day] [low] [night]
  *   node tools/dev/world-arch/own-after.mjs <out-dir> wet <desktop|phone> [--day]
  *   node tools/dev/world-arch/own-after.mjs <out-dir> <ways|circle|faces|approach> <desktop|phone>
  *   node tools/dev/world-arch/own-after.mjs <out-dir> drive <volcanic|archipelago> <held|on>
@@ -30,6 +31,10 @@
  *   drawn from, and as drawn, by laying a piece of the one frame on the other. A sky turns by itself while the picture gives way, by night
  *   up to four pixels, so that turn is said and taken off; it fails if more than JUMP is left. Then how much lighter each is than the sky beside it, and SEEN if that is enough to see.
  *   pair-desktop-sun, taken before the desktop's dusk: a low sun in the ring from near it, and `-off` from 12 m, where its disc stands further from the middle of its glow. A GLOW line says how far.
+ * ground: does the land change as the picture gives way to it? Into Fire from Glacial or into Glacial from the Moon, held as in the game, the eye
+ *   3.5 m before the ring and turned a little down. ground-<recipe>-<size>-<when>-`before`, `mid` and `after` as in `pair`, `-settled` 2.5 s on, and `-both`.
+ *   GROUND lines: the mean colour, 0 to 255, and how much it varies, of the same pixels in both, by how far off the land in them is. What the car
+ *   and the deck cover is left out. `when` is that world's own sun: day 40 degrees up or as near as it comes, low 6, night 35 under.
  * wet: a ring over a mountain tarn on Tropic without bases, with the sea raised. The back causeway reaches the
  *   far rim of the tarn. Pass --day to skip the second pair of drives after dark.
  *   By day and after dark, wet-<size>-<day|dark>-: `front`, `back`, `causeway-to-ring` (an eye 1.6 m over the back causeway),
@@ -530,6 +535,51 @@ function installPair(readSky, makeTools, pastStone, { HALF, SEEN, RING }) {
   }
 }
 
+/** In the page, after installPair: `stage.ground`, the same pixels of two pictures against each other, by how far off the land in them lies. */
+function installGround() {
+  const { mira, __stage: stage, __archShots: shots } = window, { terrain, worldArch: arch } = mira, V = mira.game.camera.position.constructor, Q = mira.game.camera.quaternion.constructor
+  const BINS = [8, 15, 30, 60, 100, 150, 300, 900]
+  stage.ground = async (name, { before, after }, round) => {
+    const pixels = async n => {
+      const p = shots.pictures.find(q => q.name === `${name}-${n}`); await p.ready
+      if (!p.bitmap) throw new Error(`no picture ${name}-${n}: ${p.error}`)
+      const { width: w, height: h } = p.bitmap, ink = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true })
+      ink.drawImage(p.bitmap, 0, 0)
+      return { w, h, data: ink.getImageData(0, 0, w, h).data }
+    }
+    const [a, b] = [await pixels('before'), await pixels('after')], { w, h } = a, turn = new Q(...after.turn), back = turn.clone().invert(), eye = after.at
+    const { p, n } = arch.standing.pose, size = terrain.wrapSize ?? 0, near = d => (size > 0 ? d - Math.round(d / size) * size : d)
+    const car = mira.player.object.position, c = new V(near(car.x - eye[0]), car.y - eye[1], near(car.z - eye[2])).applyQuaternion(back), carAt = [-c.x / c.z * after.P[0], -c.y / c.z * after.P[1]], carWide = c.z < 0 ? 4 / -c.z * after.P[1] : 0
+    const rows = new Map()
+    for (let j = 4; j < h; j += 4) for (let i = 4; i < w; i += 4) {
+      const x = i / w * 2 - 1, y = 1 - j / h * 2
+      if (Math.hypot((x - carAt[0]) * after.P[1] / after.P[0], y - carAt[1]) < carWide) continue
+      const d = new V(x / after.P[0], y / after.P[1], -1).normalize().applyQuaternion(turn), flat = Math.hypot(d.x, d.z), rise = d.y / flat
+      let far = 2, last = 2
+      const over = s => eye[1] + rise * s + (Number.isFinite(round) ? s * s / 2 / round : 0) - terrain.heightAt(eye[0] + d.x / flat * s, eye[2] + d.z / flat * s)
+      while (far < 900 && over(far) > 0) { last = far; far *= 1.03 }
+      let called = 'the sky'
+      if (far < 900) {
+        for (let k = 0; k < 6; k++) { const half = (last + far) / 2; if (over(half) > 0) last = half; else far = half }
+        const px = eye[0] + d.x / flat * far, pz = eye[2] + d.z / flat * far, dx = near(px - p[0]), dz = near(pz - p[2]), out = dx * n[0] + dz * n[2], side = dx * n[2] - dz * n[0]
+        // The deck and its ramps, in this world's own stone.
+        if (Math.abs(out) < 24 && Math.abs(side) < 15) continue
+        const k = BINS.findIndex(v => far < v)
+        called = `${k > 0 ? BINS[k - 1] : 0} to ${BINS[k]} m${terrain.liquidKindAt(px, pz) ? ', liquid' : ''}`
+      } else if (d.y < 0.01) continue
+      const r = rows.get(called) ?? { called, n: 0, a: [0, 0, 0], b: [0, 0, 0], la: 0, lb: 0, ka: 0, kb: 0 }, at = (j * w + i) * 4, light = q => q.data[at] * 0.2126 + q.data[at + 1] * 0.7152 + q.data[at + 2] * 0.0722, [l, m] = [light(a), light(b)]
+      for (let k = 0; k < 3; k++) { r.a[k] += a.data[at + k]; r.b[k] += b.data[at + k] }
+      r.n++; r.la += l; r.ka += l * l; r.lb += m; r.kb += m * m
+      rows.set(called, r)
+    }
+    const wide = (sum, squares, n) => Math.sqrt(Math.max(0, squares / n - (sum / n) ** 2))
+    return {
+      seed: mira.params.get('world.seed').value, exposure: mira.game.renderer.toneMappingExposure,
+      rows: [...rows.values()].filter(r => r.n >= 60).sort((q, r) => parseFloat(q.called) - parseFloat(r.called) || 0).map(r => ({ called: r.called, n: r.n, a: r.a.map(v => v / r.n), b: r.b.map(v => v / r.n), sa: wide(r.la, r.ka, r.n), sb: wide(r.lb, r.kb, r.n) })),
+    }
+  }
+}
+
 /**
  * Of a sky hour by hour (`stage.skies`), the hour, where before the ring to stand and the way to look, degrees to the right of straight in and up, with
  * the most in the frame: planets over the land and clear of the stone, large and lit before small, and with `sunny` the sun as well. Whatever it counts is there
@@ -934,7 +984,7 @@ else process.exit(await main())
 async function main() {
   const base = (process.env.NEXUS_URL ?? '').replace(/\/$/, ''), [dir, kind, ...rest] = process.argv.slice(2)
   const ownBuilds = kind === 'entry' || kind === 'shaders'
-  if (!dir || !['sky', 'pair', 'wet', 'ways', 'circle', 'faces', 'approach', 'drive', 'film', 'entry', 'shaders', 'worlds'].includes(kind) || (!ownBuilds && !base)) { console.error('name a folder and a run: sky, pair, wet, ways, circle, faces, approach, drive, film, entry, shaders or worlds; and set NEXUS_URL for all but entry and shaders'); return 2 }
+  if (!dir || !['sky', 'pair', 'ground', 'wet', 'ways', 'circle', 'faces', 'approach', 'drive', 'film', 'entry', 'shaders', 'worlds'].includes(kind) || (!ownBuilds && !base)) { console.error('name a folder and a run: sky, pair, ground, wet, ways, circle, faces, approach, drive, film, entry, shaders or worlds; and set NEXUS_URL for all but entry and shaders'); return 2 }
   let ending = false
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGALRM']) process.on(signal, async () => {
     // A stop may come twice, from the clock round this and from the job's own shell.
@@ -948,7 +998,7 @@ async function main() {
   const out = path.resolve(dir), checks = [], errors = new Set(), heard = []
   await mkdir(out, { recursive: true })
   const check = (ok, what) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${what}`); checks.push(!!ok) }
-  if (!['sky', 'pair', 'wet', 'ways', 'circle', 'faces', 'approach', 'worlds'].includes(kind)) {
+  if (!['sky', 'pair', 'ground', 'wet', 'ways', 'circle', 'faces', 'approach', 'worlds'].includes(kind)) {
     if (ownBuilds) await entry(out, rest, check, kind === 'shaders').catch(error => check(false, `${kind}: ${error?.message ?? error}`))
     else await drive(base, out, rest, kind === 'film', check)
     return checks.every(Boolean) && checks.length ? 0 : 1
@@ -1043,6 +1093,7 @@ async function main() {
     else if (kind === 'approach') await approach(...rest)
     else if (kind === 'sky') await sky(...rest)
     else if (kind === 'pair') await pair(...rest)
+    else if (kind === 'ground') await ground(...rest)
     else if (kind === 'worlds') await worlds(...rest)
     else await wet(rest[0], rest.includes('--day'))
   } catch (error) { check(false, String(error?.message ?? error)) } finally {
@@ -1656,6 +1707,46 @@ async function main() {
       } catch (error) { check(false, `${name}: ${error?.message ?? error}`) }
       for (const context of browser.contexts()) await context.close().catch(() => {})
     }
+  }
+
+  async function ground(recipe, size, ...asked) {
+    const WHEN = { day: 40, low: 6, night: -35 }, FROM = { volcanic: 'ice.526290~v=1,world.arch=1', ice: 'moon.594610~v=1,world.arch=1' }, parts = asked.length ? asked : Object.keys(WHEN)
+    if (!FROM[recipe] || !SIZES[size] || parts.some(p => !(p in WHEN))) throw new Error(`no such ground: ${recipe} ${size} ${parts.join(' ')}`)
+    const eye = { side: 1, out: 3.5, across: 0, over: EYE.over, fov: EYE.fov[size], up: -7 }
+    const part = async when => {
+      const name = `ground-${recipe}-${size}-${when}`, { page } = await enter(name, FROM[recipe], size, 3)
+      await ringUp(page)
+      await page.evaluate(`(${installPair})(${skyPlanets}, ${pictureTools}, ${pastStone}, ${JSON.stringify({ HALF, SEEN, RING })})`)
+      await page.evaluate(`(${installGround})()`)
+      await light(page, when === 'night' ? DARK : DAY)
+      await park(page, 40, 0)
+      await page.evaluate(how => window.__stage.byRing(how), { ...eye, out: 9, up: 0 })
+      if (!await openingWhole(page)) throw new Error('the picture was not whole')
+      // Each hour once, then between the two that stand round the height asked for.
+      const skies = hours => page.evaluate(hours => window.__stage.skies(hours, 1), hours), want = WHEN[when], off = s => Math.abs(s.sun.up - want)
+      const day = await skies(Array.from({ length: 24 }, (_, i) => i))
+      const between = day.flatMap((a, i) => { const b = day[(i + 1) % 24], k = (want - a.sun.up) / (b.sun.up - a.sun.up); return k > 0 && k < 1 ? [a.hour + k] : [] })
+      const best = [...day, ...(between.length ? await skies(between) : [])].sort((a, b) => off(a) - off(b))[0]
+      await page.evaluate(hour => window.__stage.farHour(hour, false), best.hour)
+      await sleep(500)
+      const whole = await openingWhole(page)
+      await page.evaluate(how => window.__stage.byRing(how), eye)
+      await sleep(1500)
+      const round = await page.evaluate(() => window.mira.worldArch.view.farRadius)
+      const { before, after, held, late } = await page.evaluate(how => window.__stage.cross(how), { name, side: 1, speed: 12, limit: 60000 })
+      if (late || !before || !after) throw new Error(`the car did not get through in 60 s: ${JSON.stringify({ late, before: !!before, held })}`)
+      check(whole && held?.how === 'arch' && after.recipe === recipe && before.ground, `${name}: the picture was whole and the car came out there (${after.recipe}), held for ${ms(held?.released)}`)
+      const told = await page.evaluate(([name, told, round]) => window.__stage.ground(name, told, round), [name, { before, after }, round])
+      await sleep(2500)
+      await page.evaluate(async name => { window.__stage.wanted.push(name); await window.__stage.frames(4) }, `${name}-settled`)
+      console.log(`HOUR ${name}: seed ${told.seed}, ${best.hour.toFixed(2)} h, its sun ${best.sun.up.toFixed(1)} deg up; exposure ${told.exposure.toFixed(3)}; load ${load().toFixed(1)}`)
+      for (const r of told.rows) console.log(`GROUND ${name}: ${r.called}, ${r.n} places: picture ${r.a.map(v => v.toFixed(0)).join(' ')} varies ${r.sa.toFixed(1)}; world ${r.b.map(v => v.toFixed(0)).join(' ')} varies ${r.sb.toFixed(1)}; apart ${r.a.map((v, i) => (r.b[i] - v).toFixed(0)).join(' ')}`)
+      check(told.rows.length > 2, `${name}: land was measured at ${told.rows.length} distances`)
+      await writeFile(path.join(out, `${name}-both.png`), Buffer.from(await page.evaluate(names => window.__stage.both(names), [`${name}-before`, `${name}-after`]), 'base64'))
+      await save(page, a => `level ${a.level}, sun ${a.sun?.toFixed?.(0) ?? 'unknown'} deg up`)
+    }
+    // One at a time: several pages in one Chrome starve each other's frames.
+    for (const when of parts) await part(when).catch(error => check(false, `ground-${recipe}-${size}-${when}: ${error?.message ?? error}`)).finally(async () => { for (const context of browser.contexts()) await context.close().catch(() => {}) })
   }
 
   async function wet(size, dayOnly) {
