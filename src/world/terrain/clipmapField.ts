@@ -12,7 +12,7 @@ import { iceLight } from '../sky/glacialOrbitNodes'
 import { AO_LEAST, CAVITY_UNPACK, type CavityField, cachedCavitySteps, cachedShade, packCavity, shadeSteps } from './cavity'
 import { wideSkyOn } from '../weather/skyReach'
 import { fireSoilGrid, hasFireDeposit } from './fireSoil'
-import { LITTER_MARK, markFernGaps, markFireLitter, SOIL_STEP } from './fireLitter'
+import { LITTER_MARK, markFireLitter, SOIL_STEP } from './fireLitter'
 import { CANOPY_SCALE, ROAD_STEPS, canopyCoverSteps, packRoadCanopy } from './canopyCover'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
 import { realHoleState } from './caves/realHoles'
@@ -407,10 +407,7 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
   for (let i = n * row, end = heights.length; i < end; i++) {
     if (heights[i] > top) top = heights[i]
   }
-  if (soil) {
-    markFireLitter(data, rgba)
-    markFernGaps(data, rgba)
-  }
+  if (soil) markFireLitter(data, rgba)
   if (data.riftTraffic?.deepCuts) {
     shadeCuts(data, rgba, data.riftTraffic.deepCuts)
     if (!canopy) packCutCover(data, rgba, data.riftTraffic.deepCuts)
@@ -542,9 +539,8 @@ const unpackCanopy = (p: GroundNode) => p.z.sub(p.z.floor()).mul(1 / CANOPY_SCAL
 const unpackSoil = (p: GroundNode) => {
   const fraction = p.z.fract().toVar()
   const code = fraction.mul(1 / SOIL_STEP).round().toVar()
-  const flag = fraction.sub(code.mul(SOIL_STEP)).mul(1 / LITTER_MARK).round().toVar()
-  const gap = flag.negate().clamp(0, 1)
-  return vec3(code.mul(1 / 254), flag.add(gap.mul(2)), gap.oneMinus())
+  const litter = fraction.sub(code.mul(SOIL_STEP)).mul(1 / LITTER_MARK).round()
+  return vec2(code.mul(1 / 254), litter)
 }
 const foldBit = (p: GroundNode) => p.y.fract().mul(FOLD_SCALE).fract().mul(2)
 /** (volcanic share, occlusion, signed cavity) of one atlas texel, while the cavity bake is in it. */
@@ -603,7 +599,6 @@ export class ClipmapField {
   /** 1 while the atlas carries the baked cavity light (terrain.cavityAO): set only through setCavity, with the atlas. */
   readonly cavity = uniform(0)
   private readonly fireFolds = uniform(0)
-  private readonly fernLayer = uniform(0)
   /** One-way compile-time latch: stays false on Minimal..High (microGain === 0) to omit vertex micro-relief WGSL. */
   private microInGraph = false
   private readonly microListeners = new Set<() => void>()
@@ -645,7 +640,6 @@ export class ClipmapField {
     if (this.atlas.image.width !== n) this.atlas.dispose()
     this.data = data
     this.fireFolds.value = data.fireRegions ? 1 : 0
-    this.fernLayer.value = 'fireCountry' in data && data.fireCountry ? 1 : 0
     this.revision++
     const deferCavity = Boolean(options?.deferCavity)
     const wantCavity = deferCavity ? false : (this.cavity.value > 0.5 || this._cavityPending)
@@ -1159,8 +1153,7 @@ export class ClipmapField {
       // Cave skins and launch shelves keep the original glass. A far
       // terrain chunk is another sample of the same outdoor surface.
       soil: Fn(() => select(inset.lessThan(.5).or(inset.sub(2).abs().lessThan(.5)),
-        interpolateTri(unpackSoil(corner), unpackSoil(b), unpackSoil(c)), vec3(0)))().toVarying('vClipSoil'),
-      fernLayer: this.fernLayer,
+        interpolateTri(unpackSoil(corner), unpackSoil(b), unpackSoil(c)), vec2(0)))().toVarying('vClipSoil'),
       canopy: Fn(() => interpolateTri(unpackCanopy(corner), unpackCanopy(b), unpackCanopy(c)))().toVarying('vClipCanopy'),
       normal,
       // normal is already unit-length and cameraViewMatrix is orthonormal: skip transformDirection's normalize().

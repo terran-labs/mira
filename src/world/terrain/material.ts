@@ -4593,7 +4593,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         clipmap ? clipmap.fold.mul(clipmap.native).mul(clipmap.open) : float(0),
         big, mid, fine, curCloseGrain.y, smoothFootprint(.025), loam, {
           at: pN, distance: camDist, litter: clipmap?.soil.y ?? float(0),
-          fernBed: clipmap ? clipmap.soil.z.mul(clipmap.fernLayer) : float(0),
+          normal: surfaceNormal,
           shade: smoothstep(.04, .54, surfaceNormal.dot(sunDir)).oneMinus(),
         }) : null
       if (flow) {
