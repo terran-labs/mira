@@ -102,8 +102,19 @@ export function climb(bed:Bed,age:number,size:number,load:number) {
     const stepX=(along*Math.cos(angle)+.067*Math.sin(angle))*size
     const stepY=(along*Math.sin(angle)+.067*(1-Math.cos(angle)))*size
     const stepZ=side*.078*size
-    return {x:(stepX+(c*x+s*z-stepX)*reach)/cm,z:(stepZ+(c*z-s*x-stepZ)*reach)/cm,
-      y:(stepY+(h+pad*Math.cos(pitch)-move.h!-stepY)*reach)/cm,
+    let px=stepX+(c*x+s*z-stepX)*reach, pz=stepZ+(c*z-s*x-stepZ)*reach
+    let py=stepY+(h+pad*Math.cos(pitch)-move.h!-stepY)*reach
+    // Brace on the outer weave while the hind feet come over the rim.
+    // The basket sinks under the palm as it takes the animal's weight.
+    if (fore && side===-sign && d>length-.14) {
+      const brace=ease((d-length+.14)/.15)
+      const u=move.u+c*px-s*pz
+      const rim=cord.palm(u,move.v+s*px+c*pz,load)
+      px+=c*(rim.u-u)*brace
+      pz-=s*(rim.u-u)*brace
+      py+=(rim.h-move.h!-py)*brace
+    }
+    return {x:px/cm,z:pz/cm,y:py/cm,
       knot,slope:angle+(pitch-angle)*reach,yaw:angleDiff(bearing-heading)*reach}
   }
   // Follow the incline back to the deck, a link at a time. The tip is

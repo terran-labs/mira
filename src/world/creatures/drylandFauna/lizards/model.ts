@@ -225,6 +225,9 @@ export function basilisk(root: T.Group, rider=false) {
     // folding it back under the chin. At dawn this unwinds in reverse.
     const over=p.inBed ? 1-ease(curl/.7) : p.grips?.over ?? 0
     const aside=(p.bed<2 ? 1 : -1)*.14*over
+    // The long tip sweeps across the binding as the hips turn. Lift
+    // from the root first, then settle it inside the raised edge.
+    const tuck=p.inBed ? ease(curl/.16)*ease((.95-curl)/.58) : 0
     for (const [i,b] of tail.entries()) {
       b.rotation.z = i ? (i===2 ? -.047 : 0) : -pitch+(.11-run*.09)*(1-rise)-.1*rise
       if (p.grips) {
@@ -236,6 +239,7 @@ export function basilisk(root: T.Group, rider=false) {
       const low=i===0 ? .17-pitch : i===1 ? -.087 : i===2 ? -.029 : i===3 ? -.011 : 0
       b.rotation.z+=(low-b.rotation.z)*rest
       b.rotation.z-=over*(i<2 ? .065 : i<4 ? .06 : .095)
+      if (i<2) b.rotation.z-=tuck*(p.bed===2 ? .185 : .095)
       const turn=nap.trail[i]-(i ? nap.trail[i-1] : .14)
       b.rotation.y = turn*bend+(i<3 ? aside : 0)+.25*p.flick*Math.sin(phase*.47-i*.63)+(1-p.curl)*(.065+.21*run+.19*joy)*(Math.sin(phase-i*.86)*run+Math.sin(p.restPhase-i*.86)*(1-run))
     }

@@ -1,9 +1,11 @@
 import * as T from 'three/webgpu'
+import { MeshBVH } from 'three-mesh-bvh'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { drain } from '../../src/core/sliced'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { basilisk, scales } from '../../src/world/creatures/drylandFauna/lizards/model'
+import { sandstoneSteps } from '../../src/world/creatures/drylandFauna/lizards/slab'
 import { newPose, sit, stand, type Move } from '../../src/world/creatures/drylandFauna/lizards/motion'
 import { chaseSeconds, lightAt, period, play, restStart, runStart, schedule } from '../../src/world/creatures/drylandFauna/lizards/games'
 import { territories, world } from '../../src/world/creatures/drylandFauna/lizards/habitat'
@@ -210,6 +212,38 @@ it('holds the same knots going up to bed and down to the deck',()=>{
   expect(biggest,worst).toBeLessThan(.025)
   console.info('Largest climbing turn relative to walking',fastest,turn)
   expect(fastest,turn).toBeLessThanOrEqual(1)
+})
+
+it('sweeps the tail tip clear of the stone tie while curling and unfolding',()=>{
+  const stone=drain(sandstoneSteps(home,plan.rock,()=>0,true,true))
+  const rock=new MeshBVH(stone)
+  const ray=new T.Ray(), p=newPose()
+  try {
+    for(const {id,coat} of plan.pack) for(const morning of [false,true]) {
+      const bed=plan.rock.beds[id]
+      root.scale.setScalar(coat.size)
+      const sun=(t:number)=>({...plan.sun(t),[morning ? 'up' : 'left']:
+        (morning ? t-first : first+4-t)+(bed.upper ? 7 : 0)+(id>=2 ? 1 : 0)})
+      const s={...plan,sun}
+      for(let frame=0;frame<=240;frame++) {
+        const t=first+frame*dt, m=play(s,t).moves[id]
+        stand(p,home,m,t+id*.029,()=>0,()=>-Infinity,undefined,s.rock,coat.size)
+        root.position.set(m.u,p.y,m.v)
+        root.rotation.y=-m.heading
+        rig.pose(p)
+        // The skin extends 8.4 cm beyond the last joint on a unit lizard.
+        rig.tailTip.getWorldPosition(ray.origin)
+        ray.direction.set(-1,0,0).transformDirection(rig.tailTip.matrixWorld)
+        if (rock.raycastFirst(ray,T.DoubleSide,0,.084*coat.size))
+          throw Error(`Tail through stone at bed ${id}, ${morning ? 'dawn' : 'dusk'} frame ${frame}`)
+      }
+    }
+  } finally {
+    stone.dispose()
+    root.scale.setScalar(1)
+    root.position.set(0,0,0)
+    root.rotation.y=0
+  }
 })
 
 it('folds the splayed feet into bed without pulling them in at the first bend',()=>{

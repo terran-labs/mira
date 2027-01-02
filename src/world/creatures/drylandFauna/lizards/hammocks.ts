@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { rng, subSeed } from '../../../terrain/noise'
 import { hornSides, type SlabPlan } from './slabPlan'
+import { slingRow } from './lashing'
 
 /** Four grass slings in one draw. Split grass takes the load between
  * the stone horns. Curved leaves overlap it and tuck under the braid. */
@@ -40,11 +41,8 @@ export function* hammockSteps(plan: SlabPlan, fine: boolean, mobile: boolean, he
     // q across the sling, s along it. The edge cords rise into the
     // knots. A sleeper loads the centre, leaving both lashings still.
     function basket(s:number,q:number,lift:number,shade:number,overhang=0) {
-      const rise=s*s*(.22+.78*s*s), load=1-rise
-      const width=.028+.194*Math.pow(Math.max(0,1-s*s),.77)
-      const rim=q**4*(.046+.005*sin(9*s+id))
-      const skew=.005*load*sin(4*s+id)
-      const y=h+.205*rise+load*(rim+.003*sin(11*s+q*3+id))
+      const {load,width,skew,height}=slingRow(id,s)
+      const y=h+height(q)
       // Gather the ends at the inside face of the band. The anchors
       // are measured at the centre of the knob, 7 cm farther out.
       const gather=Math.max(0,(Math.abs(s)-.75)*4)
