@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fire • Stone gardens</title>
+  <style>
+    body { margin: 0; background: #13516a; color: #fbf9de; font: 15px system-ui; }
+    canvas { display: block; }
+    form { position: fixed; inset: auto 12px 12px; width: fit-content; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 9px; background: #101f24de; border-radius: 10px; }
+    select, button { font: inherit; color: inherit; background: #153941; border: 1px solid #769397; border-radius: 5px; padding: 6px; }
+  </style>
+</head>
+<body>
+  <form>
+    <select aria-label="View" name="view">
+      <option value="group">Garden at 3 m</option>
+      <option value="dome">Dome at 1.5 m</option>
+      <option value="forms">Four specimens</option>
+    </select>
+    <select aria-label="Geometry" name="detail">
+      <option value="near">Near</option>
+      <option value="middle">Phone Medium</option>
+      <option value="far">Far</option>
+    </select>
+    <button type="button" id="pass">Pass a hull</button>
+    <output></output>
+  </form>
+  <script type="module" src="/src/world/terrain/stoneGardenLab.ts"></script>
+</body>
+</html>
