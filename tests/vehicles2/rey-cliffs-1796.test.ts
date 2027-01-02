@@ -4,6 +4,7 @@ import { FIXED_DT as dt, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER }
 import { cordPull } from '../../src/gear/bungee/rope'
 import { bungeeDamping, bungeeMaxPull, bungeeStiffness } from '../../src/gear/bungee/params'
 import { Rey } from '../../src/vehicles/rey/Rey'
+import { REY_SHOULDER_Y } from '../../src/vehicles/rey/params'
 import { Swing } from '../../src/vehicles/rey/swing'
 import { harness } from './harness'
 
@@ -103,6 +104,55 @@ it('plants both boots, leans away from the rock, descends and kicks free of the 
   expect(rey.body.linvel().z).toBeGreaterThan(0)
   expect(rey.body.linvel().y).toBeGreaterThan(0)
   expect(translate).not.toHaveBeenCalled()
+})
+
+it.each([
+  { angle: 0, forward: 1, reel: 0 },
+  { angle: 0, forward: 0, reel: 30 },
+  { angle: .52, forward: 1, reel: 30 },
+])('stops at the planted hook under sustained wall input %o', ({ angle, forward, reel }) => {
+  const { rey, input, tick, move, cliff, translate } = scene(5, angle)
+  const anchor = new Vector3(0, 9, -4 * Math.tan(angle))
+  move.hook(rey.body.translation(), anchor, reel, 1, 100, () => {})
+  input.y = forward
+  const rising = tick(10)
+  expect(rising.y).toBeGreaterThan(5)
+  expect(rising.y).toBeLessThan(anchor.y)
+  let peak = rising.y
+  for (let i = 0; i < 150; i++) peak = Math.max(peak, tick().y)
+  expect(peak + REY_SHOULDER_Y).toBeLessThanOrEqual(anchor.y + .001)
+  expect(cliff.mode).toBe('rappel')
+  expect(move.attached).toBe(true)
+  expect(tick(50).y + REY_SHOULDER_Y).toBeCloseTo(anchor.y, 2)
+  expect(Math.abs(rey.body.linvel().y)).toBeLessThan(.01)
+  input.y = -1
+  expect(tick(15).y).toBeLessThan(peak)
+  expect(translate).not.toHaveBeenCalled()
+})
+
+it('kicks away from a wall without launching above the hook after a zip', () => {
+  const { rey, input, tick, move } = scene()
+  const anchor = new Vector3(0, 9, 0)
+  rey.teleport(new Vector3(0, 5, 8), 0)
+  move.hook(rey.body.translation(), anchor, 30, 1, 100, () => {})
+  input.y = 1
+  tick(120)
+  expect(move.cliff.mode).toBe('rappel')
+  input.brakes = true
+  const p = tick(10)
+  expect(move.attached).toBe(false)
+  expect(p.z).toBeGreaterThan(1)
+  expect(p.y).toBeLessThanOrEqual(anchor.y)
+})
+
+it('releases a hook at a real lip and mantles onto the top', () => {
+  const { rey, input, tick, move } = scene(5, 0, 9)
+  move.hook(rey.body.translation(), new Vector3(0, 9, 0), 30, 1, 100, () => {})
+  input.y = 1
+  const p = tick(75)
+  expect(move.attached).toBe(false)
+  expect(p.y).toBeGreaterThan(9)
+  expect(p.z).toBeLessThan(0)
 })
 
 it('rises along the wall when swinging away from the plumb line', () => {

@@ -906,6 +906,9 @@ export class Rey extends Vehicle {
       // one impulse at the start of a tick inches him up a stationary hold.
       if (move.cliff.mode) this.writer.addForce(this.supportOffset.set(0, m * g, 0))
       this.writer.applyImpulse(move.delta.multiplyScalar(m), true)
+      // Support the rope throughout Rapier's substeps. A gravity impulse
+      // at the start of each tick would creep upward even at zero speed.
+      if (move.cliff.mode === 'rappel') this.writer.addForce(this.supportOffset.set(0, m * g, 0))
       this.groundedNow = false
       this.wheelsGrounded = 0
       this.updateWaterWheelContract(Math.hypot(v.x, v.z))
