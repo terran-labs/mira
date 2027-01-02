@@ -75,8 +75,13 @@ it('updates paint, glass and coat as one car crosses a mouth while another share
       for (const [lang, Builder] of backends) {
         const { vertex, fragment } = buildStages(part, Builder)
         expect(shaderScopeErrors(vertex, fragment, lang)).toEqual([])
-        expect(fragment).toMatch(/radiance\s*=\s*\(\s*radiance\s*\*/)
-        if (i === 1) expect(fragment).toMatch(/clearcoatRadiance\s*=\s*\(\s*clearcoatRadiance\s*\*/)
+        // The cave takes what the part mirrors of the sky. The hemisphere light is in the same sums and stays, or metal goes black (#1551).
+        for (const sum of ['radiance', 'clearcoatRadiance']) {
+          const share = new RegExp(`\\b${sum} = \\( ${sum} \\+ \\( nodeVar\\d+ \\* vec3(?:<f32>)?\\( ([\\w.]+) \\) \\) \\)`).exec(fragment)?.[1]
+          expect(share, `${lang} ${sum}`).toBeDefined()
+          const scaled = fragment.split('\n').filter(line => line.includes(`${sum} = ( ${sum} * `) && line.includes(share!))
+          expect(scaled).toEqual([])
+        }
       }
     }
     a.move(0.25)

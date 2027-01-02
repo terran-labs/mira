@@ -60,7 +60,7 @@ export function groundSeenThroughWater<X>(o: SightOps<X>, under: X, waterPath: X
 export const COLUMN_SCATTER = 0.5
 
 /** Written by `Underwater.update`; dry air until then. */
-export const waterSight = { extinction: 0.06, level: -1e9, columnLoss: 0.23, lava: 0 }
+export const waterSight = { extinction: 0.06, level: -1e9, columnLoss: 0.23, lava: 0, hue: [1, 1, 1] as [number, number, number] }
 const extinctionNode = uniform(0.06).setGroup(renderGroup).onRenderUpdate(() => waterSight.extinction)
 const levelNode = uniform(-1e9).setGroup(renderGroup).onRenderUpdate(() => waterSight.level)
 const columnLossNode = uniform(0.23).setGroup(renderGroup).onRenderUpdate(() => waterSight.columnLoss)
@@ -71,7 +71,19 @@ export const waterSightNodes: readonly N[] = [extinctionNode, levelNode, columnL
 
 /** Dry air again, for a world torn down. */
 export function resetWaterSight(): void {
-  waterSight.extinction = 0.06; waterSight.level = -1e9; waterSight.columnLoss = 0.23; waterSight.lava = 0
+  waterSight.extinction = 0.06; waterSight.level = -1e9; waterSight.columnLoss = 0.23; waterSight.lava = 0; waterSight.hue.fill(1)
+}
+
+/**
+ * Share of a lamp's light on the bed that reaches a camera in the same water, into `out` by colour: what the scene fog leaves
+ * of an opaque bed (underwater.ts: its colour drawn toward the water's own hue, then dissolved), for light that is added to the
+ * picture afterwards and so never meets that fog. Far ground loses red first. `toEye` is the metres of water to the camera and
+ * `thrown` those the lamp's long throw makes up for, as the real spot lights do (headlightSpot.ts).
+ */
+export function lampLightThroughWater(toEye: number, thrown: number, out: [number, number, number]): void {
+  const { extinction, hue } = waterSight, kept = Math.exp(-toEye * extinction)
+  const share = groundSeenThroughWater(sightNumbers, 1, toEye, extinction, 0, 0) * Math.exp(Math.min(3, thrown * extinction))
+  for (let k = 0; k < 3; k++) out[k] = share * (hue[k] + (1 - hue[k]) * kept)
 }
 
 /**

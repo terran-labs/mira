@@ -65,7 +65,7 @@ import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, airglowTint, atmoLive, atmoSunPat
 import { atmoShade, setAtmoShadeMaps, shaftSkyFloorAt, spaceSunCrisp, writeAtmoLut, writeAtmoSunLut } from './sky/atmoNodes'
 import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
 import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
-import { marchSetting, newStepHold, steppedCloudShadows, steppedLimbShafts } from '../fx/post/cloudHandover'
+import { newStepHold, steppedCloudShadows, steppedLimbShafts, steppedMarchIce } from '../fx/post/cloudHandover'
 import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudHandover, postCloudLook, postClouds, postCloudStarlight, postCloudWeather } from '../fx/post/params'
 import { FLAT_CLOUD_FILL, cloudPalette, cloudStarlightFill, deckThickness, nightAmbientShare, sierraCloudSheets, strataFor, type CloudPalette, type CloudSky } from '../fx/post/cloudLook'
 import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyShaftCloudShade, skyShaftSkyFloor, skyShaftSkyFloorLow, skyMilkyWayByDay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, skyUpperDaylight, skyUpperDaylightFrom, skyUpperDaylightStarsFrom, skyUpperDaylightStarsTo, skyUpperDaylightSunrise, skyUpperDaylightTo, weatherCloudShadows } from '../../shared/previewParams'
@@ -1702,11 +1702,13 @@ export function createEnvironment(
     const sunDogDays = dayLength > 0 ? days : P.sunTimeOfDay.value * INV_24
     const sunDogGate = sunDogOccurrence(lookIdx, worldSeed.value, sunDogDays, sun[1], sunDogFrequency.value)
     const optics = sky.optics.value
+    // #954: read every frame, halo or not, so the hold has the level's value when a step comes.
+    const marchIce = steppedMarchIce(stepHold, postClouds.value, volumetricClouds, cloudVolumeShare, postCloudHandover.value)
     if (skyAtmoOptics.value > 0 && airVis > 0) {
       const halo = iceHaloWeight(sun[1]) * ecl.glareScale
       const cold = lookIdx === 2 || lookIdx === 4
       const cirrus = halo > 0 && !cold && volumetricClouds && postCloudLook.value > 0 && clouds.coverage > 0 && clouds.density > 0
-        ? strataFor(lookIdx, air).cirrus * postCloudCirrus.value * Math.min(1, marchSetting(postClouds))
+        ? strataFor(lookIdx, air).cirrus * postCloudCirrus.value * marchIce
         : 0
       optics.set(airVis, twilightOpticsWeight(sun[1]), halo * (cold ? 1 : Math.min(1, cirrus)) * sunDogGate, Math.max(nightVis, ecl.starReveal))
     } else optics.set(0, 0, 0, 0)
@@ -1720,7 +1722,7 @@ export function createEnvironment(
       const cold = freezingAir(Number(snowLineParam?.value ?? 2), game.camera.position.y / summit)
       // Cirrus is ice cloud, but only a cold world has a Sun Dog window for it to ring the sun in (#671, #1467).
       const cirrusIce = air > 0 && volumetricClouds && postCloudLook.value > 0 && clouds.coverage > 0 && clouds.density > 0
-        ? Math.min(1, strataFor(lookIdx, air).cirrus * postCloudCirrus.value * Math.min(1, marchSetting(postClouds)))
+        ? Math.min(1, strataFor(lookIdx, air).cirrus * postCloudCirrus.value * marchIce)
         : 0
       const rawIce = Math.max(cold, cirrusIce)
       const si = sunAirInput
@@ -2665,7 +2667,7 @@ export function createEnvironment(
     // has the shade swept for it. It comes in again with the far world's light, and never from quite nothing: the far ground is
     // swept in the long frame the hold ends in, not in the driver's first.
     const shaded = !crossing ? 1 : crossing.held ? 0 : Math.max(crossing.shown, 1e-6)
-    terrainShade.cast(lightDirection, starlightOn && moon > 0 ? moonUp * shaded : lightHandover(sun[1]) * shaded * (moon <= 0 ? ecl.shadowScale : 1), snapLandShadow)
+    terrainShade.cast(lightDirection, starlightOn && moon > 0 ? moonUp * shaded : lightHandover(sun[1]) * shaded * (moon <= 0 ? ecl.shadowScale : 1), snapLandShadow, moon <= 0 ? 1 : 0)
     snapLandShadow = false
     const stabilize = lowSunShadow.value && moon <= 0
     const restoreBias = csm?.stabilizeSun && !stabilize
@@ -2771,7 +2773,7 @@ export function createEnvironment(
       if (at) {
         const colours = litBy().map(colour => colour.toArray()), left = terrainShade.lightLeft(at)
         // The shine on a hull (showroom.ts) is drawn without the land's shade.
-        crossing = new LightTurn(game.renderer.toneMappingExposure, colours, [left.sun, left.sky, left.sky, 1, 1, left.sky, left.sun], litTo(), light.position.clone().normalize())
+        crossing = new LightTurn(game.renderer.toneMappingExposure, colours, [left.sun, left.sky, left.ground, 1, 1, left.sky, left.sun], litTo(), light.position.clone().normalize())
         return
       }
       crossing?.land(turn)

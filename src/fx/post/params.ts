@@ -272,6 +272,14 @@ export const postCloudShape = defineParam({ id: 'post.cloudShape', label: 'Cloud
  * without it, and over 0 the march is built with it. The owner, 27 December 2026, shown 6, 12 and 20 m: "Middle".
  */
 export const postCloudSoftEdge = defineParam({ id: 'post.cloudSoftEdge', label: 'Cloud shape 2 up: see-through edge, in metres', group: g, scope: c, default: 12, min: 0, max: 40, step: 1, deferred: true })
+/**
+ * Thin cloud of the plain shape 0 as vapour (#1053): how many metres a cloud's density takes to build up at its rim, and how
+ * much of a cloud low in the sky is lost in the air in front of it, where nearly all of the sky's glow comes from. In a deck as thin as Alpine's neither does anything (cloudRelief.ts solidShare).
+ * With both at 0 the shader is the one without them, and over 0 the march is built with them.
+ * The owner, 29 December 2026, for High: "Softer rims, half the fade", 20 m and 0.3.
+ */
+export const postCloudThinEdge = defineParam({ id: 'post.cloudThinEdge', label: 'Cloud shape 0: see-through rim in a dense deck, in metres', group: g, scope: c, default: 20, min: 0, max: 60, step: 1, deferred: true })
+export const postCloudThinAir = defineParam({ id: 'post.cloudThinAir', label: 'Cloud shape 0: how much of low, far cloud in a dense deck is lost in the air', group: g, scope: c, default: 0.3, min: 0, max: 1, step: 0.05, deferred: true })
 /** Tuning inside a build that has them, each a uniform: free to drag, and read by nothing while the shape is 0. */
 export const postCloudSelfShadow = defineParam({ id: 'post.cloudSelfShadow', label: 'Cloud shape 1 up: dark bases and folds, bright heads', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 export const postCloudSilverEdge = defineParam({ id: 'post.cloudSilverEdge', label: 'Cloud shape 2 up: silver edge against the sun', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })

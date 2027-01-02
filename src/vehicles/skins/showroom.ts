@@ -1233,18 +1233,23 @@ function shadeEnvironment(material: T.MeshStandardNodeMaterial, slotMetalMask?: 
     if (!envLighting) return null
     const baseSetup = envLighting.setup.bind(envLighting)
     envLighting.setup = (b: N) => {
-      // r188 shares irradiance with ambient lights. Keep their contribution separate.
-      const ambient = b.context.irradiance
-      const sky = vec3(0).toVar()
-      b.context.irradiance = sky
-      try { baseSetup(b) } finally { b.context.irradiance = ambient }
-      const envGain = slotMetalMask
-        ? float(1).add(slotMetalMask.mul(+(METALLIC_ENV_GAIN - 1).toFixed(4))).mul(showroomSkyVisibility)
-        : showroomSkyVisibility
-      b.context.radiance.mulAssign(envGain)
-      ambient.addAssign(sky.mul(envGain))
-      const cc = b.context.lightingModel?.clearcoatRadiance
-      if (cc) cc.mulAssign(envGain)
+      // r188 adds the hemisphere light to the same three sums. Keep it apart: the cave's own sky access already dims it, and metal
+      // shows no other soft light, so a car deep in a cave went black when the sun's share took it as well (#1551).
+      const { irradiance: ambient, radiance: soft, lightingModel: model } = b.context, coat = model?.clearcoatRadiance
+      const sky = vec3(0).toVar(), mirrored = vec3(0).toVar(), skyCoat = coat ? vec3(0).toVar() : null
+      b.context.irradiance = sky; b.context.radiance = mirrored
+      if (skyCoat) model.clearcoatRadiance = skyCoat
+      try { baseSetup(b) } finally {
+        b.context.irradiance = ambient; b.context.radiance = soft
+        if (skyCoat) model.clearcoatRadiance = coat
+      }
+      const metal = slotMetalMask ? float(1).add(slotMetalMask.mul(+(METALLIC_ENV_GAIN - 1).toFixed(4))) : null
+      ambient.addAssign(sky.mul(metal ? metal.mul(showroomSkyVisibility) : showroomSkyVisibility))
+      for (const [sum, seen] of [[soft, mirrored], [coat, skyCoat]]) {
+        if (!sum) continue
+        sum.addAssign(seen.mul(showroomSkyVisibility))
+        if (metal) sum.mulAssign(metal)
+      }
     }
     return envLighting
   }
