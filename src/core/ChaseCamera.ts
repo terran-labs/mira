@@ -1095,6 +1095,10 @@ export class ChaseCamera implements System {
   private lookingUp = false
   /** Last realized orbit pitch (rad) after terrain pull/lift re-aim, for dead-zone-free downward release (#2104). */
   private realizedOrbitPitch = NaN
+  /** True only when ground pull or vertical lift actually clamped the upward orbit pitch below shownPitch (#2104). */
+  private orbitTerrainClamped = false
+  /** Smoothed inward pull share (0..1 of orbit arm) near ground during upward pitch (#2104). */
+  private orbitPullShare = 1
   /** Unlifted orbit desired.y from the previous frame, used for lockstep lift release during manual pitch (#2104). */
   private lastUnliftedDesiredY = NaN
   /** Elapsed time of the latest manual vertical pitch input (#2104). */
@@ -1299,6 +1303,8 @@ export class ChaseCamera implements System {
     this.desired.applyMatrix4(turn)
     this.lastUnliftedDesiredY = NaN
     this.realizedOrbitPitch = NaN
+    this.orbitTerrainClamped = false
+    this.orbitPullShare = 1
     camera.position.applyMatrix4(turn)
     camera.quaternion.premultiply(rot)
     if (this.blend) {
@@ -1368,6 +1374,8 @@ export class ChaseCamera implements System {
     this.pitch = 0
     this.lookingUp = false
     this.realizedOrbitPitch = NaN
+    this.orbitTerrainClamped = false
+    this.orbitPullShare = 1
     this.lastUnliftedDesiredY = NaN
     this.lastManualPitch = -Infinity
     this.shownYaw = this.yaw
@@ -1605,7 +1613,7 @@ export class ChaseCamera implements System {
     this.releaseArm()
     const sensitivity = camSensitivity.value * (normalizeCameraMode(camMode.value) === CAMERA_MODE.ride ? 1 / Math.max(1, opticalZoom(this.game.camera.fov) * 0.7) : this.scopeHeld ? 0.75 / 4 : 1) * Math.PI / 180 * 0.1
     const isOrbit = !this.scopeHeld && normalizeCameraMode(camMode.value) === CAMERA_MODE.orbit
-    if (dy > 0 && isOrbit && Number.isFinite(this.realizedOrbitPitch) && this.pitch > this.realizedOrbitPitch) {
+    if (dy > 0 && isOrbit && this.orbitTerrainClamped && Number.isFinite(this.realizedOrbitPitch) && this.shownPitch > this.realizedOrbitPitch + 0.02) {
       // Sync downward drag from the realized terrain-clamped orbit pitch so reversing out of an
       // upward pitch responds on the very first pixel without dead-zone lag (#2104).
       this.pitch = this.realizedOrbitPitch
@@ -1916,9 +1924,9 @@ export class ChaseCamera implements System {
   }
 
   /** Pull an upward-pitched orbit arm smoothly inward along the orbit ray so the lens stays
-   * clear of ground without rocketing vertically above the vehicle (#2104). When the ray would
-   * still dip underground at `minReach`, clamp along the `minReach` orbit arc so horizontal hull
-   * clearance stays intact and minimal vertical lift is only added if ground rises above pivot. */
+   * clear of ground without rocketing vertically above the vehicle (#2104). Uses one continuous
+   * horizontal-safe minimum radius `minT(angle)` across both ray pull and arc clamp so there is
+   * zero discontinuity or hull clip across flat ground, banks, water, and lava. */
   private pullOrbitRayAboveGround(
     clearance: number,
     minReach: number,
@@ -1926,14 +1934,16 @@ export class ChaseCamera implements System {
     subLava: boolean,
     allowUnderwater: boolean,
     unified: boolean,
-  ): number {
+  ): { reach: number; clamped: boolean } {
     const px = this.pivot.x, py = this.pivot.y, pz = this.pivot.z
     const dx = this.desired.x - px, dy = this.desired.y - py, dz = this.desired.z - pz
     const len = Math.sqrt(dx * dx + dy * dy + dz * dz)
-    if (!(len > 1e-3) || !(dy < -1e-4)) return len
+    if (!(len > 1e-3) || !(dy < -1e-4)) return { reach: len, clamped: false }
     const invLen = 1 / len
     const ux = dx * invLen, uy = dy * invLen, uz = dz * invLen
-    const floorMin = Math.min(len, Math.max(0.5, minReach))
+    const baseMin = Math.min(len, Math.max(0.5, minReach))
+    const minRadiusFor = (pitchRad: number) => Math.min(len, baseMin / Math.max(0.05, Math.cos(pitchRad)))
+    const floorMin = minRadiusFor(Math.max(0, this.shownPitch))
     const skipLiq = cameraIgnoresLiquid(this.terrain, subLava, allowUnderwater)
     const span = len - floorMin
     const steps = span > 1e-4 ? Math.min(48, Math.max(8, Math.ceil(span * 4))) : 0
@@ -1986,33 +1996,33 @@ export class ChaseCamera implements System {
     if (!blockedAtMin) {
       if (clearT < len) {
         this.desired.set(rx, ry, rz)
-        return clearT
+        return { reach: clearT, clamped: false }
       }
-      return len
+      return { reach: len, clamped: false }
     }
-    // Even at `floorMin`, the steep upward ray dips into ground. Hold radius `floorMin` on the
-    // vertical orbit arc from horizontal (`0`) up to `shownPitch` so the camera never collapses
-    // horizontally into the vehicle cabin, then let minimal vertical lift clear rising hillsides.
+    // Even at `floorMin`, the steep upward ray dips into ground. Hold the continuous
+    // horizontal-safe arc `minRadiusFor(mid)` from horizontal (`0`) up to `shownPitch` so the
+    // transition from ray pull to arc clamp is C0 continuous and never clips the rear silhouette.
     const backX = Math.sin(this.shownYaw), backZ = Math.cos(this.shownYaw)
     let lo = 0, hi = Math.max(0, this.shownPitch)
-    const h0x = px + backX * floorMin, h0z = pz + backZ * floorMin
+    const h0x = px + backX * baseMin, h0z = pz + backZ * baseMin
     if (py < ringHeight(this.terrain, h0x, h0z, ringRadius, subLava, unified ? py : undefined, allowUnderwater) + clearance) {
       this.desired.set(h0x, py, h0z)
-      return floorMin
+      return { reach: baseMin, clamped: true }
     }
-    for (let b = 0; b < 8; b++) {
+    for (let b = 0; b < 10; b++) {
       const mid = (lo + hi) * 0.5
-      const r = Math.min(len, floorMin / Math.max(0.5, Math.cos(mid)))
+      const r = minRadiusFor(mid)
       const h = r * Math.cos(mid)
       const ax = px + backX * h, ay = py - r * Math.sin(mid), az = pz + backZ * h
       const ag = ringHeight(this.terrain, ax, az, ringRadius, subLava, unified ? ay : undefined, allowUnderwater)
       if (ay < ag + clearance) hi = mid
       else lo = mid
     }
-    const r = Math.min(len, floorMin / Math.max(0.5, Math.cos(lo)))
+    const r = minRadiusFor(lo)
     const h = r * Math.cos(lo)
     this.desired.set(px + backX * h, py - r * Math.sin(lo), pz + backZ * h)
-    return r
+    return { reach: r, clamped: true }
   }
 
   /** Always aim the Orbit camera directly at `this.pivot` in the target tangent frame, preserving
@@ -2120,10 +2130,13 @@ export class ChaseCamera implements System {
       this.escapeCorner(vehicle, radius, underwater, length)
       if (best.score === -Infinity) return
     }
-    if (!reset && !manual && Math.abs(best.yaw) < 0.5) {
+    const escapeNeedsDamp = !manual || Math.abs(this.escapePitch - best.pitch) > 0.02 || Math.abs(this.escapeYaw - best.yaw) > 0.02
+    if (!reset && escapeNeedsDamp && Math.abs(best.yaw) < 0.5) {
       // The view already smooths the drag. A second long spring over water
-      // can miss a shallow pool entirely and snap back at the horizon.
-      const time = blocked ? camRockPullTime.value : this.lookingUp && underwater ? 0.08 : 0.42
+      // can miss a shallow pool entirely and snap back at the horizon; when
+      // returning from a bank escape on the first manual pixel, damp smoothly
+      // so the eye never teleports in one frame (#2104).
+      const time = manual ? 0.24 : blocked ? camRockPullTime.value : this.lookingUp && underwater ? 0.08 : 0.42
       const pitch = this.damp(this.escapePitch, best.pitch, this.escapeRates, 0, time, dt, false)
       const yaw = this.damp(this.escapeYaw, best.yaw, this.escapeRates, 1, time, dt, false)
       // Never ease through a wall. Accept the intermediate angle only if
@@ -2267,7 +2280,12 @@ export class ChaseCamera implements System {
       const radius = Math.max(0.32, nearCornerFactor(Math.max(camera.fov, camFov.value), camera.aspect)
         * Math.min(camRockNearMin.value, clearance / 2) + camRockSkin.value + 0.03)
       const minReach = this.orbitMinReach(corridor, distance, radius, camFov.value)
-      this.pullOrbitRayAboveGround(clearance, minReach, 1.2, subLava, allowUnderwater, unified)
+      const pulled = this.pullOrbitRayAboveGround(clearance, minReach, 1.2, subLava, allowUnderwater, unified)
+      this.orbitTerrainClamped = pulled.clamped
+      this.orbitPullShare = distance > 1e-3 ? clamp(pulled.reach / distance, 0.1, 1) : 1
+    } else {
+      this.orbitTerrainClamped = false
+      this.orbitPullShare = 1
     }
     const armRadius = rigidCurve.value ? chaseRadius(this.terrain.size) : Infinity
     placeCurvedCamera(target.position, this.desired, armRadius)
@@ -2313,7 +2331,7 @@ export class ChaseCamera implements System {
     if (!Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) return false
     if (!this.ensurePausedOrbitSeed()) return false
     const sensitivity = camSensitivity.value * Math.PI / 180 * 0.1
-    if (dy > 0 && Number.isFinite(this.realizedOrbitPitch) && this.pitch > this.realizedOrbitPitch) {
+    if (dy > 0 && this.orbitTerrainClamped && Number.isFinite(this.realizedOrbitPitch) && this.shownPitch > this.realizedOrbitPitch + 0.02) {
       this.pitch = this.realizedOrbitPitch
       this.shownPitch = Math.min(this.shownPitch, this.realizedOrbitPitch)
     }
@@ -2862,7 +2880,8 @@ export class ChaseCamera implements System {
       this.steady.copy(this.velocity); this.pivotY = NaN; this.lift = 0; this.backingFor = 0
       this.narrowHoldTime = 0; this.turn[0] = this.turn[1] = 0
       this.yawRate = 0; this.pitchRate = 0; this.armRate[0] = 0
-      this.realizedOrbitPitch = NaN; this.lastUnliftedDesiredY = NaN; this.lastManualPitch = -Infinity
+      this.realizedOrbitPitch = NaN; this.orbitTerrainClamped = false; this.orbitPullShare = 1
+      this.lastUnliftedDesiredY = NaN; this.lastManualPitch = -Infinity
     } else if (!this.steady.equals(this.velocity)) this.steady.lerp(this.velocity, ease(dt, 5))
     // A link's line outlasts the placement, which has just put the view behind the nose (#1065).
     this.keepLinkLine()
@@ -3090,6 +3109,7 @@ export class ChaseCamera implements System {
     const horizon = 0.35 - 0.23 * close
     const ringRadius = 1.2 - close * 0.5
     let pulledDistance = distance
+    let terrainPulledClamped = false
     if (mode === CAMERA_MODE.roam && !first) {
       const rx = Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA'))
       const ry = Number(this.keys.has('KeyE')) - Number(this.keys.has('KeyQ'))
@@ -3126,12 +3146,32 @@ export class ChaseCamera implements System {
         const oz = nearestImage(this.desired.z, target.position.z, size) - this.desired.z
         if (ox || oz) { this.desired.x += ox; this.desired.z += oz; camera.position.x += ox; camera.position.z += oz; focus.x += ox; focus.z += oz }
       }
-    } else if (mode === CAMERA_MODE.stationary && !first && !reset) this.desired.copy(camera.position)
-    else {
+      this.orbitPullShare = 1
+    } else if (mode === CAMERA_MODE.stationary && !first && !reset) {
+      this.desired.copy(camera.position)
+      this.orbitPullShare = 1
+    } else {
       this.desired.set(0, 0, distance).applyQuaternion(this.rotation).add(this.pivot)
+      let wantedShare = 1
       if (mode === CAMERA_MODE.orbit && !first && this.shownPitch > 0 && !this.passing && !(corridor && this.tunnel)) {
         const minReach = this.orbitMinReach(corridor, distance, radius, camFov.value)
-        pulledDistance = this.pullOrbitRayAboveGround(clearance, minReach, ringRadius, subLava, allowUnderwater, unified)
+        const pulled = this.pullOrbitRayAboveGround(clearance, minReach, ringRadius, subLava, allowUnderwater, unified)
+        terrainPulledClamped = pulled.clamped
+        wantedShare = distance > 1e-3 ? clamp(pulled.reach / distance, 0.1, 1) : 1
+      }
+      if (skipHistory || first || mode !== CAMERA_MODE.orbit) {
+        this.orbitPullShare = wantedShare
+      } else if (this.orbitPullShare !== wantedShare) {
+        const pullRate = wantedShare < this.orbitPullShare ? 8 : 6
+        this.orbitPullShare = THREE.MathUtils.lerp(this.orbitPullShare, wantedShare, ease(dt, pullRate))
+        if (Math.abs(this.orbitPullShare - wantedShare) < 1e-4) this.orbitPullShare = wantedShare
+      }
+      pulledDistance = distance * this.orbitPullShare
+      if (mode === CAMERA_MODE.orbit && !first && Math.abs(this.orbitPullShare - wantedShare) > 1e-4) {
+        const curLen = this.pivot.distanceTo(this.desired)
+        if (curLen > 1e-3) {
+          this.desired.sub(this.pivot).multiplyScalar(pulledDistance / curLen).add(this.pivot)
+        }
       }
     }
     const armRadius = rigidCurve.value && (first || mode === CAMERA_MODE.orbit)
@@ -3216,6 +3256,7 @@ export class ChaseCamera implements System {
       this.desired.y += this.lift
     }
     this.lastUnliftedDesiredY = unliftedDesiredY
+    this.orbitTerrainClamped = mode === CAMERA_MODE.orbit && !first && this.shownPitch > 0 && (terrainPulledClamped || this.lift > 0.05)
     let worldClipped = false
     let narrowPillar = false
     /** Share of the placed arm that the rock-only early probe leaves clear (#713); 1 with no rock near. */
@@ -3234,7 +3275,7 @@ export class ChaseCamera implements System {
     } else if (through) {
       camera.position.copy(this.desired)
     } else if (corridor) {
-      const manualArm = !autoFollow || this.elapsed - this.lastManual <= autoDelay
+      const manualArm = this.lookingUp || !autoFollow || this.elapsed - this.lastManual <= autoDelay
       const boomDistance = Math.min(distance, pulledDistance)
       this.solveBoom(corridor, dt, skipHistory, boomDistance, radius, manualArm, allowUnderwater)
     } else {
