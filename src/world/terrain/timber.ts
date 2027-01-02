@@ -11,6 +11,8 @@ import { BUMPER, HardParts, type HardShape, type HardStrut } from './hardParts'
 export const ROOT_SKIRT_GROUPS = groups(GROUP_TERRAIN, GROUP_ALL)
 /** Tangent of the root-skirt launch slope (`atan(0.75) = 36.87 deg`, `cos = 0.80`, `sin = 0.60`). */
 export const ROOT_SKIRT_SLOPE_TAN = 0.75
+/** Steepest launch slope allowed on sweeping flared prop-root ramps (`atan(0.9) = 42.0 deg`, `cos = 0.743`). */
+export const ROOT_RAMP_MAX_TAN = 0.9
 /** Depth (m) the skirt cone extends below ground `y` so slopes never expose an undercut lip. */
 export const ROOT_SKIRT_SINK = 0.35
 /** Low skirt surface friction so chassis skid plates slide smoothly while tires keep full grip. */
@@ -241,11 +243,15 @@ export function rootSkirtOf(wood: Timber): TrunkSkirt | null {
   return skirt
 }
 
-// A sloping face converts forward thrust into lift. Upright non-flared stems and aerial prop
+// A sloping face converts forward thrust into lift. Upright non-flared stems and steep hanging
 // roots project onto vertical faces; flared giant trunks use a smooth conical root-skirt ramp
-// below `skirt.joinH` and keep the upright trunk shaft above it (#2092).
+// below `skirt.joinH` and sloped, buried low-friction ramps along sweeping buttress roots (#2092).
 const HOOD = 1.55
-interface Piece { x: number; z: number; dx: number; dz: number; r: number; bottom: number; top: number }
+interface Piece {
+  x: number; z: number; dx: number; dz: number; r: number; bottom: number; top: number
+  /** Sloped drivable root-skirt ramp oriented from `(x, bottom, z)` up to `(x + dx, top, z + dz)`. */
+  ramp?: boolean
+}
 const pieces = new WeakMap<Timber, Piece[]>()
 
 function woodPieces(wood: Timber) {
@@ -255,15 +261,15 @@ function woodPieces(wood: Timber) {
   const { shape, scale, girth, yaw, foot } = wood
   const skirt = rootSkirtOf(wood)
   const c = Math.cos(yaw), s = Math.sin(yaw)
-  const add = (x: number, z: number, ex: number, ez: number, r: number, bottom: number, top: number) => {
+  const add = (x: number, z: number, ex: number, ez: number, r: number, bottom: number, top: number, ramp = false) => {
     const length = Math.hypot(ex - x, ez - z)
-    if (length < r * 0.25) {
+    if (!ramp && length < r * 0.25) {
       r += length / 2
       x = ex = (x + ex) / 2
       z = ez = (z + ez) / 2
     }
     result.push({ x: x * c + z * s, z: z * c - x * s,
-      dx: (ex - x) * c + (ez - z) * s, dz: (ez - z) * c - (ex - x) * s, r, bottom, top })
+      dx: (ex - x) * c + (ez - z) * s, dz: (ez - z) * c - (ex - x) * s, r, bottom, top, ramp })
   }
   if (skirt) {
     // Upper solid trunk starts smoothly where the conical root-skirt ramp meets the shaft,
@@ -290,14 +296,17 @@ function woodPieces(wood: Timber) {
       if (!result.some(p => inside(p, x, z) && inside(p, ex, ez))) add(x, z, ex, ez, r, -1, shape.height * scale)
     })
   }
-  for (const { points: p, role } of shape.struts) {
-    if (role !== 'root') continue
-    // Low buttress roots already folded into a flared tree's conical root-skirt ramp must not
-    // stand up as sheer vertical TIMBER_GROUPS walls blocking the smooth ramp surface (#2092).
+  for (const strut of shape.struts) {
+    if (strut.role !== 'root') continue
+    const p = strut.points
+    // Low buttress roots whose bumper-height cross-section is already enclosed inside a flared
+    // tree's conical root-skirt ramp are skipped so they never form vertical walls inside the skirt.
     if (skirt && p[p.length - 3] <= 3.5) {
-      const tipX = p[0] * girth, tipZ = p[2] * girth
-      const rx = tipX * c + tipZ * s, rz = tipZ * c - tipX * s
-      if (Math.hypot(rx - skirt.x, rz - skirt.z) <= skirt.groundRadius + 0.35 * girth) continue
+      const atBumper = sampleStrutAtY(strut, BUMPER / scale)
+      const bx = atBumper.x * girth, bz = atBumper.z * girth
+      const rx = bx * c + bz * s, rz = bz * c - bx * s
+      const coneAtBumper = skirt.groundRadius - BUMPER / ROOT_SKIRT_SLOPE_TAN
+      if (Math.hypot(rx - skirt.x, rz - skirt.z) <= coneAtBumper - 0.02) continue
     }
     // Measure ground at the prop foot. Neither the middle of the tree
     // nor a driver six metres uphill gives the height at this root.
@@ -318,7 +327,16 @@ function woodPieces(wood: Timber) {
       ex = at(0, hi); ez = at(2, hi)
       r = Math.max(r, at(3, lo), at(3, hi))
     }
-    if (r >= 0.04) add(sx, sz, ex, ez, r, bottom - (bottom === ground ? 1 : 0), top)
+    if (r < 0.04) continue
+    const run = Math.hypot(ex - sx, ez - sz)
+    const rise = top - bottom
+    // On flared giant trees, sweeping outward roots (e.g. Cathedral Fig prop-root skirts)
+    // become smooth, buried, drivable low-friction ramps instead of sheer vertical walls (#2092).
+    if (skirt && bottom === ground && run >= rise * 0.45) {
+      add(sx, sz, ex, ez, r, bottom, top, true)
+    } else {
+      add(sx, sz, ex, ez, r, bottom - (bottom === ground ? 1 : 0), top, false)
+    }
   }
   pieces.set(wood, result)
   return result
@@ -373,11 +391,47 @@ export function* timberSteps(world: RAPIER.World, site: Site, wx: number, wz: nu
       }
     }
   }
-  const parts = site.timber?.core
+  const parts: readonly Piece[] = site.timber?.core
     ? [{ x: 0, z: 0, dx: 0, dz: 0, r: site.timber.core, bottom: -1, top: Math.min(2.5, site.height) }]
     : site.timber ? woodPieces(site.timber)
     : [{ x: 0, z: 0, dx: 0, dz: 0, r: site.radius, bottom: -1, top: site.height }]
-  for (const { x, z, dx, dz, r, bottom, top } of parts) {
+  const girth = site.timber?.girth ?? 1
+  for (const { x, z, dx, dz, r, bottom, top, ramp } of parts) {
+    if (ramp) {
+      const rise = top - bottom
+      const rawRun = Math.hypot(dx, dz)
+      const dirX = dx / rawRun, dirZ = dz / rawRun
+      // Keep the ramp angle at or below 42 deg so wheels climb smoothly without nose-diving.
+      const run = Math.max(rawRun, rise / ROOT_RAMP_MAX_TAN)
+      const startX = x + dx - dirX * run
+      const startZ = z + dz - dirZ * run
+      const span = Math.hypot(run, rise)
+      const ux = (dirX * run) / span, uy = rise / span, uz = (dirZ * run) / span
+      // Extend the ramp foot below ground along `-u` so sloping terrain never exposes a lip.
+      const sinkBack = ROOT_SKIRT_SINK / Math.max(0.25, uy)
+      const ax = startX - ux * sinkBack, ay = bottom - ROOT_SKIRT_SINK, az = startZ - uz * sinkBack
+      const bx = x + dx, by = top, bz = z + dz
+      const totalLen = Math.hypot(bx - ax, by - ay, bz - az)
+      const halfThick = Math.max(r, 0.22 * girth)
+      const halfWidth = Math.max(r * 1.25, 0.36 * girth)
+      const bevel = Math.min(halfThick, halfWidth) * 0.85
+      const hy = -Math.atan2(dirZ, dirX) * 0.5
+      const hz = Math.atan2(rise, run) * 0.5
+      const sy = Math.sin(hy), cy = Math.cos(hy), sz = Math.sin(hz), cz = Math.cos(hz)
+      const desc = RAPIER.ColliderDesc.roundCuboid(
+        Math.max(0.05, totalLen * 0.5 - bevel),
+        Math.max(0.02, halfThick - bevel),
+        Math.max(0.02, halfWidth - bevel),
+        bevel,
+      )
+        .setRotation({ x: sy * sz, y: sy * cz, z: cy * sz, w: cy * cz })
+        .setTranslation(wx + (ax + bx) * 0.5, site.y + (ay + by) * 0.5, wz + (az + bz) * 0.5)
+        .setCollisionGroups(ROOT_SKIRT_GROUPS)
+        .setFriction(ROOT_SKIRT_FRICTION)
+        .setRestitution(0)
+      yield world.createCollider(desc)
+      continue
+    }
     const half = (top - bottom) / 2
     const length = Math.hypot(dx, dz)
     let desc: RAPIER.ColliderDesc

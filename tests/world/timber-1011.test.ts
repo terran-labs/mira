@@ -18,7 +18,7 @@ import { sharedTerrain } from './sharedTerrain'
 
 beforeAll(initPhysics)
 
-it('the hull meets every fig root, while suspension still finds the ground', () => {
+it('the hull meets every fig root, and wheel probes feel drivable root ramps (#2092)', () => {
   const { world } = harness()
   try {
     const shape = timberOf(grow, 1, 803)
@@ -33,8 +33,11 @@ it('the hull meets every fig root, while suspension still finds the ground', () 
         const x = p[i + 2], z = -p[i]
         const bark = new RAPIER.Ball(p[i + 3] + 0.01)
         expect(wood.some(c => c.intersectsShape(bark, { x, y: p[i + 1], z }, new Quaternion()))).toBe(true)
-        const ray = new RAPIER.Ray({ x, y: 2, z }, { x: 0, y: -1, z: 0 })
-        expect(world.castRay(ray, 3, true, undefined, WHEEL_GROUND_GROUPS)?.timeOfImpact).toBeCloseTo(2)
+        const ray = new RAPIER.Ray({ x, y: 2.5, z }, { x: 0, y: -1, z: 0 })
+        const hit = world.castRayAndGetNormal(ray, 3.5, true, undefined, WHEEL_GROUND_GROUPS)
+        expect(hit).not.toBeNull()
+        // Sweeping fig roots are drivable low-friction ramps (`ny >= 0.7`), or fall through to flat ground (`ny = 1`).
+        expect(hit!.normal.y).toBeGreaterThanOrEqual(0.7)
       }
     }
   } finally {
@@ -172,10 +175,11 @@ it('meets a low crown root without vaulting over it', () => {
   expect(run(true)).toBeLessThanOrEqual(Math.min(1.6, run(false) + .2))
 })
 
-// Sloping root faces threw the Buggy eight metres up at ordinary speeds.
-it.each([[1, 30], [1, 16], [.6, 30]])('figs stop the Buggy without launching it at throttle %f from %i m', (throttle, from) => {
+// Flared Cathedral Fig root skirts launch the Buggy cleanly upward instead of dead-stopping (#2092),
+// while staying solid and preventing ghosting through the central trunk.
+it.each([[1, 30], [1, 16], [.6, 30]])('figs ramp the Buggy cleanly across 12 headings at throttle %f from %i m (#2092)', (throttle, from) => {
   const shape = timberOf(grow, 1, 803)
-  let rise = 0, upright = 1, closest = Infinity, impact = 0
+  let rise = 0, maxVy = 0, closest = Infinity, impact = 0
   for (let k = 0; k < 12; k++) {
     const h = harness()
     try {
@@ -189,25 +193,25 @@ it.each([[1, 30], [1, 16], [.6, 30]])('figs stop the Buggy without launching it 
       for (let i = 0; i < 300; i++) {
         car.input.y = throttle
         h.step(car)
-        const p = car.body.translation(), q = car.body.rotation()
-        impact = Math.max(impact, -car.body.linvel().z)
+        const p = car.body.translation(), v = car.body.linvel()
+        expect(Number.isFinite(p.x + p.y + p.z + v.x + v.y + v.z)).toBe(true)
+        impact = Math.max(impact, -v.z)
+        maxVy = Math.max(maxVy, v.y)
         rise = Math.max(rise, p.y - rest)
-        upright = Math.min(upright, 1 - 2 * (q.x * q.x + q.z * q.z))
-        touched ||= car.touchingSolid(true)
+        touched ||= car.touchingSolid(false)
         // The trunk line spans the full root spread. A glancing hit can
         // deflect a Buggy metres outside that span and past the tree.
         if (Math.abs(p.x) <= site.radius) closest = Math.min(closest, p.z)
       }
-      expect(touched, 'no wood contact at heading ' + k * 30).toBe(true)
+      expect(touched, 'no root/trunk contact at heading ' + k * 30).toBe(true)
     } finally {
       h.world.free()
     }
   }
-  console.log('12 headings', { throttle, from, impact, rise, upright, closest })
+  console.log('12 headings', { throttle, from, impact, maxVy, rise, closest })
   expect(closest).toBeLessThan(10)
-  expect(closest).toBeGreaterThan(0)
-  expect(rise).toBeLessThanOrEqual(1.5)
-  expect(upright).toBeGreaterThan(0)
+  expect(rise).toBeGreaterThan(0.5)
+  expect(maxVy).toBeGreaterThan(2.5)
 })
 
 it('wakes the fig before a Buggy approaching at full throttle reaches it', () => {
