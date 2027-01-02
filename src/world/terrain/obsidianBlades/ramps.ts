@@ -1,4 +1,5 @@
 import { worldGravity } from '../../../../shared/params'
+import { isRealHoleEligible } from '../caves/realHoles'
 import { fireRegionAt } from '../fireRegions'
 import type { TerrainData } from '../generate'
 import { fractures } from '../fireCrust'
@@ -33,6 +34,7 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
   const { heights, cell, size, resolution: n, roadDist, lava, layout } = data
   const half = size / 2, held = structureHold(data)
   const taken = new Uint8Array(heights.length)
+  const openings = (data.caverns ?? []).filter(isRealHoleEligible).map(c => c.ground)
   const result: Shelf[] = []
   // First survey the natural pairs. Planting uses their undisturbed
   // heights and footprints. One failed root early in the seeded grove
@@ -89,6 +91,19 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
     const c = launchCorridor(s, span, grade, worldGravity.def.default, d =>
       d === 0 || (facingLip && d === span) ? top : ground(d))
     if (!c) return false
+    // Even beyond the graded apron, the wheels must land on the ground
+    // we surveyed. Include the terrain triangles sharing a restored corner.
+    const reach = (c.fullEnd + c.run) / 2, mid = reach - c.run
+    for (const g of openings) {
+      const u = wrapDelta((g.ix0 + (g.nx - 1) / 2) * cell - half, x + mid * dx, size)
+      const v = wrapDelta((g.iz0 + (g.nz - 1) / 2) * cell - half, z + mid * dz, size)
+      const rx = (g.nx + 1) * cell / 2, rz = (g.nz + 1) * cell / 2
+      const ax = Math.abs(dx), az = Math.abs(dz)
+      // Separating axes of the drive strip and the axis-aligned patch.
+      if (Math.abs(u) <= rx + reach * ax + 6 * az && Math.abs(v) <= rz + reach * az + 6 * ax &&
+        Math.abs(u * dx + v * dz) <= reach + rx * ax + rz * az &&
+        Math.abs(u * dz - v * dx) <= 6 + rx * az + rz * ax) return false
+    }
     const touches = (p: { x: number; z: number; radius: number }) => touchesLaunch(c, p.x, p.z, p.radius, size)
     if (clusters.some(touches) || sills.some(touches)) return false
     // Use the same deck bounds as the flight obstacles. A disc centred
@@ -338,6 +353,14 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
     const k = restore[i]
     heights[k] = restore[i + 1]
     taken[k] = 0
+  }
+  // Leave the original planting survey alone. Opening a cave restores
+  // its entire pre-carve rectangle, including corners outside its disc.
+  // Keep one cell for triangles sampled along the shoulders of the deck.
+  for (const { ix0, iz0, nx, nz } of openings) {
+    for (let j = Math.max(0, iz0 - 1); j < Math.min(n, iz0 + nz + 1); j++) {
+      taken.fill(1, j * n + Math.max(0, ix0 - 1), j * n + Math.min(n, ix0 + nx + 1))
+    }
   }
 
   // Try both directions before giving up either lip. If just one

@@ -6,13 +6,14 @@ import { Cyber } from '../../src/vehicles/cyber/Cyber'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { chimeObstacles } from '../../src/world/chime/sites'
 import { applyPlanet } from '../../src/world/planets'
+import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { createTerrainColliders } from '../../src/world/terrain/collider'
 import { fireBaseGround, fireSites } from '../../src/world/terrain/fireFlora/layout'
 import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { inLaunch, launchCorridor, type LaunchCorridor } from '../../src/world/terrain/launchCorridor'
 import { plantBankStones } from '../../src/world/terrain/LavaBankRocks'
-import { shelfColliderDesc } from '../../src/world/terrain/obsidianBlades/shelf'
+import { shelfColliderDesc, shelfProfile } from '../../src/world/terrain/obsidianBlades/shelf'
 import { sillSites } from '../../src/world/terrain/obsidianBlades/obstacles'
 import { obsidianSites } from '../../src/world/terrain/obsidianFlora/grove'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
@@ -99,7 +100,26 @@ it.each([255104, 982014, 151831, 397952, 3, 7])('leaves the jump clear and drive
   applyPlanet('volcanic', seed, { nameSeed: seed === 255104 ? 453823853 : 0, fresh: true, resetWorld: true, source: 'preset' })
   const d = generateTerrain(seed, currentTerrainSettings())
   sealSeam(d)
+  const sealed = new HeightSampler({ ...d, heights: d.heights.slice() })
+  applyRealHoleOpenings(d)
   const ground = new HeightSampler(d), base = fireBaseGround(ground)
+  // A restored patch can lift the deck at the toe or undo the grading
+  // under the wheels even when the centre of the lip is clear.
+  for (const shelf of d.fireShelves ?? []) {
+    const c = shelf.corridor!
+    const deck = (sampler: HeightSampler) => {
+      const p = shelfProfile(shelf, sampler.heightAt.bind(sampler), d.cell)
+      return p.indices.slice(0, p.walls).map(i => p.points[i].y)
+    }
+    expect(deck(ground)).toEqual(deck(sealed))
+    for (const [from, to] of [[-c.run, 0], [c.gap, c.fullEnd]]) {
+      for (let i = 0; i <= Math.ceil((to - from) * 2); i++) for (let w = -6; w <= 6; w++) {
+        const t = Math.min(to, from + i * .5)
+        const x = c.x + t * c.dirX + w * c.dirZ, z = c.z + t * c.dirZ - w * c.dirX
+        if (ground.heightAt(x, z) !== sealed.heightAt(x, z)) throw new Error(`Cave changed launch ground at ${x}, ${z}`)
+      }
+    }
+  }
   const obstacles = [
     ...(d.bladeClusters ?? []), ...sillSites(d.lava.rivers), ...chimeObstacles(d, 'route'),
     ...fireSites(ground, base.liquid, base.banks).map(fireFootprint).filter(p => p.trunkRadius > 0).map(p => ({ ...p, radius: p.reach })),
