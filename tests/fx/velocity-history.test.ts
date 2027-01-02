@@ -70,8 +70,10 @@ it('keeps surface velocity when headlights sweep across either side of water on 
     const material = near.material as T.MeshBasicNodeMaterial
     expect(material.blending).toBe(T.AdditiveBlending)
     const builder = new T.WGSLNodeBuilder(near, renderer) as unknown as {
-      camera: T.Camera; scene: T.Scene; build(): void; fragmentShader: string
+      camera: T.Camera; scene: T.Scene; build(): void; fragmentShader: string; getUniformBufferLimit(): number
     }
+    // As in tests/lib/shaderScope, the instanced draw needs a device limit even without a GPU.
+    builder.getUniformBufferLimit = () => 65536
     builder.camera = new T.PerspectiveCamera()
     builder.scene = new T.Scene()
     builder.build()
