@@ -24,9 +24,9 @@ GitHub closes linked issues automatically only on the default branch, `main`. A 
 Agreed with the owner on 26 November 2026, after measuring that browser checks and the
 shared heavy slots, not the unit suite, were what made releases slow.
 
-- **Branch:** typecheck, the unit tests for what changed, frames reviewed.
-- **Beta:** typecheck, the unit suite, a short works-at-all check on the beta address (loads,
-  enter a world, drive, two players), and the new feature's own checks.
+- **Branch:** low/medium-risk PRs (UI, copy, styling, single-module graphics/FX/tools) graduate to `ready-to-merge` on `npm run typecheck`, `npm run check:rules`, affected focused tests, and verified visual proof when visually relevant (pure logic, net, tooling, and test-only PRs skip browser captures; rendering and UI builders reuse shared per-release cached `origin/beta` baseline captures keyed by `(commit, world link, capture script, WebGPU/WebGL, quality level)` when available, while performance/cost measurements NEVER read from cache). Individual pre-merge full suites are required only for high-risk shared-core, physics, networking/server, or worldgen changes.
+- **Beta:** typecheck, the beta train's single combined full unit suite covering the assembled batch (bisecting only if red; run on Nexus, or proactively on M5 Max whenever `draining: false` and `>= 130 GB` free disk; target `< 5 min` by splitting/pruning `> 10 s` non-invariant tests starting with `world/first-step-ahead-866` alongside higher Vitest file parallelism when the release suite owns Nexus quietly), a short works-at-all check on the beta address (loads, enter a world, drive, two players), and the new feature's own checks.
+- **Narrow full-queue holds (`away:true`):** full-queue `away:true` holds apply strictly during (a) frame-time/FPS quiet timing measurements, (b) the 2-minute two-player smoke (under heavy load of 41 to 45, joins stretched from 1.5 s to 15 s), and (c) the ~20-minute 10-browser release gate. Never freeze ordinary queue work for 60 to 90 minutes during non-timing build, prep, or other non-quiet steps.
 - **At the beta cut, for the promotion:** the core browser checks (`ops/browser-core.json`, ten
   scripts, Chrome in eight and WebKit in eight). They run from source on a dev server at the
   beta's commit, never on the frozen copy, so nothing is gained by waiting for the promotion

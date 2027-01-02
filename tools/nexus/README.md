@@ -35,7 +35,7 @@ AGENTS.md and ops/PROTOCOL.md section 4.
 | `release <id>` | The release operator names the suite a release needs: it waits at the gate 15 minutes at most |
 | `urgent`, `accept`, `operator` | The coordinator's lists: branches that go with the release, issues that go before other work, and threads whose jobs may be marked `first` |
 | `closed` | The coordinator's list of other Macs that get no new job now, as in `closed add m5`. A name that never asked for work is refused. What they have still comes back |
-| `work [--hours H] [--memory GiB]` | Runs jobs for H hours, then finishes what is running |
+| `work [--hours H] [--memory GiB]` | Runs jobs for H hours (default 10) within that much memory (default 46), then finishes what is running |
 | `drain` | The worker starts nothing more and ends with its last job |
 
 WebKit crashes on Nexus. Use `--away` for WebKit.
@@ -76,20 +76,59 @@ archive matches nothing there (#1063):
 byte. So look at pictures in the archive. The folder stays when somebody has put a file of their own in it, and while a waiting or running job names it: in its command, or in a
 file of our home folder that the command names. A script inside the commit is not read. A command that only says
 `~/mira-out/$n` keeps every folder until it has run, so write the names out. The archive
-stays. `~/mira-queue/tidied.tsv` says which archive has a folder that is gone, and `nexus-tidy.py` how to unpack it: do that
+stays. A folder that no archive holds goes 48 hours after its last use. `~/mira-queue/tidied.tsv` says which archive has a folder that is gone, and `nexus-tidy.py` how to unpack it: do that
 in the command of a job that compares with an old picture. Held by `tests/tidy.sh`.
+
+**Older lane folders lie on a disk of our own**, and a link stands at their old place, since 27 December 2026. The cleaning follows a link right in our
+home folder when what it leads to is ours, and reads scripts and lists there as before, by either path. A `../` in a script there leads to that disk,
+where everything that stayed at home has a link too. The runner's own folders may lie there as well. They go together, because packages are clones, and
+those work only within one disk: `mira`, `mira-nm`, `mira-builds` and `mira-wt.noindex` at the very least. Each keeps its name there, and
+`nexus-queue.py space disk <folder>` says which folder on that disk is ours: the cleaning removes nothing behind a link that leads anywhere else. For `space` both disks count, the one
+with the queue and the one with our home folder. A job's checkout has its real path, because a tool of ours that is called through a link does nothing and says nothing. Held by
+`tests/moved.sh` and `tests/scratch.sh`.
+
+**What nobody used for two days goes** (the owner, 27 December 2026, when 30 GiB of it lay on Nexus and nothing would ever have removed it). That is all in
+`~/bundles`, `~/mira-in`, `~/npc-out`, `~/mira-tmp` and `~/mira-logs`, and what lies loose in `~/mira-out` and `~/mira-builds`. A use is the last
+write to it, or the end of the last job that named it, in its command or in a script that this names. An ended job that cannot be read may have
+used anything, also one that names a file of more than 32 MB. A name that a script puts together (`pixel-$n-dist.tgz`) counts for all that begin so,
+but for a pack of a build beside the builds (`<any>-<commit>-dist.tgz`) only for four days after it was written, because it can be packed again while a
+ref of our clone holds its commit, given whole or by nine letters: `keep` one, or write its name out. Small things, 1 MB or less in all, stay 14 days. A folder in `~/mira-out` that no archive holds goes after the same two days, however
+small it is, and what is in `~/.tmp` after 24 hours. These stay as long as their reason holds:
+
+- what a waiting or running job names. `~/bundles/$x` or `cd ~/bundles` keeps all of that folder until the job has run, so write the names out,
+- what a thread keeps (`keep`, below), what is locked, and a folder with a file `.keep` anywhere in it,
+- a git checkout, and a bundle of commits, whatever its name ends in, that is damaged or holds anything that
+  our clone does not hold below a ref. Git unpacks each one to see what is in it, whatever its first lines say. The log of the worker names both.
+  `~/mira-queue/bundles-removed.tsv` has the sha256 and the commits of each one that went. From then on our clone may be the only one that has them, so
+  no ref of `~/mira` goes and git cleans nothing there before each is shown to be on GitHub or in `~/mira-rescue`,
+- what is in use, and what a link of our home folder leads to, also one that says it from where it lies (`../bundles/x.tgz`).
+
+The last question and the move out of the way are one step for `add` and `keep`: a job added at that moment either keeps what it names, or is told that it is gone.
+The links, and the scripts that waiting jobs name, are read once more for it, so one that changed while the cleaning ran counts too. That took some three
+seconds on Nexus on 27 December 2026, and `add` waits for it. A link made by hand, or a script edited, in just those seconds is not seen: `keep` a file
+in `~/bundles` or beside the builds before you change what leads to it.
+
+A checkout of ours in `~/mira-wt.noindex` goes too when no job came back to it for two days, unless it holds a change or a commit of its own. `add` says it
+when a job names something that has gone. Lane folders beside these are nobody's but their lane's: no rule touches them. A run spends ten minutes on all this,
+and the rest goes with the next. `python3 nexus-tidy.py --look --all` names each thing that would go and removes nothing. Held by `tests/scratch.sh`.
 
 **Two jobs of one name never run at once**, here or on another Mac, because both write `~/mira-out/<name>`: on 25 December 2026 a before and after
 pair ran side by side and left two equal archives, a perfect comparison of one build with itself. Give each a name of its own and they run together.
 What an earlier job left in the folder is under `earlier/` in the next one's archive, and a line of the log says so: under `out/` is only what that
 job wrote, so a picture that it failed to make is missing there instead of being the old one. `list` says which job one waits for. Held by `tests/pair.sh`.
 
-**A large archive loses its pictures and clips after twelve hours** (the owner, 24 December 2026). Only one over 10 MB does, and only these go: every
-log, measurement and small archive stays. The rest is then `<id>.no-pictures.tar.gz` and `<id>.tgz` is gone, so a job that still wants the pictures
+**An archive loses its pictures and clips after twelve hours when it is over 10 MB, and after 24 when it is smaller** (the owner, 24 and 27 December 2026).
+After 24 hours every other file over 1 MB goes from it as well, unless it is a log or a text. The rest is then `<id>.no-pictures.tar.gz` and `<id>.tgz` is gone, so a job that still wants the pictures
 stops with "no such file" and never compares nothing with nothing. `PICTURES-REMOVED.txt`, the first file in it, says what went and how the job was
 asked for, so that the same pictures can be made again. The clock stands still while no worker runs, during a drain, and while a measurement has the
 machine alone. It goes on while busy cores hold the line, because results can be fetched then, and during a disk stop, because the cleaning is what
-ends one (the coordinator, 25 December 2026). Four things keep one whole:
+ends one (the coordinator, 25 December 2026).
+
+**A week later by the same clock the archive goes, and `<id>.txt` stays.** It is a week since the archive last changed, so it begins again when the
+pictures go or a thread releases it. One with a bundle of commits in it stays until somebody has looked at it, and no bundle is ever taken out of one. An
+archive that is not called `<id>.tgz` or `<id>.no-pictures.tar.gz` is somebody's own copy and stays too.
+
+Four things keep an archive whole, and keep it at all:
 
 - `keep`, below, for one that must stay,
 - a lock that somebody put on it by hand (`chflags uchg`),
@@ -107,22 +146,35 @@ starts, a script of our home folder that is not there yet or that stands more th
 Post or copy the pictures that somebody has to judge while they are there. Held by `tests/thin.sh`.
 
 **A build stays two hours.** After that `~/mira-builds/<commit>` goes, because `nexus-build.sh <commit>` makes it again in a
-few minutes, and before that when ten newer ones are there or all of them take more than 8 GiB. It stays when the commit was released, when a waiting or running job names it (seven letters are enough), and when
+few minutes, and before that when ten newer ones are there or all of them take more than 8 GiB. It stays for a day when the commit was released, and for as long as it is the live
+production, one of the last two betas or the tip of one of the last three release branches. When git or the ledgers of one of these three do not say
+what was released, no build goes. It stays when it has a file `.keep` in it, when a waiting or running job names it (seven letters are enough), and when
 something of ours uses it. So let a script that needs a build call `nexus-build.sh` and take the folder it prints; do
 not count on one that was there this morning. What was packed there by hand stays, and so does a build into which somebody put or
 changed a file. A package changed in its `node_modules` is not noticed, so keep such a change elsewhere.
 
 **When the disk is short, nothing new starts.** On 24 December 2026 it had hours left, and the owner asked that this never happens again. A job
-starts only while 30 GiB are free (or 15 percent of a disk so small that this is less), what the running jobs may still write counted as
-gone, and while our whole home folder is under its limit, whoever put the things there. What runs finishes, what waits keeps its place, and
-that holds for every lane, for a release and for what another Mac would send back. The cleaning runs after every job, every half hour, and at
+starts only while 30 GiB are free, or 15 percent of a disk so small that this is less (15 GiB on our own disk of 100), what the running jobs may still write counted as
+gone, and while our whole home folder is under its limit, whoever put the things there. Where the queue lies on another disk than our home
+folder, as on Nexus since 28 December 2026, both disks have to have that room: what a job writes for the moment still goes to the shared one.
+What runs finishes, what waits keeps its place, and that holds for every lane, for a release and for what another Mac would send back. The cleaning runs after every job, every half hour, and at
 once when this happens. It never removes what it has a reason to keep, whatever a limit says; then the thread that the coordinator has named
 hears it with the sizes, and somebody decides:
 
     python3 ~/mira-runner/nexus-queue.py space                                          # free, ours by size, limits, who is told
     python3 ~/mira-runner/nexus-queue.py space set home_gib=100 -- <whose word>         # each machine has limits of its own
     python3 ~/mira-runner/nexus-queue.py space tell <thread id>
-    python3 ~/mira-runner/nexus-queue.py space pass <job id> <whose word>               # this one job starts all the same
+    python3 ~/mira-runner/nexus-queue.py space pass <job id> <whose word>               # this one job starts all the same, however short the disk is
+
+To hold the queue for a while, for instance for the suite of a release, nobody touches the limits. A hold has an id, everybody who asks why nothing
+starts reads its words, and it ends when its minutes are over, also when whoever made it is gone:
+
+    python3 ~/mira-runner/nexus-queue.py space hold <minutes> -- <whose word>           # prints the id of the hold, 240 minutes at most
+    python3 ~/mira-runner/nexus-queue.py space quiet <job id> <hold id>                 # this job starts past that hold, not past a short disk
+    python3 ~/mira-runner/nexus-queue.py space open <hold id>                           # ends that hold, and never another one
+
+Once `space disk` has named a disk of our own, the queue has to lie there. When `~/mira-queue` is gone, empty or leads elsewhere, every command ends with
+NEXUS QUEUE LOST and makes no new one.
 
 Folders that a lane makes by hand count as well, and nothing removes them but that lane. Delete yours when the work is done. On another Mac
 the runner looks only at the free space, because the home folder there is not ours alone. Held by `tests/space.sh`.
@@ -273,8 +325,9 @@ jobs, and the suite of v26.12.2704 failed twice on tests that wait one second fo
 ## The fast lane: short runs do not wait for the cores
 
 A `run` that asks for 900 s or less (`--limit`, and 900 is what it gets without one) may start while the gate
-holds the line for busy cores, two at a time, in its order in the line. It waits only for the load to be at
-or below 64, at or below 32 for the second of the two, and for no frame cost run to have its turn. `list` ends with a line on the lane: how many run in
+holds the line for busy cores, two at a time, in its order in the line. It waits for the load to be at or
+below 64, at or below 32 for the second of the two, for a disk that is short, for a release's suite that has the
+machine to itself and for a frame cost run that has its turn. `list` ends with a line on the lane: how many run in
 it, how many wait for it and how long the oldest has waited.
 
 The lane holds each run to 300 s. One that is still going then is stopped and goes back to its place in the
@@ -521,28 +574,36 @@ that the queue did not start as a job ahead of it; the line moves on meanwhile.
 ## Changing the runner
 
 Change it here, in `tools/nexus/`, never on Nexus alone. The tests run the queue in a throwaway
-home folder with stand-in scripts and touch nothing real. On Nexus, from a checkout of the commit:
+home folder with stand-in scripts and touch nothing real. Our home folder may one day be a link to a disk of its own:
+since 27 December 2026 single folders in it are. `NEXUS_TEST_LINK=1` before a test gives it such a home: run
+`tidy`, `thin`, `keep`, `space` and `pair` both ways when a script compares paths or looks through the home folder,
+because `find` does not go into a link and a real path does not begin with the link's name. A job's own `$HOME` is
+the real path (`nexus-lib.sh`). Outside a job, call a script by its real path or from its own folder: a Node script that
+asks whether it was started itself does nothing when it is called through a link, and ends with 0. On Nexus, from a
+checkout of the commit:
 
     bash tools/nexus/tests/turn.sh  "$PWD/tools/nexus/nexus-queue.py"   # ends TURN TEST PASS 9/9
     bash tools/nexus/tests/aside.sh "$PWD/tools/nexus/nexus-queue.py"   # ends ASIDE TEST PASS 9/9
     bash tools/nexus/tests/direct.sh "$PWD/tools/nexus/nexus-queue.py"  # ends DIRECT TEST PASS 20/20
     bash tools/nexus/tests/gate.sh "$PWD/tools/nexus/nexus-queue.py"    # ends GATE TEST PASS 18/18
-    bash tools/nexus/tests/alone-release.sh "$PWD/tools/nexus/nexus-queue.py"  # ends ALONE RELEASE TEST PASS 13/13
-    bash tools/nexus/tests/space.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SPACE TEST PASS 49/49
-    bash tools/nexus/tests/tidy.sh "$PWD/tools/nexus/nexus-queue.py"    # ends TIDY TEST PASS 87/87
-    bash tools/nexus/tests/thin.sh "$PWD/tools/nexus/nexus-queue.py"    # ends THIN TEST PASS 96/96
+    bash tools/nexus/tests/alone-release.sh "$PWD/tools/nexus/nexus-queue.py"  # ends ALONE RELEASE TEST PASS 15/15
+    bash tools/nexus/tests/space.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SPACE TEST PASS 54/54
+    bash tools/nexus/tests/tidy.sh "$PWD/tools/nexus/nexus-queue.py"    # ends TIDY TEST PASS 96/96
+    bash tools/nexus/tests/moved.sh "$PWD/tools/nexus/nexus-queue.py"   # ends MOVED TEST PASS 13/13
+    bash tools/nexus/tests/scratch.sh "$PWD/tools/nexus/nexus-queue.py" # ends SCRATCH TEST PASS 64/64
+    bash tools/nexus/tests/thin.sh "$PWD/tools/nexus/nexus-queue.py"    # ends THIN TEST PASS 97/97
     bash tools/nexus/tests/fast.sh "$PWD/tools/nexus/nexus-queue.py"    # ends FAST TEST PASS 12/12
     bash tools/nexus/tests/pair.sh "$PWD/tools/nexus/nexus-queue.py"    # ends PAIR TEST PASS 13/13
     bash tools/nexus/tests/stale.sh "$PWD/tools/nexus/nexus-queue.py"   # ends STALE TEST PASS 20/20
     bash tools/nexus/tests/age.sh "$PWD/tools/nexus/nexus-queue.py"     # ends AGE TEST PASS 9/9
     bash tools/nexus/tests/away.sh "$PWD/tools/nexus/nexus-queue.py"    # ends AWAY TEST PASS 38/38
-    bash tools/nexus/tests/short.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SHORT TEST PASS 12/12
+    bash tools/nexus/tests/short.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SHORT TEST PASS 13/13
     bash tools/nexus/tests/metal.sh "$PWD/tools/nexus/nexus-queue.py"   # ends METAL TEST PASS 23/23
     bash tools/nexus/tests/fetch.sh "$PWD/tools/nexus/nexus-queue.py"   # ends FETCH TEST PASS 3/3
     bash tools/nexus/tests/strays.sh "$PWD/tools/nexus/nexus-queue.py"  # ends STRAYS TEST PASS
     bash tools/nexus/tests/result.sh "$PWD/tools/nexus/nexus-queue.py"  # ends RESULT TEST PASS
-    bash tools/nexus/tests/limit.sh "$PWD/tools/nexus/nexus-queue.py"   # ends LIMIT TEST PASS 5/5
-    bash tools/nexus/tests/film.sh  "$PWD/tools/nexus/nexus-queue.py"   # ends FILM TEST PASS 4/4
+    bash tools/nexus/tests/limit.sh "$PWD/tools/nexus/nexus-queue.py"   # ends LIMIT TEST PASS 6/6
+    bash tools/nexus/tests/film.sh  "$PWD/tools/nexus/nexus-queue.py"   # ends FILM TEST PASS 5/5
     bash tools/nexus/tests/all.sh   "$PWD/tools/nexus/nexus-queue.py"   # ends ALL TEST PASS 49/49 on Nexus, 44/44 elsewhere; its seven refuse to run alone
 
 Then ship the commit to Nexus (`nexus-ship.sh` on the host, `nexus-fetch.sh` there) and install it:
