@@ -4,7 +4,7 @@ This is the Studio model for #1834 and #2037. The comparison original remains in
 
 ## Reference and scale
 
-The production review uses [Tesla’s dimensions](https://www.tesla.com/ownersmanual/cybertruck/en_us/GUID-12A976DD-EB60-431B-AFF1-5A37E95006DB.html) at the medium air setting. The 5,682.9 mm length includes the 878.3 mm front overhang and 1,169.6 mm rear overhang. Track is 1,772 mm and wheelbase is 3,635 mm. The body is 2,031.6 mm wide. Mira omits the mirrors and their mounts on every Cyber configuration.
+The production review uses [Tesla’s dimensions](https://www.tesla.com/ownersmanual/cybertruck/en_us/GUID-12A976DD-EB60-431B-AFF1-5A37E95006DB.html) at the medium air setting. The 5,682.9 mm length includes the 878.3 mm front overhang and 1,169.6 mm rear overhang. Track is 1,772 mm and wheelbase is 3,635 mm. The body is 2,031.6 mm wide. Mira omits mirrors, wipers and their mounts on every Cyber configuration.
 
 The roof is 1,793.8 mm high over 257 mm of clearance. High, Very High and Extract increase both dimensions together. The [all-terrain tire](https://www.tesla.com/ownersmanual/cybertruck/en_us/GUID-9284C9F2-A2F2-4604-83BF-6599F47766B7.html) is LT285/65R20. The B-pillar rake, glass perimeter, folded edges, light cutouts and wheel face are estimates from photographs.
 

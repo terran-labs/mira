@@ -397,6 +397,11 @@ export function buildCyberWheel(hw: number, rim: number, finish: (spin: StockPar
 export function aeroWheel() {
   const rim = 0.258
   return buildCyberWheel(0.152, rim, (spin, face, lathe) => {
+    // Closed armor behind the raised spokes if the packed model is unavailable.
+    lathe('CyberCladding', [
+      [0.064, face - 0.026], [0.069, face], [rim - 0.026, face - 0.011],
+      [rim, face], [rim, face - 0.026],
+    ], 14)
     const bladeRotation = new T.Quaternion().setFromEuler(new T.Euler(0, 0.08, 0.14, 'ZYX'))
     for (let j = 0; j < 7; j++) {
       const axis = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), (tau * j) / 7)

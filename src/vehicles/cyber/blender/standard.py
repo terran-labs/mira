@@ -263,11 +263,6 @@ def top(steel, trim, windows, level, runtime=False):
         # Dark returns under the two transverse glass joints stop light leaks.
         trim.block(DARK, -0.840, 0.840, -0.892, -0.843, 1.569, 1.603)
         trim.block(DARK, -0.912, 0.912, 2.153, 2.210, 1.198, 1.223)
-        # One parked wiper, offset above the driver's side glass.
-        trim.loft(TRIM, [[(-outer(y)+w, y, roof(y)+h) for w, h in
-                         ((0.066, 0.004), (0.099, 0.004), (0.094, 0.019), (0.074, 0.021))]
-                         for y in (0.574, 1.860, 2.103)])
-        trim.block(TRIM, -0.872, -0.828, 2.082, 2.147, 1.252, 1.290)
 
 
 def port(dst, kind, side, x, z, width, height, level):
@@ -504,9 +499,13 @@ def wheels(api, mats, runtime):
         cover.loft(TRIM, [[polar(x, r, a+t*pitch) for x, r in
                           ((0.129, 0.314), (0.144, 0.317), (0.143, 0.326), (0.121, 0.329))]
                           for t in (0.161, 0.839)])
-        cover.sheet(SATIN, [polar(0.148, r, a+t*pitch) for r, t in
-                           ((0.116, 0.14), (0.297, 0.12), (0.280, 0.50),
-                            (0.297, 0.88), (0.116, 0.86))], (-0.031, 0, 0))
+        # Fold each armor panel between two ribs. The center facet sinks
+        # toward the hub and the outside edge returns into the tire key.
+        cover.loft(SATIN, [[polar(x, r, a+t*pitch) for x, r in
+                            ((0.119, 0.112), (lip, 0.116), (lip-0.004, reach), (0.117, reach-0.005))]
+                           for t, lip, reach in ((0.12, 0.155, 0.296),
+                                                  (0.50, 0.144, 0.277),
+                                                  (0.88, 0.155, 0.296))])
         cover.loft(TRIM, [[polar(x, r, a+t*pitch) for x, r in
                          ((0.128, 0.269), (0.154, 0.295), (0.144, 0.317), (0.110, 0.320))]
                           for t in (0.116, 0.884)])

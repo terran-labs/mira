@@ -34,6 +34,18 @@ it('decodes the shipped Cyber Rocketman with micro-AO and fits each assembled LO
   // of the rear window joint. The old bed rail stepped into this gap.
   const roof = source.getObjectByName('LOD0_Steel')!
   const peak = CYBER_SHAPE.stations[CYBER_SHAPE.cab[1]]
+  const brow = CYBER_SHAPE.stations[CYBER_SHAPE.cab[0]]
+  let projection = -Infinity
+  source.getObjectByName('LOD0_Cladding')!.traverse(part => {
+    if (!(part instanceof T.Mesh)) return
+    const p = part.geometry.attributes.position
+    for (let i = 0; i < p.count; i++) {
+      const t = (p.getZ(i) - brow.z) / (peak.z - brow.z)
+      if (t > 0 && t < 1) projection = Math.max(projection, p.getY(i) - T.MathUtils.lerp(brow.top[1], peak.top[1], t))
+    }
+  })
+  // Allow the seal and packing grid. A parked blade or its pivot stands proud of the glass.
+  expect(projection).toBeLessThan(0.003)
   const gate = CYBER_SHAPE.stations.at(-1)!
   for (const z of [0.78, 0.96, 2.44]) for (const sign of [-1, 1]) {
     const t = (z - peak.z) / (gate.z - peak.z)
