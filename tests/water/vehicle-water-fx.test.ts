@@ -131,6 +131,86 @@ describe('every vehicle meets water as itself (issue 498)', () => {
     expect(rec.out.nonFinite).toBe(0)
   })
 
+  it('flings both up-and-backward rooster tails and forward/outward bow spray across floating, deep, shallow, and reverse water drives (#2118)', () => {
+    // Heading 0 has forward = (0, 0, -1), up = (0, 1, 0), right = (1, 0, 0).
+    const sampleSpray = (opts: { dy: number; forwardSpeed: number; rimSpeed: number; radius?: number; width?: number }) => {
+      const R = opts.radius ?? 0.5
+      const W = opts.width ?? 0.42
+      const surface = 2.0
+      const hubY = surface - opts.dy
+      const drops: { px: number; py: number; pz: number; vx: number; vy: number; vz: number }[] = []
+      let nonFinite = 0
+      const sink: LiquidFxSink = {
+        tyreDrop(at, vx, vy, vz, size) {
+          if (![at.x, at.y, at.z, vx, vy, vz, size].every(Number.isFinite)) nonFinite++
+          drops.push({ px: at.x, py: at.y, pz: at.z, vx, vy, vz })
+        },
+        tyreFoam() {},
+        wheelSkip() {},
+      }
+      const wheels = [
+        { x: -1.0, y: 0, z: -1.8, radius: R, width: W, rimSpeed: opts.rimSpeed },
+        { x: 1.0, y: 0, z: -1.8, radius: R, width: W, rimSpeed: opts.rimSpeed },
+        { x: -1.0, y: 0, z: 1.8, radius: R, width: W, rimSpeed: opts.rimSpeed },
+        { x: 1.0, y: 0, z: 1.8, radius: R, width: W, rimSpeed: opts.rimSpeed },
+      ]
+      const vehicle = {
+        zorbed: false,
+        mass: 62,
+        restHeight: () => 0.85,
+        getWaterWheels: () => wheels,
+        body: { rotation: () => new THREE.Quaternion(), numColliders: () => 0 },
+      } as unknown as Vehicle
+      const fx = new VehicleLiquidFx(
+        { liquidKindAt: () => 'water', liquidHeightAt: () => surface },
+        sink,
+      )
+      const p = { x: 0, y: hubY, z: 0 }
+      // Forward axis is -Z, so forwardSpeed > 0 moves along -Z and reverse (forwardSpeed < 0) along +Z.
+      const lin = { x: 0, y: 0, z: -opts.forwardSpeed }
+      for (let i = 0; i < 45; i++) {
+        fx.time += FIXED_DT
+        const n = fx.place(vehicle, p, 0, 0)
+        fx.tyreSpray(vehicle, FIXED_DT, n, surface, p, lin, waterTyreSpray.value)
+      }
+      const dir = Math.sign(opts.rimSpeed) || Math.sign(opts.forwardSpeed) || 1
+      // Forward travel vector along wheel spin is (0, 0, -dir); backward (behind the spinning wheel) is (0, 0, +dir).
+      let relRearUp = 0, worldRearUp = 0, fwdOutUp = 0
+      for (const d of drops) {
+        const relAlongBack = (d.vz - lin.z) * dir
+        const worldAlongBack = d.vz * dir
+        const worldAlongFwd = -d.vz * dir
+        if (relAlongBack > 1.0 && d.vy > 0.8) relRearUp++
+        if (worldAlongBack > 0.5 && d.vy > 0.8) worldRearUp++
+        if (worldAlongFwd > 0.5 && d.vy > 0.5 && Math.abs(d.vx) > 0.2) fwdOutUp++
+      }
+      return { total: drops.length, nonFinite, relRearUp, worldRearUp, fwdOutUp }
+    }
+
+    const cases = [
+      // Floating/paddling hub-submerged (owner's Cyber 5.5 m/s Mire scenario)
+      { label: 'floating 5.5 m/s hub submerged (dy=+0.28)', dy: 0.28, forwardSpeed: 5.5, rimSpeed: 15.0 },
+      // Deeply floating past the old 0.95*R rim cutoff (top of tire under waterline)
+      { label: 'deep floating 5.5 m/s past 0.95R (dy=+0.58)', dy: 0.58, forwardSpeed: 5.5, rimSpeed: 15.0 },
+      // Floating/paddling at higher speed 10 m/s
+      { label: 'floating 10 m/s hub submerged (dy=+0.30)', dy: 0.30, forwardSpeed: 10.0, rimSpeed: 14.0 },
+      // Rolling at 10 m/s without extra wheelspin
+      { label: 'floating 10 m/s rolling (dy=+0.25)', dy: 0.25, forwardSpeed: 10.0, rimSpeed: 10.0 },
+      // Shallow water (hub above waterline, dy < 0)
+      { label: 'shallow 5.5 m/s (dy=-0.22)', dy: -0.22, forwardSpeed: 5.5, rimSpeed: 8.5 },
+      // Reverse driving (dir = -1): rooster tail mirrors cleanly behind reversing wheels (+forward)
+      { label: 'reverse floating -5.5 m/s (dy=+0.28)', dy: 0.28, forwardSpeed: -5.5, rimSpeed: -15.0 },
+    ]
+    for (const c of cases) {
+      const r = sampleSpray(c)
+      expect(r.nonFinite, c.label).toBe(0)
+      expect(r.total, c.label).toBeGreaterThan(40)
+      expect(r.relRearUp, `${c.label}: relative up-and-backward rooster tail`).toBeGreaterThan(r.total * 0.25)
+      expect(r.worldRearUp, `${c.label}: world-space up-and-backward rooster tail`).toBeGreaterThan(r.total * 0.25)
+      expect(r.fwdOutUp, `${c.label}: forward/outward bow & over-top spray`).toBeGreaterThan(r.total * 0.1)
+    }
+  })
+
   it.each(BUILDS.map(b => [b.name, b] as const))('(a) %s splashes on a steep and an oblique entry at 60 and 120 frames a second', (_name, build) => {
     for (const fxHz of [60, 120]) {
       // Steep: dropped from four metres over a deep sea, moving on.
