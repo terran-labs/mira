@@ -143,6 +143,7 @@ import { type SurfaceInput, type SurfaceKind, classifySurface, volcanicSoilShare
 import { faunaGround } from './faunaGround'
 import { LOOK_KALRAITH, LOOK_OBSIDIAN } from './regionalGeology'
 import { arrivalPlacesOf, materializationPointOf, spawnPointAt } from './spawn'
+import { riftPortraitYaw } from './arrivalView'
 import { GroundCover, coverMergeSupported } from './groundcover'
 import { carrySeamShift, resetSeamShift, seamShift } from './seamShift'
 import { Grottos } from './Grottos'
@@ -4174,6 +4175,8 @@ export class ProceduralTerrain implements Terrain {
   }
 
   arrivalPlaces() { return arrivalPlacesOf(this.sampler) }
+
+  canyonPortraitYaw(x: number, z: number) { return riftPortraitYaw(this.sampler, x, z) }
 
   spawnPoint(index: number): SpawnPoint {
     const s = spawnPointAt(this.sampler, index)
