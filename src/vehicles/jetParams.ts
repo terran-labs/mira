@@ -5,6 +5,12 @@
 import * as THREE from 'three/webgpu'
 import { defineParam, worldAtmosphere } from '../../shared/params'
 
+/** Wingtip trail origins of the shipped Hexring Mk2 jet (kept here so VehicleEffects never imports jetgen/shipped). */
+export const MK2_WING_TIPS = [
+  { x: -3.55, y: -.05, z: -.14 + .74 },
+  { x: 3.55, y: -.05, z: -.14 + .74 },
+] as const
+
 export const jetDrag = defineParam({ id: 'jet.drag', label: 'Flight drag', group: 'Jet', scope: 'world', default: .0029, min: .0001, max: .01, step: .0001 })
 export const jetSteer = defineParam({ id: 'jet.steer', label: 'Steering', group: 'Jet', scope: 'world', default: 28, min: 5, max: 45, step: 1 })
 export const jetLift = defineParam({ id: 'jet.lift', label: 'Lift', group: 'Jet', scope: 'world', default: .75, min: .1, max: .9, step: .01 })

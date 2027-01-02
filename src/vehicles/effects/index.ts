@@ -84,8 +84,8 @@ import {baseGround} from '../../world/terrain/surface'
 import type {SurfaceKind} from '../../world/terrain/surface'
 import {prevailingWindStrength,storminess,windDrift} from '../../world/weather'
 import {warmGear} from '../../gear/warm'
-import {MK2_FITTINGS} from '../jetgen/shipped'
-import {hoverPadRange} from '../Hovercraft'
+import {MK2_WING_TIPS} from '../jetParams'
+import {hoverPadRange} from '../hoverParams'
 import {localBox} from '../../world/water/vehicleWaterFx'
 import {defineParam} from '../../../shared/params'
 
@@ -1802,7 +1802,7 @@ class VehicleEffects {
           // Never bridge a missing/closed wing to its next available trail point.
           if(!v.getWingTip(i?1:-1,tip)){this.hasTip[i]=false;this.tipQuad[i]=-1;continue}
           this.point(tip.x,tip.y,tip.z,tip)
-        }else{const t=MK2_FITTINGS.wingTips[i];this.point(t.x,t.y,t.z,tip)}
+        }else{const t=MK2_WING_TIPS[i];this.point(t.x,t.y,t.z,tip)}
         // Laid where the bent ribbon meets the rigidly drawn wingtip at any height (issue 528).
         trailAnchor(p,tip,trailInvR)
         if(!Number.isFinite(tip.x+tip.y+tip.z)){this.hasTip[i]=false;this.tipQuad[i]=-1;continue}

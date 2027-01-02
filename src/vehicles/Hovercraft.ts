@@ -68,8 +68,7 @@ export const hoverMass = defineParam({ id: 'hover.mass', label: 'Craft mass (kg)
 export const hoverPadStrength = defineParam({id:'hover.padStrength',label:'Pad strength (N at 1 m)',group:'Hovercraft',scope:'world',default:25,min:0,max:1500,step:1})
 /** How steeply the push rises as the gap closes: it goes as 1 / gap^exponent. Higher is stiffer near the ground and softer far from it. */
 export const hoverPadExponent = defineParam({id:'hover.padExponent',label:'Pad curve exponent',group:'Hovercraft',scope:'world',default:2.2,min:.5,max:4,step:.1})
-/** Beyond this gap, in metres along the hull's down axis, a pad pushes nothing. */
-export const hoverPadRange = defineParam({id:'hover.padRange',label:'Pad range (m)',group:'Hovercraft',scope:'world',default:4,min:1,max:10,step:.1})
+// hoverPadRange lives in ./hoverParams (re-exported above).
 /** Damping on each pad's gap rate, newtons per metre per second. */
 export const hoverPadDamping = defineParam({id:'hover.padDamping',label:'Pad damping (N s/m)',group:'Hovercraft',scope:'world',default:12,min:0,max:300,step:1})
 /** The most one pad can push, newtons (at 12 kg the craft weighs 118 N). */
@@ -87,8 +86,8 @@ export const hoverLiquidPush = defineParam({id:'hover.liquidPush',label:'Pad pus
  * at 100 m/s on rough ground and somersaulted off a 30 m cliff.
  */
 export const hoverStabiliser = defineParam({id:'hover.stabiliser',label:'Pitch and roll damper (per s)',group:'Hovercraft',scope:'world',default:1,min:0,max:5,step:.05})
-import { gravityScale, hoverBrakeForce, hoverCoastDecel, hoverCoastDrag, hoverDragCoefficient, hoverThrust, hoverTopSpeedParam, hoverTurnRate } from './hoverParams'
-export { gravityScale, hoverBrakeForce, hoverCoastDecel, hoverCoastDrag, hoverDragCoefficient, hoverThrust, hoverTopSpeedParam, hoverTurnRate } from './hoverParams'
+import { gravityScale, hoverBrakeForce, hoverCoastDecel, hoverCoastDrag, hoverDragCoefficient, hoverPadRange, hoverThrust, hoverTopSpeedParam, hoverTurnRate } from './hoverParams'
+export { gravityScale, hoverBrakeForce, hoverCoastDecel, hoverCoastDrag, hoverDragCoefficient, hoverPadRange, hoverThrust, hoverTopSpeedParam, hoverTurnRate } from './hoverParams'
 
 /** Centre of mass height in the craft's frame, metres (the pads sit at 0.04, the rear duct at 0.40). Lower pitches more under thrust and brakes. */
 export const hoverComHeight = defineParam({id:'hover.comHeight',label:'Centre of mass height (m)',group:'Hovercraft',scope:'world',default:0,min:-.3,max:.6,step:.01})

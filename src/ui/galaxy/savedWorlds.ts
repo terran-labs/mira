@@ -1,6 +1,6 @@
 import { sanitize, type ParamDef, type ParamValue } from '../../../shared/params'
 import { RECIPE_IDS, recipeIdForLook, type RecipeId } from '../../../shared/recipes'
-import { exportWorld, parseWorld, type WorldJson } from '../inspector/model'
+import { exportWorld, parseWorld, type WorldJson } from '../inspector/worldJson'
 import { worldName } from '../../world/worldName'
 import { NO_STORAGE, localStore } from '../../core/safeStorage'
 import { currentLinkVersion, parseLinkVersion } from '../../../shared/worldLinkVersion'

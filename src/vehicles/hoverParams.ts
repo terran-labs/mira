@@ -4,6 +4,8 @@
  */
 import { defineParam } from '../../shared/params'
 
+/** Beyond this gap, in metres along the hull's down axis, a pad pushes nothing. */
+export const hoverPadRange = defineParam({ id: 'hover.padRange', label: 'Pad range (m)', group: 'Hovercraft', scope: 'world', default: 4, min: 1, max: 10, step: .1 })
 /** Rear duct thrust at full throttle, newtons, along the hull at the duct. Sets acceleration and the steepest hill: about asin(thrust / weight). */
 export const hoverThrust = defineParam({ id: 'hover.thrust', label: 'Thrust (N)', group: 'Hovercraft', scope: 'world', default: 48, min: 10, max: 600, step: 1 })
 /** Top speed on the flat, m/s: air drag is set so full thrust balances it there. */
