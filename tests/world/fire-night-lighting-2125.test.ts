@@ -1,0 +1,314 @@
+/**
+ * Issue #2125: Fire / Volcanic dusk & night lighting imbalance (vehicle collapses pitch black
+ * while terrain washes out bright & flat).
+ *
+ * Verifies:
+ *  - Fire ground microfacet sky return (`fireSkyReturn`) preserves midday obsidian glass while
+ *    preventing dusk/sunset/night washout and double-stacking above `outdoorMinimum`.
+ *  - Vehicles (paint, trim, tyres) stay coherently readable on Fire at dusk (`sunY = 0.24`,
+ *    Seed 882876) and deep night (`sunY = -0.25`) through Fire's steep `BIOME_LOOKS.volcanic`
+ *    contrast S-curve (`0.82`) and AgX tone map, without causing bright paints to glow.
+ *  - Non-Fire biomes (Alpine, Desert, Tropic, Mire, Glacial, Obsidian, Moon, Mars) remain
+ *    strictly untouched in daytime/golden hour and preserve `#1844` moonlit night clarity.
+ *  - Updated WGSL/GLSL shaders for both `fireGroundLighting` and `addNightReadability` compile
+ *    with zero scope errors.
+ */
+import * as THREE from 'three/webgpu'
+import { float, vec3 } from 'three/tsl'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { applyChannelDefaults, params } from '../../shared/params'
+import type { Game } from '../../src/core/Game'
+import { BIOME_LOOKS, gradeFor, shadowToeNow } from '../../src/fx/post/looks'
+import { postShadowToe, postToneMap } from '../../src/fx/post/params'
+import { OMEGA_COLOURS } from '../../src/vehicles/omega/omegaBody'
+import {
+  addNightReadability,
+  vehicleDuskReadability,
+  vehicleNightFillRadiance,
+  vehicleNightFillScale,
+  vehicleReadabilityLevel,
+} from '../../src/vehicles/skins/nightReadability'
+import { createEnvironment } from '../../src/world/Environment'
+import { applyPlanet, PLANETS } from '../../src/world/planets'
+import * as orbit from '../../src/world/sky/ephemeris'
+import { luminance } from '../../src/world/sky/skyMath'
+import { NIGHT_SKY_DIR_Y } from '../../src/world/sky/starlightNight'
+import type { Terrain } from '../../src/world/Terrain'
+import { skyAccessLight } from '../../src/world/terrain/caves/skyAccessNodes'
+import {
+  CAVE_MIN_EDGE,
+  caveMinimum,
+  exposedForShown,
+  nightGroundMinimum,
+  nightGroundRelief,
+  nightLightOnFace,
+  nightMinimumShare,
+  nightReliefOnFace,
+  openGroundTarget,
+  openMinimumTint,
+  shownFor,
+} from '../../src/world/terrain/caves/skyAccessParams'
+import { fireGroundLighting, fireSkyReturn } from '../../src/world/terrain/fireReflection'
+import { validateShaderMesh } from '../lib/shaderScope'
+
+type WorldId = keyof typeof BIOME_LOOKS
+
+function linearRgb(hex: number): [number, number, number] {
+  const c = new THREE.Color(hex)
+  return [c.r, c.g, c.b]
+}
+
+function makeEnv(world: WorldId, seed = 882876) {
+  applyPlanet(world, seed, { timeOfDay: 12 })
+  params.set('sun.dayLength', 0)
+  let sunY = 0.8
+  const spy = vi.spyOn(orbit, 'surfaceSky').mockImplementation((_id, _t, _h, _lat, _az, sun) => {
+    sun.splice(0, 3, Math.sqrt(Math.max(0, 1 - sunY * sunY)), sunY, 0)
+    return []
+  })
+  const scene = new THREE.Scene()
+  const renderer = { toneMappingExposure: 1 }
+  const env = createEnvironment(
+    { scene, camera: new THREE.PerspectiveCamera(), renderer, worldDrawDue: () => false } as unknown as Game,
+    { size: 2048, heightAt: () => 80, summit: () => ({ x: 0, rimHeight: 540, z: 0 }) } as unknown as Terrain,
+  )
+  const sun = scene.children.find((o): o is THREE.DirectionalLight => o instanceof THREE.DirectionalLight)!
+  const hemi = scene.children.find((o): o is THREE.HemisphereLight => o instanceof THREE.HemisphereLight)!
+  const look = gradeFor(BIOME_LOOKS[world], 1, { contrast: 0, saturation: 1, warmth: 0 })
+  const baseGrade = { gain: luminance(look.gain), lift: luminance(look.lift), contrast: look.contrast }
+  const tone = Number(postToneMap.def.default)
+
+  const sample = (y: number) => {
+    sunY = y
+    for (let i = 0; i < 12; i++) env.update!(1, 0)
+    const exposure = renderer.toneMappingExposure
+    const grade = { ...baseGrade, toe: shadowToeNow(Number(postShadowToe.def.default), y, 1) }
+    const skyL = luminance([hemi.color.r, hemi.color.g, hemi.color.b]) / Math.PI
+    const bounceL = luminance([hemi.groundColor.r, hemi.groundColor.g, hemi.groundColor.b]) / Math.PI
+    const directLum = luminance([sun.color.r, sun.color.g, sun.color.b])
+    const isNightKey = skyAccessLight.keyIsSky > 0
+    const directY = isNightKey ? NIGHT_SKY_DIR_Y : Math.max(0, y)
+    const directOnGround = (directLum * directY) / Math.PI
+    const floor = Math.max(skyAccessLight.night, skyAccessLight.duskFloor)
+    const minExposed = exposedForShown(
+      openGroundTarget(nightGroundMinimum.def.default, caveMinimum.def.default),
+      grade,
+      tone,
+    )
+    const openMinK = floor > 0 ? (floor * minExposed) / (CAVE_MIN_EDGE * exposure) : 0
+    const form = 0.87
+    const display = (rad: number) => 255 * shownFor(rad * exposure, grade, tone)
+
+    const terrainDisplay = (albedo: number, shaded: boolean) => {
+      const diff = albedo * (directOnGround * (shaded ? 0.14 : 1) + skyL * (shaded ? 0.52 : 1))
+      const nLight = nightLightOnFace(1, isNightKey ? NIGHT_SKY_DIR_Y : 0, skyL, bounceL, skyAccessLight.key)
+      const litRatio = openMinK > 0 ? (albedo * nLight) / Math.max(openMinK * form, 1e-9) : Infinity
+      const floorShare = openMinK > 0
+        ? nightMinimumShare(albedo, litRatio, nightGroundRelief.def.default, nightReliefOnFace(1, nLight, skyAccessLight.groundLight))
+        : 0
+      const outdoorFloor = openMinK * form * floorShare
+      let fireExtra = 0
+      if (world === 'volcanic') {
+        const sr = fireSkyReturn(
+          skyAccessLight.sky,
+          skyAccessLight.bounce,
+          skyAccessLight.keyDir.y,
+          skyAccessLight.night,
+          skyAccessLight.duskFloor,
+          skyAccessLight.groundLight,
+          exposure,
+        )
+        const body = Math.sqrt(Math.min(0.053, albedo))
+        const response = 1 * 0.52 + 0.52 + 0.25 * 0.29
+        const hillShare = shaded ? 0.52 : 1
+        const target = sr * body * response * hillShare
+        const floorSeen = openMinK * CAVE_MIN_EDGE
+        fireExtra = Math.max(0, target - (diff + floorSeen))
+      }
+      return display(diff + fireExtra + outdoorFloor)
+    }
+
+    const vehicleDisplay = (
+      hex: number,
+      metalness: number,
+      up: number,
+      edge: number,
+      shaded: boolean,
+      groundBounceScale = 1,
+    ) => {
+      const rgb = linearRgb(hex)
+      const diffAlb = luminance(rgb) * (1 - metalness)
+      const skyPart = skyL * (shaded ? 0.52 : 1)
+      const bouncePart = bounceL * (shaded ? groundBounceScale : 1)
+      const hemiRad = diffAlb * (bouncePart + (skyPart - bouncePart) * up)
+      const level = vehicleReadabilityLevel(scene)
+      const scale = vehicleNightFillScale(level, exposure, grade, tone)
+      const tint: [number, number, number] = [
+        openMinimumTint(0, skyAccessLight.moonUp),
+        openMinimumTint(1, skyAccessLight.moonUp),
+        openMinimumTint(2, skyAccessLight.moonUp),
+      ]
+      const fillRad = luminance(vehicleNightFillRadiance(rgb, up, edge, scale, tint))
+      return display(hemiRad + fillRad)
+    }
+
+    return {
+      exposure,
+      headlightLevel: Number(scene.userData.headlightLevel ?? 0),
+      vehicleDuskFill: Number(scene.userData.vehicleDuskFill ?? 0),
+      terrainDisplay,
+      vehicleDisplay,
+    }
+  }
+
+  return { scene, sample, end: () => { env.dispose?.(); spy.mockRestore() } }
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  applyChannelDefaults('production')
+  applyPlanet('volcanic', 1)
+})
+
+describe('Fire / Volcanic dusk & night vehicle-to-terrain lighting balance (#2125)', () => {
+  it('keeps fireSkyReturn bounded in exposed units across dusk, sunset, and deep night while preserving midday obsidian', () => {
+    const noon = fireSkyReturn(0.55, 0.55, 0.8, 0, 0, 0.55, 0.39)
+    const dusk = fireSkyReturn(0.51, 0.53, 0.24, 0, 0.68, 0.51, 0.49)
+    const sunset = fireSkyReturn(0.54, 0.52, 0.05, 0.84, 1.11, 0.54, 0.44)
+    const night = fireSkyReturn(0.003, 0.001, 0.5, 1, 1, 0.051, 2.26)
+
+    expect(noon).toBeCloseTo(0.25, 4)
+    // Exposed return must never inflate brighter at dusk, sunset, or midnight than at midday.
+    expect(dusk * 0.49).toBeLessThan(noon * 0.39 * 0.6)
+    expect(sunset * 0.44).toBeLessThan(noon * 0.39 * 0.25)
+    expect(night * 2.26).toBeLessThan(noon * 0.39 * 0.2)
+    // Non-finite inputs stay safely zero/finite.
+    expect(Number.isFinite(fireSkyReturn(NaN, Infinity, NaN, NaN, NaN, NaN, NaN))).toBe(true)
+    expect(fireSkyReturn(NaN, 0, 0, 0, 0, 0, 0)).toBe(0)
+  })
+
+  it('reproduces Fire Seed 882876 at dusk (sunY = 0.24) and deep night (sunY = -0.25) with coherent terrain and readable Omega', () => {
+    const env = makeEnv('volcanic', 882876)
+    try {
+      const noon = env.sample(0.8)
+      const dusk = env.sample(0.24)
+      const sunset = env.sample(0.05)
+      const night = env.sample(-0.25)
+
+      // Midday stays untouched for vehicles and keeps hill-shadow relief on Fire terrain.
+      expect(noon.vehicleDuskFill).toBe(0)
+      const noonLit = noon.terrainDisplay(0.025, false)
+      const noonShaded = noon.terrainDisplay(0.025, true)
+      expect(noonLit).toBeGreaterThan(noonShaded + 5)
+
+      // Dusk (sunY = 0.24, exact owner shot): Fire terrain stays dark & grounded (below midday,
+      // keeping hill-shadow contrast) while Omega paint, upper rim, and wheels stay clearly readable
+      // even under full hill shadow and #1842-style reduced ground bounce.
+      const duskTerrLit = dusk.terrainDisplay(0.025, false)
+      const duskTerrShaded = dusk.terrainDisplay(0.025, true)
+      expect(duskTerrLit).toBeLessThan(noonLit)
+      expect(duskTerrShaded).toBeLessThan(duskTerrLit)
+      expect(duskTerrLit).toBeLessThan(20)
+
+      const duskOmegaBeta = dusk.vehicleDisplay(OMEGA_COLOURS.paint, 0.25, 0.5, 0.4, true, 1)
+      const duskOmegaShadedBounce = dusk.vehicleDisplay(OMEGA_COLOURS.paint, 0.25, 0.5, 0.4, true, 0.3)
+      const duskOmegaRim = dusk.vehicleDisplay(OMEGA_COLOURS.paint, 0.25, 0.75, 0.85, true, 0.3)
+      const duskTyre = dusk.vehicleDisplay(0x171b20, 0, 0.45, 0.5, true, 0.3)
+      const duskWhite = dusk.vehicleDisplay(0xe0e0e0, 0.25, 0.5, 0.4, true, 0.3)
+
+      expect(duskOmegaBeta).toBeGreaterThan(duskTerrLit)
+      expect(duskOmegaShadedBounce).toBeGreaterThan(duskTerrShaded + 8)
+      expect(duskOmegaShadedBounce).toBeGreaterThanOrEqual(14)
+      expect(duskOmegaRim).toBeGreaterThan(duskOmegaShadedBounce + 6)
+      expect(duskTyre).toBeGreaterThanOrEqual(5)
+      expect(duskTyre).toBeLessThan(duskOmegaShadedBounce)
+      expect(duskWhite).toBeLessThan(95)
+
+      // Sunset (sunY = 0.05): zero washout spike brighter than midday.
+      expect(sunset.terrainDisplay(0.025, false)).toBeLessThan(noonLit)
+
+      // Deep night (sunY = -0.25): Fire terrain stays dark & dramatic (never brighter than noon),
+      // and Omega stays clearly readable above the volcanic ground.
+      const nightTerrLit = night.terrainDisplay(0.025, false)
+      const nightTerrShaded = night.terrainDisplay(0.025, true)
+      const nightOmega = night.vehicleDisplay(OMEGA_COLOURS.paint, 0.25, 0.5, 0.4, true, 0.3)
+      const nightOmegaRim = night.vehicleDisplay(OMEGA_COLOURS.paint, 0.25, 0.75, 0.85, true, 0.3)
+      const nightTyre = night.vehicleDisplay(0x171b20, 0, 0.45, 0.5, true, 0.3)
+      const nightWhite = night.vehicleDisplay(0xe0e0e0, 0.25, 0.5, 0.4, true, 0.3)
+
+      expect(nightTerrLit).toBeLessThan(noonLit)
+      expect(nightTerrLit).toBeLessThan(22)
+      expect(nightTerrShaded).toBeGreaterThanOrEqual(7)
+      expect(nightOmega).toBeGreaterThan(nightTerrShaded + 4)
+      expect(nightOmega).toBeGreaterThanOrEqual(15)
+      expect(nightOmegaRim).toBeGreaterThan(nightOmega + 10)
+      expect(nightTyre).toBeGreaterThanOrEqual(8)
+      expect(nightTyre).toBeLessThan(nightOmega)
+      expect(nightWhite).toBeLessThan(50)
+    } finally {
+      env.end()
+    }
+  })
+
+  it('leaves non-Fire biomes untouched in daytime and golden hour and preserves Alpine #1844 night clarity', () => {
+    expect(vehicleDuskReadability(0, 0.24, 0)).toBe(0)
+    expect(vehicleDuskReadability(0, 0.8, 1)).toBe(0)
+    expect(vehicleDuskReadability(0, 0.24, 1)).toBeGreaterThan(0.5)
+    expect(vehicleDuskReadability(1, -0.25, 0)).toBe(1)
+
+    const alpine = makeEnv('alpine', 882876)
+    try {
+      const day = alpine.sample(0.8)
+      const golden = alpine.sample(0.24)
+      const night = alpine.sample(-0.25)
+
+      expect(day.vehicleDuskFill).toBe(0)
+      expect(golden.vehicleDuskFill).toBe(0)
+      expect(night.headlightLevel).toBe(1)
+      expect(night.vehicleDuskFill).toBe(1)
+
+      // Alpine moonlit night preserves clear lit-vs-shaded hill relief (#1844) and readable Omega.
+      const nightTerrLit = night.terrainDisplay(0.14, false)
+      const nightTerrShaded = night.terrainDisplay(0.14, true)
+      const nightOmega = night.vehicleDisplay(OMEGA_COLOURS.paint, 0.25, 0.5, 0.4, true, 1)
+      const nightTyre = night.vehicleDisplay(0x171b20, 0, 0.45, 0.5, true, 1)
+
+      expect(nightTerrLit).toBeGreaterThan(nightTerrShaded + 10)
+      expect(nightOmega).toBeGreaterThan(nightTerrShaded + 6)
+      expect(nightTyre).toBeGreaterThanOrEqual(8)
+    } finally {
+      alpine.end()
+    }
+
+    // Every non-Fire planet has zero vehicleDuskFill at golden hour (sunY = 0.24).
+    for (const planet of PLANETS) {
+      if (planet.id === 'volcanic') continue
+      const worldId = planet.id as WorldId
+      if (!(worldId in BIOME_LOOKS)) continue
+      const env = makeEnv(worldId, 42)
+      try {
+        expect(env.sample(0.24).vehicleDuskFill, `${planet.id} golden hour`).toBe(0)
+      } finally {
+        env.end()
+      }
+    }
+  })
+
+  it('compiles updated fireGroundLighting and addNightReadability shaders cleanly across WGSL and GLSL', () => {
+    const terrainMat = new THREE.MeshStandardNodeMaterial({ color: 0x181714, roughness: 0.4 })
+    terrainMat.setupLightingModel = fireGroundLighting(float(1), float(1), vec3(0, 0, 0))
+    const terrainMesh = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), terrainMat)
+    expect(validateShaderMesh(terrainMesh)).toEqual([])
+    terrainMesh.geometry.dispose()
+    terrainMat.dispose()
+
+    const vehicleGroup = new THREE.Group()
+    const paintMat = new THREE.MeshStandardNodeMaterial({ color: OMEGA_COLOURS.paint, roughness: 0.72, metalness: 0.25 })
+    const vehicleMesh = new THREE.Mesh(new THREE.BoxGeometry(2, 1, 4), paintMat)
+    vehicleGroup.add(vehicleMesh)
+    addNightReadability(vehicleGroup)
+    expect(validateShaderMesh(vehicleMesh)).toEqual([])
+    vehicleMesh.geometry.dispose()
+    paintMat.dispose()
+  })
+})

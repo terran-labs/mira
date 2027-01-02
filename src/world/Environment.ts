@@ -1,4 +1,5 @@
 import { caveToHeadlights, daylightToHeadlights } from './headlightDaylight'
+import { vehicleDuskReadability } from '../vehicles/skins/nightReadability'
 import { showroomLights, updateShowroomLightUniforms } from '../vehicles/skins/showroomLights'
 import { RIDE_HULL_LAYER } from '../vehicles/effects/rideOverlayState'
 import { lightTwilightReadability, skyFillSaturation } from '../../shared/previewParams'
@@ -1027,7 +1028,7 @@ export function createEnvironment(
   const nightKey: Numbers = { toArray: () => [skyAccessLight.key], fromArray: ([key]) => { skyAccessLight.key = key } }
   const litBy = (): Numbers[] => [light.color, hemi.color, hemi.groundColor, showroomLights.sunColor.value as THREE.Vector3, showroomLights.skyRimColor.value as THREE.Vector3, nightSky, nightKey]
   /** The lamps, and that rule. */
-  const litTo = (): number[] => [scene.userData.headlightLevel ?? 0, skyAccessLight.night, dimLight.exponent, dimLight.reference, scene.userData.outdoorHeadlightLevel ?? 0]
+  const litTo = (): number[] => [scene.userData.headlightLevel ?? 0, skyAccessLight.night, dimLight.exponent, dimLight.reference, scene.userData.outdoorHeadlightLevel ?? 0, scene.userData.vehicleDuskFill ?? 0]
   const aimLight = (direction: THREE.Vector3) => {
     light.position.copy(direction).multiplyScalar(500)
     ;(showroomLights.sunDir.value as THREE.Vector3).copy(direction)
@@ -1042,9 +1043,10 @@ export function createEnvironment(
     light.color.toArray(terminatorLive.camLight)
     aimLight(turn.toward(lightDirection, toLight))
     skyAccessLight.groundLight = skyAccessLight.sky + skyAccessLight.key * NIGHT_SKY_DIR_Y
-    const [lamps, night, exponent, reference, outdoorLamps] = litTo().map((own, i) => turn.level(i, own))
+    const [lamps, night, exponent, reference, outdoorLamps, vehDusk] = litTo().map((own, i) => turn.level(i, own))
     scene.userData.headlightLevel = lamps
     scene.userData.outdoorHeadlightLevel = outdoorLamps
+    scene.userData.vehicleDuskFill = vehDusk
     skyAccessLight.night = night; dimLight.exponent = exponent; dimLight.reference = reference
     // The world's own reference is set only as the look changes: the next frame has to set it again, as it does all the rest.
     dimLook = NaN
@@ -2410,6 +2412,8 @@ export function createEnvironment(
     const outdoorLamps = daylightToHeadlights(sun[1], sunColor, hemi.color, liveExposure, twilightBoost)
     scene.userData.outdoorHeadlightLevel = outdoorLamps
     scene.userData.headlightLevel = Math.max(outdoorLamps, caveToHeadlights(cameraAccess))
+    const fireCosmic = lookIdx === 0 && regime > 0 ? sky.volcanicCosmic.value.x * sky.volcanicVent.value.w : 0
+    scene.userData.vehicleDuskFill = vehicleDuskReadability(scene.userData.headlightLevel, sun[1], fireCosmic)
     // Airless daylight leaves the space background black even under fixed ground exposure.
     sky.starFieldGain.value = starRadiance(P.skyStars.value, starNight, airVis, game.renderer.toneMappingExposure) * marsStarsByDay
     const eclipseCoronaGain = ecl.coronaStrength > 0 ? ecl.coronaStrength * (2.3 / Math.max(liveExposure, 0.15)) : 0
@@ -2837,6 +2841,7 @@ export function createEnvironment(
       skyAccessLight.moonUp = 0
       delete scene.userData.headlightLevel
       delete scene.userData.outdoorHeadlightLevel
+      delete scene.userData.vehicleDuskFill
       scene.remove(sky, light, light.target, hemi)
       csm?.dispose()
       light.dispose()
