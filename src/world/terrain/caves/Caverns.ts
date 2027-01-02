@@ -1828,9 +1828,10 @@ export class Caverns implements System {
 
   /** Go on comparing the 2 m ground with the finer one for a few milliseconds. True once it is known where they differ. */
   private groundCompared(pending: PendingNearBuild): boolean {
-    const rough = pending.entry.farCollider
-    if (!rough || (pending.moving && 'moved' in pending.moving)) return true
-    const work = pending.moving ??= movedGroundSteps(rough, pending.volume!.collider), until = performance.now() + NON_URGENT_SLICE_BUDGET_MS
+    const rough = pending.entry.farCollider, begun = pending.moving
+    if (!rough || (begun && 'moved' in begun)) return true
+    const work = begun ?? movedGroundSteps(rough, pending.volume!.collider), until = performance.now() + NON_URGENT_SLICE_BUDGET_MS
+    pending.moving = work
     do {
       const turn = work.next()
       if (turn.done) pending.moving = turn.value
