@@ -3,7 +3,7 @@ import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
 import { defineParam } from '../../../../shared/params'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
-import { LateJob, type SliceStep } from '../../../core/sliced'
+import { drain, LateJob, type SliceStep } from '../../../core/sliced'
 import { retire } from '../../../core/retire'
 import { markStaticCurveTree } from '../../curve'
 import { worldVehicles, type WorldPerson } from '../../people'
@@ -17,7 +17,8 @@ import { applyCreaturePose } from '../rig'
 import { type WorldFaunaContext } from '../worldFauna'
 import { keepsake } from '../keepsakes'
 import { rankedHome } from '../returnHome'
-import { allOf, homeOf, type HomeRecipe, type Grounds } from '../home'
+import { planAhead, planned } from '../ahead'
+import { allOf, homeSteps, type HomeRecipe, type Grounds } from '../home'
 import type { CastMember } from '../cast'
 import { at } from './habitat'
 import { FaunaBatch } from '../worldFauna/batch'
@@ -27,7 +28,7 @@ import { bearSteps } from './models/bear'
 import { elkSteps } from './models/elk'
 import { grovePassage } from './grovePassage'
 import { makeRoom } from './passing'
-import { bearKinds, elkKinds, planValley, type ValleyPlan } from './plan'
+import { bearKinds, elkKinds, planValleySteps, type ValleyPlan } from './plan'
 import { bearPose, elkPose, herdClock, newFrame, prepareBear, type Frame, type Gaze } from './pose'
 import { MEET_BIG, memberOf, planWay, planWhereabouts, type Whereabouts } from '../meet'
 import { roundsOf } from '../ways'
@@ -77,12 +78,14 @@ function grounds({ sites: { elk, bears } }: ValleyPlan): Grounds {
 
 export const VALLEY_HOME: HomeRecipe<ValleyPlan> = {
   family: 'alpine-elk',
-  plan: ctx => planValley(ctx, isFeaturePermitted(resolveBiomeContext({ settings: ctx.data.settings }), 'fauna:alpine-black-bears')),
+  plan: ctx => planValleySteps(ctx, isFeaturePermitted(resolveBiomeContext({ settings: ctx.data.settings }), 'fauna:alpine-black-bears')),
   stands: (valley, untouched) => allOf(grounds(valley), untouched),
 }
 
 /** Where they live as the world was made, beside the deer: a piece or a stroke there sends them away, and nowhere else. */
-const valleyOf = (ctx: WorldFaunaContext) => homeOf({ ...ctx, arrival: undefined }, { ...VALLEY_HOME, stands: () => true }).plan!
+const valleyHome = (ctx: WorldFaunaContext) => homeSteps({ ...ctx, arrival: undefined }, { ...VALLEY_HOME, stands: () => true })
+/** That home, or the one that was looked for ahead with the same context. */
+const valleyOf = (ctx: WorldFaunaContext) => drain(planned(ctx, 'alpine valley', () => valleyHome(ctx))).plan!
 
 export function createAlpineBig(ctx: WorldFaunaContext) {
   const { game, data } = ctx
@@ -340,4 +343,5 @@ export const ALPINE_BIG_CAST = {
   matches: ({ settings }: Pick<WorldFaunaContext['data'], 'settings'>) =>
     isFeaturePermitted(resolveBiomeContext({ settings }), 'fauna:alpine-elk'),
   create: createAlpineBig,
+  ahead: (ctx: WorldFaunaContext) => planAhead(ctx, 'alpine valley', () => valleyHome(ctx)),
 } as const

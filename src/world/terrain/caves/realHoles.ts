@@ -92,7 +92,11 @@ export function realHoleTransfers(serialized: SerializedRealHoleState): Transfer
   return out
 }
 
+/** Give a ground the openings worked out for it elsewhere. Given the same ones again it keeps the state it has, and what was worked out from that. */
 export function adoptRealHoleState(data: TerrainData, serialized: SerializedRealHoleState): RealHoleState {
+  const has = states.get(data)
+  if (has && has.owned === serialized.owned && has.caverns === serialized.caverns && has.skins.size === serialized.skins.length
+    && serialized.skins.every(([cavern, skin]) => has.skins.get(cavern) === skin)) return has
   const state: RealHoleState = {
     owned: serialized.owned,
     caverns: serialized.caverns,
