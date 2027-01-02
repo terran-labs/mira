@@ -14,6 +14,7 @@ import {
 } from '../meshBuilder'
 import { gardenMaterial, startGardenPaint } from './alder'
 import { bounds, surveyPlots, type Plot } from './plots'
+import { mastAt } from '../../riftTraffic/mast'
 import type { Beacon } from '../../riftTraffic/skyline'
 import { townGeometrySteps, type Detail } from './masses'
 import { paintColony, type ColonyGeometry } from './paint'
@@ -171,8 +172,7 @@ function mount(
   fixedUpdate()
   draw()
   scene.add(root)
-  const c = Math.cos(town.yaw), s = Math.sin(town.yaw)
-  const mast = beacon && { x:town.x+c*beacon.x+s*beacon.z, z:town.z+c*beacon.z-s*beacon.x }
+  const mast = beacon && mastAt(town,beacon,size)
   return {
     occupied(v: WorldPerson) {
       const r = v.radius ?? 0

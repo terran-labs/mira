@@ -12,6 +12,8 @@ import { GroundTiles } from '../../src/world/terrain/groundTiles'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { SCULPT } from '../../src/world/terrain/sculpt'
 import { surveyPlots } from '../../src/world/architecture/riftColony/plots'
+import { mastAt } from '../../src/world/riftTraffic/mast'
+import { canyonCrossing, flightGround, groundedPortSite } from '../../src/world/spaceport/site'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { currentTerrainSettings, TERRAIN_PARAM_IDS } from '../../src/world/terrain/settings'
 import { requestTerrain } from '../../src/world/terrain/terrainWorkerClient'
@@ -191,9 +193,9 @@ describe('Rift roads before descent and after flooding', () => {
 
   it('keeps the ground of the town, the port and the landing under a brush, and the road where it was', async () => {
     select('ares')
-    const { riftStart, riftTraffic } = direct, { town, port, townPad, points } = riftTraffic!
-    const held = [riftStart!, town, port, townPad]
-    const { size } = (await make()).data, far = (p: { x: number; z: number }) => Math.min(...held.map(h => wrapDistance(p.x, p.z, h.x, h.z, size)))
+    const { riftStart, riftTraffic } = direct, { town, port, townPad, points, beacon } = riftTraffic!
+    const { size } = (await make()).data, held = [riftStart!, town, port, townPad, mastAt(town, beacon!, size)]
+    const far = (p: { x: number; z: number }) => Math.min(...held.map(h => wrapDistance(p.x, p.z, h.x, h.z, size)))
     const open = points.reduce((a, b) => far(b) > far(a) ? b : a)
     const r = 50, sculpt = [...held, open].map(p => ({ t: SCULPT.raise, x: p.x, z: p.z, r, a: 12 }))
     const { data } = await make(rift, { sculpt, made: true })
@@ -202,6 +204,22 @@ describe('Rift roads before descent and after flooding', () => {
     const shaped = new HeightSampler(data), before = new HeightSampler(data.made!)
     for (const p of held) expect(shaped.heightAt(p.x, p.z)).toBe(before.heightAt(p.x, p.z))
     expect(shaped.heightAt(open.x, open.z)).toBeGreaterThan(before.heightAt(open.x, open.z) + 5)
+  })
+
+  // The first player kept the old flights, and whoever joined planned higher ones over the new hill.
+  it('plans the same flights for everybody over a hill raised ahead of the landing', async () => {
+    select('ares')
+    const { x, z, heading } = direct.riftStart!, { port, townPad, town } = direct.riftTraffic!
+    const hill = { t: SCULPT.raise, x: x - 90 * Math.sin(heading), z: z - 90 * Math.cos(heading), r: 40, a: 12 }
+    const { data } = await make(rift, { sculpt: [hill], made: true })
+    const live = new HeightSampler(data), planet = new HeightSampler(data.made!)
+    const flights = (ground: HeightSampler) => {
+      const site = groundedPortSite(port, town.yaw, data.size, townPad, port.y + 115, live)
+      canyonCrossing(site, ground)
+      return [site.crossing, site.entry, site.approachLift]
+    }
+    expect(flights(live)).not.toEqual(flights(planet))
+    expect(flights(flightGround(live))).toEqual(flights(planet))
   })
 
   it.each(['volcanic', 'alpine'])('builds identical Rift roads on descent from %s', async origin => {

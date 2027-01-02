@@ -2831,7 +2831,8 @@ export class ProceduralTerrain implements Terrain {
     }
     const old = this.data
     const ready = this.prepared.get(key)
-    if (!ready && token && !this.riftPlanner && hasMarsOceans(settings)) {
+    // Also for an answer without its unshaped world: if this page has dropped that one, it makes it itself (keepMade).
+    if (token && !this.riftPlanner && hasMarsOceans(settings) && (!ready || (ready.data.shaped && !ready.data.made))) {
       yield import('../riftTraffic/plan').then(m => { this.riftPlanner = m.layRift })
       if (superseded()) return
     }

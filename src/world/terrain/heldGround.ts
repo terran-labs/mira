@@ -14,16 +14,18 @@
  */
 import { archClearingDiscs } from '../arch/archClearing'
 import { spaceBaseDiscs } from '../architecture/baseFootprint'
+import { mastAt } from '../riftTraffic/mast'
 import type { TerrainData } from './generate'
 
 /** How far beyond a structure its hold fades out, m: a bank a vehicle can drive, not a wall at the paving. */
 export const HOLD_FADE = 20
 /** Ground kept round an arrival pad's centre, m: its staging surface and the first length driven off it. */
 const PAD_HOLD = 22
-/** Rift's town and port with their graded ground and outermost lots, and the shuttle's pad in town, m. */
+/** Rift's town and port with their graded ground and outermost lots, the shuttle's pad and the relay's foot, m. */
 const TOWN_HOLD = 120
 const PORT_HOLD = 88
 const SHUTTLE_HOLD = 20
+const MAST_HOLD = 14
 /** Ground kept beyond a river's water, m, and how far that fades. */
 const RIVER_BANK = 5
 const RIVER_FADE = 14
@@ -82,8 +84,9 @@ export function structureHold(data: TerrainData): Hold {
   }
   for (const p of data.riftStart ? [data.riftStart, ...data.riftStart.beside] : []) discs.push({ x: p.x, z: p.z, r: PAD_HOLD })
   if (data.riftTraffic) {
-    const { town, port, townPad } = data.riftTraffic
+    const { town, port, townPad, beacon } = data.riftTraffic
     discs.push({ x: town.x, z: town.z, r: TOWN_HOLD }, { x: port.x, z: port.z, r: PORT_HOLD }, { x: townPad.x, z: townPad.z, r: SHUTTLE_HOLD })
+    if (beacon) discs.push({ ...mastAt(town, beacon, data.size), r: MAST_HOLD })
   }
   if (data.worldArch) for (const d of archClearingDiscs(data.worldArch)) discs.push({ x: d.x, z: d.z, r: d.radius })
   let hold: Hold = null

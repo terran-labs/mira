@@ -23,6 +23,7 @@ import { PAD_Y, townLandingPad } from './shuttle'
 import {
   canonical,
   canyonCrossing,
+  flightGround,
   groundedPortSite,
   groundPortSite,
   portSite,
@@ -286,14 +287,16 @@ export async function makeSpaceport({ game, ground, plan, staged = false }: {
     const p = canonical(site, { x, y: 0, z })
     return ground.heightAt(p.x, p.z) - site.origin.y
   }
+  const planet = flightGround(ground)
   for (const pad of site.pads) {
     const dx = site.town.x - pad.x, dz = site.town.z - pad.z
     const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 4))
     for (let i = 0; i <= n; i++) {
-      site.cruiseY = Math.max(site.cruiseY, height(pad.x + dx * i / n, pad.z + dz * i / n) + 65)
+      const p = canonical(site, { x: pad.x + dx * i / n, y: 0, z: pad.z + dz * i / n })
+      site.cruiseY = Math.max(site.cruiseY, planet.heightAt(p.x, p.z) - site.origin.y + 65)
     }
   }
-  canyonCrossing(site, ground)
+  canyonCrossing(site, planet)
   const light = new T.Vector3()
   let sky: AlienSkyMesh | undefined
   function daylight() {
