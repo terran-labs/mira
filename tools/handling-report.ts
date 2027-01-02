@@ -35,7 +35,6 @@ import * as skip from '../tests/vehicles2/waterSkipScenarios'
 import { skipAngle } from '../src/vehicles/skip'
 import { BUGGY_TOP_PER_SPEED } from '../src/vehicles/lava'
 import { buggySpeed } from '../src/vehicles/buggyParams'
-import { harness } from '../tests/vehicles2/harness'
 import { MiraBuggy } from '../src/vehicles/MiraBuggy'
 import '../src/bots/params'
 import { ride } from '../tests/bots/camera-ride'
@@ -476,17 +475,17 @@ async function zorbLiquids(): Promise<Figure[]> {
     const { trace } = await launch(l, 0, 0, 20, (r) => { r.v.zorbView = new THREE.Quaternion(); r.v.input.y = 1 })
     out.push(fig(`${l}: top speed in 20 s rolling forward from rest (uncapped)`, 'm/s', Math.max(...trace.map((t) => t.speed))))
   }
-  out.push(fig('flat land: top speed in 20 s rolling forward from rest (uncapped)', 'm/s', await at(() => {
-    const h = harness()
-    const v = new MiraBuggy(h.game, h.terrain, new THREE.Vector3(0, 2, 0))
+  out.push(fig('flat land: top speed in 20 s rolling forward from rest (uncapped)', 'm/s', await at(async () => {
+    const bed = await makeBed()
+    const v = bed.add(new MiraBuggy(bed.game, bed.terrain, new THREE.Vector3(0, 2, 0)))
     try {
       v.isLocal = false; v.input.zorb = true
-      h.step(v, 600)
+      bed.run(600 * FIXED_DT)
       v.zorbView = new THREE.Quaternion(); v.input.y = 1
       let top = 0
-      for (let i = 0; i < 20 / FIXED_DT; i++) { h.step(v); const l = v.body.linvel(); top = Math.max(top, Math.hypot(l.x, l.z)) }
+      bed.run(20, () => { const l = v.body.linvel(); top = Math.max(top, Math.hypot(l.x, l.z)) })
       return top
-    } finally { v.dispose(); h.world.free() }
+    } finally { v.dispose(); bed.game.world.free() }
   })))
   return out
 }

@@ -645,8 +645,8 @@ async function main(): Promise<void> {
     camera.setVehicle(player)
     game.add({ update: turnLinkCamera }, 'Link start camera')
     slot.onChange((next) => camera.setVehicle(next))
-    // A wrapping world carries the player, the camera and the bots across its seam.
-    ;(terrain as { followSeam?: (f: unknown) => void }).followSeam?.({ get player() { return slot.current }, camera, others: () => bots.vehicles })
+    // A wrapping world carries the player, the camera and every simulated bot (including departing ones, #1954) across its seam.
+    ;(terrain as { followSeam?: (f: unknown) => void }).followSeam?.({ get player() { return slot.current }, camera, others: () => bots.physicalVehicles })
     // Wind: a force on the vehicles this client owns (the player and its bots), never on remote
     // copies, whose owners apply it themselves. `?weather=0.5` sets the storminess for a look.
     const weatherVehicles: Vehicle[] = []
