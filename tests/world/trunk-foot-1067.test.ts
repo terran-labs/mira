@@ -4,7 +4,7 @@
  * Each test names the fault a player would see if it failed. None pins a tuned number.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, cameraViewMatrix, diffuseColor, float, normalView, positionViewDirection, vec3, vec4 } from 'three/tsl'
+import { attribute, cameraPosition, cameraViewMatrix, diffuseColor, float, normalView, positionView, positionViewDirection, positionWorld, vec3, vec4 } from 'three/tsl'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { lodWarmers } from '../../src/world/lod/lodWarm'
@@ -32,6 +32,9 @@ import { bloomSurface } from '../../src/world/terrain/starBloom/bloomSurface'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { treeShape } from '../../src/world/terrain/trees'
+import { pbrLayeredGroundSurface } from '../../src/world/terrain/pbrLayeredGround'
+import { PACK_ROLE_COVER, TERRAIN_PBR_PACKS, type TerrainPbrPackId } from '../../src/world/terrain/pbrTerrainPackRegistry'
+import { terrainPbrPackNode, terrainPbrPackReady } from '../../src/world/terrain/pbrTerrainPacks'
 import { createTropicLandMaterial } from '../../src/world/terrain/tropicFlora/tropicMaterial'
 import { footLean, footShare, rootInGround, setFootGround, usePlantIrradiance } from '../../src/world/terrain/vegBlend'
 import { nightFaceLight, skyAccessLight } from '../../src/world/terrain/caves/skyAccessNodes'
@@ -142,7 +145,7 @@ describe('trunks rooted in the ground (#1067)', () => {
     rootInGround(m, { layers: { shore: true }, skirt: true, climbs: attribute('climbs', 'float') })
     return m
   }
-  const plants: Record<string, { make: () => THREE.MeshStandardNodeMaterial; instanced?: Record<string, number>; glows?: boolean }> = {
+  const plants: Record<string, { make: () => THREE.MeshStandardNodeMaterial; instanced?: Record<string, number>; glows?: boolean; grain?: TerrainPbrPackId }> = {
     ...Object.fromEntries(Object.entries(layerSets).map(([name, layers]) => [`plain bark on ${name}`, {
       make: () => { const m = new THREE.MeshStandardNodeMaterial({ vertexColors: true }); rootInGround(m, { layers }); return m },
     }])),
@@ -168,7 +171,7 @@ describe('trunks rooted in the ground (#1067)', () => {
       rootInGround(material, glacialFoot())
       return material
     }, glows: true },
-    'rain cup': { make: () => lobeSurface(atlas(), mireSurface(atlas(), true), true), instanced: { lodFade, veinCentre: 1 }, glows: true },
+    'rain cup': { make: () => lobeSurface(atlas(), mireSurface(atlas(), true), true), instanced: { lodFade, veinCentre: 1 }, glows: true, grain: 'mire' },
     'broad foot': { make: () => {
       const m = new BarkMaterial({ vertexColors: true })
       m.bark(float(1), MIRE_LOOK, float(0))
@@ -222,12 +225,33 @@ describe('trunks rooted in the ground (#1067)', () => {
   // Bug: at dusk on the Archipelago's shore a foot was a pale grey sock. The sun was down behind the ground's own slope,
   // a cliff beside it hid half the sky, and the foot counted on both. Sun, sky and bounce over pi, and what a hill's shade leaves of the sky.
   const HIDDEN = 0.5, DUSK = { sun: 0.6, sky: 0.409, bounce: 0.224, share: 0.7, height: 0.052, night: 0.83 }
-  it.each(Object.keys(plants).flatMap((name) => ['night', 'dusk'].flatMap((hour) => Object.keys(SLOPES).map((slope) => [name, hour, slope]))))('%s at %s, %s: a foot is as light as its ground, on a rib and in a groove', (name, hour, slope) => {
+  // And a clear noon, in round numbers, for a foot that goes on with the photograph. By day every narrower one has the
+  // shade of its crease as well, a quarter darker on purpose (`vegContactShade`).
+  const NOON = { sun: 1, sky: 0.4, bounce: 0.2, share: 1, height: 0.87, night: 0 }
+  // Bug: where the ground is photographed, a foot that did not go on with the photograph was a flat patch in it, and a
+  // foot that did so its own way would stand out as much. So both are asked on one dark, one middling and one pale
+  // spot of the photograph, and the ground's own shader says what lies there. 1 is the photograph's average.
+  const SPOTS = [0.5, 1, 1.8], EYE = [40, 1.6, 63], HERE = [40, 0, 60]
+  const photographed = (pack: TerrainPbrPackId) => {
+    const { ground } = TERRAIN_PBR_PACKS[pack]
+    if (ground.kind !== 'layered') throw Error(pack)
+    const none = float(0), mean = ground.look.mean[PACK_ROLE_COVER]
+    return {
+      /** The one colour the whole file has, as it is stored. */
+      shows: (spot: number): [unknown, number[]] => [terrainPbrPackNode(pack).value, [...mean.map((v) => (v * spot) ** (1 / 2.2)), 1]],
+      /** The ground's colour there, over its generated colour. */
+      over: (generated: unknown) => pbrLayeredGroundSurface(terrainPbrPackNode(pack), ground.look, {
+        p: vec3(positionWorld), pN: vec3(positionWorld), dpx: vec3(0), dpy: vec3(0), normal: vec3(0, 1, 0), aboveWater: float(5), big: none, mid: none, fine: none,
+        bed: none, bedFade: float(1), bedsDrawn: false, natural: float(1), wet: none, generated, generatedRoughness: float(1), rich: false,
+      } as never).colour,
+    }
+  }
+  it.each(Object.entries(plants).flatMap(([name, { grain }]) => ['night', 'dusk', ...(grain ? ['noon'] : [])].flatMap((hour) => Object.keys(SLOPES).map((slope) => [name, hour, slope]))))('%s at %s, %s: a foot is as light as its ground, on a rib and in a groove', (name, hour, slope) => {
     const kept = { ...skyAccessLight, keyDir: skyAccessLight.keyDir.clone() }, dim = { ...dimLight }
-    const atNight = hour === 'night', height = atNight ? NIGHT_SKY_DIR_Y : DUSK.height
+    const atNight = hour === 'night', bySun = hour === 'noon' ? NOON : DUSK, height = atNight ? NIGHT_SKY_DIR_Y : bySun.height
     // The reflection is an eighth of what the Archipelago's ground shows.
-    const [sky, bounce, key] = atNight ? NIGHTS[LOOKS[name]] : [DUSK.sky, DUSK.bounce, 0], reflection = atNight ? 0.0025 : 0.01
-    const tilt = (SLOPES[slope] * Math.PI) / 180, lies = [Math.sin(tilt), Math.cos(tilt), 0], night = atNight ? 1 : DUSK.night
+    const [sky, bounce, key] = atNight ? NIGHTS[LOOKS[name]] : [bySun.sky, bySun.bounce, 0], reflection = atNight ? 0.0025 : 0.01
+    const tilt = (SLOPES[slope] * Math.PI) / 180, lies = [Math.sin(tilt), Math.cos(tilt), 0], night = atNight ? 1 : bySun.night
     Object.assign(skyAccessLight, { keyIsSky: +atNight, night, sky, bounce, key, groundLight: sky + key * NIGHT_SKY_DIR_Y })
     skyAccessLight.keyDir.set(Math.sqrt(1 - height ** 2), height, 0)
     Object.assign(dimLight, { exponent: night * lightDimContrast.value, reference: groundReference(LOOKS[name]) })
@@ -235,19 +259,20 @@ describe('trunks rooted in the ground (#1067)', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const m = material as any
     /** The one light in the sky, on the pixel's own face, and the sky itself: only that is hidden by the land about. */
-    const direct = () => normalView.dot(vec3(skyAccessLight.keyDir)).max(0).mul(atNight ? key : DUSK.sun)
-    const heaven = () => (atNight ? nightFaceLight(normalView).sub(direct()) : nightFaceLight(normalView).mul(DUSK.share)).add(reflection)
+    const direct = () => normalView.dot(vec3(skyAccessLight.keyDir)).max(0).mul(atNight ? key : bySun.sun)
+    const heaven = () => (atNight ? nightFaceLight(normalView).sub(direct()) : nightFaceLight(normalView).mul(bySun.share)).add(reflection)
     // What falls on all that stands on the ground, as terminatorNodes.ts and three put it together.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const standing = (N: any) => vec3(diffuseColor.rgb).mul(dimGainHere(N)).mul(direct().add(heaven().add(dimMinimumLight(material, null).mul(1 / Math.PI)).mul(m.aoNode)))
     const base = THREE.NodeMaterial.prototype as unknown as { setupLighting: (N: unknown) => unknown; setupDiffuseColor: () => void; setupNormal: () => unknown }
-    let bark = 0
+    let bark = 0, spot = 1
+    const { grain } = plants[name], photo = grain && photographed(grain)
     const lit = vi.spyOn(base, 'setupLighting').mockImplementation((N) => {
       if (!(material instanceof BarkMaterial)) return standing(N)
       // Bark's own two: the night's one light carried round to its far side, and its fill.
       const directDiffuse = standing(N).toVar(), indirectDiffuse = vec3(0).toVar(), reflectedLight = { directDiffuse, indirectDiffuse }
       const builder = { material, context: { reflectedLight } } as unknown as THREE.NodeBuilder
-      const lightColor = vec3((atNight ? key : DUSK.sun) * Math.PI).mul(dimGainHere(N as THREE.NodeBuilder)), lightDirection = vec3(skyAccessLight.keyDir)
+      const lightColor = vec3((atNight ? key : bySun.sun) * Math.PI).mul(dimGainHere(N as THREE.NodeBuilder)), lightDirection = vec3(skyAccessLight.keyDir)
       lightBarkAtNight({ lightNode: { light: { isDirectionalLight: true } }, lightDirection, lightColor, reflectedLight }, float(+atNight), builder)
       fillBarkToGround(builder, float(1), barkForm)
       return directDiffuse.add(indirectDiffuse)
@@ -258,25 +283,33 @@ describe('trunks rooted in the ground (#1067)', () => {
     try {
       const lean = runShader(() => vec3(footLean(vec3(lies[0], lies[1], lies[2]))), new Map() as Known)[0]
       const pixel = (up = 0, normal = lies): Known => new Map<unknown, number[]>([['DiffuseColor', [...soil.toArray(), 1]], ['vFootGround', [...soil.toArray(), 1]], ['vFootUp', [up, lean, HIDDEN]], ['vBarkPlace', [0, 1, up, lean]], ['climbs', [5]], ['veinCentre', [5]], [(material as unknown as { footSky?: unknown }).footSky, [HIDDEN]],
-        [cameraViewMatrix, new THREE.Matrix4().toArray()], [normalView, normal], [positionViewDirection, [0, 0.25, Math.sqrt(1 - 0.25 ** 2)]]])
+        [cameraViewMatrix, new THREE.Matrix4().toArray()], [normalView, normal], [positionViewDirection, [0, 0.25, Math.sqrt(1 - 0.25 ** 2)]],
+        [positionWorld, HERE], [positionView, [0, -1.6, -3]], [cameraPosition, EYE], ...(photo ? [photo.shows(spot)] : [])])
       const bright = (rgb: number[]) => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
-      const ground = bright(runShader(() => outdoorMinimum(normalView).floor.add(
-        vec3(diffuseColor.rgb).mul(dimReflectance(diffuseColor.rgb).div(diffuseColor.rgb.dot(weights))).mul(direct().add(heaven().mul(HIDDEN)))), pixel()))
-      for (bark of [0.01, 0.4]) {
-        const at = (up: number) => {
-          // A new builder each time: the rule's gain is kept with it, and the foot sets it.
-          const N = { material, context: {} }, normal = runShader(() => m.setupNormal(N), pixel(up))
-          return bright(runShader(() => { m.setupDiffuseColor(N); return m.setupLighting(N) }, pixel(up, normal)))
+      if (grain) terrainPbrPackReady(grain).value = 1
+      for (spot of photo ? SPOTS : [1]) {
+        const on = photo ? `, photograph ${spot}` : ''
+        const ground = bright(runShader(() => {
+          if (photo) diffuseColor.assign(vec4(photo.over(vec3(soil.r, soil.g, soil.b)), 1))
+          return outdoorMinimum(normalView).floor.add(vec3(diffuseColor.rgb).mul(dimReflectance(diffuseColor.rgb).div(diffuseColor.rgb.dot(weights))).mul(direct().add(heaven().mul(HIDDEN))))
+        }, pixel()))
+        for (bark of [0.01, 0.4]) {
+          const at = (up: number) => {
+            // A new builder each time: the rule's gain is kept with it, and the foot sets it.
+            const N = { material, context: {} }, normal = runShader(() => m.setupNormal(N), pixel(up))
+            return bright(runShader(() => { m.setupDiffuseColor(N); return m.setupLighting(N) }, pixel(up, normal)))
+          }
+          const foot = at(0)
+          console.info(`${hour}, ${name}, ${slope}, bark ${bark}${on}: foot is ${(foot / ground).toFixed(3)} of its ground`)
+          expect(foot / ground, `bark ${bark}${on}`).toBeGreaterThan(0.85)
+          expect(foot / ground, `bark ${bark}${on}`).toBeLessThan(1.15)
+          // A dark ring half way up, where the foot's light hands over to the bark's.
+          expect(at(0.6), `bark ${bark}${on}, half way`).toBeGreaterThan(0.85 * Math.min(foot, at(1)))
         }
-        const foot = at(0)
-        console.info(`${hour}, ${name}, ${slope}, bark ${bark}: foot is ${(foot / ground).toFixed(3)} of its ground`)
-        expect(foot / ground, `bark ${bark}`).toBeGreaterThan(0.85)
-        expect(foot / ground, `bark ${bark}`).toBeLessThan(1.15)
-        // A dark ring half way up, where the foot's light hands over to the bark's.
-        expect(at(0.6), `bark ${bark}, half way`).toBeGreaterThan(0.85 * Math.min(foot, at(1)))
       }
     } finally {
       lit.mockRestore(); painted.mockRestore(); faced.mockRestore(); material.dispose()
+      if (grain) terrainPbrPackReady(grain).value = 0
       Object.assign(skyAccessLight, kept); Object.assign(dimLight, dim)
     }
   })

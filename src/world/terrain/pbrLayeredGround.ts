@@ -4,9 +4,9 @@ import { fireFlowRelief } from './fireGround'
 import { fireShells, phoneFireShells } from './fireShell'
 import {
   PACK_ROLE_COVER, PACK_ROLE_LOOSE, PACK_ROLE_SHORE, PACK_ROLE_WALL, packAlbedoLayer, packNormalLayer,
-  type LayeredGroundLook,
+  TERRAIN_PBR_PACKS, type LayeredGroundLook, type TerrainPbrPackId,
 } from './pbrTerrainPackRegistry'
-import { luma, sampleAlbedoGrad, sampleNormRoughGrad } from './pbrTerrainPacks'
+import { luma, sampleAlbedoGrad, sampleNormRoughGrad, terrainPbrPackNode } from './pbrTerrainPacks'
 
 /**
  * Layered ground shading for a biome ground pack (#926): the pack's four roles laid over the
@@ -151,6 +151,22 @@ const TURNED: Plane = {
   on: v => vec2(v.x.mul(0.74).sub(v.z.mul(0.67)), v.x.mul(0.67).add(v.z.mul(0.74))),
   start: [0, 0],
   lean: t => vec3(t.x.mul(0.74).sub(t.y.mul(0.67)), 0, t.x.mul(-0.67).sub(t.y.mul(0.74))),
+}
+
+/**
+ * One read of a flat role's close tile as contrast round its own average, for a plant's foot (#1067): the grain the ground
+ * beside it shows within some 14 m, in the same place, at the same size and turned the same way. `at` is the
+ * seam-shifted world position and `dx` and `dy` its screen derivatives. The ground also bends its rows by two noises,
+ * 6 cm at most on the Mire; they are left out here.
+ */
+export function flatPhotograph(packId: TerrainPbrPackId, role: typeof PACK_ROLE_COVER | typeof PACK_ROLE_SHORE | typeof PACK_ROLE_LOOSE, at: GroundNode, dx: GroundNode, dy: GroundNode): GroundNode {
+  const { ground } = TERRAIN_PBR_PACKS[packId]
+  if (ground.kind !== 'layered') return vec3(1)
+  const { look } = ground, scale = 1 / look.tile[role][1]
+  const on = (v: GroundNode) => TURNED.on(v).mul(scale)
+  const detail = sampleAlbedoGrad(terrainPbrPackNode(packId), on(at), on(dx), on(dy), int(packAlbedoLayer(role)))
+    .mul(vec3(...look.mean[role].map(m => 1 / m) as [number, number, number])).toVar()
+  return (look.hue[role] < 1 ? mix(vec3(luma(detail)), detail, look.hue[role]) : detail).clamp(0, 3.2)
 }
 
 export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroundLook, input: LayeredGroundInputs): LayeredGroundResult {

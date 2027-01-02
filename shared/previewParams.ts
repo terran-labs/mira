@@ -913,6 +913,11 @@ export const vegFootHeight = defineParam<number>({
   id: 'terrain.vegFootHeight', label: 'Tree feet: ground colour reach (m)', group: 'Terrain', scope: 'world',
   default: 0.25, min: 0.05, max: 1.5, step: 0.05,
 })
+/** How much of the grain of the Mire's photographed moss goes on over the broad feet that stand in it (#1067). 0 leaves them the generated ground's. */
+export const vegFootPhoto = defineParam<number>({
+  id: 'terrain.vegFootPhoto', label: 'Tree feet: photographed ground', group: 'Terrain', scope: 'client',
+  default: 1, min: 0, max: 1, step: 0.05,
+})
 /** The shade just above the root in dense growth, where a trunk meets the ground, and the soft shade on the ground under a lone plant. */
 export const vegContactShade = defineParam<number>({
   id: 'terrain.vegContactShade', label: 'Plant roots: contact shade', group: 'Terrain', scope: 'world',

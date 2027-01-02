@@ -28,15 +28,19 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, cameraViewMatrix, cameraWorldMatrix, diffuseColor, float, isolate, materialEnvIntensity, materialRoughness, metalness, mix, modelWorldMatrix, normalView, normalWorld, pmremTexture, positionGeometry, positionLocal, positionViewDirection, property, renderGroup, roughness, select, smoothstep, specularColor, specularColorBlended, specularF90, texture, uniform, varyingProperty, vec2, vec3, vec4, wgslFn,
+  Fn, If, cameraViewMatrix, cameraWorldMatrix, diffuseColor, float, isolate, materialEnvIntensity, materialRoughness, metalness, mix, modelWorldMatrix, normalView, normalWorld, pmremTexture, positionGeometry, positionLocal, positionView, positionViewDirection, positionWorld, property, renderGroup, roughness, select, smoothstep, specularColor, specularColorBlended, specularF90, texture, uniform, varyingProperty, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { deferTextureDispose } from '../../core/textureLifecycle'
-import { vegBacklight, vegBlend, vegContactShade, vegFootHeight, vegRootBlend, vegSeat } from '../../../shared/previewParams'
+import { vegBacklight, vegBlend, vegContactShade, vegFootHeight, vegFootPhoto, vegRootBlend, vegSeat } from '../../../shared/previewParams'
 import { dimGainHere, dimMinimumLight, dimReflectance } from '../sky/dimLightNodes'
 import { outdoorMinimum } from './alpineCliffs/surface'
 import { nightIblLevelU, skyAccessLight } from './caves/skyAccessNodes'
 import { FootColour, type FootGround } from './footColour'
+import { flatPhotograph } from './pbrLayeredGround'
+import { PACK_ROLE_COVER, type TerrainPbrPackId } from './pbrTerrainPackRegistry'
+import { terrainPbrPackReady } from './pbrTerrainPacks'
+import { shadeAt } from './seamShift'
 import type { FootLayers } from './material'
 import { withPoolHeadlight } from '../../vehicles/effects/poolLight'
 
@@ -964,6 +968,8 @@ const footState = new THREE.Vector3(1, 0.25, 0)
 const footU = uniform(footState).setGroup(renderGroup).onRenderUpdate(() =>
   footState.set(vegBlend.value > 0 ? 1 : 0, Math.max(0.02, vegFootHeight.value), Math.min(1, FOOT_SHADE * vegContactShade.value) * (1 - Math.min(1, Math.max(0, skyAccessLight.night)))))
 
+const footPhotoU = uniform(vegFootPhoto.value).setGroup(renderGroup).onRenderUpdate(() => vegFootPhoto.value)
+
 const footTowardValue = new THREE.Vector3()
 /** The way along the ground towards the one light in the sky, the sun or the night's key. */
 const footTowardU: N = uniform(footTowardValue).setGroup(renderGroup).onRenderUpdate(() => footTowardValue.copy(skyAccessLight.keyDir).setY(0).normalize())
@@ -990,6 +996,11 @@ const FOOT_LEAF = 0.12
  * the crease shaded from `full`, deepest at `crease` and gone by `clear`. None at the rim, or the rim would show.
  */
 const SKIRT = { full: 0.16, round: 2.2, crease: 0.8, clear: 3.2, shade: 1.2 }
+/**
+ * Where a foot shows the grain of its ground (`FootOptions.grain`): whole to the first distance and gone at the second
+ * (metres), before the ground trades its close tile for a broad one. And up the plant, in climbs: about 0.2 to 0.4 m.
+ */
+const GRAIN_NEAR = [18, 25], GRAIN_UP = [0.8, 1.6]
 /** How fast a bough gets its bark back past `FootOptions.trunk`: this many metres of height for each metre out. */
 const BOUGH_LIFT = 3
 
@@ -1020,6 +1031,11 @@ export interface FootOptions {
    * about 8 at the setting's 0.25 m: a higher climb ends above where the vertices ask for the ground.
    */
   climbs?: N
+  /**
+   * The photographs of the one world this plant grows in, if its foot is to go on with their grain: one texture read a
+   * pixel. Only for a plant that stands on that world's ground cover, and only on a pack that gives cover a `share` of 0.
+   */
+  grain?: TerrainPbrPackId
   /** For plants of several kinds in one material: true at a vertex whose kind takes its foot from the ground. The others keep their own colour and light down to the root. */
   takes?: N
 }
@@ -1062,13 +1078,13 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   const from = footGround
   const m = material as N
   if (!from || m.rootedIn) return
-  const { layers, reach = 1, wood, trunk, takes, climbs, skirt = false } = options
+  const { layers, reach = 1, wood, trunk, takes, climbs, grain, skirt = false } = options
   const full = skirt ? SKIRT.full : FOOT_FULL, ribbed = skirt ? 0 : FOOT_RIBS, round = skirt ? SKIRT.round : 1
   /** Where the bark's own colour is whole. A new node each time, as `turned` below. */
   const whole = (): N => climbs ? float(climbs).max(1) : 1
   // An own property, so two materials that differ only here never share a compiled shader.
   const key = Object.keys(layers).sort().join('+')
-  m.rootedIn = `${key}:${reach}:${trunk ? 'trunk' : ''}:${takes ? 'some' : ''}:${skirt ? 'skirt' : ''}:${climbs ? 'tall' : ''}`
+  m.rootedIn = `${key}:${reach}:${trunk ? 'trunk' : ''}:${takes ? 'some' : ''}:${skirt ? 'skirt' : ''}:${climbs ? 'tall' : ''}${grain ? `:${grain}` : ''}`
   const colour = footColours.get(key) ?? new FootColour(from, layers)
   footColours.set(key, colour)
   /** The ground's colour, and its weight: 1 where a vertex found it and 0 elsewhere. */
@@ -1134,6 +1150,12 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   m.setupDiffuseColor = function rootedDiffuse(this: N, builder: unknown) {
     Object.getPrototypeOf(this).setupDiffuseColor.call(this, builder)
     footGlow.assign(smoothstep(1, 2, up))
+    // Read off the unbent world position, as the ground's is: the planet's curve slides the drawn one as the camera
+    // moves. The derivatives come before any branch.
+    const soil = grain ? shadeAt(positionWorld).toVar() : null
+    const across = soil?.dFdx().toVar(), along = soil?.dFdy().toVar()
+    // A variable is written where it is first read, which would be inside the branch, and a browser refuses that.
+    for (const field of [soil, across, along]) field?.toStack()
     If(seen.w.greaterThan(1e-4), () => {
       // The bark's own tone says where it is a groove and where a rib. A mean bark is about 0.35 on this scale.
       const ribs = diffuseColor.rgb.dot(vec3(0.2126, 0.7152, 0.0722)).sqrt().sub(0.35).mul(5).clamp(-1, 1)
@@ -1141,7 +1163,17 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
       const shade = skirt ? float(1) : smoothstep(0, 1, up).oneMinus().mul(footU.z).oneMinus()
       // Mixed as the eye sees brightness, near enough. Mixed as light, pale ground on dark bark stays pale to the
       // top of the climb and stops there: a sock.
-      const blend = mix(seen.xyz.div(seen.w).mul(shade).sqrt(), diffuseColor.rgb.max(0).sqrt(), own).toVar('footBlend')
+      let ground = seen.xyz.div(seen.w).mul(shade)
+      if (grain) {
+        const photo = vec3(1).toVar('footGrain')
+        const much = smoothstep(GRAIN_NEAR[0], GRAIN_NEAR[1], positionView.length()).oneMinus()
+          .mul(smoothstep(GRAIN_UP[0], GRAIN_UP[1], up).oneMinus()).mul(terrainPbrPackReady(grain)).mul(footPhotoU).toVar()
+        If(much.greaterThan(0), () => {
+          photo.assign(mix(photo, flatPhotograph(grain, PACK_ROLE_COVER, soil, across, along), much))
+        })
+        ground = ground.mul(photo)
+      }
+      const blend = mix(ground.sqrt(), diffuseColor.rgb.max(0).sqrt(), own).toVar('footBlend')
       diffuseColor.assign(vec4(blend.mul(blend), diffuseColor.a))
     })
     if (skirt) {

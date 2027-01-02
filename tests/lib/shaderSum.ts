@@ -15,13 +15,15 @@ const OPERATORS: Record<string, (a: number, b: number) => number> = {
   '<': (a, b) => +(a < b), '>': (a, b) => +(a > b), '<=': (a, b) => +(a <= b), '>=': (a, b) => +(a >= b), '&&': (a, b) => a && b, '||': (a, b) => a || b,
 }
 const METHODS: Record<string, (...v: number[]) => number> = {
-  max: Math.max, min: Math.min, sqrt: Math.sqrt, abs: Math.abs, floor: Math.floor, sin: Math.sin, cos: Math.cos,
+  // One pixel, with no neighbour for anything to change towards.
+  dFdx: () => 0, dFdy: () => 0,
+  max: Math.max, min: Math.min, sqrt: Math.sqrt, abs: Math.abs, floor: Math.floor, fract: v => v - Math.floor(v), sin: Math.sin, cos: Math.cos,
   pow: Math.pow, negate: v => -v, oneMinus: v => 1 - v, clamp: (v, low = 0, high = 1) => Math.min(high, Math.max(low, v)),
   mix: (a, b, t) => a + (b - a) * t,
   smoothstep: (low, high, x) => { const t = clamp((x - low) / (high - low)); return t * t * (3 - 2 * t) },
 }
 
-/** What a pixel has been given, and what the shader has written since: by node, or by name for a property and a mesh's own attribute. */
+/** What a pixel has been given, and what the shader has written since: by node, by name for a property and a mesh's own attribute, or by the image for a texture, which is then that one colour all over. */
 export type Known = Map<unknown, number[]>
 const keyOf = (node: N): unknown => node.isPropertyNode && node.name ? node.name : node.type === 'AttributeNode' ? node.getAttributeName() : node
 /** What a uniform's own update asks of a frame. With no camera, view space is the world's own. */
@@ -42,6 +44,11 @@ export function sumOf(node: N, known: Known = new Map()): number[] {
   const held = known.get(keyOf(node))
   if (held) return held
   const sum = (part: N) => sumOf(part, known)
+  if (node.isTextureNode) {
+    const colour = known.get(node.value)
+    if (!colour) throw new Error(`no colour given for the texture ${node.value?.name}`)
+    return colour
+  }
   if (node.isUniformNode) node.update?.(FRAME)
   if (node.isConstNode || node.isUniformNode) return typeof node.value === 'number' ? [node.value] : node.value.toArray()
   if (node.node?.type === 'UniformArrayNode') {
@@ -52,6 +59,12 @@ export function sumOf(node: N, known: Known = new Map()): number[] {
     return typeof one === 'number' ? [one] : one.toArray()
   }
   if (node.isVarNode) { const value = sum(node.node); known.set(node, value); return value }
+  // A struct is the row of its members' numbers, and knows each by name.
+  if (node.type === 'StructNode') {
+    const members = new Map(Object.entries(node.values as Record<string, N>).map(([name, value]) => [name, sum(value)]))
+    return Object.assign([...members.values()].flat(), { members })
+  }
+  if (node.isMemberNode) return (sum(node.structNode) as N).members.get(node.property)
   if (node.type === 'ConvertNode') return sum(node.node)
   if (node.isSplitNode || node.type === 'SplitNode') { const from = sum(node.node); return [...node.components as string].map(c => from['xyzwrgba'.indexOf(c) % 4]) }
   if (node.type === 'JoinNode') return (node.nodes as N[]).flatMap(sum)
@@ -82,6 +95,7 @@ export function sumOf(node: N, known: Known = new Map()): number[] {
   if (node.isMathNode) {
     const parts = [node.aNode, node.bNode, node.cNode].filter(part => part !== null && part !== undefined).map(sum)
     if (node.method === 'dot') return [parts[0].reduce((total, v, i) => total + v * parts[1][i], 0)]
+    if (node.method === 'length') return [Math.hypot(...parts[0])]
     if (node.method === 'normalize') { const long = Math.hypot(...parts[0]); return parts[0].map(v => v / long) }
     if (METHODS[node.method]) return each(METHODS[node.method], ...parts)
   }
