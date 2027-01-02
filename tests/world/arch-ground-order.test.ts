@@ -99,6 +99,30 @@ describe('world arch ground (#993)', () => {
     } finally { page.game.world.free() }
   })
 
+  it('keeps Fire\'s glass ramps out of the doorway and off both approaches', () => {
+    const seed = 24 // One of its ramps lay 4 m from the opening.
+    applyPlanet('volcanic', seed, { source: 'preset', fresh: true, resetWorld: true })
+    params.set(worldArch.def.id, true, 'preset')
+    snapSeaLevel()
+    const page = ground(seed, () => structuredClone(sharedTerrain(seed, currentTerrainSettings(), { sealed: true })))
+    try {
+      const all = page.data.fireShelves!, { size } = page.data
+      page.settleGround()
+      const site = page.worldArchSite()!, [x, , z] = site.pose.p
+      const inWay = (s: typeof all[number]) => {
+        for (let along = 0; along <= 1; along += .125) for (let across = -.5; across <= .5; across += .25) {
+          const dx = s.x - along * s.length * s.dirX - across * s.width * s.dirZ - x
+          const dz = s.z - along * s.length * s.dirZ + across * s.width * s.dirX - z
+          if (inArchClearing(site, wrapCoord(dx, size), wrapCoord(dz, size))) return true
+        }
+        return false
+      }
+      expect(all.some(inWay)).toBe(true)
+      expect(page.data.fireShelves!.some(inWay)).toBe(false)
+      expect(page.data.fireShelves!.length).toBeGreaterThan(all.length / 2)
+    } finally { page.game.world.free() }
+  })
+
   it('tells a brush stroke from another planet on the same seed, which a guest on the way in may ask for alike (#1508)', () => {
     const seed = 1, stroke: boolean[] = []
     const enter = (recipe: string) => {

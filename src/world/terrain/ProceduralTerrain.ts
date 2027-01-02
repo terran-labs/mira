@@ -188,7 +188,7 @@ import { leadsMoveBears } from '../creatures/glacialFauna/habitat'
 import { Keepsakes } from '../creatures/keepsakes'
 import { hasGlacialBasin } from './worldTraits'
 import { TREE_STRIDE, forestOccupancy, plannedTrees } from './forest'
-import { SceneryOccupancy } from './sceneryOccupancy'
+import { SceneryOccupancy, shelfDiscs } from './sceneryOccupancy'
 import { Volcanics } from './volcanics'
 import { activeVehicles, type Vehicle } from '../../vehicles/Vehicle'
 import { groundColour } from '../../vehicles/effects/groundTone'
@@ -4460,13 +4460,14 @@ export class ProceduralTerrain implements Terrain {
   }
 
   private clearArchScenery(data: TerrainData, site: ArchSite): void {
-    // Fire lays glass before the site is known. Drop whole clusters from both
-    // the mesh and solid plan. The far view already draws just the ground beneath.
-    if (data.bladeClusters?.length) {
-      const [x, , z] = site.pose.p
-      data.bladeClusters = data.bladeClusters.filter(c =>
-        !inArchClearing(site, wrapCoord(c.x - x, data.size), wrapCoord(c.z - z, data.size), c.radius))
-    }
+    // Fire lays glass before the site is known. Drop whole clusters and ramps from both
+    // the mesh and solid plan. The far view already draws just the ground beneath, and the
+    // site was chosen on it. A ramp could stand right in the doorway (seeds 24 and 36).
+    const [x, , z] = site.pose.p
+    const clear = (c: { x: number; z: number; radius: number }) =>
+      !inArchClearing(site, wrapCoord(c.x - x, data.size), wrapCoord(c.z - z, data.size), c.radius)
+    if (data.bladeClusters?.length) data.bladeClusters = data.bladeClusters.filter(clear)
+    if (data.fireShelves?.length) data.fireShelves = data.fireShelves.filter(s => shelfDiscs(s).every(clear))
     if (data.archTreeRows) return
     const cleared = archForest(data, site, this.worldArchSea!)
     if (!cleared) return

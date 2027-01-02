@@ -4,6 +4,7 @@ import { archClearingDiscs } from '../arch/archClearing'
 
 import { SPAWN_BLEND_RADIUS, type TerrainData } from './generate'
 import { sillSites } from './obsidianBlades/obstacles'
+import type { Shelf } from './obsidianBlades/layout'
 import { length2D } from './noise'
 import { ROAD_FLAT_HALF } from './roadConstants'
 import { underInsetRoof } from './terrainInsets'
@@ -180,6 +181,12 @@ export class SceneryOccupancy<T extends Footprint = Footprint> {
   }
 }
 
+/** The ground one of Fire's glass ramps takes: its deck, the plates beside it and the run onto its toe. */
+export function shelfDiscs(s: Shelf): { x: number; z: number; radius: number }[] {
+  const step = s.length / 2, radius = length2D(s.width / 2 + 6, step / 2)
+  return [.5, 1.5, 2.5].map(i => ({ x: s.x - i * step * s.dirX, z: s.z - i * step * s.dirZ, radius }))
+}
+
 /** Permanent structures reserve first, independently of visual system rebuild order. `pad` is how much ground round each arrival pad they take. */
 export function structuralOccupancy(data: TerrainData, wrecks: readonly { x: number; z: number; radius: number }[] = [], pad: number = SPAWN_BLEND_RADIUS): SceneryOccupancy {
   const occupancy = new SceneryOccupancy(data.size, data)
@@ -191,15 +198,7 @@ export function structuralOccupancy(data: TerrainData, wrecks: readonly { x: num
   for (const sill of sillSites(data.lava?.rivers)) reserve(sill, sill.radius, 'obsidian')
   // The ground beneath the decks is flat enough to grow trees. Leave both
   // the deck and the run onto its toe open, including the outer corners.
-  for (const s of data.fireShelves ?? []) {
-    const dx = s.dirX, dz = s.dirZ
-    const step = s.length / 2
-    const radius = length2D(s.width / 2 + 6, step / 2)
-    for (let i = 0; i < 3; i++) {
-      const d = (i + .5) * step
-      reserve({ x: s.x - d * dx, z: s.z - d * dz }, radius, 'obsidian')
-    }
-  }
+  for (const s of data.fireShelves ?? []) for (const d of shelfDiscs(s)) reserve(d, d.radius, 'obsidian')
   for (const arch of data.arches ?? []) reserve(arch, arch.halfSpan + 2 * arch.pierRadius, 'arch')
   for (const structure of data.architectures ?? []) reserve(structure, structure.radius * structure.scale, 'architecture')
   for (const base of data.spaceBases ?? []) {
