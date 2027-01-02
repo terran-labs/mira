@@ -10,7 +10,7 @@ import { shaderF16Enabled } from '../../core/shaderF16'
 import { type TerrainSnowQuery, evalTerrainSnowCover, glacialHeldCover } from './snowCover'
 import { publishLandHulls, type PartingVehicle } from './landParting'
 import * as THREE from 'three/webgpu'
-import { params, surfaceSeaIceFriction, worldLavaAltitude, worldSeed } from '../../../shared/params'
+import { params, surfaceSeaIceFriction, worldGravity, worldLavaAltitude, worldSeed } from '../../../shared/params'
 import { onSeaSettled, seaLevel, seaLevelSpeed, seaSettled, snapSeaLevel } from '../seaLevel'
 import { nearestImage, wrapCoord, wrapDelta, wrapDistance } from '../../../shared/wrap'
 import { meetPlain, meetReply, meetSteps, type MeetGround, type MeetReply, type Whereabouts } from '../creatures/meet'
@@ -186,7 +186,7 @@ import { leadsMoveBears } from '../creatures/glacialFauna/habitat'
 import { Keepsakes } from '../creatures/keepsakes'
 import { hasGlacialBasin } from './worldTraits'
 import { TREE_STRIDE, forestOccupancy, plannedTrees, plantSpread } from './forest'
-import { SceneryOccupancy } from './sceneryOccupancy'
+import { reserveLaunch, SceneryOccupancy } from './sceneryOccupancy'
 import { Volcanics } from './volcanics'
 import { activeVehicles, type Vehicle } from '../../vehicles/Vehicle'
 import { groundColour } from '../../vehicles/effects/groundTone'
@@ -603,6 +603,7 @@ export class ProceduralTerrain implements Terrain {
     // Both the first home and the walks on today's ground keep off the whole way, including the causeways.
     const archWay = data.worldArch && archClearingDiscs(data.worldArch)
     if (archWay) for (const disc of archWay) solid.register({ ...disc, clearance: 0, category: 'worldArch' })
+    for (const shelf of data.fireShelves ?? []) if (shelf.corridor) reserveLaunch(solid, shelf.corridor)
     const natural = (x: number, z: number, r: number) => !forest.overlaps(x, z, r) && !solid.overlaps(x, z, r)
     this.faunaClear = (x: number, z: number, r: number) => natural(x, z, r) && !builtOn(data, x, z, r)
     // Reserve both paths and the glass for herd planning even if the host hides the plates, and as the world was
@@ -627,6 +628,7 @@ export class ProceduralTerrain implements Terrain {
     if (world.bladeClusters?.length || world.fireShelves?.length || world.lava?.rivers?.some(r => r.glassLips?.length)) {
       yield
       originalSolids ??= new SceneryOccupancy(world.size)
+      for (const shelf of world.fireShelves ?? []) if (shelf.corridor) reserveLaunch(originalSolids, shelf.corridor)
       for (const rock of obsidianObstacles(world.bladeClusters ?? [], world.fireShelves ?? [], world.lava?.rivers)) {
         originalSolids.register({ ...rock, clearance: 0, category: 'rock' })
       }
@@ -1681,6 +1683,8 @@ export class ProceduralTerrain implements Terrain {
       // off in a built world rebuilds the world like any other terrain setting; without this the
       // arch rose with the forest still standing in its doorway (first drives, 24 December 2026).
       if (!TERRAIN_PARAM_IDS.has(id) && id !== worldArch.def.id) return
+      // Only the Fire launch survey reshapes the ground for a change in gravity.
+      if (id === worldGravity.def.id && !this.data.fireShelves) return
       if (id === worldSeed.def.id) this.seed = worldSeed.value
       this.queueRebuild()
     }

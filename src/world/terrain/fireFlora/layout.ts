@@ -10,7 +10,9 @@ import { bankAt, bankMarginNow, clearOfBanks, type BankSources } from '../lavaBa
 import { keepPlants, laidOnceSteps, madeGround, roundStands, standing } from '../madeGround'
 import { rng, subSeed } from '../noise'
 import { ROAD_FLAT_HALF } from '../roadConstants'
-import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
+import { inLaunch } from '../launchCorridor'
+import { glassWave } from '../obsidianBlades/direction'
+import { reserveLaunch, SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { HeightSampler } from '../sampler'
 import { permitsRoot } from '../surface'
 import { materializationPointOf } from '../spawn'
@@ -217,7 +219,14 @@ export function* fireSiteSteps(now: HeightSampler, _liquid: (x: number, z: numbe
 /** Reservations are local to this layout. These plants never enter the physics forest. */
 function* layFire(sampler: HeightSampler, options: FireOptions): Generator<SliceStep, FireSite[]> {
   // Consume the original seeded sequence before clearing the new portals.
-  const actual = sampler.data
+  const live = sampler, actual = live.data, bed = actual.firePlantingBed
+  // Read the grove pattern on undisturbed ledges, including the ones
+  // that became landings. Never change the live collider or its sampler.
+  if (bed?.cells.length) {
+    const heights = actual.heights.slice()
+    for (let i = 0; i < bed.cells.length; i += 2) heights[bed.cells[i]] = bed.cells[i + 1]
+    sampler = new HeightSampler({ ...actual, heights })
+  }
   const data = actual.firePlantingSites ? { ...actual, caverns: actual.firePlantingSites } : actual
   const sites: FireSite[] = []
   if (!growsFire(data)) return sites
@@ -225,11 +234,13 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   // Plan every player's Fire forest against Fire's own base sea level (SEA_LEVEL = 0) so early
   // and late joiners always get the same plants in the same places (#1247). Submerged trees are
   // then hidden visually and physically together against the live sea level.
-  const base = fireBaseGround(sampler)
+  const base = fireBaseGround(live)
   const baseLiquid = base.liquid
   const baseBanks = base.banks
   const random = rng(subSeed(data.seed, 802))
-  const occupied = structuralOccupancy(data)
+  // Reserve the run after the seeded layout. Rejecting a tree in plant()
+  // would change the random stream for every subsequent grove.
+  const occupied = structuralOccupancy({ ...data, fireShelves: undefined })
   // The setback for roads and structures would leave the understory bare
   // if it were also applied between neighbouring plants.
   // Layer three distinct height tiers (#1700 Round 5): umbrella conifers (10-16 m) above,
@@ -249,12 +260,13 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     for (const d of spaceBaseDiscs(base)) reserve(d, d.r + 8)
     if (base.featured) reserve(base.featured, 38)
   }
-  // Keep launch hills' landing slopes free ahead of the lip (deck and run-up are reserved by structuralOccupancy).
-  for (const s of data.fireShelves ?? []) {
+  // Keep the original short setback on each side of the lip for this first pass.
+  for (const s of bed?.ledges ?? data.fireShelves ?? []) {
     const dx = s.dirX, dz = s.dirZ, step = s.length / 2
     const r = Math.hypot(s.width / 2 + 6, step / 2)
     for (let i = 0; i < 3; i++) {
       const d = (i + 0.5) * step
+      reserve({ x: s.x - d * dx, z: s.z - d * dz }, r)
       reserve({ x: s.x + d * dx, z: s.z + d * dz }, r)
     }
   }
@@ -525,15 +537,31 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     return paths.every(c => (p.x-c.x)**2 + (p.z-c.z)**2 >= (c.radius+reach)**2)
   }
   const wild = paths.length ? clear.filter(besidePaths) : clear
-  if (options.unfiltered) return wild
+  sampler = live
+  const launches = data.fireShelves ?? []
+  const displaced: FireSite[] = []
+  const outside = bed || launches.length ? wild.filter(p => {
+    if (!inLaunch(data, p.x, p.z, fireFootprint(p).reach)) {
+      // Grading a neighbouring sample can change slope or soil at an unchanged height.
+      const y = rooted(p.x, p.z, tallPlant(p.kind), wide(p))
+      if (y !== null) {
+        p.y = y
+        return true
+      }
+    }
+    displaced.push(p)
+    return false
+  }) : wild
+  if (options.unfiltered) return outside
+  for (const s of launches) if (s.corridor) reserveLaunch(occupied, s.corridor)
 
   const space = new PlantSpace(size)
   reserveMushrooms(space, options.grottos ?? [], data.seed)
-  const stems = stemSpacing(wild, size, p => trunkRadiusOf(p.kind, p.scale), trunkRadiusOf('cycad', .68 + .52))
+  const stems = stemSpacing(outside, size, p => trunkRadiusOf(p.kind, p.scale), trunkRadiusOf('cycad', .68 + .52))
   const slide: Slide<FireSite> = {
     accepted: stems.accepted,
     moved(site, x, z) {
-      if (stems.overlaps(site, x, z)) return null
+      if (stems.overlaps(site, x, z) || inLaunch(data, x, z, fireFootprint(site).reach)) return null
       const y = rooted(x, z, tallPlant(site.kind), fireRadius(site.kind, site.scale))
       if (y === null || nearCavern(actual, x, z, 8 + fireRadius(site.kind, site.scale))) return null
       const next = { ...site, x, y, z }
@@ -541,5 +569,23 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
       return next
     },
   }
-  return yield* seatSteps(wild, landKinds.fire, p => p.kind, firePlantStack, space, slide)
+  const seated = yield* seatSteps(outside, landKinds.fire, p => p.kind, firePlantStack, space, slide)
+  // Keep species, height and heading. Search neighbouring soil first,
+  // after giving every undisturbed stem its original space.
+  for (const site of displaced) {
+    yield
+    for (let i = 1; i <= 80; i++) {
+      const angle = site.yaw + i * 2.39996323, reach = 12 * Math.sqrt(i)
+      const next = slide.moved(site, wrapCoord(site.x + glassWave(angle + Math.PI / 2) * reach, size),
+        wrapCoord(site.z + glassWave(angle) * reach, size))
+      if (!next) continue
+      const stack = firePlantStack(next)
+      if (!space.mayStand(stack)) continue
+      space.stand(stack)
+      stems.accepted(next)
+      seated.push(next)
+      break
+    }
+  }
+  return seated
 }
