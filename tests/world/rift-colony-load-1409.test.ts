@@ -9,7 +9,8 @@ vi.mock('../../src/world/spaceport/index', () => ({ makeSpaceport: build.port })
 vi.mock('../../src/world/architecture/riftColony/index', () => ({ makeTown: build.town }))
 vi.mock('../../src/core/sliced', () => ({ nextTask: build.task }))
 
-const site = {} as ColonySite
+// A world without a race crater: the colony is the port and the town, nothing else.
+const site = { ground: { data: {} } } as unknown as ColonySite
 let cancelled: boolean
 let events: string[]
 

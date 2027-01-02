@@ -9,6 +9,7 @@
  */
 import { BASALT, CLIFF, GRANITE_FACE, INLAND_WATER_FEATHER, ROCK_NOISE, cliffSpan, cliffStart } from './rockCover'
 import { RUT_HALF_TRACK } from './ruts'
+import { LAUNCH_FADE } from '../riftTraffic/raceTracks'
 import { bankGround } from './lavaBanks'
 import { shadeRiverBed } from '../water/riverBed'
 import { longFrames } from '../../core/longFrames'
@@ -674,6 +675,7 @@ export interface TerrainMaterial {
   setLook(look: number, lavaSea: boolean, lavaLake: boolean, snowHeight: number, valleyPilot?: boolean, ascent?: boolean, relief?: number): void
   setGlacialField(phases: GlacialFieldPhases): void
   setLake(x: number, z: number, radius: number, surface: number): void
+  setGardenLights(sites: readonly { x: number; z: number; r: number }[]): void
   /**
    * The world's inland lakes and tarns (#762), up to INLAND_WATER_MAX, each (x, z, radius, surface):
    * ground inside one colours by its own waterline (bed, wet collar, shore) instead of the sea's.
@@ -1051,6 +1053,20 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     return roadTexActive.value
   })
   const uWorldSize = uniform(2048)
+  // One garden and seven homes. Lighting belongs to the actual ground
+  // vertices on both sides of the wrap, including the far mesh.
+  const gardenLights = Array.from({ length: 8 }, () => uniform(new THREE.Vector4(0, 0, 0, 0)))
+  function gardenSpill() {
+    let spill: GroundNode = float(0)
+    for (const lamp of gardenLights) {
+      const offset = p.xz.sub(lamp.xy)
+      const local = offset.sub(round(offset.div(uWorldSize)).mul(uWorldSize))
+      const distance = length(local).sub(lamp.z)
+      const amount = smoothstep(-19, 0, distance).mul(float(1).sub(smoothstep(0, 17, distance)))
+      spill = max(spill, amount.mul(lamp.w))
+    }
+    return vec3(1, .35, .075).mul(spill.toVarying())
+  }
   const uInvWorldSize = uniform(1 / 2048)
   // Inland lakes and tarns (#762): (x, z, radius, surface) each, with their count. A landlocked world
   // has no sea to set a waterline, so its lake beds were coloured as meadow (green from above, the
@@ -1786,9 +1802,27 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const rutPadFade = smoothstep(float(11.0), float(17.5), padDist).toVar()
   const uLookOn = uniform(0)
 
+  // RoadField measures distance to a segment, so its end cap would join
+  // the two ruts. Let the sand cover both along the launch tangent instead.
+  const noLip = new THREE.Vector4(0, 0, 0, 0)
+  const lip = uniform(noLip).onObjectUpdate(({ material }) => material?.userData.riftLip ?? noLip)
+  const launchWear = Fn(() => {
+    const amount = float(1).toVar()
+    If(roadDist.lessThan(10).and(lip.zw.dot(lip.zw).greaterThan(0)), () => {
+      const delta = lip.xy.sub(p.xz)
+      const local = delta.sub(round(delta.mul(uInvWorldSize)).mul(uWorldSize)).toVar()
+      const remaining = local.dot(lip.zw)
+      const across = local.x.mul(lip.w).sub(local.y.mul(lip.z)).abs()
+      If(across.lessThan(10).and(remaining.lessThan(LAUNCH_FADE)).and(remaining.greaterThan(-10)), () => {
+        amount.assign(smoothstep(0, LAUNCH_FADE, remaining))
+      })
+    })
+    return amount
+  })().toVar()
+
   // Compile-time split of made-road (isTrack=false) vs natural-track (isTrack=true) pad and road signals
   // so every world compiles only its active road/pad path (pruning the unused branch and wobble noise).
-  const makeRoadPadNodes = (isTrack: boolean, withRouteLook: boolean) => {
+  const makeRoadPadNodes = (isTrack: boolean, withRouteLook: boolean, marsPass = false) => {
     const padSignals = Fn((_: unknown[], builder: GroundNode) => {
       const out = vec4(0, 0, 0, 0).toVar()
       const dPad = padDist.toVar()
@@ -1860,7 +1894,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const crown = invHermite(d, 0.25, 1 / 0.65)
             const edgeFade = invHermite(ragged, 2.8, 1 / 2.6)
             const trackAmount = worn.mul(wear).mul(float(1).sub(crown.mul(0.28))).mul(0.76).add(r.mul(0.32)).clamp(0, 0.92).mul(edgeFade)
-            out.assign(vec4(trackAmount.mul(rf), float(0), r, float(0)))
+            const signals = vec4(trackAmount.mul(rf), float(0), r, float(0))
+            out.assign(marsPass ? signals.mul(launchWear) : signals)
           })
         }
       })
@@ -2214,6 +2249,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         If(uLook.lessThan(1.5), causewayBranch).Else(passBranch)
       }
       out.z.mulAssign(keep)
+      if (marsPass) out.z.mulAssign(launchWear)
     })
     return out
   })().toVar()
@@ -3312,7 +3348,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const lFoot = lFootSq!.sqrt().toVar()
             const coloured = lookColour(c, pat!, aux!, lk!, lD!, lM!, lF!, lMeadow!, lZone!, lRib!, lFoot, lNear!, isLeanMobile, withDecking, withMars)
             const aggregate = mix(routePal.passDark, routePal.passLight, hermite(lF!, -0.5, 1))
-            const join = mix(c, aggregate, invHermite(lD!, edge - 1, 0.5).mul(roadFade).mul(float(1).sub(padMask)).mul(routeParams.y))
+            const fade = withMars ? roadFade.mul(launchWear) : roadFade
+            const join = mix(c, aggregate, invHermite(lD!, edge - 1, 0.5).mul(fade).mul(float(1).sub(padMask)).mul(routeParams.y))
             c.assign(mix(join, coloured, patternStrength))
           })
         }
@@ -3725,6 +3762,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // the same faint cool minimum as the cave rock, scaled by neither the night level, the depth nor the
     // ground's colour, and nothing in open air.
     em = em.add(caveGroundMinimum)
+    if (biomeMars) em = em.add(gardenSpill())
     return em
   }
 
@@ -4435,7 +4473,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // The wider Sierra primary octave remains available to colour on
       // tiers that omit close normal detail. Fine octaves keep the tier gate.
       curCloseGrain = usePbrAlpine ? vec3(0, 0, 0) : makeCloseGrain(!leanMobile, biomeGranitic, biomeFire && leanMobile)
-      curRoadPad = makeRoadPadNodes(biomeTrack, biomeRouteLook)
+      curRoadPad = makeRoadPadNodes(biomeTrack, biomeRouteLook, biomeMars)
       const natural = float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))).clamp(0, 1)
       const bareGround = smoothstep(0, 1, aboveSea).mul(natural)
       curZoneSnow = null
@@ -5324,6 +5362,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       applyBank()
       surfaces.set(surfaceKey(), snapshot())
       redraw()
+    },
+    setGardenLights(sites) {
+      gardenLights.forEach((lamp, i) => {
+        const site = sites[i]
+        if (site) lamp.value.set(site.x, site.z, site.r, i ? .34 : .4)
+        else lamp.value.set(0, 0, 0, 0)
+      })
     },
     setLake(x, z, radius, surface) {
       if (!Number.isFinite(x + z + radius + surface)) return

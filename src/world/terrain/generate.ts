@@ -403,6 +403,7 @@ export interface TerrainData {
   /** A shared first view from the worker. The base, its slots and the world plan stay put. */
   riftStart?: import('./riftLanding').RiftStart
   riftTraffic?: import('../riftTraffic/plan').TrafficPlan
+  raceCrater?: import('../riftTraffic/raceCrater').RaceCrater
   /**
    * The world's bodies of water, listed outright by a pass that makes them (the inland lakes).
    * Absent on worlds whose bodies are derived from their sea, lake and pools (water/waterBody.ts).

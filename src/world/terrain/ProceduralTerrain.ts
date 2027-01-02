@@ -122,6 +122,7 @@ import { attachTerrainPbrRenderer, fetchTerrainPbrPackAhead, terrainPbrPackFor, 
 import { SnowDeformSystem, snowDeformCompiled } from './snowDeform'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
 import { rimRoadRadius } from './roads'
+import { raceTracks } from '../riftTraffic/raceTracks'
 import { alpineAscentActive, alpineAscentRoute, alpineLandscapeEnabled, alpineValleyActive, alpineValleyRoute } from './alpineValley'
 import { type WaterIn, builtOn, madeGround, madeWorld, sameWorld } from './madeGround'
 import { piecesChanged } from '../creatures/ways'
@@ -354,7 +355,8 @@ export class ProceduralTerrain implements Terrain {
     this.clip = { field, look, snow }
     look.setSummit(this.summitHeight())
     look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
-    look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+    look.setRoads(raceTracks(this.data).roads, this.data.size, this.data.layout.spawns)
+    look.setGardenLights(this.colony?.lights ?? [])
     this.syncFireHistory()
     this.syncFireFissures()
     if (this.look.coverShade) look.setCoverShade(this.look.coverShade)
@@ -816,7 +818,7 @@ export class ProceduralTerrain implements Terrain {
   alienBase?: MoonAlienBase
   private colony?: import('../riftTraffic/colony').ColonyPart
   private stagedColony?: import('../riftTraffic/colony').ColonyPart
-  private colonySwept = false
+  private colonySwept = 0
   private colonyFailure?: string
   private cancelColonyRetry?: () => void
   private cancelColonyWarm?: () => void
@@ -837,6 +839,10 @@ export class ProceduralTerrain implements Terrain {
   private dropColony() {
     this.colonyReady = undefined
     this.colonyCover = undefined
+    if (this.colony?.lights) {
+      this.look.setGardenLights([])
+      this.clip?.look.setGardenLights([])
+    }
     this.cancelColonyRetry?.()
     this.cancelColonyRetry = undefined
     this.colonyFailure = undefined
@@ -845,7 +851,7 @@ export class ProceduralTerrain implements Terrain {
     this.cancelColonyWarm = undefined
     this.stagedColony?.dispose()
     this.stagedColony = undefined
-    this.colonySwept = false
+    this.colonySwept = 0
     this.colony?.dispose()
     this.colony = undefined
   }
@@ -858,6 +864,10 @@ export class ProceduralTerrain implements Terrain {
     this.stagedColony = undefined
     this.colony = built
     built.stand?.(late)
+    if (built.lights) {
+      this.look.setGardenLights(built.lights)
+      this.clip?.look.setGardenLights(built.lights)
+    }
     built.fixedUpdate(0)
     built.draw(0)
   }
@@ -919,7 +929,12 @@ export class ProceduralTerrain implements Terrain {
           if (this.stagedColony && this.game.worldInView && !this.game.isPreEntry?.()) this.warmLateColony()
           if (this.colony?.waiting && (checkIn -= dt) <= 0) {
             checkIn = .2
+            const previous = this.colony.lights
             this.colony.stand?.(true)
+            if (!previous && this.colony.lights) {
+              this.look.setGardenLights(this.colony.lights)
+              this.clip?.look.setGardenLights(this.colony.lights)
+            }
           }
         },
         warmAfterScenery: async warm => {
@@ -935,7 +950,8 @@ export class ProceduralTerrain implements Terrain {
             if (!built) return
             if (built.warm) await built.warm(warm)
             if (ready !== this.colonyReady || !this.stagedColony) return
-            if (!this.colonySwept) warm.draw()
+            // A close return can add the grove and glass after the first sweep.
+            if (!this.colonySwept || this.colonySwept !== [...built.meshes()].length) warm.draw()
             this.standColony()
           } catch (error) {
             // The deadline belongs to the cover, not the build. A new world
@@ -1143,7 +1159,7 @@ export class ProceduralTerrain implements Terrain {
     this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     this.lightLake()
     yield
-    this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+    this.look.setRoads(raceTracks(this.data).roads, this.data.size, this.data.layout.spawns)
     yield
     this.syncFireHistory()
     yield
@@ -1214,8 +1230,12 @@ export class ProceduralTerrain implements Terrain {
     const warmTerrainMeshes = function* (this: ProceduralTerrain): Iterable<THREE.Mesh> {
       const town = this.colony ?? this.stagedColony
       if (town) {
-        yield* town.meshes()
-        this.colonySwept = true
+        let swept = 0
+        for (const mesh of town.meshes()) {
+          yield mesh
+          swept++
+        }
+        this.colonySwept = swept
       }
       if (this.clip) yield* (this.meshes.group.children as THREE.Mesh[])
       if (this.starBlooms) yield* this.starBlooms.precompileMeshes(game.camera)
@@ -2915,7 +2935,7 @@ export class ProceduralTerrain implements Terrain {
     this.look.setSummit(this.summitHeight())
     this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     this.lightLake()
-    this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+    this.look.setRoads(raceTracks(this.data).roads, this.data.size, this.data.layout.spawns)
     this.syncFireHistory()
     this.syncFireFissures()
     stage(ready ? 'adopt worker heights' : 'generate')
@@ -3005,7 +3025,7 @@ export class ProceduralTerrain implements Terrain {
       }
       this.clip?.look.setSummit(this.summitHeight())
       this.clip?.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
-      this.clip?.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+      this.clip?.look.setRoads(raceTracks(this.data).roads, this.data.size, this.data.layout.spawns)
       for (const _ of this.meshes.updateSteps(this.data)) { yield; if (superseded()) return }
     } else {
       const spanStart = longFrames.start()

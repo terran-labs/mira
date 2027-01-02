@@ -8,7 +8,7 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import { terrainKey } from '../../src/world/terrain/bootTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { surveyPlots } from '../../src/world/architecture/riftColony/plots'
+import { surveyLaunch } from '../../src/world/architecture/riftColony/roads'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { currentTerrainSettings, TERRAIN_PARAM_IDS } from '../../src/world/terrain/settings'
 import { requestTerrain } from '../../src/world/terrain/terrainWorkerClient'
@@ -69,8 +69,9 @@ it('keeps absent Cyber windows out of the colony landing wait', async () => {
 })
 
 it('discards a replaced build and warms only the second visit, even with the same ground', async () => {
-  const old = { dispose: vi.fn(), warm: vi.fn() }
-  const next = { dispose: vi.fn(), warm: vi.fn(), draw: vi.fn(), fixedUpdate: vi.fn() }
+  const old = { dispose: vi.fn(), warm: vi.fn(), lights: [{x:40,z:2,r:10}] }
+  const next = { dispose: vi.fn(), warm: vi.fn(), draw: vi.fn(), fixedUpdate: vi.fn(), meshes: () => [], lights: [{x:12,z:8,r:16}] }
+  const near = vi.fn(), far = vi.fn()
   let release!: () => void
   const pending = new Promise<void>(resolve => { release = resolve })
   const makeColony = vi.fn().mockImplementationOnce(async () => { await pending; return old }).mockResolvedValue(next)
@@ -78,6 +79,7 @@ it('discards a replaced build and warms only the second visit, even with the sam
   try {
     const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
       data: { riftTraffic: {} }, game: { add: (system: unknown) => system }, spaceBases: {},
+      look: { setGardenLights: far }, clip: { look: { setGardenLights: near } },
     })
     terrain.prepareColony()
     await vi.waitFor(() => expect(makeColony).toHaveBeenCalledOnce())
@@ -92,6 +94,7 @@ it('discards a replaced build and warms only the second visit, even with the sam
     expect(old.warm).not.toHaveBeenCalled()
     expect(next.warm).toHaveBeenCalledOnce()
     lifetime.dispose()
+    for (const setLights of [near,far]) expect(setLights.mock.calls).toEqual([[next.lights],[[]]])
     expect(next.dispose).toHaveBeenCalledOnce()
     expect(terrain.colonyReady).toBeUndefined()
   } finally {
@@ -137,8 +140,8 @@ describe('Rift roads before descent and after flooding', () => {
     if (!('data' in reply)) throw Error(JSON.stringify(reply))
     const { heights, riftStart, riftTraffic } = reply.data
     expect(riftTraffic).toBeDefined()
-    const plots = surveyPlots(riftTraffic!.town, new HeightSampler(reply.data))
-    expect(isDeepStrictEqual(riftTraffic!.plots, plots), 'plots on the finished ground').toBe(true)
+    expect(riftTraffic!.launch).toEqual(surveyLaunch(riftTraffic!.town, new HeightSampler(reply.data),
+      [...riftTraffic!.rocks, ...reply.data.marsRocks ?? []], riftTraffic!.townPad))
     return { heights, riftStart, riftTraffic }
   }
 
