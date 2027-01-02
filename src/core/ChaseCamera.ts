@@ -1910,9 +1910,13 @@ export class ChaseCamera implements System {
       need = Math.max(need, Math.min(rise, rise + radius + 0.2 - ceil))
       if (i === 0) now = Math.max(0, Math.min(rise, rise + radius + 0.2 - ceil))
     }
-    this.duck = reset ? need : Math.max(now, this.damp(this.duck, need, this.escapeRates, 2,
-      need > this.duck ? camRockPullTime.value : 0.45, dt, false))
-    this.pivot.y -= Math.min(rise, this.duck)
+    // Damp duck as a share of `rise` (0..1) so grade-induced `pivotY` lag while already
+    // ducked (e.g. descending a steep bank) never lets the pivot bob up and sink back down (#2104).
+    const needShare = rise > 1e-4 ? clamp(need / rise, 0, 1) : 0
+    const nowShare = rise > 1e-4 ? clamp(now / rise, 0, 1) : 0
+    this.duck = reset ? needShare : Math.max(nowShare, this.damp(this.duck, needShare, this.escapeRates, 2,
+      needShare > this.duck ? camRockPullTime.value : 0.45, dt, false))
+    this.pivot.y -= rise * clamp(this.duck, 0, 1)
     if (world && typeof world.castShape === 'function') sweepLensLeg(world, anchor, this.pivot, radius, 0.05, vehicle.body)
   }
 
