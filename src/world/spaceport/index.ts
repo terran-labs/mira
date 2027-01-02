@@ -11,7 +11,7 @@ import { batchDistant, details, distanceLevels } from './distance'
 import type { Ground } from './metalwork'
 import { cueEngine } from './portSound'
 import { prepareSound } from './prepareSound'
-import { flightAt, hopperAt, hopperLeg, PERIOD, portTime, sinceCatch } from './schedule'
+import { effectivePortTime, flightAt, hopperAt, hopperLeg, PERIOD, sinceCatch } from './schedule'
 import type { HeightSampler } from '../terrain/sampler'
 import type { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import type { SitePoint } from './schedule'
@@ -47,7 +47,7 @@ export function createSpaceport(game: Pick<Game, 'camera' | 'scene' | 'world'>, 
   const effects = landingEffects(scene, port, shuttle, site, ground, mobile)
   const view = new T.Frustum(), clip = new T.Matrix4(), corridor = new T.Box3()
   const eye = camera.position, sphere = new T.Sphere(new T.Vector3(), 9)
-  const time = () => portTime(now(), seed)
+  const time = () => effectivePortTime(now(), seed)
   // Bound each second of flight, including the curve across the canyon.
   // Prepare the bounds once so an invisible route needs no pose evaluation.
   const sound = prepareSound(), { ship, hopper } = sound.state

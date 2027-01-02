@@ -14,8 +14,14 @@ export interface VanityAliasEntry {
   readonly aliases?: readonly string[]
   /** Target planet recipe id (always a public lobby world). */
   readonly planet: WorldId
-  /** Optional MEET destination (`MeetAnimal` or `'cyber'`). Omit for planet-level scenic arrival. */
+  /** Optional MEET destination (`MeetAnimal`, `'cyber'`, or `'spaceport'`). Omit for planet-level scenic arrival. */
   readonly meet?: string
+  /** When true, skips the lobby and drops straight into the live destination (#2154). */
+  readonly direct?: boolean
+  /** Optional vehicle kind for direct jump destinations (e.g. `'cyber'`). */
+  readonly vehicle?: 'cyber'
+  /** Optional vehicle configuration index (e.g. `1` for Cyber Behemoth). */
+  readonly vehicleConfig?: number
   /** Human-readable card title for SolarForge and Open Graph cards. */
   readonly title: string
   /** Short description shown in SolarForge Shareable Links. */
@@ -389,6 +395,20 @@ export const VANITY_ALIASES: readonly VanityAliasEntry[] = [
     ctaLabel: 'Start in Cybertruck',
     ogTitle: 'Cybertruck on Rift',
     ogDescription: 'Drive a Cybertruck with cold-gas thrusters across rust plains and blue sunsets in Mira.',
+  },
+  {
+    slug: 'spaceport',
+    planet: 'ares',
+    meet: 'spaceport',
+    direct: true,
+    vehicle: 'cyber',
+    vehicleConfig: 1,
+    title: 'Mars Spaceport',
+    description: 'Drop straight into a Cyber Behemoth beside launching Mars Starships on Rift.',
+    guestLine: 'Starships launch and land at the Rift Spaceport here.',
+    ctaLabel: 'Launch at Spaceport',
+    ogTitle: 'Mira Spaceport: Drive a Cyber Behemoth beside launching Mars Starships',
+    ogDescription: 'Drop straight into a Cyber Behemoth right next to a launching Mars Starship on Rift in Mira.',
   },
 ] as const
 
