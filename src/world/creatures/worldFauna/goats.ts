@@ -5,6 +5,7 @@
  *
  * Local scenery only, like every family: no bodies in the physics, and nothing here ever moves a vehicle.
  */
+import { GreetingReply } from '../greeting'
 import * as THREE from 'three/webgpu'
 import { CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT, GOATS_PER_BAND, GOAT_ASIDE_FAR, toQuarters } from '../../../../shared/creatureEvents'
 import {
@@ -214,6 +215,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   const shade = shadeGeometry()
   const shadeMaterial = footShade(mobile)
   const flock: Goat[] = []
+  const replies = GOAT_MEMBERS.map((_, i) => new GreetingReply('goat', i))
   const sites = new Map<CreatureGroup, SaltVisit>()
   // A player can join while a ledge is dug away, then see it restored. Prepare
   // the seam against the same original surface as the circuit in laidHomes.
@@ -719,8 +721,15 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
         below = THREE.MathUtils.clamp(Math.atan2(pose.y + scale - over.y, apart(pose.x, pose.z, lookX, lookZ)) / (Math.PI / 2), 0, 1) * hang
         curiosity = Math.max(curiosity, .9 * (1 - below))
       }
+      const reply = replies[index]
+      const nod = reply.sample(shown, pose, size, !!over || !!goat.trip)
+      if (nod) {
+        lookX = reply.x
+        lookZ = reply.z
+        curiosity = Math.max(curiosity, nod)
+      }
       const direction = Math.atan2(-dx(pose.z, lookZ), dx(pose.x, lookX)) - pose.yaw, scan = .55 * Math.sin(shown * .37 + phase)
-      const down = over ? .62 * below : Math.max(pose.graze, pose.drink)
+      const down = over ? .62 * below : Math.max(pose.graze, pose.drink, .4 * nod)
       goat.feed = answer(goat.feed, down, dt)
       goat.alert = answer(goat.alert, Math.max(.75 * pose.look, curiosity), dt)
       goat.gaze = followGaze(goat.gaze, curiosity > .02 || over ? direction : scan, .64, dt)

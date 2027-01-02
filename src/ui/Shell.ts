@@ -395,6 +395,7 @@ const heading = (text: string) => `<h2 tabindex="-1">${text}</h2>`
 
 /** A camera that can be posed from outside, used by the descent from the galaxy, paused photo framing (#487), and live photo camera (#597). */
 export interface CinematicCamera {
+  readonly arrivalYaw?: number
   setCinematicPose(position: Vector3, target: Vector3): void
   clearCinematicPose(): void
   /** The lens a link's first picture is held at (`?meet=`), null on every other visit. */
@@ -2934,7 +2935,7 @@ export class Shell implements System {
     this.descentStill = under
     // The path itself is src/core/arrival.ts, built from where the vehicle is now.
     const fov = camera.linkFov ?? camFov.value
-    const path = arrivalPath({ x: self.x, z: self.z, heading: self.heading, floor: ground?.heightAt(self.x, self.z) ?? 0, altitude: live?.altitude ?? this.telemetry.altitude,
+    const path = arrivalPath({ x: self.x, z: self.z, heading: camera.arrivalYaw ?? self.heading, floor: ground?.heightAt(self.x, self.z) ?? 0, altitude: live?.altitude ?? this.telemetry.altitude,
       arm: camOffset.value + camDistance.value, heightRatio: camHeight.value, fov,
       ...(lens ? { lens: { ...lens, x: nearestImage(lens.x, self.x, size), z: nearestImage(lens.z, self.z, size), under } } : {}) })
     if (preparing) {
@@ -3269,9 +3270,11 @@ export class Shell implements System {
   private askExit(): void {
     // From the pause screen too: the question then stands above the veil (pause-screen.css).
     if (!this.started || this.menuVisible || this.exitAsking || this.aboutOpen) return
-    this.setExitAsking(true)
     const dialog = this.element.querySelector<HTMLElement>('.exit-confirm')!
     const card = dialog.querySelector<HTMLElement>('.exit-confirm-card')
+    // Finish an interrupted Stay before showing and focusing the same card again.
+    cancelModalDissolve(card, 'exit-confirm')
+    this.setExitAsking(true)
     this.game.input.suspended = true; this.game.input.mouseFire = false
     dialog.querySelector<HTMLButtonElement>('.exit-stay')!.focus({ preventScroll: true })
     appearModal(card, { backdrop: dialog, shell: this.element, key: 'exit-confirm' })
@@ -3280,8 +3283,17 @@ export class Shell implements System {
     if (!this.exitAsking) return
     const dialog = this.element?.querySelector?.<HTMLElement>('.exit-confirm')
     const card = dialog?.querySelector?.<HTMLElement>('.exit-confirm-card')
-    dissolveModalOut(card, { backdrop: leave ? null : dialog, shell: this.element, key: 'exit-confirm' })
-    this.setExitAsking(false)
+    // Ascent drops is-playing immediately. Keep the card inside its themed wrapper until
+    // the last frame, but release input and prevent a second answer synchronously.
+    this.exitAsking = false
+    if (dialog) dialog.inert = true
+    dissolveModalOut(card, {
+      shell: this.element, key: 'exit-confirm',
+      hideInPlace: () => {
+        this.setExitAsking(false)
+        if (dialog) dialog.inert = false
+      },
+    })
     this.game.input.suspended = this.userPaused || this.menuVisible || this.inviteOpen
     // Leaving from the pause screen ends the pause first, without taking the cursor: the
     // ascent needs the world running, and the lobby must not open under the veil.
@@ -6462,7 +6474,7 @@ export class Shell implements System {
     const st = this.vehicleToastState
     if (!vehicle) { st.vehicle = null; return }
     const v = vehicle as Vehicle & { hoverMode?: boolean; roofOpen?: number }
-    const wings = Boolean(v.wingsOpen)
+    const wings = v.kind === 'rey' ? v.input.special : Boolean(v.wingsOpen)
     const zorbed = Boolean(v.zorbed)
     const hover = v.kind === 'jet' ? !v.input.special : Boolean(v.hoverMode)
     const roofOpen = typeof v.roofOpen === 'number' ? v.roofOpen > 0.5 : false
@@ -6499,7 +6511,7 @@ export class Shell implements System {
     this.helpStateCache.init = false
     if (kind !== this.activeVehicleKind) this.game.input.hoverSubTrim = false
     this.activeVehicleKind = kind
-    // Rey jumps on Space and switches his board on Shift (Input.jumpOnSpace).
+    // Rey jumps on Space and switches his board on Z (Input.jumpOnSpace).
     this.game.input.jumpOnSpace = kind === 'rey'
     this.game.input.hoverStrafeEnabled = kind === 'hovercraft' && hoverStrafeThrust.value > 0
     this.activeVehicleConfig = resolveVehicleConfig(kind, config)
@@ -7529,7 +7541,7 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
       hintInput.kind = activePlayer.kind; hintInput.touch = shell.touch.inUse; hintInput.altitude = clearance
       hintInput.speed = speed; hintInput.steer = input.x; hintInput.pitch = input.y; hintInput.throttle = input.z
       hintInput.hoverMode = !input.special; hintInput.canLiftOut = activePlayer.canLiftOut; hintInput.canLift = activePlayer.canLift
-      hintInput.zorbed = activePlayer.zorbed; hintInput.zorbAvailable = zorbSpeed.value > 0
+      hintInput.zorbed = activePlayer.zorbed; hintInput.zorbAvailable = activePlayer.kind !== 'rey' && zorbSpeed.value > 0
       hintInput.x = p.x; hintInput.z = p.z
       hintInput.drives = !input.brakes && !shell.towing && !activePlayer.object.userData.autopilot && !activePlayer.body.isKinematic()
       hint = hints.update(dt, hintInput)

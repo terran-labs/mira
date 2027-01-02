@@ -49,6 +49,7 @@ import {
 } from './chassis/BrushDrivetrain'
 import { finStability, type FinOut, type FinState, type FinTune } from './chassis/ChassisStability'
 import { DEFAULT_WHEEL_STEER_SMOOTH, smoothWheelSteer } from './chassis/SteeringRig'
+import { BrakeSpinState, type SpinTyreOut } from './chassis/BrakeSpin'
 import { DriftTrialState, driftForceProbe } from './chassis/DriftTrial'
 import { ContactNormalSmoother, castWheelGround, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from './chassis/WheelContact'
 import { addWheelSurface, reactAt, supportingVehicle, vehicleLoad } from './chassis/VehicleContact'
@@ -385,6 +386,7 @@ const BUGGY_ARM_OUT: AirArmInput = { throttle: 0, brakes: false }
 const BUGGY_FIN_TUNE: FinTune = { finCoeff: 0, yawStability: 0, aeroMax: 35, assistFrom: 6, assistTo: 18 }
 const BUGGY_FIN_STATE: FinState = { sideSpeed: 0, yawRate: 0, speed: 0, finZ: 1.8, steer: 0, strength: 0, mass: 30, yawInertia: 1 }
 const BUGGY_FIN_OUT: FinOut = { side: 0, yawTorque: 0 }
+const SPIN_OUT: SpinTyreOut = { side: 0, along: 0, drive: 0 }
 const BAJA_BUMP_REBOUND = 0.55
 /** Reusable Baja hydraulic shock options scratch passed into progressiveSuspensionLoad (#688). */
 const BAJA_SHOCK_OPTS: BajaShockOptions = {
@@ -680,7 +682,9 @@ export class MiraBuggy extends Vehicle {
   brakes = false
   /** Shift + throttle as a rear handbrake this step (buggy.handbrakeGrip): rear wheels locked, fronts driven. */
   handbrake = false
-  get handbraking(): boolean { return this.handbrake }
+  get handbraking(): boolean { return this.handbrake || this.brakeSpin.active }
+  /** Brake and steer spins on ice and snow (#2059). */
+  private readonly brakeSpin = new BrakeSpinState()
   /** The powered drift trial's per-pull state (#550; stock unless vehicle.ebrakeDriftTrial is on). */
   private readonly driftTrial = new DriftTrialState()
   /** This step's share of the stock rear handbrake drag (1 is stock). */
@@ -1242,15 +1246,18 @@ export class MiraBuggy extends Vehicle {
       // Next-gen: the rear wheels steer against the fronts when slow, then fade earlier (8 to
       // 18 m/s at default gripFade = 30) into buggy.rearSteerFast so highway speed transitions
       // cleanly into subtle in-phase 4WS instead of lingering counter-phase (#2091). During an
-      // active Shift handbrake drift, keep the stock 15 to 30 m/s counter-phase fade and release
-      // in-phase rear stabilization so the tail steps out effortlessly.
+      // active Shift handbrake drift or ice/snow brake-spin (#2059), keep the stock 15 to 30 m/s
+      // counter-phase fade and release in-phase rear stabilization so the tail steps out cleanly.
       if (nextGen) {
-        const rsFrom = this.handbrake ? gripFade * 0.5 : gripFade * (8 / 30)
-        const rsTo = this.handbrake ? gripFade : gripFade * (18 / 30)
+        const spinning = this.handbrake || this.brakeSpin.active
+        const rsFrom = spinning ? gripFade * 0.5 : gripFade * (8 / 30)
+        const rsTo = spinning ? gripFade : gripFade * (18 / 30)
         let rsFade = 0
         if (myVelocity >= rsTo) rsFade = 1
         else if (myVelocity > rsFrom) { const u = (myVelocity - rsFrom) / (rsTo - rsFrom); rsFade = u * u * (3 - 2 * u) }
-        const effRearFast = this.handbrake && buggyRearSteerFast.value < 0 ? 0 : buggyRearSteerFast.value
+        // Rear wheels that steer with the fronts would hold the tail in a spin (#2059) or handbrake drift (#2091).
+        const rearFast = buggyRearSteerFast.value
+        const effRearFast = rearFast < 0 ? (this.handbrake ? 0 : rearFast * this.brakeSpin.assist) : rearFast
         s *= lerp(1, effRearFast, rsFade)
       }
       targetRear = -Math.atan2(s, 1 - Math.abs(s))
@@ -1276,7 +1283,8 @@ export class MiraBuggy extends Vehicle {
     const gripScale = this.chassis.gripScale ?? 1
     const powerScale = this.chassis.powerScale ?? 1
     const nextGenGrip = nextGen ? lerp(buggyGrip.value, buggySlide.value, Math.min(1, fast)) * gripScale : 0
-    const handbrakeEase = this.handbrake ? 1 - buggyHandbrakeEase.value : 1
+    this.brakeSpin.step(this.input.brakes && nextGen && !this.creep && !this.shouldWingsBeOpen && !this.botDriven && !this.object.userData.autopilot, this.inputRaw.x, Math.sqrt(horizSpeedSq), yawRate, dt)
+    const handbrakeEase = (this.handbrake ? 1 - buggyHandbrakeEase.value : 1) * this.brakeSpin.assist
     if (nextGen) {
       // Opposite front and rear angles turn on a radius of about WHEELBASE / (tan f + tan r).
       // Cap that sum so full lock asks for buggy.steerLimit times the grip the tyres have.
@@ -1288,7 +1296,7 @@ export class MiraBuggy extends Vehicle {
         // active Shift handbrake pull, relax the cap so deliberate drifts still kick the tail out.
         const grip = nextGenGrip
         const loose = THREE.MathUtils.clamp(fast * 2 - 1, 0, 1)
-        const highLimit = this.handbrake ? Math.max(buggySteerLimit.value, 4) : buggySteerLimit.value
+        const highLimit = this.handbrake || this.brakeSpin.active ? Math.max(buggySteerLimit.value, 4) : buggySteerLimit.value
         const limit = lerp(Math.min(STEER_LIMIT_SLOW, highLimit), highLimit, loose)
         const cap = (this.hubZ * 2 * grip * buggyTraction.value * 9.81 * limit) / v2
         // Front minus rear: they add when opposed and cancel when the rear steers with the front.
@@ -2264,8 +2272,9 @@ export class MiraBuggy extends Vehicle {
     const hbBase = this.wheelCount > 4
       ? lerp(handbrakeGrip, 1, this.wheels[i].steerShare < 1 ? 0.6 : 0.45)
       : handbrakeGrip
-    if (rearLoose) mu *= lerp(this.driftTrial.rearGrip(hbBase), 1, recovery)
-    else if (!isFront && !serviceAbs) mu *= this.driftTrial.releaseGrip(hbBase)
+    const rearShare = rearLoose ? lerp(this.driftTrial.rearGrip(this.brakeSpin.rearGrip(hbBase)), 1, recovery)
+      : !isFront && !serviceAbs ? this.driftTrial.releaseGrip(hbBase) : 1
+    mu *= rearShare
     // A tyre dragged sideways lets go. Steering works the tyre at a modest angle to its travel
     // (the buggy drifts at 20 to 40 degrees), and there it keeps its full grip. Past that, as
     // when the buggy lands or spins broadside, friction falls to buggy.sideGrip, so it slides
@@ -2286,7 +2295,9 @@ export class MiraBuggy extends Vehicle {
       mu = Math.min(mu, lerp(mu, floor, broadside))
     }
     // What the wheel is on: ice slides, wet shallows a little (surfaceGrip.ts).
-    const cap = load === 0 ? 0 : mu * traction * load * gripAt(this.terrain, this.hitPoint.x, this.hitPoint.z, this.hitPoint.y)
+    const ground = gripAt(this.terrain, this.hitPoint.x, this.hitPoint.z, this.hitPoint.y)
+    this.brakeSpin.feel(ground)
+    const cap = load === 0 ? 0 : mu * traction * load * ground
     // Regen is torque limited: past its force the wheel turns with the ground, not the motor.
     const regenCap = this.drive === 'regen' && !this.brakes && !rearLoose && !this.serviceBrake ? this.regenForce * this.wheelShare : Infinity
     let sliding: boolean
@@ -2316,6 +2327,17 @@ export class MiraBuggy extends Vehicle {
       fz *= f
       this.windZ[i] *= f
     }
+    let spinDrive = 0
+    if (this.brakeSpin.weight > 0) {
+      const o = this.origins[i]
+      SPIN_OUT.side = fx; SPIN_OUT.along = fz; SPIN_OUT.drive = 0
+      // With the throttle held the motor pulls on the outside wheels, and feels it.
+      const pull = this.handbrake ? -freeLongMass * (hv.z - this.motorStep) * damp : 0
+      this.brakeSpin.tyre(SPIN_OUT, o.x, o.z - this.chassis.comZ, this.lastSteerQ === 0 ? 1 : this.steerCos, this.lastSteerQ === 0 ? 0 : this.steerSin,
+        slipX, hv.z, this.tyreMass, dt, pull, rearShare > 0.05 ? cap / rearShare : cap)
+      fx = SPIN_OUT.side; fz = SPIN_OUT.along
+      spinDrive = SPIN_OUT.drive
+    }
     if (fz > 0) fz *= driveShare
     if (this.lastSteerQ === 0) this.ub.transformDirectionUnity(fx, 0, fz, this.v2)
     else this.ub.transformDirectionUnity(fx * this.steerCos - fz * this.steerSin, 0, fx * this.steerSin + fz * this.steerCos, this.v2)
@@ -2336,7 +2358,8 @@ export class MiraBuggy extends Vehicle {
       this.ub.addForceAtPosition(this.v2, this.hitPoint)
     }
     reactAt(target, this.hitPoint, this.v2.x + this.up.x * load, this.v2.y + this.up.y * load, this.v2.z + this.up.z * load, dt)
-    if (!locked) this.motorSpeed -= fz * dt * invMotorTorque
+    const reaction = (locked ? 0 : fz) * this.brakeSpin.assist + spinDrive
+    if (reaction !== 0) this.motorSpeed -= reaction * dt * invMotorTorque
     eff.slip = sliding ? (slip >= 0 ? slip : Math.sqrt(slipSq)) : 0
     return load
   }
@@ -2380,7 +2403,7 @@ export class MiraBuggy extends Vehicle {
       // Keep mild yaw-rate damping smoothly active during normal cornering (retaining 50% at full
       // steering input) so the rear stays planted on high-speed roadway turns, while letting the
       // Shift handbrake ease it out cleanly via handbrakeEase and full steering fade (#2091).
-      const stabSteer = this.handbrake ? absSteer : absSteer * 0.5
+      const stabSteer = this.handbrake || this.brakeSpin.active ? absSteer : absSteer * 0.5
       if (stabilityGrounded && speed > ASSIST_SPEED_MIN && stabSteer < 1 && buggyStability.value > 0 && handbrakeEase > 0) {
         BUGGY_FIN_TUNE.finCoeff = 0; BUGGY_FIN_TUNE.yawStability = buggyStability.value
         BUGGY_FIN_TUNE.aeroMax = AERO_SPEED_MAX; BUGGY_FIN_TUNE.assistFrom = ASSIST_SPEED_MIN; BUGGY_FIN_TUNE.assistTo = ASSIST_SPEED_FULL
@@ -2682,6 +2705,7 @@ export class MiraBuggy extends Vehicle {
     this.brakes = false
     this.handbrake = false
     this.driftTrial.reset()
+    this.brakeSpin.reset()
     this.driftLock = 1
     this.serviceBrake = false
     this.creep = false

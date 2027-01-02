@@ -144,7 +144,7 @@ describe('zero dead-end roads across all biomes (#1325)', () => {
     params.set('terrain.alpineGeomorph', 1)
     params.set('terrain.alpineRiverBanks', 1)
     params.set('terrain.alpineRelief', 4)
-    const data = generateTerrain(105754, currentTerrainSettings())
+    const data = sharedTerrain(105754, currentTerrainSettings())
     expect(findDeadEnds(data), 'Alpine Seed 105754 dead ends').toEqual([])
     // The former box-canyon stub ending at (-238.9, 211.2) must no longer exist.
     const stubNearBoxCanyon = data.roads.some(
@@ -168,12 +168,12 @@ describe('zero dead-end roads across all biomes (#1325)', () => {
   it('has zero dead-end roads on non-massif classic worlds and Alpine Sierra rev 2 worlds', () => {
     for (const recipe of ['volcanic', 'alpine', 'badlands'] as const) {
       applyPlanet(recipe, 17)
-      const data = generateTerrain(17, { ...currentTerrainSettings(), massifStyle: 0 })
+      const data = sharedTerrain(17, { ...currentTerrainSettings(), massifStyle: 0 })
       expect(findDeadEnds(data), `${recipe} massifStyle=0 dead ends`).toEqual([])
     }
     for (const seed of [ALPINE_VALLEY_SEED, 777]) {
       applyPlanet('alpine', seed, { fresh: true })
-      const sierra = generateTerrain(seed, currentTerrainSettings())
+      const sierra = sharedTerrain(seed, currentTerrainSettings())
       expect(findDeadEnds(sierra), `Alpine Sierra seed ${seed} dead ends`).toEqual([])
     }
   }, 120000)
@@ -194,7 +194,7 @@ describe('zero dead-end roads across all biomes (#1325)', () => {
     }
     for (const seed of [42, 105754, 856324]) {
       const pre = generateTerrain(seed, settings, { passes: prePasses })
-      const fin = generateTerrain(seed, settings)
+      const fin = sharedTerrain(seed, settings)
       const preTrees = redwoodsOf(pre)
       const finTrees = redwoodsOf(fin)
       expect(preTrees.length, `seed ${seed} baseline redwoods`).toBeGreaterThan(50)

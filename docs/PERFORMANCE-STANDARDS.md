@@ -1005,6 +1005,10 @@ shared cone, glare and ground-pool batches. Switching the lamps or crossing the 
 must keep the same lights and materials in the scene, with no extra shadow map or render
 pass (issues #398 and #399, 6 December 2026).
 
+Rey shares one forward walker ray between his spotlight and fallback pool when it is
+dark and he is clear of climbing contact (#2015). Daylight and climbing skip the ray.
+The lens uses the existing material. Frame cost has not been measured.
+
 Headlights in a cave (#1227, 25 December 2026; `src/vehicles/effects/pools.ts`,
 `src/world/terrain/caves/lampCave.ts`): where the level draws a ground pool in place of real
 lamps, the pool in a cave lies on the cave's floor, in the same mesh, material and draw as every
@@ -1023,6 +1027,10 @@ Low, or any other phone.
 Where the scene depth copy is disabled, each visible headlight cone fragment near the ground fades against the terrain height field (#1684). The cone uses one filtered read from the existing water bed map and two floats per lamp for tunnel floor heights. No new pass or depth copy. Frame cost is unmeasured.
 
 ## 6. Shaders, materials and assets
+
+The world hemisphere supplies diffuse light only (#1897). Shiny surfaces reflect the filtered
+sky map once. This removes the second horizon calculation that three.js r188 added to the
+hemisphere light, with no new texture or pass. Frame cost is unmeasured.
 
 Mire manatees and golden trout (#1790) each share two generated RGBA8 textures across the family and its levels of detail. The pigment and tangent normals add two filtered samplers to each coat. At construction, mobile and desktop through Medium use 256 by 128 pixels. Desktop with `fauna.detail` enabled uses 512 by 256. Including mip levels, a pair takes 349,528 or 1,398,104 bytes before driver padding. The coat releases both on disposal. Reference phone frame cost has not been measured.
 

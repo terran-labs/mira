@@ -283,13 +283,12 @@ describe('bot and Daydream tree-trunk avoidance (#762)', () => {
     expect(sawOutcropping).toBe(true)
     let visited = 0
     const counter = () => { visited++ }
-    const t0 = performance.now()
     for (let i = 0; i < 10_000; i++) {
       grid.forEachNear((i * 37) % 800 - 400, (i * 53) % 800 - 400, 18, counter)
     }
-    const elapsedMs = performance.now() - t0
     expect(visited).toBeGreaterThan(0)
-    expect(elapsedMs).toBeLessThan(250)
+    // Spatial hashing must visit only nearby cells, not scan the full obstacle list per query.
+    expect(visited).toBeLessThan(10_000 * grid.count * 0.05)
   })
 
   it('keeps cruising on clear ground beside a roadside trunk', () => {
