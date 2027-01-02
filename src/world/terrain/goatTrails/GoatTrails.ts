@@ -22,7 +22,7 @@ import { defineParam } from '../../../../shared/params'
 import { nearestImage, wrapDistance } from '../../../../shared/wrap'
 import { drain, LateJob, type SliceStep } from '../../../core/sliced'
 import { fastNoise3, shaderF16Enabled } from '../../../core/shaderF16'
-import { worldPeople } from '../../people'
+import { ownPerson } from '../../people'
 import { seaLevel } from '../../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import type { GoatBands } from '../../creatures/worldFauna/goatHabitat'
@@ -278,7 +278,7 @@ export class GoatTrails {
     const far = goatTrailReach.value + CHUNK + margin
     const eye = camera.getWorldPosition(scratch)
     const eyePlaced = eye.x !== 0 || eye.y !== 0 || eye.z !== 0
-    const driver = worldPeople()[0]
+    const driver = ownPerson()
     const resumes = [...((globalThis as { mira?: { game?: { pendingResumes?: () => Iterable<{ p: number[] }> } } }).mira?.game?.pendingResumes?.() ?? [])]
     if (!arrival && !eyePlaced && !driver && resumes.length === 0) return false
     for (const { cx, cz } of this.chunkCenters) {

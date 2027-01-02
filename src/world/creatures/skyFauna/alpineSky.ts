@@ -22,7 +22,7 @@ import { faunaRange } from '../../../../shared/faunaParams'
 import { worldLavaAltitude, worldSeed } from '../../../../shared/params'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { curveDrop, markStaticCurveTree } from '../../curve'
-import { worldPeople } from '../../people'
+import { ownPerson } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
 import { freezeMatrix } from '../../staticMatrix'
 import type { TerrainData } from '../../terrain/generate'
@@ -336,7 +336,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   const nearBird = (eyePos: { x: number; y: number; z: number }, limit: number): boolean => {
     if (!(limit > 0)) return false
     const eyePlaced = eyePos.x !== 0 || eyePos.y !== 0 || eyePos.z !== 0
-    const driver = worldPeople()[0]
+    const driver = ownPerson()
     const resumes = [...(game.pendingResumes?.() ?? [])]
     if (!eyePlaced && !driver && resumes.length === 0) return false
     const t = Number.isFinite(shown) ? shown : dayNow()
