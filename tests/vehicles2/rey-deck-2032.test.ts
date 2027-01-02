@@ -68,7 +68,8 @@ it('crawls below the deck, rounds its rim once and clears the guard before landi
     expect(cliff.normal.y).toBeLessThan(-.5)
     expect(cliff.mode).toBe('crawl')
   }
-  expect(Math.abs(tick().x - start.x)).toBeGreaterThan(.1)
+  // Facing -Z, right input must still move toward +X while inverted.
+  expect(tick().x - start.x).toBeGreaterThan(.1)
   input.x = 0
   input.y = 1
   let outside = false, over = false, landed = false

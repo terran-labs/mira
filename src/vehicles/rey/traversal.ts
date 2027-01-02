@@ -107,7 +107,10 @@ export class Traversal {
         return false
       }
       if (cliff.normal.y > -.99) forward.copy(cliff.normal).setY(0).normalize().negate()
-      const ascent = input.y * cliff.rise.y + across * cliff.right.y
+      // The inverted rig's right axis can point left relative to Rey's heading.
+      // Remap the input, keeping the pose and contact frame right-handed.
+      const side = -fz * cliff.right.x + fx * cliff.right.z < 0 ? -across : across
+      const ascent = input.y * cliff.rise.y + side * cliff.right.y
       if (pressed) {
         delta.copy(cliff.normal).multiplyScalar(9).sub(v)
         this.jumped = true
@@ -116,7 +119,7 @@ export class Traversal {
         this.climbOver(v)
         this.leave()
       } else {
-        cliff.drive(body, v, dt, input.y, across, false, delta)
+        cliff.drive(body, v, dt, input.y, side, false, delta)
         if (caught) {
           swing.zip = swing.taut = false
           swing.arrival = swing.tension = 0
