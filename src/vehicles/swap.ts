@@ -464,6 +464,9 @@ export function createVehicleSwapper(
             ? vehicleSpace(game.world, terrain, previous, next, pose, position, rotation, true) : null
           if (mark?.climb) {
             position.copy(mark.at)
+            // Rey stands upright. Inheriting the truck's bank makes his controller
+            // right him on the first step, cancelling the climb as a spin.
+            rotation.setFromAxisAngle(new THREE.Vector3(0, 1, 0), place.heading)
             leaveParkedOmega = true
             animateTransfer = Boolean(animateTransfer && previous.craft.sculpted && previous.craft.level === 0)
           } else animateTransfer = false
