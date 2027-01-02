@@ -1,11 +1,13 @@
 /**
  * Who is in the world: the vehicles of this player and of every other person in the room, as
  * every client already knows them. Anything that wants to treat all players alike (an animal
- * choosing whom to notice) reads this one list, so every client makes the same choice from the
- * same people. Bots are not people.
+ * choosing whom to notice) reads this one list in canonical ascending room-id order, so every
+ * client makes the same choice from the same people. Bots are not people.
  */
 export interface WorldPerson {
   id: number
+  /** True on this client's own entry, regardless of where canonical id sorting places it. */
+  local?: boolean
   /** Local cues for proposing a shared wildlife encounter. */
   honked?: boolean
   headlights?: boolean
@@ -51,19 +53,65 @@ export type VehicleDeflector = (
   wx: number, wy: number, wz: number,
 ) => boolean
 
+/**
+ * Sort `list` in place by ascending room `id` using stable insertion sort.
+ * O(n) when already ordered and allocates nothing.
+ */
+export function sortByIdInPlace<T extends { id: number }>(list: T[]): T[] {
+  for (let i = 1; i < list.length; i++) {
+    const item = list[i]
+    const id = item.id
+    let j = i - 1
+    while (j >= 0 && list[j].id > id) {
+      list[j + 1] = list[j]
+      j--
+    }
+    list[j + 1] = item
+  }
+  return list
+}
+
+const sortedPeople: WorldPerson[] = []
+const sortedVehicles: WorldPerson[] = []
+
+function canonicalOrder(list: readonly WorldPerson[], scratch: WorldPerson[]): readonly WorldPerson[] {
+  const n = list.length
+  if (n <= 1) return list
+  let ordered = true
+  for (let i = 1; i < n; i++) {
+    if (list[i - 1].id > list[i].id) { ordered = false; break }
+  }
+  if (ordered) return list
+  for (let i = 0; i < n; i++) scratch[i] = list[i]
+  scratch.length = n
+  return sortByIdInPlace(scratch)
+}
+
 let source: () => readonly WorldPerson[] = () => []
 
 /** Called once at start-up by whoever knows the vehicles and the room. */
 export function setWorldPeople(list: () => readonly WorldPerson[]): void { source = list }
 
-export function worldPeople(): readonly WorldPerson[] { return source() }
+/** Every human player in the world in canonical ascending room-id order. */
+export function worldPeople(): readonly WorldPerson[] { return canonicalOrder(source(), sortedPeople) }
+
+/**
+ * The local player's entry from `people` (defaults to `worldPeople()`), regardless of where
+ * canonical id ordering placed it. Falls back to `people[0]` when a single-player test stub
+ * omits the `local` flag.
+ */
+export function localPerson(people: readonly WorldPerson[] = worldPeople()): WorldPerson | undefined {
+  for (let i = 0; i < people.length; i++) if (people[i].local) return people[i]
+  return people[0]
+}
 
 let vehicles: () => readonly WorldPerson[] = () => []
 
 /** Every vehicle in the world, whoever or whatever drives it: people's, and bots'. */
 export function setWorldVehicles(list: () => readonly WorldPerson[]): void { vehicles = list }
 
-export function worldVehicles(): readonly WorldPerson[] { return vehicles() }
+/** Every vehicle in the world (players and bots) in canonical ascending room-id order. */
+export function worldVehicles(): readonly WorldPerson[] { return canonicalOrder(vehicles(), sortedVehicles) }
 
 let deflector: VehicleDeflector = () => false
 

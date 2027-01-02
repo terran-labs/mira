@@ -13,7 +13,7 @@ import { markStaticCurveTree } from '../../../curve'
 import { linkHour } from '../../../linkStart'
 import { lodDitherKeep } from '../../../lod/lodFadeNode'
 import { lodFadeSeconds, lodHysteresis, lodViewFactor, wantedLevel } from '../../../lod/lodTransitions'
-import { worldPeople, worldVehicles } from '../../../people'
+import { localPerson, worldPeople, worldVehicles } from '../../../people'
 import { dayNow } from '../../../sky/dayCycle'
 import { daylightWhere } from '../../../sky/hourWhere'
 import { shedWater, waterStep } from '../../../water/splash'
@@ -857,7 +857,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         if (!playing || dt<=0 || !groups.some(g=>g.bodies.done)) return
         // A fast driver can beat a busy queue. Never create a rock
         // through their chassis, even if the last shader just finished.
-        const car=worldPeople()[0]
+        const car=localPerson(worldPeople())
         if (car && sites.some(s=>wrapDistance(s.x,s.z,car.x,car.z,size)<4+(car.radius??2))) return
         reveal()
       }
