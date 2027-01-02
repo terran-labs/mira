@@ -6,6 +6,7 @@
  * warm wetland air on Mire, dusty thin air on Mars, and near-zero external air on the vacuum Moon.
  * Sleeps via IdlePlug when silent, in the lobby, or while submerged.
  */
+import { CoastalSurf } from './CoastalSurf'
 import { IdlePlug, unit } from './Engine'
 import { kRate } from './kRate'
 import { clampAudioHz } from './nyquist'
@@ -122,6 +123,17 @@ export class BiomeAmbience {
   private lastRate = NaN
   private lastDepth = NaN
   private disposed = false
+  private spatial = false
+  private surf?: CoastalSurf
+
+  // Like the reef, this voice has its own immersion filter. Route around the
+  // global dive filter so the measured underwater attenuation applies once.
+  updateSurf(master: AudioNode, now: number, x: number, z: number, shore: number, depth: number, volume: number, underwater: number) {
+    if (this.disposed) return
+    this.spatial = true
+    if (shore && volume > 0) this.surf ??= new CoastalSurf(this.context, master)
+    this.surf?.update(now, x, z, shore, depth, volume, underwater)
+  }
 
   constructor(private readonly context: BaseAudioContext, output: AudioNode, noise: AudioBuffer) {
     const own = <T extends AudioNode>(node: T): T => { this.nodes.push(node); return node }
@@ -181,6 +193,9 @@ export class BiomeAmbience {
   ): BiomeAmbienceMix {
     const mix = biomeAmbienceMix(biome, altitude, submerged, wind, enabled, level, this.mixScratch)
     if (this.disposed) return mix
+    if (biome === 'lobby' || !enabled) this.surf?.silence()
+    // The game uses spatial surf instead of the old global island oscillator.
+    if (biome === 'archipelago' && this.spatial) mix.bedGain = mix.shimmerGain = mix.pulseDepth = 0
     const now = knownNow ?? this.context.currentTime
     const totalLevel = mix.bedGain + mix.shimmerGain
     this.plug.step(totalLevel, now)
@@ -225,6 +240,7 @@ export class BiomeAmbience {
 
   dispose(): void {
     if (this.disposed) return
+    this.surf?.dispose()
     this.disposed = true
     for (let i = 0; i < this.sources.length; i++) {
       try { this.sources[i].stop() } catch { /* never started */ }

@@ -107,6 +107,17 @@ export const tropicWhaleGlowBreath = defineParam<number>({
 export const goatBands = defineParam<number>({
   ...W, id: 'fauna.goatBands', label: 'Mountain goat bands', default: 6, min: 0, max: GOAT_BANDS_MAX, step: 1, deferred: true,
 })
+/** The same low, worn rib at every graphics level. Dimensions in metres, timing in seconds. */
+export const goatMineral = {
+  halfLength: 1.32, halfWidth: .82, rise: .17, hollow: .033, lowLip: .072, runnelWidth: .21, runnelFall: .075, vein: .055,
+  saltTint: [1.55, 1.17, .76], saltCentre: [1.36, 1.28, 1.16], topShade: .51, weathering: .73,
+  drySoil: [.84, .76, .85], bareEdge: .24, turfBlend: .35, hoofReach: .085,
+  cliffChroma: .76, mobileCliffChroma: .58,
+  jointDepth: .066, shoulder: .066, wornRadius: .175,
+  soilWidth: .265, soilWear: .85, threadWear: .5,
+  turn: 2.35, hesitate: .48, approach: 1.04, bob: .076, lick: .055, reach: .76, setback: .34,
+} as const
+
 /** Share of a band's longer moves made at a bound rather than a walk. */
 export const goatScurry = defineParam<number>({
   ...W, id: 'fauna.goatScurry', label: 'Mountain goat scurrying', default: 0.65, min: 0, max: 1, step: 0.05, deferred: true,
