@@ -2002,15 +2002,17 @@ export class ChaseCamera implements System {
     }
     for (let b = 0; b < 8; b++) {
       const mid = (lo + hi) * 0.5
-      const h = floorMin * Math.cos(mid)
-      const ax = px + backX * h, ay = py - floorMin * Math.sin(mid), az = pz + backZ * h
+      const r = Math.min(len, floorMin / Math.max(0.5, Math.cos(mid)))
+      const h = r * Math.cos(mid)
+      const ax = px + backX * h, ay = py - r * Math.sin(mid), az = pz + backZ * h
       const ag = ringHeight(this.terrain, ax, az, ringRadius, subLava, unified ? ay : undefined, allowUnderwater)
       if (ay < ag + clearance) hi = mid
       else lo = mid
     }
-    const h = floorMin * Math.cos(lo)
-    this.desired.set(px + backX * h, py - floorMin * Math.sin(lo), pz + backZ * h)
-    return floorMin
+    const r = Math.min(len, floorMin / Math.max(0.5, Math.cos(lo)))
+    const h = r * Math.cos(lo)
+    this.desired.set(px + backX * h, py - r * Math.sin(lo), pz + backZ * h)
+    return r
   }
 
   /** Always aim the Orbit camera directly at `this.pivot` in the target tangent frame, preserving

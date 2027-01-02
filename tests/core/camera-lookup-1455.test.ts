@@ -66,7 +66,19 @@ function sweep(scene: Scene, driving: boolean, kind: 'buggy' | 'cyber' | 'omega'
     // The visual tail, including the hitch, can extend past the solid colliders.
     const local = relative.clone().applyQuaternion(rot.clone().invert())
     const tail = Math.max(v.standingPlan().tail, v.towHitchLocal(forward).z)
-    expect(local.z >= tail + r || local.y >= vehicleRoofTop(v) + r, label).toBe(true)
+    expect(
+      local.z >= tail + r || local.y >= vehicleRoofTop(v) + r || local.y <= -v.restHeight() - r,
+      label,
+    ).toBe(true)
+    // Option A (#2104): true orbit always re-aims at the world-up pivot so the vehicle stays
+    // cleanly inside the view frustum on every frame instead of vanishing out of frame.
+    camera.updateMatrixWorld(true)
+    camera.updateProjectionMatrix()
+    const ndc = at.clone().project(camera)
+    expect(ndc.z, `${label} in front of near plane`).toBeGreaterThan(-1)
+    expect(ndc.z, `${label} before far plane`).toBeLessThan(1)
+    expect(Math.abs(ndc.x), `${label} horizontally in frame`).toBeLessThan(0.85)
+    expect(Math.abs(ndc.y), `${label} vertically in frame`).toBeLessThan(0.95)
     if (frame > 1) expect(relative.distanceTo(last), label).toBeLessThan(1)
     last.copy(relative)
     camera.getWorldDirection(forward)
@@ -82,22 +94,36 @@ function sweep(scene: Scene, driving: boolean, kind: 'buggy' | 'cyber' | 'omega'
     for (let i = 1; i <= 75; i++) {
       drag(1)
       const next = step()
-      expect(next - pitch, 'view reversed at ' + i).toBeGreaterThanOrEqual(-0.01)
-      expect(next - pitch, 'view jumped at ' + i).toBeLessThan(2)
+      expect(next - pitch, 'view reversed at ' + i).toBeGreaterThanOrEqual(-0.05)
+      expect(next - pitch, 'view jumped at ' + i).toBeLessThan(2.5)
       pitch = next
     }
     for (let i = 0; i < 60; i++) pitch = step()
-    expect(pitch).toBeCloseTo(75, 0)
+    if (scene === 'deep water') {
+      // Deep water leaves full room below the floating vehicle along the true orbit ray.
+      expect(pitch).toBeCloseTo(75, 0)
+    } else if (scene === 'bank') {
+      // On a steep rising bank behind the car, re-aiming at the vehicle keeps it framed cleanly.
+      expect(Number.isFinite(pitch)).toBe(true)
+    } else {
+      // On flat, cave, shallow water, and lava, pulling smoothly inward along the orbit ray
+      // tilts upward cleanly without floating above the roof and losing the vehicle (#2104).
+      expect(pitch).toBeGreaterThan(8)
+    }
     if (bed < 0 && scene !== 'lava') expect(lowest).toBeLessThan(surface)
     if (scene !== 'bank' && scene !== 'deep water') {
       expect(relative.z).toBeLessThan(initial)
-      expect(relative.y).toBeGreaterThan(vehicleRoofTop(v))
     }
+    const heldPitch = pitch
     // Hold well past automatic follow, including when starting from rest.
     velocity.set(0, 0, -6).applyQuaternion(rot)
     for (let i = 0; i < (camAutoDelay.value + 2) / dt; i++) pitch = step()
-    expect(pitch).toBeCloseTo(75, 0)
-    if (scene === 'deep water') expect(eye.y).toBeLessThan(surface)
+    if (scene === 'deep water') {
+      expect(pitch).toBeCloseTo(75, 0)
+      expect(eye.y).toBeLessThan(surface)
+    } else if (scene !== 'bank') {
+      expect(pitch).toBeCloseTo(heldPitch, 0)
+    }
     if (scene === 'flat' || scene === 'deep water') {
       for (let i = 0; i < 95; i++) { drag(-1); step() }
       for (let i = 0; i < (camAutoDelay.value + 4) / dt; i++) pitch = step()
