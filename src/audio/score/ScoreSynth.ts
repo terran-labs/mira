@@ -22,7 +22,7 @@
  */
 import { midiHz, seeded, unit, type Levels, type Note, type Step } from './Composer'
 import type { SoundscapeProfile } from './soundscapes'
-import { worldThemeFor, type WorldTheme } from './WorldThemes'
+import { restMix, worldThemeFor, type WorldTheme } from './WorldThemes'
 import { IdlePlug, TimedPlug } from '../Engine'
 import { holdGain } from '../holdGain'
 import { kRate } from '../kRate'
@@ -674,7 +674,7 @@ export class ScoreSynth {
     const road = world?.pulse === 'road'
     const orbit = world?.pulse === 'orbit'
     const trims = p?.layerTrims
-    const pTrim = (layer: Layer) => trim[layer] * (trims?.[layer] ?? 1)
+    const pTrim = (layer: Layer) => trim[layer] * (trims?.[layer] ?? 1) * restMix(world, layer, travel, arc.release)
     const warmth = arc.warmth !== undefined ? unit(arc.warmth) : 0.5
     const warmthCutoff = 1.4 - warmth * 0.65
     const warmthQ = Math.max(0.55, 1.35 - warmth * 0.7)

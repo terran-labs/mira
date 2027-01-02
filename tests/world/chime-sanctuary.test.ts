@@ -10,8 +10,8 @@ import { ASH_REACH, energyAt, figureFor, grainHomes, plateTuning, settleGrains }
 import { chimeSites, chimeObstacles, singerPlace, TABLE_HEIGHT } from '../../src/world/chime/sites'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
-import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { sharedTerrain } from './sharedTerrain'
 import { GameAudio } from '../../src/audio'
 import { chimeStage } from '../../src/audio/song/chimeStage'
 import { mountChime } from '../../src/world/creatures/obsidianFauna/chimeSite'
@@ -31,7 +31,7 @@ const settings = (id: string) => settingsForRecipe(PLANETS.find(p => p.id === id
 
 describe('Chime sanctuary', () => {
   it('writes three distinct outer notes, with grains settling on the same still lines seen from afar', () => {
-    const seed = 982014, data = generateTerrain(seed, settings('volcanic'))
+    const seed = 982014, data = sharedTerrain(seed, settings('volcanic'))
     const index = singerPlace(data)!.site, site = chimeSites(data)[index]
     const song = new Choir(site, data.size, seed, index)
     const camera = new PerspectiveCamera(), scene = new Scene()
@@ -120,7 +120,7 @@ describe('Chime sanctuary', () => {
   })
 
   it('drops the court from the back view only and turns back into the same live note', () => {
-    const data = generateTerrain(982014, settings('volcanic')), home = singerPlace(data)!
+    const data = sharedTerrain(982014, settings('volcanic')), home = singerPlace(data)!
     const site = chimeSites(data)[home.site], choir = new Choir(site, data.size, data.seed, home.site)
     // The two opposing portrait views from the Pixel drive, relative to the court.
     const camera = new PerspectiveCamera(88, 369/717, .1, 1000), scene = new Scene()
@@ -194,7 +194,7 @@ describe('Chime sanctuary', () => {
 
   it('never builds a sanctuary or a tribe on Alpine or Glacial', () => {
     for (const id of ['alpine','ice']) {
-      const data = generateTerrain(1, settings(id))
+      const data = sharedTerrain(1, settings(id))
       expect(chimeSites(data)).toHaveLength(0)
       expect(singerPlace(data)).toBeUndefined()
     }
@@ -202,7 +202,7 @@ describe('Chime sanctuary', () => {
 
   it('keeps the distant court solid and searchable, and covers a saved arrival before the camera catches up', async () => {
     await initPhysics()
-    const data = generateTerrain(982014, settings('volcanic'))
+    const data = sharedTerrain(982014, settings('volcanic'))
     const home = singerPlace(data)!, site = chimeSites(data)[home.site]
     const choir = new Choir(site, data.size, data.seed, home.site)
     const camera = new PerspectiveCamera(), scene = new Scene(), world = createWorld(9.81)
@@ -252,7 +252,7 @@ describe('Chime sanctuary', () => {
   })
 
   it('keeps the song in earshot while the hidden tribe grows, with no second skin warm-up', async () => {
-    const data = generateTerrain(982014, settings('volcanic'))
+    const data = sharedTerrain(982014, settings('volcanic'))
     const home = singerPlace(data)!, site = chimeSites(data)[home.site]
     const choir = new Choir(site, data.size, data.seed, home.site)
     const camera = new PerspectiveCamera(), scene = new Scene()
@@ -297,7 +297,7 @@ describe('Chime sanctuary', () => {
   })
 
   it('has the shaders of a distant court written under the cover, and shows no plate before they are there (#1477)', async () => {
-    const data = generateTerrain(982014, settings('volcanic'))
+    const data = sharedTerrain(982014, settings('volcanic'))
     const site = chimeSites(data)[singerPlace(data)!.site]
     const scene = new Scene(), camera = new PerspectiveCamera(), inPlay: Mesh[] = []
     const far = [-.4,-.2,0,.2,.4].flatMap(x => [-.4,-.2,0,.2,.4].map(z => new Vector3(x*data.size,0,z*data.size)))
@@ -347,7 +347,7 @@ describe('Chime sanctuary', () => {
   })
 
   it('withdraws hidden pipeline requests when a distant court is replaced', async () => {
-    const data = generateTerrain(28, settings('volcanic'))
+    const data = sharedTerrain(28, settings('volcanic'))
     const home = singerPlace(data)!, site = chimeSites(data)[home.site]
     const scene = new Scene(), camera = new PerspectiveCamera(), queued = new Set<Mesh>()
     const game = {
@@ -379,7 +379,7 @@ describe('Chime sanctuary', () => {
   })
 
   it('leaves a parked driver alone for an entire song and answers a remote horn without audio', () => {
-    const data = generateTerrain(982014, settings('volcanic'))
+    const data = sharedTerrain(982014, settings('volcanic'))
     const place = singerPlace(data)!
     const site = chimeSites(data)[place.site]
     const choir = new Choir(site, data.size, data.seed, place.site)
@@ -430,7 +430,7 @@ describe('Chime sanctuary', () => {
 
   it.each([1,4,982014])('supports every level ash bed and leaves an open drive through the forks on Fire %i', async seed => {
     await initPhysics()
-    const data = generateTerrain(seed, settings('volcanic'))
+    const data = sharedTerrain(seed, settings('volcanic'))
     const sampler = new HeightSampler(data), scene = new Scene(), world = createWorld(9.81)
     const plates = new ChimePlates({scene, world} as Game, {data})
     try {

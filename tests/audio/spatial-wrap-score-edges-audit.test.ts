@@ -115,6 +115,8 @@ describe('Spatial audio toroidal wrap-seam and non-finite resilience', () => {
       swell: 0,
       clock: 0,
       effect: 1,
+      gathered: 0,
+      chorus: 1,
     }
     const mix = landmarkMix(state, -1010, 10, 0, { x: 1, y: 0, z: 0 }, true, 1, 360, 1, undefined, 2048)
     // Across the wrap seam, x = 1010 is at -1038 relative to -1010 (28 m to the left -> negative pan, audible gain).

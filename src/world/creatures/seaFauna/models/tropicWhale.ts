@@ -211,7 +211,7 @@ export function* tropicWhaleSteps(ctx: Coat, seed: number, age: WhaleAge, water?
       vent.copy(valve.position).applyMatrix4(skull.matrixWorld)
       return cue
     },
-    pose(seconds: number, visitor?: THREE.Vector3, rise = 0, daylight = liquidDaylight.value, air?: number, target?: THREE.Vector3) {
+    pose(seconds: number, visitor?: THREE.Vector3, rise = 0, daylight = liquidDaylight.value, air?: number, target?: THREE.Vector3, greeting = 0) {
       const up = smooth(rise, 0, 1)
       const beat = strokePhase(seconds, 1 / 7.2, offset)
       const cycle = strokePhase(seconds, 1 / 21.6, offset)
@@ -250,6 +250,10 @@ export function* tropicWhaleSteps(ctx: Coat, seed: number, age: WhaleAge, water?
       for (const { s, arm, tip } of hands) {
         arm.rotation.x = s * .16 * Math.sin(cycle + s * .56)
         tip.rotation.x = s * .24 * Math.sin(cycle + s * .56 - .75)
+        if (s > 0) {
+          arm.rotation.x -= .46 * greeting
+          tip.rotation.x -= .21 * greeting
+        }
       }
       for (const { s, tip } of flukes) tip.rotation.x = s * .18 * effort * Math.sin(beat - 4.2)
     },

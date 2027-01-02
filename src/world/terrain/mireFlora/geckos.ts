@@ -1,3 +1,4 @@
+import { GreetingReply } from '../../creatures/greeting'
 import { flashSwitches } from '../../../core/flashSwitches'
 import { meetAnimal } from '../../meetLinks'
 import type { Game, System } from '../../../core/Game'
@@ -123,11 +124,13 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
   const approach = 100
   const climbs: (typeof pathsByHost[number] & {
     selected: boolean; rank: number; dart: number; reveal: number; matrix: T.Matrix4
+    reply: GreetingReply
     readonly feet?: number[][]; resident: ReturnType<typeof geckoResident>
   })[] = []
   for (const c of pathsByHost) {
     const origin = c.host.p
     climbs.push({ ...c, selected:false, rank:0, dart:0, reveal:1, matrix:new T.Matrix4(),
+      reply: new GreetingReply('gecko', climbs.length),
       get feet() { return contacts.get(c.perch) },
       resident: geckoResident(origin.x, origin.y, origin.z, .68*c.host.p.scale) })
   }
@@ -334,7 +337,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
     }
     const hanging = climbs.find(c=>wrapDistance(c.host.p.x,c.host.p.z,site.x,site.z,size)<5)
     const fans = site.tidal ? [] : invite(site,index,seed,mobile,moss,!!hanging)
-    return { index, site, pads, players, fans, hanging, pools: moss.pools[index], followGround }
+    return { index, site, pads, players, fans, hanging, pools: moss.pools[index], followGround, reply: new GreetingReply('concert') }
   })
   // A moving dancer owns one shield, including while climbing onto the stage.
   // Seat the audience before a saved driver or Meet visitor arrives. Once
@@ -551,6 +554,8 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
         moss.detail(pads,nearest)
         pads.visible = true
         pads.userData.fade = fade
+        stage.reply.sample(seconds, site, size, seconds - concert.lastHorn < 4)
+        if (stage.reply.began) concert.honk()
         const clock = danceTime(seconds,concert.lastHorn,stage.index)
         for (const [i,p] of players.entries()) {
           root.makeRotationY(-p.a-PI/2).premultiply(p.tilt).scale(scale.setScalar(p.size)).setPosition(x+p.x,site.y+p.y,z+p.z)
@@ -633,7 +638,8 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
           c.reveal = span > 0 ? Math.min(1,c.reveal+dt/span) : 1
         }
         const fade = arrival*c.reveal*(1-T.MathUtils.smoothstep(distance,range*.78,range))
-        perform(Math.floor(phase)%roles.length,beat,t,faceVehicle(turn,resident.close),resident.welcome,feet,c.dart,true,eye,fade)
+        const hello = c.reply.sample(seconds, base, size, !!resident.welcome || c.dart > 0 && c.dart < 1)
+        perform(Math.floor(phase)%roles.length,beat,t,faceVehicle(turn,resident.close),Math.max(hello,resident.welcome),feet,c.dart,true,eye,fade)
       }
       if (next && (urgent || game?.landingSettled !== false)) {
         const until = performance.now()+2

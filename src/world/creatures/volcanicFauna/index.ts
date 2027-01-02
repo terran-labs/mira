@@ -1,3 +1,4 @@
+import { GreetingReply } from '../greeting'
 import type * as THREE from 'three/webgpu'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
 import { defineParam } from '../../../../shared/params'
@@ -103,7 +104,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     const frame = newFamilyPose(), visitor: Visitor = { attention: 0, side: 0 }
     root.userData.stance = frame.body
     const light = fireLightFor(root, sampler, .65*member.spec.scale, game.renderer, ctx.lavaBanks, top.position)
-    return { root, model, member, frame, visitor, light }
+    return { root, model, member, frame, visitor, light, reply: new GreetingReply('tortoise', i) }
   }
   const moth = function* (pose: FamilyPose['moths'][number], n: number) {
     const wing = joint(top, 'Cinder moth ' + (n + 1)), variant = n % 4
@@ -175,6 +176,9 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       const { member, model, frame, moths, visitor } = families[i]
       notice(frame, visitor, vehicles, data.size, shown, dt, room)
       volcanicPose(plan!, i, shown, hour, land, frame, visitor, glow.value, beat.value)
+      const hello = families[i].reply.sample(shown, frame.body, data.size, frame.look.tuck > 0)
+      frame.look.reach += (1 - frame.look.reach) * hello
+      frame.look.pitch -= .34 * hello
       applyCreaturePose(model.rig, member, frame.body)
       model.pose(frame.look, frame.body)
       for (const wing of moths) {

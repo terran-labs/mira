@@ -14,6 +14,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { sharedTerrain } from '../world/sharedTerrain'
 import { changedGround } from '../../src/world/terrain/groundTiles'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { type PlayerPaths, traceCourse } from '../../src/world/terrain/playerPaths'
@@ -106,7 +107,9 @@ describe.each([['ice', 6], ['swamp', 5], ['alpine', 6], ['volcanic', 7]] as cons
   const world = ({ sculpt = [], paths }: Edit): TerrainData => {
     const edited = sculpt.length > 0 || !!paths
     if (!edited && made) return made
-    const data = generateTerrain(seed, currentTerrainSettings(), edited ? { sculpt, paths, made: false } : undefined)
+    const data = edited
+      ? generateTerrain(seed, currentTerrainSettings(), { sculpt, paths, made: false })
+      : structuredClone(sharedTerrain(seed, currentTerrainSettings()))
     for (const d of data.made ? [data, data.made] : [data]) { sealSeam(d); applyRealHoleOpenings(d) }
     if (edited) data.made = made
     return data

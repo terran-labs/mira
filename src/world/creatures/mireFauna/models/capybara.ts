@@ -239,7 +239,7 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
       }
       eyes.scale.y = 1-.96*Math.max(unit(p.blink),doze)
       for (let i=0;i<ears.length;i++) {
-        const ear = ears[i], perk = (walk+.45*run)*(1-unit(p.passenger))
+        const ear = ears[i], perk = Math.max((walk+.45*run)*(1-unit(p.passenger)), p.earPerk ?? 0)
         const flick = Math.max(0,Math.cos(1.91*t+phase+2.73*i))**34
         ear.rotation.set(sides[i]*(.26*flick+.1*loaf-.17*perk),-.68*sides[i]-.38*yaw,.11*flick-.06*swim-.13*perk)
       }

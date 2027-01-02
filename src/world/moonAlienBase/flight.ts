@@ -21,6 +21,10 @@ export class Flight {
   private started = -Infinity
   private visiting = false
   private horn = 0
+  private waveX = NaN
+  private waveZ = NaN
+
+  wave(x: number, z: number) { this.waveX = x; this.waveZ = z }
 
   honk(hz: number) { this.horn = hz }
 
@@ -36,13 +40,16 @@ export class Flight {
     const near = range(this.craft[nearest])
     const above = this.craft[nearest].y > player.y
     const visiting = above && (near < 6 || Math.hypot(player.x, player.z) <= deck)
-    const answer = (visiting && !this.visiting || this.horn > 0 && above && near < 65) && t - this.started > 1
+    const wave = Number.isFinite(this.waveX)
+    const answer = (visiting && !this.visiting || this.horn > 0 && above && near < 65 || wave) && t - this.started > 4
     if (answer) {
       this.started = t
-      this.responding = nearest
+      this.responding = wave ? Number(Math.hypot(manta.x-this.waveX, manta.z-this.waveZ) >
+        Math.hypot(scout.x-this.waveX, scout.z-this.waveZ)) : nearest
       this.pitch = this.horn || 196
     }
     this.horn = 0
+    this.waveX = NaN
     this.visiting = visiting
     const phase = Math.min(1, (t - this.started) / 4)
     this.strength = phase >= 1 ? 0 : Math.sin(Math.PI * phase) ** 2
