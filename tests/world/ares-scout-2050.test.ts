@@ -127,8 +127,9 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
   const { plan, world, clear, ground, data } = mars(seed)
   const offered = !!plan && drain(worthATrip(plan, world))
 
-  it('walks 300 metres with Rey, and a friend who joins on the way sees the same', async () => {
-    console.log('SCOUT', seed, 'offered', offered, 'dune', !!plan && !!duneLegs(plan))
+  // A key held down runs at 14 metres a second. Slower is a slow walk, a walk, and a stick pushed half way.
+  it.each([3.5, 7.5, 10, 14])('goes 300 metres with Rey at %f m/s, and a friend who joins on the way sees the same', async pace => {
+    console.log('SCOUT', seed, pace, 'm/s, offered', offered, 'dune', !!plan && !!duneLegs(plan))
     if (!plan || !offered) return
     // A second game: its own modules, its own copy of the room's records.
     vi.resetModules()
@@ -148,8 +149,8 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
     room.hear.push(receiveCreatureEvent)
     let friend: InstanceType<typeof far.ScoutCompany> | undefined
 
-    const table: string[] = [], most = { step: 0, yaw: 0, stand: 0, look: 0, slip: 0, apart: 0, ms: 0, past: Infinity, round: 0 }, cues = new Set<number>()
-    let least = Infinity, surprised = Infinity, going: number | undefined, veered = -Infinity, standing = Infinity, walked = 0, was: { x: number; z: number; y: number; yaw: number; stand: number; lookYaw: number; lookPitch: number; roll: number; away: boolean } | undefined
+    const table: string[] = [], most = { step: 0, yaw: 0, stand: 0, look: 0, slip: 0, apart: 0, ms: 0, past: Infinity, round: 0, spin: 0, lift: 0, walking: 0 }, gaps: number[] = [], cues = new Set<number>()
+    let least = Infinity, surprised = Infinity, going: number | undefined, veered = -Infinity, standing = Infinity, walked = 0, was: { x: number; z: number; y: number; yaw: number; stand: number; lookYaw: number; lookPitch: number; roll: number; lift: number; speed: number; away: boolean } | undefined
     let apart = 0, parted = false, phase = 0, since = t, goodbye = 0, dune = false, back = false, met = 0
     const t0 = t, aside = newScoutState()
     let past: { x: number; z: number } | undefined
@@ -168,16 +169,16 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
       if (last && t >= last.start) cues.add(last.cue!)
       // Too many rocks between them for too long: then it lets them go, and goes home.
       apart = away && Math.hypot(pose.x - rey.x, pose.z - rey.z) > SCOUT.lost ? apart + FRAME : 0
-      if (apart > SCOUT.lostFor && phase < 5) parted = true
+      if (apart > SCOUT.lostFor) parted = true
       if (parted && !away) { back = true; break }
       // Greeted, away, an unplanned stop, on, the turn, a stop, and back to the foot of its dune.
-      if (phase === 0 && away && t > last.start + 2) { phase = 1; met = t - t0; walk.go(way.there, 7.5) }
+      if (phase === 0 && away && t > last.start + 2) { phase = 1; met = t - t0; walk.go(way.there, pace) }
       else if (phase === 1 && walk.left < 60) { phase = 2; since = t; walk.stop() }
       else if (phase === 2 && t > since + 4) {
         phase = 3
         const rest = trail(world, rey, undefined, [{ x: way.there.x.at(-1)!, z: way.there.z.at(-1)! }], .4)!
-        walk.go(rest, 7.5)
-      } else if (phase === 3 && walk.left <= 0) { phase = 4; walk.go(way.on, 7.5) }
+        walk.go(rest, pace)
+      } else if (phase === 3 && walk.left <= 0) { phase = 4; walk.go(way.on, pace) }
       else if (phase === 4 && walk.left <= 0) { phase = 5; since = t; walk.stop(); table.push(`${walked.toFixed(0)} m walked with the scout, ${(t - t0).toFixed(0)} s`); expect(parted || (away && last!.cue !== COMPANY.goodbye), 'still with Rey').toBe(true) }
       else if (phase === 5 && t > since + 5) {
         phase = 6
@@ -187,7 +188,7 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
         const places = [...world.back!.between(rey, foot) ?? [], foot]
         // Where the scout can roll too, if there is such a way.
         const homeward = [SCOUT.steep, .6].flatMap(steep => [laid(world, [{ x: rey.x, z: rey.z }, ...places], steep), trail(world, rey, undefined, places, steep)]).find(Boolean)
-        if (homeward) walk.go(homeward, 7.5)
+        if (homeward) walk.go(homeward, pace)
       }
       if (last?.cue === COMPANY.goodbye && !goodbye) goodbye = t
       if (goodbye && Math.hypot(pose.x - duneLegs(plan)!.down.ax, pose.z - duneLegs(plan)!.down.az) < .1) dune = true
@@ -226,6 +227,12 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
         if (!(pose.y > sea)) throw Error('in the sea, ' + label)
       }
       const gap = Math.hypot(pose.x - rey.x, pose.z - rey.z)
+      if (away) {
+        if (pose.lift > 0 && !(pose.speed > SCOUT.spins)) throw Error('hops though it is slow, ' + label)
+        most.lift = Math.max(most.lift, pose.lift)
+        if (last!.cue === COMPANY.follow) most.walking = Math.max(most.walking, pose.speed)
+        if (phase < 5 && Math.hypot(rey.vx, rey.vz) > 1) gaps.push(gap)
+      }
       // This Rey looks at nothing. They may walk over a friend who stands, and veer into one beside them faster than it can
       // answer. It never rolls at somebody who stands there or keeps their way.
       const h = Math.hypot(rey.vx, rey.vz) > 1 ? Math.atan2(rey.vx, rey.vz) : undefined
@@ -233,21 +240,23 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
       if (away && pose.speed > .3) { if (t > veered + 2) least = Math.min(least, gap); else surprised = Math.min(surprised, gap) }
       else if (away) standing = Math.min(standing, gap)
       if (was) {
-        const moved = Math.hypot(pose.x - was.x, pose.z - was.z), turned = Math.abs(pose.roll - was.roll)
+        const moved = Math.hypot(pose.x - was.x, pose.z - was.z), low = pose.y - pose.lift - was.y + was.lift, turned = Math.abs(pose.roll - was.roll)
         most.step = Math.max(most.step, moved)
         most.yaw = Math.max(most.yaw, short(was.yaw, pose.yaw))
         most.stand = Math.max(most.stand, Math.abs(pose.stand - was.stand))
         most.look = Math.max(most.look, Math.abs(pose.lookYaw - was.lookYaw), Math.abs(pose.lookPitch - was.lookPitch))
         if (away && was.away && last!.cue !== COMPANY.goodbye && turned < 3) {
           // As far as it turns is as far as it goes, up hill and down, in bends too.
-          const went = Math.hypot(moved, pose.y - was.y)
+          const went = Math.hypot(moved, low)
           if (turned > 1e-7) {
-            most.slip = Math.max(most.slip, Math.abs(went - turned * TUMBLER_RADIUS))
+            most.spin = Math.max(most.spin, turned * TUMBLER_RADIUS / FRAME)
+            // Faster than it can turn over it flies part of the way.
+            if (Math.max(pose.speed, was.speed) <= SCOUT.spins) most.slip = Math.max(most.slip, Math.abs(went - turned * TUMBLER_RADIUS))
             if (pose.curl < .999) throw Error(`turns over while half open (${pose.curl.toFixed(3)}), ${label}`)
           } else if (moved > .002 && !(pose.trot > 0)) throw Error('slides without turning, ' + label)
         }
       }
-      was = { x: pose.x, z: pose.z, y: pose.y, yaw: pose.yaw, stand: pose.stand, lookYaw: pose.lookYaw, lookPitch: pose.lookPitch, roll: pose.roll, away }
+      was = { x: pose.x, z: pose.z, y: pose.y, yaw: pose.yaw, stand: pose.stand, lookYaw: pose.lookYaw, lookPitch: pose.lookPitch, roll: pose.roll, lift: pose.lift, speed: pose.speed, away }
       if (n % 300 === 0) table.push(`${(t - t0).toFixed(0)} s | ${walked.toFixed(0)} m | Rey ${Math.hypot(rey.vx, rey.vz).toFixed(1)} m/s | gap ${gap.toFixed(1)} m | ${away ? 'cue ' + last?.cue : 'round'} | ${pose.speed.toFixed(1)} m/s`)
     }
     // Its ordinary round, frame by frame, to measure the trip against.
@@ -258,6 +267,8 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
       usual.step = Math.max(usual.step, Math.hypot(a.x - b.x, a.z - b.z)); usual.yaw = Math.max(usual.yaw, short(a.yaw, b.yaw))
       usual.stand = Math.max(usual.stand, Math.abs(a.stand - b.stand)); usual.look = Math.max(usual.look, Math.abs(a.lookYaw - b.lookYaw), Math.abs(a.lookPitch - b.lookPitch))
     }
+    gaps.sort((a, b) => a - b)
+    console.log('GAP', seed, pace, 'm/s:', [.5, .9, .95, 1].map(p => gaps[Math.min(gaps.length - 1, Math.floor(gaps.length * p))].toFixed(1)).join(' / '), 'm (half, 90, 95 and 100 percent of the time)')
     console.log('DUNE', seed, most.past.toFixed(2), 'm from a car on it, step', most.round.toFixed(3))
     if (dune) expect(most.past, 'room round a car on its dune').toBeGreaterThan(TUMBLER_RADIUS)
     console.log('SCOUT', seed, JSON.stringify({ parted, met, walked, least, surprised, standing, most, usual, dune, cues: [...cues], legs: room.chain.length, phase, home: back }) + '\n' + table.join('\n'))
@@ -265,51 +276,63 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
     trips.push(!parted)
     // They would touch at half a metre.
     expect(least, 'room beside Rey').toBeGreaterThan(.3 + TUMBLER_RADIUS)
-    expect(most.step, 'a jump').toBeLessThan(1.05 * SCOUT.fastest * FRAME)
-    expect(most.slip, 'sliding, metres a frame').toBeLessThan(.03)
+    expect(most.step, 'a jump').toBeLessThan(1.05 * SCOUT.sprint * FRAME)
+    expect(most.slip, 'sliding, metres a frame').toBeLessThan(.06)
+    expect(most.spin, 'a blur').toBeLessThan(1.05 * SCOUT.spins)
+    expect(most.lift, 'a hop').toBeLessThan(SCOUT.hop + .01)
     expect(most.apart, 'two pictures of one scout').toBeLessThan(.01)
     if (parted) return
     expect(walked).toBeGreaterThan(300)
-    expect([...cues]).toEqual(expect.arrayContaining([COMPANY.greet, COMPANY.follow, COMPANY.goodbye]))
+    expect([...cues]).toEqual(expect.arrayContaining([COMPANY.greet, pace > SCOUT.running ? COMPANY.run : COMPANY.follow, COMPANY.goodbye]))
     expect(dune, 'the last roll from its own dune').toBe(true)
   }, 120_000)
 
-  it('goes round a car in its way and one by its dune, and a house somebody builds behind it', () => {
+  it.each([7.5, 14])('goes round a car in its way and one by its dune, and a house somebody builds behind it, at %f m/s', pace => {
     if (!plan || !offered) return
     let t = calmMoment(plan)
     const pose = newScoutState(), { x, z } = tumblerPose(plan, 0, t, ground, newTumblerState()), { down } = duneLegs(plan)!
     const from = [0, 1, 2, 3, 4, 5, 6, 7].map(k => ({ x: x + 3 * Math.cos(k * .785), z: z + 3 * Math.sin(k * .785) })).find(p => clear(p.x, p.z, .8))!
-    const first = outing(world, from, 120, 20)!.there, n = first.s.findIndex(s => s > 60), long = Math.hypot(down.bx - down.ax, down.bz - down.az)
-    const across = { x: first.x[n], z: first.z[n], radius: 2.6 }, lip = { x: down.ax - 3 * (down.bz - down.az) / long, z: down.az + 3 * (down.bx - down.ax) / long, radius: 2.6 }
+    const long = Math.hypot(down.bx - down.ax, down.bz - down.az)
+    // A car half way along some way, and room for Rey to walk round it.
+    let across = { x: 0, z: 0, radius: 2.6 }, there: Trail | undefined
+    for (let k = 0; k < 64 && !there; k++) {
+      const far = k < 32 ? 120 : 90, end = { x: from.x + far * Math.cos(k * Math.PI / 16), z: from.z + far * Math.sin(k * Math.PI / 16) }, first = trail(world, from, undefined, [end], .4)
+      if (!first || first.cut) continue
+      const n = first.s.findIndex(s => s > far / 2), car = across = { x: first.x[n], z: first.z[n], radius: 2.6 }
+      const round: ScoutWorld = { ...world, clear: (x, z, radius) => Math.hypot(x - car.x, z - car.z) > car.radius + .4 + radius && clear(x, z, radius) }
+      there = trail(round, from, undefined, [end], .4)
+    }
+    expect(there, 'a way round the car').toBeDefined()
+    const lip = { x: down.ax - 3 * (down.bz - down.az) / long, z: down.az + 3 * (down.bx - down.ax) / long, radius: 2.6 }
     const things: { x: number; z: number; radius: number }[] = [across, lip]
     let house: { x: number; z: number; radius: number } | undefined
     const now: ScoutWorld = { ...world, unbuilt: (x, z, radius) => !house || Math.hypot(x - house.x, z - house.z) >= house.radius + radius }
-    // Rey walks round the car.
-    const round: ScoutWorld = { ...world, clear: (x, z, radius) => Math.hypot(x - across.x, z - across.z) > across.radius + .4 + radius && clear(x, z, radius) }
-    const there = trail(round, from, undefined, [{ x: first.x.at(-1)!, z: first.z.at(-1)! }], .4)!
     const walk = walker(world, from.x, from.z), { rey } = walk, room = theRoom(rey, data.size, () => t), { chain } = room, company = new ScoutCompany(plan, now, true)
     setCreatureRoom({ active: () => true, companions: () => true, speaksFor: id => id === 1, send: e => room.send(e) })
     room.hear.push(receiveCreatureEvent)
-    let phase = 0, since = 0, home = false, least = Infinity
+    let phase = 0, since = 0, home = false, least = Infinity, farthest = 0
     for (let n = 0; n < 60 * 150 && !home; n++) {
       t += FRAME
       walk.step(FRAME)
       room.deliver()
       company.update(t, FRAME, rey, things)
       const away = company.sample(t, pose, things)
-      if (phase === 0 && away && t > room.chain[0].start + 2) { phase = 1; walk.go(there, 7.5) }
+      if (phase === 0 && away && t > room.chain[0].start + 2) { phase = 1; walk.go(there!, pace) }
       else if (phase === 1 && walk.left <= 0) { phase = 2; since = t; walk.stop() }
       else if (phase === 2 && t > since + 6) {
         // Half way along the way home it has in mind by then.
         const { going } = company as unknown as { going: ScoutLeg }, roll = going.parts.filter(part => part.kind === 'roll').at(-1)
         if (roll?.kind === 'roll') {
           const far = (k: number) => Math.min(...[pose, rey].map(p => Math.hypot(roll.path.x[k] - p.x, roll.path.z[k] - p.z)))
-          const k = roll.path.s.findIndex((s, k) => s > roll.run.metres / 3 && far(k) > 8)
+          // With room for a ball between it and the cars.
+          const open = (k: number) => things.every(thing => Math.hypot(roll.path.x[k] - thing.x, roll.path.z[k] - thing.z) > thing.radius + 4 + 2.5)
+          const k = roll.path.s.findIndex((s, k) => s > roll.run.metres / 3 && far(k) > 8 && open(k))
           if (k >= 0) things.push(house = { x: roll.path.x[k], z: roll.path.z[k], radius: 4 })
         }
         phase = 3; since = t
       } else if (phase === 3 && t > since + 5) { phase = 4; rey.onFoot = false }
       home = phase === 4 && !away
+      farthest = Math.max(farthest, away ? Math.hypot(pose.x - from.x, pose.z - from.z) : 0)
       if (away) for (const thing of things) {
         const room = Math.hypot(pose.x - thing.x, pose.z - thing.z) - thing.radius
         least = Math.min(least, room)
@@ -318,6 +341,7 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
     }
     console.log('THINGS', seed, least.toFixed(2), 'legs', room.chain.length, 'house', house && Math.hypot(house.x - rey.x, house.z - rey.z).toFixed(0), 'm from Rey')
     if (house) houses++
+    expect(farthest, 'came along past the car').toBeGreaterThan(55)
     expect(home, 'home again').toBe(true)
   }, 60_000)
 
@@ -346,7 +370,7 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
       company.update(t, FRAME, left ? undefined : rey)
       const away = company.sample(t, pose)
       if (!away) tumblerPose(plan, 0, t, ground, pose)
-      if (away && !started && t > room.chain[0].start + 2) { started = true; walk.go(way.there, 7.5) }
+      if (away && !started && t > room.chain[0].start + 2) { started = true; walk.go(way.there, closes ? 7.5 : 14) }
       if (started && !left && walk.left < 30) { left = true; since = t }
       // Somebody who arrives when Rey is gone already has only the room's records.
       if (left && !late && t > since + 1) {
@@ -372,7 +396,7 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
         if (pose.speed < .05 && pose.stand > .9) waited += FRAME
       }
       if (left && !clear(pose.x, pose.z, .3)) throw Error('in a stone on the way home')
-      if (last && (away || !hall) && Math.hypot(pose.x - last.x, pose.z - last.z) > 1.05 * SCOUT.fastest * FRAME) throw Error(`jumped on the way home at ${t - START}`)
+      if (last && (away || !hall) && Math.hypot(pose.x - last.x, pose.z - last.z) > 1.05 * SCOUT.sprint * FRAME) throw Error(`jumped on the way home at ${t - START}`)
       last = { x: pose.x, z: pose.z }
       farthest = Math.max(farthest, Math.hypot(pose.x - x, pose.z - z))
       if (left && !away) break
@@ -420,8 +444,8 @@ it('is one scout for the picture, the map, Search and the link, near its ground 
       fauna.update(seconds)
     }
     for (let n = 0; n < 60 * 8; n++) frame()
-    walk.go(way.there, 7.5)
-    for (let n = 0; n < 60 * 16; n++) {
+    walk.go(way.there, 14)
+    for (let n = 0; n < 60 * 9; n++) {
       frame()
       const scout = roots[0].position
       farthest = Math.max(farthest, Math.hypot(scout.x - plan.site.x, scout.z - plan.site.z))

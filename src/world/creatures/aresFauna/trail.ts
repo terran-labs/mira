@@ -48,10 +48,12 @@ function crosses(world: TrailWorld, x: number, z: number, y: number, was: number
 }
 
 /** Steer from `from` through every place in turn, never bending tighter than a ball at speed can. */
-function steer(from: Spot, way: Spot | undefined, places: readonly Spot[]): { x: number[]; z: number[]; at: number[] } | undefined {
+function steer(from: Spot, way: Spot | undefined, places: readonly Spot[], wide?: number): { x: number[]; z: number[]; at: number[] } | undefined {
   const xs = [from.x], zs = [from.z], at: number[] = []
   let { x, z } = from, next = 0
   let hx = way?.x ?? 0, hz = way?.z ?? 0
+  // A wide bend cannot come as near to a place as a tight one.
+  const pass = max(2, .5 * (wide ?? 0))
   if (!way) {
     const to = places.find(p => hypot(p.x - x, p.z - z) > .01)
     if (!to) return
@@ -61,9 +63,9 @@ function steer(from: Spot, way: Spot | undefined, places: readonly Spot[]): { x:
   for (let n = 0; n < MOST_STEPS; n++) {
     const to = places[next], dx = to.x - x, dz = to.z - z, d = hypot(dx, dz)
     const along = dx * hx + dz * hz, last = next === places.length - 1
-    if (d <= TRAIL_STEP * 1.5 || (!last && d < 2 && along <= 0)) {
+    if (d <= TRAIL_STEP * 1.5 || ((!last || wide) && d < pass && along <= 0)) {
       if (last) {
-        if (d > .01) { xs.push(to.x); zs.push(to.z) }
+        if (d > .01 && d <= TRAIL_STEP * 1.5) { xs.push(to.x); zs.push(to.z) }
         at.push(xs.length - 1)
         return { x: xs, z: zs, at }
       }
@@ -76,7 +78,8 @@ function steer(from: Spot, way: Spot | undefined, places: readonly Spot[]): { x:
     const bend = along > 0 ? 2 * across / (d * d) : (across < 0 ? -1 : 1) / TIGHT
     const most = last && d < 2 * TIGHT ? 1 / LAST : d < 2 * BEND ? 1 / TIGHT : 1 / BEND
     // A ball that rolls already goes on as it does for one step, and bends from there.
-    const turn = way && !n ? 0 : max(-most, min(most, bend)) * TRAIL_STEP
+    // At a run it swings round as hard as it may and then goes straight there, or a far place would be one endless bend.
+    const turn = way && !n ? 0 : wide ? max(-TRAIL_STEP / wide, min(TRAIL_STEP / wide, Math.atan2(across, along))) : max(-most, min(most, bend)) * TRAIL_STEP
     // Rotate the heading by `turn`, and go by the chord between the two.
     const c = Math.cos(turn), s = Math.sin(turn), nx = hx * c - hz * s, nz = hx * s + hz * c
     const mx = hx + nx, mz = hz + nz, m = hypot(mx, mz)
@@ -89,13 +92,13 @@ function steer(from: Spot, way: Spot | undefined, places: readonly Spot[]): { x:
 /**
  * The way from one place through others. `way` is the unit heading it is already rolling on. Where something stands in
  * the way it goes round on the nearer side. `need` is how many of the places it has to reach: past those, and where it
- * finds no way round, the curve just ends before what blocks it.
+ * finds no way round, the curve just ends before what blocks it. `wide` is the radius it swings round in at a run, metres.
  */
-export function trail(world: TrailWorld, from: Spot, way: Spot | undefined, places: readonly Spot[], steep: number, need = places.length): Trail | undefined {
+export function trail(world: TrailWorld, from: Spot, way: Spot | undefined, places: readonly Spot[], steep: number, need = places.length, wide?: number): Trail | undefined {
   let list = places.map((p, i) => ({ x: p.x, z: p.z, asked: i }))
   const most = MOST_DETOURS + places.length
   for (let round = 0; round <= most; round++) {
-    const curve = steer(from, way, list)
+    const curve = steer(from, way, list, wide)
     if (!curve) return
     const { x, z } = curve, s = [0]
     let y = world.ground(x[0], z[0]), stop = -1
@@ -235,4 +238,17 @@ export function runSpeed(r: Run, t: number): number {
   if (t >= r.seconds) return 0
   if (t < r.gained) return r.from + (r.peak < r.from ? -1 : 1) * r.gain * max(0, t)
   return min(r.peak, r.brake * (r.seconds - t))
+}
+
+/** Metres of a run up to `t` that went faster than `pace`: what is left when every moment's speed above it is added up. */
+export function runOver(r: Run, t: number, pace: number): number {
+  if (t <= 0 || max(r.from, r.peak) <= pace) return 0
+  const at = min(t, r.seconds), level = r.gained + r.level
+  // Between two speeds it changes evenly.
+  const over = (a: number, b: number, seconds: number) => {
+    const lo = min(a, b) - pace, hi = max(a, b) - pace
+    return hi <= 0 || seconds <= 0 ? 0 : lo >= 0 ? (lo + hi) / 2 * seconds : hi * hi / (hi - lo) / 2 * seconds
+  }
+  return over(r.from, runSpeed(r, min(at, r.gained)), min(at, r.gained)) + max(0, r.peak - pace) * max(0, min(at, level) - r.gained) +
+    (at > level ? over(r.peak, runSpeed(r, at), at - level) : 0)
 }

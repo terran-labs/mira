@@ -490,7 +490,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
         if (together) Object.assign(state, abroad)
         else tumblerPose(plan, i, shown, land, state, gazing ? gaze : undefined, parks)
         // Home from before a hall, or on again when that is gone: it does not roll through whatever lies between.
-        if (!snapped && (i || dist2W(root.position.x, root.position.z, state.x, state.z) < 15 ** 2)) followRoll(state, root.position, root.rotation.y, together ? NO_PARKS : parks, dt, land, together ? 1.3 * SCOUT.fastest : undefined)
+        if (!snapped && (i || dist2W(root.position.x, root.position.z, state.x, state.z) < 15 ** 2)) followRoll(state, root.position, root.rotation.y, together ? NO_PARKS : parks, dt, land, together ? 1.3 * SCOUT.sprint : undefined)
       }
       const distance = dist2W(eye.x, eye.z, state.x, state.z) + (eye.y - state.y) ** 2
       root.visible = distance < (range * reach) ** 2

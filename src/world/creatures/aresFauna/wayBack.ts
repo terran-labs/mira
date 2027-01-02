@@ -85,6 +85,12 @@ export class WayBack {
     return best
   }
 
+  /** Whether it gets home from right there. */
+  reaches(p: Spot): boolean {
+    const i = this.near(p)
+    return i >= 0 && this.straight(p.x, p.z, this.x(i), this.z(i))
+  }
+
   /** Places to pass on the shortest way from one place to another, as few as will do. Undefined where there is none. */
   between(from: Spot, to: Spot): Spot[] | undefined {
     const a = this.near(from), b = this.near(to)

@@ -36,7 +36,7 @@ export const CREATURE_ASIDE = 2
  * Room.acceptCreature checks Rey, creatureWithin checks approach speed (up to 3 m/s).
  * The client checks boots on the ground. Each family resolves height at the agreed x,z. */
 export const CREATURE_COMPANY = 4
-export const COMPANY = { greet: 0, follow: 1, play: 2, rest: 3, guide: 4, goodbye: 5 } as const
+export const COMPANY = { greet: 0, follow: 1, play: 2, rest: 3, guide: 4, goodbye: 5, /** Rey runs: where they are when the leg begins. */ run: 6 } as const
 export const COMPANY_HOPS = 120, COMPANY_SECONDS = 300
 
 /** Plan keys. A world's fauna names its plan here so other worlds can share the record. */
@@ -314,7 +314,7 @@ export function decodeCreatureEvent(raw: unknown): CreatureEvent | null {
   if (!Number.isInteger(who) || (who as number) <= 0 || (who as number) > 0xffff) return null
   const e: CreatureEvent = { plan, group, member, kind, start, end, x: x as number, z: z as number, who: who as number }
   if (kind === CREATURE_COMPANY) {
-    if (!COMPANY_PLANS.includes(plan) || raw.length !== 12 || !byte(fromX) || fromX > COMPANY.goodbye ||
+    if (!COMPANY_PLANS.includes(plan) || raw.length !== 12 || !byte(fromX) || fromX > COMPANY.run ||
       typeof fromZ !== 'number' || !Number.isInteger(fromZ) || fromZ < 0 || fromZ >= 360 ||
       typeof after !== 'number' || !(after >= 0 && after < start) || (after === 0) !== (fromX === COMPANY.greet)) return null
     return { ...e, cue: fromX, heading: fromZ, after }
