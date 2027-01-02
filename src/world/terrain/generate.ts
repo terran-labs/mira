@@ -461,6 +461,11 @@ export interface GenerateOptions {
   pathTuning?: PathTuning
   /** On a shaped world, make the unshaped one too (TerrainData.made): for whoever does not already hold it. */
   made?: boolean
+  /**
+   * The planet's own last step, when it is kept out of this module for its size: Rift's landing, road and
+   * town (riftTraffic/plan.ts layRift). `key`: what it depends on beyond the seed and settings.
+   */
+  last?: { readonly key: string; run(planet: TerrainData): void }
   /** Find the arch on the untouched planet so the player passes hold its ground (#993). */
   arch?: { readonly key: string; find(planet: TerrainData): ArchSite }
   /** Called as each pass finishes, and during a long one, with its name: the terrain worker reports it is still at work (#840). */
@@ -2236,7 +2241,7 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     if (made) data.made = made
     return data
   }
-  const key = after.length ? JSON.stringify([seed | 0, size, resolution, terrainSettings]) : ''
+  const key = after.length ? JSON.stringify([seed | 0, size, resolution, terrainSettings, options.last?.key]) : ''
   if (key && lastPlanet?.key === key) {
     const data = structuredClone(lastPlanet.data)
     data.timings = timings
@@ -2263,6 +2268,10 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   // The globe stops at the base. Seat its landing at the same height as the
   // complete world, where the apron is cut after the last smoothing pass.
   if (options.landing && !options.passes && data.fireRegions) fireApronPass.run(data)
+  if (options.last && !options.landing) {
+    data.settings.dry = settings.dry
+    options.last.run(data)
+  }
   if (!key) return finish(data)
   // The first edit starts from a copy too: what is worked out once for a world object (its lakes, its
   // occupied ground) was worked out here before the player's water and pieces existed.

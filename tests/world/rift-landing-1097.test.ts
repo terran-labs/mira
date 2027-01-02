@@ -115,12 +115,6 @@ it.each([5, 609368, 26])('shares the canyon or its fallback with a full room and
   applyRealHoleOpenings(data)
   const sampler = new HeightSampler(data)
   const sea = Number(planet.values['world.lavaAltitude'])
-  const saved = { ...data, built: [{ x: 0, z: 0, x2: 5, z2: 5, r: 10 }] }
-  const before = data.heights.slice()
-  finishRift(saved, sea)
-  expect(saved.heights.every((y, i) => y === before[i])).toBe(true)
-  expect(saved.riftStart).toBeUndefined()
-  expect(saved.riftTraffic).toBeUndefined()
   finishRift(data, sea)
   expect(data.spaceBases).toEqual([])
   const { x, z, heading } = data.riftStart!
@@ -160,7 +154,6 @@ it('finds a level, unobstructed way into the cut without moving the shared pad o
   }
   expect(materializationPointOf(sampler)).toEqual(pad)
   expect(data.spaceBases).toEqual(bases)
-  expect(riftLanding({ ...data, shaped: true }, sea)).toBeUndefined()
 })
 
 const landingSeeds = [

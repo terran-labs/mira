@@ -103,13 +103,13 @@ scope.onmessage = async event => {
     // The first word before any work: this worker runs (firstWorld.ts).
     working('started')
     const traffic = event.data.arrivalSea === undefined ? undefined : await import('../riftTraffic/plan')
-    const data = generateTerrain(seed, settings, { onPass: working, ...(sculpt?.length ? { sculpt } : {}), ...(hasPaths(paths) ? { paths, pathTuning } : {}), ...(scatter?.length ? { scatter } : {}), ...(scatterKeepOut?.length ? { scatterKeepOut } : {}), made: event.data.made === true, ...(arch ? { arch: archOnPlanet(arch) } : {}) })
+    const sea = event.data.arrivalSea
+    const data = generateTerrain(seed, settings, { onPass: working, ...(traffic && sea !== undefined ? { last: { key: `rift ${sea}`, run: planet => traffic.layRift(planet, sea, working) } } : {}), ...(sculpt?.length ? { sculpt } : {}), ...(hasPaths(paths) ? { paths, pathTuning } : {}), ...(scatter?.length ? { scatter } : {}), ...(scatterKeepOut?.length ? { scatterKeepOut } : {}), made: event.data.made === true, ...(arch ? { arch: archOnPlanet(arch) } : {}) })
     // The unshaped world gets the same last touches as the shaped one, and goes with it.
     if (data.made) { sealSeam(data.made); applyRealHoleOpenings(data.made) }
     const seam = sealSeam(data)
     const holeState = applyRealHoleOpenings(data)
     const realHoles = holeState ? serializeRealHoleState(holeState) : null
-    if (event.data.arrivalSea !== undefined) traffic?.finishRift(data, event.data.arrivalSea, working)
     const ms = performance.now() - start
     // The far chunks in the same job, before the heights are transferred away: the world arrives with
     // them, so entry never waits on a second request (#762, RtinTerrain.offer). A failure here costs
