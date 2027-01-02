@@ -52,7 +52,7 @@ import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
 import { markStaticCurveTree } from '../curve'
-import { FLORA, floraForLook, type Ground, type LayerSpec, type Plant, type PlantShape, matchFarShape, setTint, unit } from './flora'
+import { FLORA, fireFloorScale, floraForLook, type Ground, type LayerSpec, type Plant, type PlantShape, matchFarShape, setTint, unit } from './flora'
 import { lavaSurfaceAt, riverProfileAt } from './lava'
 import { BANK_RISE, RIVER_MARGIN } from '../water/riverBed'
 import { bankAllowsPlant, bankMarginNow } from './lavaBanks'
@@ -589,8 +589,53 @@ const fireReach = uniform(1).setGroup(renderGroup)
 const fireInvReach = uniform(1).setGroup(renderGroup)
 const FIRE_STEP = 3.2
 const FIRE_SMALL_STEP = 2
-const fireRootOffset = (roll: number, wide: boolean) =>
-  wide ? .2 * (1 + Math.min(3, Math.floor(4 * roll))) : .24 + .52 * roll
+const LAYER_SEED_STEP = 1013
+const fireCorner = (roll: number) => 1 + Math.min(3, Math.floor(4 * roll))
+
+// Each 4 m cell carries one broad plant at an interior corner of the
+// 5 by 5 small cells. Reconstruct that corner from the preceding layer
+// even if it hasn't scrolled into view yet. Reserve 60% of each crown
+// radius in units of the small cell. Hand planting can reroll the scale.
+function fireRoot(cx: number, cz: number, seed: number, cells: number, h: number, spec: LayerSpec, painted: boolean, out: Ground) {
+  const kind = spec.fireKind
+  out.firePair = undefined
+  if (!kind) {
+    out.x = .2 * fireCorner(unit(h, 0))
+    out.z = .2 * fireCorner(unit(h, 10))
+    return
+  }
+  const i = Math.floor(cx / 5), j = Math.floor(cz / 5)
+  const parent = phash2(i, j, seed - LAYER_SEED_STEP, cells / 5)
+  const dx = cx - 5 * i - fireCorner(unit(parent, 0))
+  const dz = cz - 5 * j - fireCorner(unit(parent, 10))
+  // Round up from the widest small crown at any level of detail.
+  const r = (.6 / spec.spacing) * .46 * (painted ? 1.06 : fireFloorScale(h))
+  out.x = r + (1 - 2 * r) * unit(h, 0)
+  out.z = r + (1 - 2 * r) * unit(h, 10)
+  // Match disjoint pairs in a two by two block. Only ferns with ferns
+  // or moss with moss can share a closer edge. Decide from cell centres
+  // on both sides so arrival order and graphics quality never matter.
+  const block = phash2(Math.floor(cx / 2), Math.floor(cz / 2), seed + 103, cells / 2)
+  if (!painted && (block & 1)) {
+    const xAxis = !!(block & 2)
+    const step = ((xAxis ? cx : cz) & 1) ? -1 : 1
+    const px = cx + (xAxis ? step : 0), pz = cz + (xAxis ? 0 : step)
+    const type = kind((cx + .5) * spec.spacing, (cz + .5) * spec.spacing, h)
+    if ((type === 0 || type === 1) && type === kind((px + .5) * spec.spacing, (pz + .5) * spec.spacing, phash2(px, pz, seed, cells))) {
+      out.firePair = type
+      const edge = (.4 / spec.spacing) * (type === 0 ? .46 : .32) * fireFloorScale(h)
+      if (xAxis) out.x = step > 0 ? 1 - edge : edge
+      else out.z = step > 0 ? 1 - edge : edge
+    }
+  }
+  if ((dx === -1 || dx === 0) && (dz === -1 || dz === 0)) {
+    // Move just the adjacent four away from the shared corner.
+    const large = (.6 / spec.spacing) * .64 * (painted ? 1.06 : fireFloorScale(parent))
+    const side = (r + large) * Math.SQRT1_2
+    out.x = dx ? Math.min(out.x, 1 - side) : Math.max(out.x, side)
+    out.z = dz ? Math.min(out.z, 1 - side) : Math.max(out.z, side)
+  }
+}
 // Standing colour is complete 1.2 fade bands in from the end of the plant.
 const FIRE_FIRST_END = .6 * .95 + 1.2 * .2
 const FIRE_END_SPAN = .95 - FIRE_FIRST_END
@@ -2447,12 +2492,10 @@ class Layer {
     const h = phash2(cx, cz, this.seed, cells)
     const paintable = !!data.scatter?.length && this.kind !== 'motes', unlucky = this.maxRoll22 < 1 && unit(h, 22) > this.maxRoll22
     if (unlucky && !paintable) return false
-    // A wide Fire cell covers five by five small cells. Put the large
-    // roots at one of their interior corners and keep the small roots
-    // inside their own cells. This works across the seam in either order.
     const floor = this.spec.fireFloor
-    const x = (cx + (floor ? fireRootOffset(unit(h, 0), this.hasFar) : 0.1 + 0.8 * unit(h, 0))) * spacing
-    const z = (cz + (floor ? fireRootOffset(unit(h, 10), this.hasFar) : 0.1 + 0.8 * unit(h, 10))) * spacing
+    if (floor) fireRoot(cx, cz, this.seed, cells, h, this.spec, paintable, this.ground)
+    const x = (cx + (floor ? this.ground.x : 0.1 + 0.8 * unit(h, 0))) * spacing
+    const z = (cz + (floor ? this.ground.z : 0.1 + 0.8 * unit(h, 10))) * spacing
     // Painted by hand (#542, scatter.ts): read before the layer's own odds turn the cell away, or a sown one would never get its tries.
     const painted = paintable ? floraAt(data.scatter, data.size, x, z, this.floraHere) : undefined
     if (painted?.clear) return false
@@ -4272,7 +4315,7 @@ export class GroundCover implements System {
     const canopy = ascent ? forestOccupancy(data) : null
     const boulderProx = (shoreField || multiLakeShoreAt) ? sierraShoreBoulderProximity(data) : null
     const boulderHit: ShoreBoulderProximity = { inside: false, rim: 0 }
-    const seedOf = (i: number): number => (seed + i * 1013) | 0
+    const seedOf = (i: number): number => (seed + i * LAYER_SEED_STEP) | 0
     const useGpuGrass = this.wantsGpuGrass()
       && specs.some((s) => !!s.shade && !s.motes && s.spacing === SHADE_SPACING && s.n >= SHADE_N && !s.shapes)
     const gpuSpecIndex = useGpuGrass

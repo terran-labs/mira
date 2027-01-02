@@ -1,6 +1,7 @@
 /** Count every plant triangle before sector culling, including the driver’s
- * blind side. Run with node --import tsx tools/fire-cover-report.mjs [seed] [flat].
+ * blind side. Run with node --import tsx tools/fire-cover-report.mjs [seed] [flat|grove].
  * The flat fixture replaces every slope with dry soil at the most fertile height.
+ * The grove measures crown spacing at both parked Buggy cameras on 982014.
  * Run in its own process so presets and the temporary location belong to this probe. */
 import assert from 'node:assert/strict'
 import * as THREE from 'three/webgpu'
@@ -33,7 +34,49 @@ const { presetFor } = await import('../src/core/quality.ts')
 const { params } = await import('../shared/params.ts')
 
 const seed = Number(process.argv[2] ?? 982014), flat = process.argv[3] === 'flat'
-const [cx, cz] = seed === 255104 ? [-421.412, -880.648] : [370.139, -958.984]
+const grove = process.argv[3] === 'grove'
+if (grove) assert.equal(seed, 982014)
+const [cx, cz] = grove ? [-163, 564] : seed === 255104 ? [-421.412, -880.648] : [370.139, -958.984]
+
+// Use all planted roots, including those just behind the camera. Measure
+// each crown at its widest detail level and apply its actual planted scale.
+function rootSpacing(layers, x, z) {
+  const names = [['fern','horsetail','cycad','rosette','moss'], ['fern','moss','rosette']]
+  const roots = []
+  for (const [i, layer] of layers.entries()) {
+    const radii = layer.batches.map(forms => {
+      let radius = 0
+      for (const batch of [forms.close, forms.near, forms.far]) {
+        if (!batch) continue
+        const p = batch.shape.attributes.position
+        for (let k = 0; k < p.count; k++) radius = Math.max(radius, Math.hypot(p.getX(k), p.getZ(k)))
+      }
+      return radius
+    })
+    for (const s of layer.activeSlots.subarray(0, layer.activeCount)) {
+      const dx = layer.slotOrigin[3 * s] - x, dz = layer.slotOrigin[3 * s + 2] - z
+      const distance = Math.hypot(dx, dz), shape = layer.slotShape[s]
+      if (distance <= 24) roots.push({ dx, dz, distance, kind: names[i][shape],
+        radius: radii[shape] * layer.slotParam[4 * s + 1], nearest: Infinity })
+    }
+  }
+  let mixed = 0, same = 0, tooClose = 0
+  for (let i = 0; i < roots.length; i++) for (let j = i + 1; j < roots.length; j++) {
+    const a = roots[i], b = roots[j]
+    const dx = a.dx - b.dx, dz = a.dz - b.dz
+    const distance = Math.sqrt(dx * dx + dz * dz)
+    a.nearest = Math.min(a.nearest, distance)
+    b.nearest = Math.min(b.nearest, distance)
+    if (distance >= .6 * (a.radius + b.radius)) continue
+    if (a.kind === b.kind) same++
+    else mixed++
+    if (a.kind !== b.kind || !['fern', 'moss'].includes(a.kind) || distance < .4 * (a.radius + b.radius)) tooClose++
+  }
+  // Do not bias the percentiles with missing neighbours beyond the disc.
+  const gaps = roots.filter(r => r.distance < 21).map(r => r.nearest).sort((a, b) => a - b)
+  const nearestCm = [.1,.5,.9].map(p => Math.round(100 * gaps[Math.floor(p * gaps.length)]))
+  return { roots: roots.length, mixed, same, tooClose, nearestCm }
+}
 applyPlanet('volcanic', seed)
 snapSeaLevel()
 const d = generateTerrain(seed, { ...currentTerrainSettings(), study1999: 'forest' })
@@ -63,8 +106,8 @@ for (const [profile, level] of [['mobile', 2], ['desktop', 2], ['desktop', 3], [
   const reach = fireFloorReach(preset['cover.reach'], profile === 'mobile')
   const counts = []
   let nearest = Infinity, tallest = 0
-  for (let i = 0; i < (flat ? 64 : 8); i++) {
-    const x = cx + 4.5 * i, z = cz + 2 * i
+  for (let i = 0; i < (flat ? 64 : grove ? 2 : 8); i++) {
+    const x = grove ? cx : cx + 4.5 * i, z = cz + (grove ? -15 : 2) * i
     camera.position.set(x, sampler.heightAt(x, z) + 1.4, z)
     cover ??= new GroundCover(scene, sampler, camera, () => 1, null, undefined, true)
     cover.sliceMs = Infinity
@@ -85,6 +128,11 @@ for (const [profile, level] of [['mobile', 2], ['desktop', 2], ['desktop', 3], [
       }
     }
     counts.push(triangles)
+    if (grove) {
+      const spacing = rootSpacing(layers, x, z)
+      console.log(JSON.stringify({ seed, profile, level, x, z, triangles, ...spacing }))
+      assert.equal(spacing.tooClose, 0)
+    }
   }
   const peak = Math.max(...counts)
   console.log(JSON.stringify({ seed, look, flat, profile, level, reach: +(.95 * 240 * reach).toFixed(2),
