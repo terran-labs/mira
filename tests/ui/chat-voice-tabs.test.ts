@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChatChannel } from '../../src/net/chat'
 import { ChatCard, type ChatHost } from '../../src/ui/chat/ChatCard'
 import { MAX_CHAT_LENGTH } from '../../shared/chat'
+import { BOT_ID_BASE } from '../../shared/protocol'
+import { Scoreboard } from '../../src/ui/Scoreboard'
 
 class FakeClassList {
   private readonly set = new Set<string>()
@@ -82,6 +84,22 @@ class FakeElement {
 
   get firstElementChild() { return this.children[0] ?? null }
   get lastElementChild() { return this.children[this.children.length - 1] ?? null }
+  get nextSibling(): FakeElement | null {
+    const siblings = this.parentElement?.children
+    return siblings?.[siblings.indexOf(this) + 1] ?? null
+  }
+  getContext() { return null }
+  cloneNode() {
+    const copy = new FakeElement(this.doc, this.tagName)
+    for (const [key, value] of this.attributes) copy.setAttribute(key, value)
+    return copy
+  }
+  insertBefore(child: FakeElement, before: FakeElement | null) {
+    child.remove()
+    child.parentElement = this
+    this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, child)
+  }
+  prepend(...children: FakeElement[]) { for (const child of children.reverse()) this.insertBefore(child, this.firstElementChild) }
 
   set innerHTML(html: string) {
     this.children = []
@@ -306,6 +324,7 @@ class FakeDocument {
   activeElement: FakeElement | null = null
   fonts = { ready: Promise.resolve() }
   createElement(tag: string) { return new FakeElement(this, tag) }
+  createElementNS(_ns: string, tag: string) { return this.createElement(tag) }
   createTextNode(text: string) { return { textContent: text } }
   querySelector() { return null }
   querySelectorAll() { return [] }
@@ -322,6 +341,7 @@ describe('ChatCard Messages / Voice tabs', () => {
     vi.stubGlobal('HTMLElement', FakeElement)
     vi.stubGlobal('Element', FakeElement)
     vi.stubGlobal('HTMLButtonElement', FakeElement)
+    vi.stubGlobal('SVGElement', FakeElement)
     vi.stubGlobal('document', doc)
     vi.stubGlobal('window', {
       innerWidth: 1280,
@@ -379,7 +399,9 @@ describe('ChatCard Messages / Voice tabs', () => {
       notifyOpenChange()
     }
 
+    const muteNotice = vi.fn()
     const host: ChatHost = {
+      muteNotice,
       element: shell as unknown as HTMLElement,
       addCard: (id, title, body, summary) => {
         cardEl = doc.createElement('section')
@@ -436,7 +458,7 @@ describe('ChatCard Messages / Voice tabs', () => {
       channel.receive({ type: 'chat', from, text, t: seq++ })
     }
 
-    return { doc, chat, channel, card: cardEl, shell, input, summaryFn, setCardOpen, receive, sent, setConnected: (ok: boolean) => { isConnected = ok }, refits, showCalls, setPanels: (on: boolean) => { panelsShowing = on; notifyOpenChange() } }
+    return { doc, chat, channel, muteNotice, card: cardEl, shell, input, summaryFn, setCardOpen, receive, sent, setConnected: (ok: boolean) => { isConnected = ok }, refits, showCalls, setPanels: (on: boolean) => { panelsShowing = on; notifyOpenChange() } }
   }
 
   it('builds a non-nested header toggle + tablist, hides tabs without voice, and exposes search aliases', () => {
@@ -779,6 +801,47 @@ describe('ChatCard Messages / Voice tabs', () => {
     expect(input.typing).toBe(false)
 
     chat.dispose()
+  })
+
+  it.each([2, BOT_ID_BASE])('mutes sender %i from Chat and restores their messages with one Players click', id => {
+    const { doc, chat, channel, muteNotice, card, shell, receive, setCardOpen } = setup()
+    const players = doc.createElement('div')
+    const pick = vi.fn()
+    const board = new Scoreboard(players as unknown as HTMLElement, vi.fn(), {
+      pick, openId: () => null, hoverRow: vi.fn(), leave: vi.fn(), unmute: who => channel.mute(who, false),
+    })
+    let mutedForAll = false
+    const sync = () => board.setStatus([], [{
+      id, name: 'Ann', bot: id === BOT_ID_BASE, self: false, host: false, score: 0,
+      it: false, king: false, paused: false, muted: channel.muted.has(id), mutedForAll,
+    }])
+    const off = channel.onChange(sync)
+    sync()
+    setCardOpen(true)
+    receive('hello', id)
+    const name = card.querySelector('.chat-log .chat-name')!
+    const menu = shell.querySelector('.chat-menu')!
+    name.click()
+    window.dispatchEvent({ type: 'pointerdown', target: card } as unknown as Event)
+    expect(menu.hidden).toBe(true)
+    expect(name.getAttribute('aria-expanded')).toBe('false')
+    expect(muteNotice).not.toHaveBeenCalled()
+    name.click()
+    menu.querySelector('button')!.click()
+    expect(menu.hidden).toBe(true)
+    expect(muteNotice).toHaveBeenCalledExactlyOnceWith(id, expect.stringMatching(/Ann muted.*unmute.*Players/))
+    expect(channel.muted.has(id)).toBe(true)
+    expect(card.querySelector('.chat-log .chat-text')).toBeNull()
+    expect(players.querySelector('.score-unmute')?.textContent).toBe('Unmute')
+    mutedForAll = true
+    sync()
+    players.querySelector('.score-unmute')!.click()
+    expect(pick).not.toHaveBeenCalled()
+    expect(channel.muted.has(id)).toBe(false)
+    expect(card.querySelector('.chat-log .chat-text')?.textContent).toBe('hello')
+    expect(players.querySelector('.score-unmute')).toBeNull()
+    expect(players.querySelector('.score-muted svg')?.getAttribute('aria-label')).toBe('Muted for everyone')
+    off(); board.dispose(); chat.dispose()
   })
 
   it('clamps the mute menu inside the viewport and closes it on Escape', () => {
