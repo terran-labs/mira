@@ -526,6 +526,8 @@ export interface AtmoState {
   local: number
   /** A second sky has its own sun. The camera's sky follows the live twilight as usual. */
   duskLift?: number
+  /** And its own place on the round planet: `terminatorLive.lightSpread` of whoever looks at it. */
+  lightSpread?: number
   /** Martian dust (marsSky.ts, sky.marsRealism): off everywhere else, and the march is as shipped. */
   dust: DustOptics
   /** The upper air's daylight hold (upperDaylightLift): strength 0 is off and the sky is as shipped. */
@@ -716,7 +718,7 @@ export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, 
   }
   const exactMieQuartic = RAYLEIGH_SCALE_SHARE === MIE_SCALE_SHARE * 4
   const local = a.local > 0
-  const spread = local ? terminatorLive.lightSpread : 1
+  const spread = local ? a.lightSpread ?? terminatorLive.lightSpread : 1
   // Issue 649 (sky.atmoSunPath): sun optical path from Earth-like sunLut while view ray and terminator stay small-planet.
   const useSunPath = a.sunPath > 0 && a.sunLut.ratio > 0
   const pin = useSunPath ? sunPathPin(h0, a.shape, a.sunPath) : 0

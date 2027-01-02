@@ -17,8 +17,9 @@ import { wrapDelta } from '../../../shared/wrap'
 import { skyDensity } from '../weather/planetWeather'
 import type { PlanetRecipe } from '../planetRecipes'
 import { ATMO_EYE_HEIGHT, ATMO_MIN_ALTITUDE, FLAT_WORLD_RADIUS, aboveLimb, limbSine, atmoMarch, createAtmoState, planetarySkyRadiance, updateAtmoState, type AtmoState } from '../sky/planetaryAtmo'
-import { duskLiftAtSun, planetStarFrame } from '../sky/terminator'
+import { duskLiftAtSun, planetStarFrame, terminatorSpread } from '../sky/terminator'
 import { MARS_DUSK_TINT, dustFill, dustFillTint, marsDayStars, marsDustOptics, marsInsideAir, marsSkyActive, marsSunScale, sunDiscShape, type DustOptics } from '../sky/marsSky'
+import { skyOrbitalTerminator, skyTerminatorScale, skyTerminatorScaleFrom } from '../../../shared/previewParams'
 import { skyMarsRealism, skyMarsDusk, skyMarsDustWarmth, skyMarsBlueNoon, skyMarsBlueLow, skyMarsBlueTightness, skyMarsDustSpread, skyMarsSunSize, skyMarsSunsetDepth } from '../../../shared/previewParams'
 import { applyFireCosmicVault, FIRE_COSMIC_VAULT, fireCosmicState, fireStarsClear, volcanicSky } from '../weather/volcanicSky'
 import { settingsForRecipe } from '../planetMap'
@@ -323,7 +324,7 @@ function starsAt(recipe: PlanetRecipe, sun: Vec3, planetHour: number, clear: Flo
 }
 
 /** One atmosphere table, refilled per call. Ray steps as at the default quality, and the sunrise air path at its default. */
-const ATMO = { ...createAtmoState(), duskLift: 0 }
+const ATMO = { ...createAtmoState(), duskLift: 0, lightSpread: 1 }
 const ATMO_STEPS = 8, ATMO_SUN_PATH = 1
 
 /** The low sun's share in the eye's adaptation: the game's own number (`Environment.ts`). */
@@ -341,7 +342,12 @@ const MID_RISE = 0.35
 /** A world's shell of air, for its sky and for the haze over its land (farAir.ts), or null where it has none. One table, brought up to date at each call. */
 export function farAtmo(recipe: PlanetRecipe, p: SkyParams = farSkyParams(recipe)): AtmoState | null {
   if (!(p.atmosphere! > 0.01 && num(recipe, 'sky.planetaryAtmo', 1) > 0)) return null
-  return updateAtmoState(ATMO, p, Math.min(farPlanetRadius(recipe), FLAT_WORLD_RADIUS), num(recipe, 'sky.atmoHeight', 720), num(recipe, 'sky.atmoDensity', 1), ATMO_STEPS, ATMO_SUN_PATH)
+  // Each stretch of the air has the sun over its own ground, as in the game: behind a low sun the sky is darker for it, and
+  // toward it lighter. Its own place on the round planet too: the live one is the near world's.
+  const height = num(recipe, 'sky.atmoHeight', 720)
+  ATMO.local = setting(recipe, skyOrbitalTerminator) > 0 ? 1 : 0
+  ATMO.lightSpread = 1 / terminatorSpread(setting(recipe, skyTerminatorScale), setting(recipe, skyTerminatorScaleFrom), ATMO_EYE_HEIGHT, height)
+  return updateAtmoState(ATMO, p, Math.min(farPlanetRadius(recipe), FLAT_WORLD_RADIUS), height, num(recipe, 'sky.atmoDensity', 1), ATMO_STEPS, ATMO_SUN_PATH)
 }
 
 /** Run steps to their end with nothing in between, for a caller with the time. */

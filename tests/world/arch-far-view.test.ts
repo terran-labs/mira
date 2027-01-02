@@ -17,14 +17,15 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { curveOffsetAt, updateCurve } from '../../src/world/curve'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
-import { aerialMie, aerialRayleigh, aerialScattering, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsDustWarmth, skyMarsSunSize, skyMarsSunsetDepth } from '../../shared/previewParams'
+import { aerialMie, aerialRayleigh, aerialScattering, skyDuskSkyLift, skyTerminatorScale, skyTerminatorScaleFrom, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsDustWarmth, skyMarsSunSize, skyMarsSunsetDepth } from '../../shared/previewParams'
 import { marsDustOptics, marsSunScale, marsSunsetDisc, SUN_DISC_EDGE, sunDiscShape } from '../../src/world/sky/marsSky'
+import { ATMO_EYE_HEIGHT, planetarySkyRadiance } from '../../src/world/sky/planetaryAtmo'
 import { aerialLive, updateAerialLive } from '../../src/world/sky/aerialPerspective'
 import { applyPlanet, currentPlanet } from '../../src/world/planets'
 import { hourAt, planetDayLength, setDayClock } from '../../src/world/sky/dayCycle'
 import { surfaceSky } from '../../src/world/sky/ephemeris'
 import { skyClock } from '../../src/world/sky/localHour'
-import { duskLiftAtSun, planetStarFrame, terminatorLive } from '../../src/world/sky/terminator'
+import { duskLiftAtSun, planetStarFrame, terminatorLive, terminatorSpread } from '../../src/world/sky/terminator'
 import { solarCoordinates, wrapHour } from '../../src/world/sky/skyMath'
 import { sunAzimuth, sunSpatialScale, sunTilt } from '../../src/world/sky/skyParams'
 import { archHour, archSun } from '../../src/world/arch/archClock'
@@ -61,7 +62,7 @@ import { FarPool } from '../../src/world/arch/farPool'
 import { farEyeOverSill } from '../../src/world/arch/farSight'
 import { groundReference } from '../../src/world/lightRig'
 import { DIM_FROM, DIM_GROUND_PART, DUSK_FLOOR_FROM, dimAmount, dimGain, dimShown, duskGroundFloor, lightDimContrast, moonlitDimShare } from '../../src/world/sky/dimLight'
-import { luminance, type RGB, type Vec3 } from '../../src/world/sky/skyMath'
+import { horizonColors, luminance, type RGB, type Vec3 } from '../../src/world/sky/skyMath'
 import { NIGHT_SKY_DIR_Y, STARLIGHT_EXPOSED_TARGET } from '../../src/world/sky/starlightNight'
 import { openGroundMinimumShape } from '../../src/world/terrain/caves/skyAccessNodes'
 import { caveMinimum, exposedForShown, gradeDisplay, liveGrade, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, nightGroundShown, nightLightOnFace, nightReliefOnFace, openGroundTarget, openMinimumTint } from '../../src/world/terrain/caves/skyAccessParams'
@@ -875,6 +876,28 @@ describe('world arch far sun, stars and planets', () => {
         aerialRayleigh.value, aerialMie.value, true, structuredClone(aerialLive))
       expect(seen?.tauM, recipe).toEqual(real.on ? real.tauM : undefined)
     }
+  })
+
+  it('is as dark behind a low sun, and as light toward it, as the game\'s own sky there, whatever light the near world is in', () => {
+    const was = { lightSpread: terminatorLive.lightSpread, duskLift: terminatorLive.duskLift }
+    try {
+      for (const recipe of ['desert', 'ares', 'ice'] as const) for (const y of [0.1, 0.02]) {
+        const world = farRecipe({ recipe, seed: 7 }), sun: [number, number, number] = [Math.sqrt(1 - y * y), y, 0], p = farSkyParams(world)
+        terminatorLive.lightSpread = 1; terminatorLive.duskLift = 0
+        const { fog, dust } = farSky(world, { sun }).sky
+        // The near world's, as the picture is made.
+        terminatorLive.lightSpread = 0.5; terminatorLive.duskLift = 3
+        expect(farSky(world, { sun }).sky.fog, recipe).toEqual(fog)
+        // And the far one's, as `Environment.ts` sets them there.
+        applyPlanet(recipe, 7, { source: 'preset', fresh: true })
+        const air = farAtmo(world)!
+        terminatorLive.lightSpread = 1 / terminatorSpread(skyTerminatorScale.value, skyTerminatorScaleFrom.value, ATMO_EYE_HEIGHT, air.shape.height)
+        terminatorLive.duskLift = duskLiftAtSun(skyDuskSkyLift.value, y)
+        const own = { ...air, dust, local: 1, lightSpread: undefined, duskLift: undefined }
+        const real = horizonColors(sun, p, undefined, (d, s, q, out) => planetarySkyRadiance(d, s, ATMO_EYE_HEIGHT, own, q, out))
+        for (const side of ['away', 'side'] as const) fog[side].forEach((v, i) => expect(v / Math.max(real[side][i], 1e-4), `${recipe} ${side}`).toBeCloseTo(1, 4))
+      }
+    } finally { Object.assign(terminatorLive, was) }
   })
 
   // One that is missing, or in another place, jumps into the sky as the driver comes through.
