@@ -52,7 +52,7 @@ import { DEFAULT_WHEEL_STEER_SMOOTH, smoothWheelSteer } from './chassis/Steering
 import { BrakeSpinState, type SpinTyreOut } from './chassis/BrakeSpin'
 import { DriftTrialState, driftForceProbe } from './chassis/DriftTrial'
 import { ContactNormalSmoother, castWheelGround, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from './chassis/WheelContact'
-import { addWheelSurface, reactAt, supportingVehicle, vehicleLoad } from './chassis/VehicleContact'
+import { addWheelSurface, reactAt, supportingSurfaceVelocity, supportingVehicle, vehicleLoad } from './chassis/VehicleContact'
 import { OMNI_SUSPENSION_HANDOFF, createOmniTireResult, createOmniTireWheels, omniSuspensionGroundMin, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from './chassis/OmniTireContact'
 import { progressiveSuspensionLoad, tyreProbe, type BajaShockOptions } from './chassis/WheelSuspension'
 
@@ -93,6 +93,8 @@ const BUGGY_VOL_HIT = createWheelVolumeHit()
 const BUGGY_VOL_Q = {} as WheelVolumeQuery
 const BUGGY_OMNI_CTX = {} as OmniTireContext
 const BUGGY_OMNI_OUT = createOmniTireResult()
+const BUGGY_SURFACE_PT = { x: 0, y: 0, z: 0 }
+const BUGGY_SURFACE_VEL = { x: 0, y: 0, z: 0 }
 /**
  * Share of the extra radius by which the centre of mass sits lower than the body's lift. Big
  * tyres and the hubs and axles that carry them are heavy and low, so the buggy's weight does
@@ -1646,12 +1648,14 @@ export class MiraBuggy extends Vehicle {
       if (loop) this.onLoop = true
       if (bank) this.onBank = true
       const target = supportingVehicle(hitCollider)
-      if (target) this.wheelSupportBody = target
-      const pv = ub.velocityAtPoint(worldOrigin, this.v3)
       if (target) {
+        this.wheelSupportBody = target
         this.hitPoint.set(effPx, effPy, effPz)
-        const surface = target.velocityAtPoint(this.hitPoint)
-        pv.x -= surface.x; pv.y -= surface.y; pv.z -= surface.z
+      }
+      const pv = ub.velocityAtPoint(worldOrigin, this.v3)
+      BUGGY_SURFACE_PT.x = effPx; BUGGY_SURFACE_PT.y = effPy; BUGGY_SURFACE_PT.z = effPz
+      if (supportingSurfaceVelocity(hitCollider, BUGGY_SURFACE_PT, BUGGY_SURFACE_VEL, target)) {
+        pv.x -= BUGGY_SURFACE_VEL.x; pv.y -= BUGGY_SURFACE_VEL.y; pv.z -= BUGGY_SURFACE_VEL.z
       }
       this.mountVelocity(i, pv)
       const hitVel = this.hitVelocity[i]

@@ -44,7 +44,7 @@ import { emptyInput } from '../../core/Input'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, WHEEL_CLIMB_GROUPS, WHEEL_GROUND_GROUPS, groups } from '../../core/physics'
 import { RayCaster, ShapeCaster } from '../rayCast'
 import { WheelRenderSupport } from '../skins/wheelRenderSupport'
-import { reactAt, supportingVehicle, vehicleLoad } from '../chassis/VehicleContact'
+import { reactAt, supportingSurfaceVelocity, supportingVehicle, vehicleLoad } from '../chassis/VehicleContact'
 import { ContactNormalSmoother, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from '../chassis/WheelContact'
 import { OMNI_SUSPENSION_HANDOFF, createOmniTireResult, createOmniTireWheels, omniSuspensionGroundMin, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from '../chassis/OmniTireContact'
 import type { Terrain } from '../../world/Terrain'
@@ -83,6 +83,8 @@ import { LEGACY_REAR_FADE, OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, om
 import { OmegaWheels, POD_RADIUS } from './omegaWheels'
 import { OmegaLinkage, type LinkWheel } from './omegaLinkage'
 import { downloadOmegaShape, generatedOmegaShape, loadOmegaShape } from './stockBase'
+
+const OMEGA_SURFACE_VEL = { x: 0, y: 0, z: 0 }
 import { stockTrackPod } from '../tracks/stockTrackPod'
 import { loadOmegaGlb, omegaGlbNodes } from './omegaGlb'
 import { delivered, trackUnseenBody } from '../unseenBody'
@@ -955,6 +957,7 @@ export class Omega extends Vehicle {
       // sweeps a steered RoundCylinder volume (with steered multi-ray fallback for bots/wall scrapes, #691).
       let dist = Infinity, rock = 0, groundedWheel = false
       let target: RAPIER.RigidBody | null = null
+      let hitCollider: RAPIER.Collider | null = null
       if (pods) {
         let fore = Infinity, aft = Infinity, hit: RAPIER.RayColliderIntersection | null = null, hitZ = lz, rayDist = Infinity
         for (let end = -1; end <= 1; end += 2) {
@@ -972,7 +975,8 @@ export class Omega extends Vehicle {
         if (hit && hit.normal.x * r01 + hit.normal.y * r11 + hit.normal.z * r21 < GROUND_MIN) hit = null
         if (hit) {
           groundedWheel = true
-          target = supportingVehicle(hit.collider)
+          hitCollider = hit.collider
+          target = supportingVehicle(hitCollider)
           NORMAL.set(hit.normal.x, hit.normal.y, hit.normal.z)
           POINT.set(
             p.x + r00 * lx + r01 * bumpY + r02 * hitZ + DOWN.x * rayDist,
@@ -1007,7 +1011,8 @@ export class Omega extends Vehicle {
         OMEGA_VOL_Q.dt = dt
         if (castWheelVolume(OMEGA_VOL_Q, OMEGA_VOL_HIT)) {
           groundedWheel = true
-          target = supportingVehicle(OMEGA_VOL_HIT.collider)
+          hitCollider = OMEGA_VOL_HIT.collider
+          target = supportingVehicle(hitCollider)
           dist = OMEGA_VOL_HIT.drop + radius
           NORMAL.set(OMEGA_VOL_HIT.nx, OMEGA_VOL_HIT.ny, OMEGA_VOL_HIT.nz)
           POINT.set(OMEGA_VOL_HIT.px, OMEGA_VOL_HIT.py, OMEGA_VOL_HIT.pz)
@@ -1041,10 +1046,10 @@ export class Omega extends Vehicle {
 
       // The contact's velocity over the ground.
       const rx = POINT.x - comX, ry = POINT.y - comY, rz = POINT.z - comZ
-      const surface = target?.velocityAtPoint(POINT)
-      const cvx = vx + avy * rz - avz * ry - (surface?.x ?? 0)
-      const cvy = vy + avz * rx - avx * rz - (surface?.y ?? 0)
-      const cvz = vz + avx * ry - avy * rx - (surface?.z ?? 0)
+      const hasSurface = supportingSurfaceVelocity(hitCollider, POINT, OMEGA_SURFACE_VEL, target)
+      const cvx = vx + avy * rz - avz * ry - (hasSurface ? OMEGA_SURFACE_VEL.x : 0)
+      const cvy = vy + avz * rx - avx * rz - (hasSurface ? OMEGA_SURFACE_VEL.y : 0)
+      const cvz = vz + avx * ry - avy * rx - (hasSurface ? OMEGA_SURFACE_VEL.z : 0)
       // The wheel's heading on the ground: the body's forward turned by the steering, laid on the surface.
       const cos = Math.cos(yaw), sin = Math.sin(yaw)
       FWD.set(-r02 * cos - r00 * sin, -r12 * cos - r10 * sin, -r22 * cos - r20 * sin)

@@ -10,11 +10,15 @@ import { hlsCargoCollision } from './hlsCargoShip'
 import {
   CAA_DECK_Y,
   CAA_HINGE_X,
+  CAA_WIDTH,
   ELEVATOR_CROWN_Y,
   ELEVATOR_SHAFT_HALF_L,
   ELEVATOR_SHAFT_HALF_W,
   ELEVATOR_X,
   ELEVATOR_Z,
+  VESTIBULE_DEPTH,
+  VESTIBULE_MAX_Z,
+  VESTIBULE_Z,
 } from './tower'
 
 /** Fixed shapes plus kinematic elevator / access-arm controllers on grounded spaceports.
@@ -65,12 +69,19 @@ export function portCollision(world: RAPIER.World, site: PortSite, staged = fals
           place(p, D.cuboid(0.35, ELEVATOR_CROWN_Y * 0.5, 0.35), cx + sx * hw, ELEVATOR_CROWN_Y * 0.5, cz + sz * hl, true)
         }
       }
-      const vestMinX = inboardSign > 0 ? CAA_HINGE_X - 2.2 : cx - hw - 0.2
-      const vestMaxX = inboardSign > 0 ? cx + hw + 0.2 : -(CAA_HINGE_X - 2.2)
+      const vestMinX = inboardSign > 0 ? CAA_HINGE_X - CAA_WIDTH * 0.5 : cx - hw - 0.2
+      const vestMaxX = inboardSign > 0 ? cx + hw + 0.2 : -(CAA_HINGE_X - CAA_WIDTH * 0.5)
       const vestMidX = (vestMinX + vestMaxX) * 0.5
       const vestW = vestMaxX - vestMinX
-      const vestZ = -9.85
-      place(p, D.cuboid(vestW * 0.5, 0.45, 1.85), vestMidX, CAA_DECK_Y - 0.45, vestZ, true)
+      place(p, D.cuboid(vestW * 0.5, 0.45, VESTIBULE_DEPTH * 0.5), vestMidX, CAA_DECK_Y - 0.45, VESTIBULE_Z, true)
+      // Physical overlook guardrail matching the visual rail along the outer +Z edge (leaving the CAA boarding entry open).
+      const railMinX = inboardSign > 0 ? CAA_HINGE_X + CAA_WIDTH * 0.5 + 0.2 : vestMinX
+      const railMaxX = inboardSign > 0 ? vestMaxX : -(CAA_HINGE_X + CAA_WIDTH * 0.5 + 0.2)
+      const railW = railMaxX - railMinX
+      if (railW > 0.4) {
+        const railMidX = (railMinX + railMaxX) * 0.5
+        place(p, D.cuboid(railW * 0.5, 0.58, 0.14), railMidX, CAA_DECK_Y + 0.58, VESTIBULE_MAX_Z - 0.07, true)
+      }
     }
   }
 

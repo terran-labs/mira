@@ -3,7 +3,7 @@ import { headlightLevel } from '../world/headlightDaylight'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import type { Terrain } from '../world/Terrain'
-import { reactAt, supportingVehicle, vehicleLoad, wheelSupportFor } from './chassis/VehicleContact'
+import { reactAt, supportingSurfaceVelocity, supportingVehicle, vehicleLoad, wheelSupportFor } from './chassis/VehicleContact'
 import { RAPIER, WHEEL_ANY_GROUPS } from '../core/physics'
 import { defineParam } from '../../shared/params'
 import { defaultPreset, definePresets } from '../../shared/presets'
@@ -16,6 +16,8 @@ import { detailLevel, registerVehicleDetail } from './skins/mergeStatic'
 import { ExpeditionTank } from './tank/kit'
 import { sherpa, type TankBody } from './tank/shipped'
 import { vehicleDecoration } from './skins/decoration'
+
+const TANK_SURFACE_VEL = { x: 0, y: 0, z: 0 }
 
 export const tankPower=defineParam({id:'tank.power',label:'Power',group:'Tank',scope:'world',default:2000,min:500,max:3500,step:10})
 export const tankSpeed=defineParam({id:'tank.speed',label:'Speed',group:'Tank',scope:'world',default:25,min:10,max:40,step:.1})
@@ -275,10 +277,10 @@ export class Tank extends Vehicle {
       const rx=f(f(px)-comX),ry=f(f(py)-comY),rz=f(f(pz)-comZ)
       const target = supportingVehicle(hit!.collider)
       if (target) this.wheelSupportBody = target
-      const surface = target?.velocityAtPoint(w1)
-      const pvX=f(vxF+f(f(wy*rz)-f(wz*ry))) - (surface?.x ?? 0)
-      const pvY=f(vyF+f(f(wz*rx)-f(wx*rz))) - (surface?.y ?? 0)
-      const pvZ=f(vzF+f(f(wx*ry)-f(wy*rx))) - (surface?.z ?? 0)
+      const hasSurface = supportingSurfaceVelocity(hit!.collider, w1, TANK_SURFACE_VEL, target)
+      const pvX=f(vxF+f(f(wy*rz)-f(wz*ry))) - (hasSurface ? TANK_SURFACE_VEL.x : 0)
+      const pvY=f(vyF+f(f(wz*rx)-f(wx*rz))) - (hasSurface ? TANK_SURFACE_VEL.y : 0)
+      const pvZ=f(vzF+f(f(wx*ry)-f(wy*rx))) - (hasSurface ? TANK_SURFACE_VEL.z : 0)
       let lvx=r00*pvX+r10*pvY+r20*pvZ
       let lvy=r01*pvX+r11*pvY+r21*pvZ
       let lvz=r02*pvX+r12*pvY+r22*pvZ
