@@ -255,7 +255,7 @@ class Course {
     // Who lies or stands beside it as it sets off. It goes round them, and does not wait until they get up.
     if (!from.speed) for (let i = 1; i < TUMBLERS; i++) {
       const { x, z } = tumblerPose(aresPlan, i, start + OFF, world.ground, still), d = hypot(x - from.x, z - from.z)
-      if (d < 3) this.beside.push({ x, z, least: min(SCOUT.crowd + .2, d - .05) })
+      if (d < 3) this.beside.push({ x, z, least: min(SCOUT.crowd + .1, d - .05) })
     }
   }
   /** They go on from there like this. `before`: how the record before had it, so many seconds ago. */
@@ -269,8 +269,18 @@ class Course {
     return trail(this.round(), this.at, along, places, steep, need, wide)
   }
   /** Straight from place to place with the corners rounded. */
-  laid(places: readonly Spot[], steep: number): Trail | undefined {
-    return laid(this.round(), [this.at, ...places], steep)
+  laid(places: readonly Spot[], steep: number, partly = false): Trail | undefined {
+    return laid(this.round(), [this.at, ...places], steep, partly)
+  }
+  /** Places a few metres away from whoever lies or stands beside it, straight away first. */
+  *offs(): Generator<Spot> {
+    const { at, beside: [one] } = this
+    if (!one) return
+    const away = atan2(at.z - one.z, at.x - one.x)
+    for (const turn of OFFS) {
+      const to = { x: at.x + 4 * cos(away + turn), z: at.z + 4 * sin(away + turn) }
+      if (this.laid([to], SCOUT.steep)) yield to
+    }
   }
   private round(): TrailWorld {
     const { world, rey, beside } = this, least = min(SCOUT.room + .3, gap(this.at, rey) - .05)
@@ -600,8 +610,14 @@ function goAlong(world: ScoutWorld, course: Course, from: ScoutState, rey: Spot,
   const straight = found.path
   if (places) {
     for (const wide of [tight, undefined]) if (!found.arrives) judge(course.way(along, [...places, at, beyond], SCOUT.steep, 0, wide), places.length)
-    // From a stop it gets through closer gaps.
-    if (!moving && !found.arrives) judge(course.laid([...places, at], SCOUT.steep), 0)
+    // From a stop it gets through closer gaps, and the first part of a way is enough: it asks again before that ends.
+    if (!moving && !found.arrives) judge(course.laid([...places, at], SCOUT.steep, true), 0)
+    // One of its own lies right beside it, and the way leads past there. A few metres off from them first.
+    if (!moving && !found.arrives) for (const first of course.offs()) {
+      const rest = world.back!.between(first, at)
+      if (rest) judge(course.laid([first, ...rest, at], SCOUT.steep, true), 0)
+      if (found.arrives) break
+    }
   }
   const { path } = found
   if (!path) return false
@@ -612,10 +628,13 @@ function goAlong(world: ScoutWorld, course: Course, from: ScoutState, rey: Spot,
   const keeps = SCOUT.keeps + (path === straight ? .4 : 2.9)
   let metres = min(path.s[path.s.length - 1], speed * keeps + speed * speed / (2 * skid) + ROUND)
   while (world.back && metres > 0 && !world.back.reaches(onTrail(path, metres, spot))) metres -= 4
-  return metres > 0 && course.roll(path, metres, speed, runs ? SCOUT.dash : SCOUT.gain, skid, runs)
+  // A way that ends short of them has to lead somewhere. Curling up for a step or two would only keep it there.
+  return metres > (found.arrives ? 0 : LEADS_ON) && course.roll(path, metres, speed, runs ? SCOUT.dash : SCOUT.gain, skid, runs)
 }
 /** The bend it takes while it is still faster than it rolls beside somebody who walks. */
 const swings = (speed: number) => speed > SCOUT.fastest + .1 ? speed * speed / (2 * SWINGS) : undefined
+const LEADS_ON = 10
+const OFFS = Array.from({ length: 24 }, (_, k) => (k % 2 ? -1 : 1) * Math.ceil(k / 2) * PI / 12)
 /** How hard it swings round at speed, metres a second each second. */
 const SWINGS = 32
 const ahead = (p: Spot, dx: number, dz: number, metres: number): Spot => ({ x: p.x + dx * metres, z: p.z + dz * metres })

@@ -131,11 +131,12 @@ export function trail(world: TrailWorld, from: Spot, way: Spot | undefined, plac
 
 /**
  * Straight from place to place, with every corner rounded on the inside. For a way that is known to be free: nothing
- * steps aside here. Undefined where something is in the way all the same.
+ * steps aside here. Undefined where something is in the way all the same, or, `partly`, the way up to there.
  */
-export function laid(world: TrailWorld, places: readonly Spot[], steep: number): Trail | undefined {
+export function laid(world: TrailWorld, places: readonly Spot[], steep: number, partly = false): Trail | undefined {
   const xs = [places[0].x], zs = [places[0].z]
   let x = xs[0], z = zs[0]
+  let short = false
   const line = (tx: number, tz: number) => {
     const d = hypot(tx - x, tz - z), n = Math.round(d / TRAIL_STEP)
     for (let k = 1; k <= n; k++) { xs.push(x + (tx - x) * k / n); zs.push(z + (tz - z) * k / n) }
@@ -150,7 +151,7 @@ export function laid(world: TrailWorld, places: readonly Spot[], steep: number):
     const turn = Math.atan2(ux * vz - uz * vx, ux * vx + uz * vz), half = Math.tan(Math.abs(turn) / 2)
     if (half < .02) { line(p.x, p.z); continue }
     // Right back on itself is no bend for a ball.
-    if (half > 6) return
+    if (half > 6) { if (partly) { line(p.x, p.z); short = true; break } return }
     // As wide a bend as there is room for, and a tighter one where something stands inside it.
     let bent = false
     for (let radius = min(BEND, .48 * min(a, b) / half); radius >= .6 && !bent; radius *= .7) {
@@ -169,17 +170,20 @@ export function laid(world: TrailWorld, places: readonly Spot[], steep: number):
       xs.push(...ax); zs.push(...az)
       x = px; z = pz
     }
-    if (!bent) return
+    if (!bent) { if (partly) { line(p.x, p.z); short = true; break } return }
   }
   const s = [0]
   let y = world.ground(xs[0], zs[0])
   for (let i = 1; i < xs.length; i++) {
     const step = hypot(xs[i] - xs[i - 1], zs[i] - zs[i - 1]), h = world.ground(xs[i], zs[i])
-    if (!crosses(world, xs[i], zs[i], h, y, step, steep)) return
+    if (!crosses(world, xs[i], zs[i], h, y, step, steep)) {
+      if (!partly || i < 2) return
+      return { x: xs.slice(0, i), z: zs.slice(0, i), s, cut: true, passes: [] }
+    }
     s.push(s[i - 1] + hypot(step, h - y))
     y = h
   }
-  return xs.length > 1 ? { x: xs, z: zs, s, cut: false, passes: [s[s.length - 1]] } : undefined
+  return xs.length > 1 ? { x: xs, z: zs, s, cut: short, passes: short ? [] : [s[s.length - 1]] } : undefined
 }
 
 export interface OnTrail extends Spot { dx: number; dz: number }
