@@ -18,6 +18,7 @@ import { drain, LateJob, orTakenBack, type SliceStep } from '../../../core/slice
 import { CREATURE_SOUND_HOOVES, emitCreatureSound } from '../../creatureSounds'
 import { markStaticCurveTree } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
+import { comingOut } from '../../comingOut'
 import { worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
 import { freezeMatrix } from '../../staticMatrix'
@@ -135,6 +136,8 @@ export interface MountainGoatsHandle extends CastMember {
   mineral(group: CreatureGroup): SaltVisit | undefined
   readonly seams: ReadonlyMap<CreatureGroup, SaltVisit>
   prepareSeam(x: number, z: number): void
+  /** The same in pieces, for a crossing's exit. */
+  seamSteps(x: number, z: number): Generator<SliceStep, void>
 }
 
 /** What its head is asked to do, on its way there: `at` goes after `on`, which goes after what is asked. */
@@ -226,7 +229,8 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   const standalone = !('worldInView' in game)
   let background: LateJob | undefined
   const ready = new Map<CreatureGroup, SaltVisit>()
-  function prepareSeam(x: number, z: number) {
+  const prepareSeam = (x: number, z: number): void => drain(seamSteps(x, z))
+  function* seamSteps(x: number, z: number): Generator<SliceStep, void> {
     if (background || standalone) return
     // Each viewpoint can see one band. The final vehicle and the warm-up
     // camera can be on different shelves after a resume or a meet link.
@@ -242,11 +246,13 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
     }
     include(x, z)
     const eye = camera.position
-    if (eye.x || eye.y || eye.z) include(eye.x, eye.z)
-    for (const { p } of game.pendingResumes?.() ?? []) include(p[0], p[2])
+    if (!comingOut()) {
+      if (eye.x || eye.y || eye.z) include(eye.x, eye.z)
+      for (const { p } of game.pendingResumes?.() ?? []) include(p[0], p[2])
+    }
     if (covered.size) {
-      bodies.now()
-      drain(laySeams([...covered]))
+      yield* bodies.steps()
+      yield* laySeams([...covered])
     }
     const others = places.groups.filter(group => !covered.has(group))
     background = new LateJob((function* () {
@@ -506,7 +512,8 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
     const reach = faunaRange.value, range = (mobile ? 130 : 220) * reach, near = (mobile ? 6 : 9) * reach, mid = (mobile ? 18 : 30) * reach
     const gathered = gather(eye, range, frozen)
     if (!standalone && !frozen && game.worldInView && !game.isPreEntry?.()) {
-      if (!background) prepareSeam(eye.x, eye.z)
+      // Behind a crossing's picture the terrain asks, for the exit: this eye may still be in the other world.
+      if (!background && !comingOut()) prepareSeam(eye.x, eye.z)
       if (background && !background.done && game.landingSettled !== false) {
         void background.queued(1, () => !disposed && game.worldInView && game.landingSettled !== false)
       }
@@ -866,7 +873,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   if (!warming || !('worldInView' in game)) yield* bodies.steps()
   update(0)
   return {
-    update, dispose, stays, reseat, bands: () => bands, mineral: group => sites.get(group), seams: sites, prepareSeam, whereabouts,
+    update, dispose, stays, reseat, bands: () => bands, mineral: group => sites.get(group), seams: sites, prepareSeam, seamSteps, whereabouts,
     *grounds() { for (const home of places.homes) yield* home.grounds() },
     round: () => places.homes.map(home => home.reserved),
   }

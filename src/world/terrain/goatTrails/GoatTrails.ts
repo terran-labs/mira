@@ -22,6 +22,7 @@ import { defineParam } from '../../../../shared/params'
 import { nearestImage, wrapDistance } from '../../../../shared/wrap'
 import { drain, LateJob, type SliceStep } from '../../../core/sliced'
 import { fastNoise3, shaderF16Enabled } from '../../../core/shaderF16'
+import { EXIT_ROOM, comingOut } from '../../comingOut'
 import { worldPeople } from '../../people'
 import { seaLevel } from '../../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
@@ -275,7 +276,8 @@ export class GoatTrails {
   private nearTrail(camera: T.Camera | undefined, margin = 0, arrival?: { x: number; z: number }): boolean {
     if (!camera || !this.chunkCenters.length) return false
     const size = this.sampler.data.size
-    const far = goatTrailReach.value + CHUNK + margin
+    const far = goatTrailReach.value + CHUNK + margin, exit = comingOut()
+    if (exit) return this.chunkCenters.some(({ cx, cz }) => wrapDistance(cx, cz, exit.x, exit.z, size) < far)
     const eye = camera.getWorldPosition(scratch)
     const eyePlaced = eye.x !== 0 || eye.y !== 0 || eye.z !== 0
     const driver = worldPeople()[0]
@@ -345,14 +347,17 @@ export class GoatTrails {
     return this.ribbons.covered(next, 'Goat trails', 2)
   }
 
-  finishEntry(arrival?: { x: number; z: number }, goats?: MountainGoatsHandle): void {
+  finishEntry(arrival?: { x: number; z: number }, goats?: MountainGoatsHandle): void { drain(this.entrySteps(arrival, goats)) }
+
+  /** `finishEntry` in pieces, for a crossing: its exit counts then, and not where the camera stands. */
+  *entrySteps(arrival?: { x: number; z: number }, goats?: MountainGoatsHandle): Generator<SliceStep, void> {
     if (!this.ribbons || this.ribbons.done) return
     const eye = this.lastCamera?.getWorldPosition(scratch)
     const eyePlaced = !!eye && (eye.x !== 0 || eye.y !== 0 || eye.z !== 0)
     // A restored vehicle or a link can land beyond the warm-up camera. The salt
     // patch needs the ordinary ribbon even if that ribbon lies out of sight.
-    if (eyePlaced && !goats?.seams.size && !this.nearTrail(this.lastCamera, 0, arrival)) return
-    this.ribbons.now()
+    if ((eyePlaced || comingOut()) && !goats?.seams.size && !this.nearTrail(this.lastCamera, comingOut() ? EXIT_ROOM : 0, arrival)) return
+    yield* this.ribbons.steps()
   }
 
   private rebuild(camera: T.Camera, defer: boolean): void {

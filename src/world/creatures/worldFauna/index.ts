@@ -13,6 +13,7 @@ import { hourWhere } from '../../sky/hourWhere'
 import { planCreatureSteps, type CreatureMember, type CreaturePlan, type CreatureWorld, type GroupSpec } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../pose'
 import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitSteps, advanceVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
+import { EXIT_ROOM, comingOut } from '../../comingOut'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { creatureRoom, followCreatureTrip, proposeCreatureTrip, sendChosenTrip, type CreatureTripState } from '../events'
 import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT } from '../../../../shared/creatureEvents'
@@ -945,6 +946,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       return dist2W(x, z, frame.origin.x, frame.origin.z) + dy * dy < (inletRadius + margin) ** 2
         || dist2W(x, z, frame.lake.centre.x, frame.lake.centre.z) + dy * dy < (lakeRadius + margin) ** 2
     }
+    const exit = comingOut()
+    if (exit) return inRange(exit.x, exit.y, exit.z)
     const eye = camera.position
     if (Number.isFinite(eye.x + eye.y + eye.z) && inRange(eye.x, eye.y, eye.z)) return true
     const driver = worldPeople()[0]
@@ -1789,8 +1792,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     }
     shown = Number.NaN
   }
-  // Tools without a loading cover expect to leave with fully posed animals.
-  if (!warming || worn) yield* bodies.steps()
+  // Tools without a loading cover expect to leave with fully posed animals, and a crossing finds them ready at its exit.
+  if (!warming || worn || (comingOut() && nearValley(EXIT_ROOM))) yield* bodies.steps()
   update(0)
   /** `otter`, the grown one, and `otter:1`, the young one, on their own round of the lake: a link's lens swims along with one (#1065). */
   function whereabouts(animal: string, t: number): Whereabouts | undefined {

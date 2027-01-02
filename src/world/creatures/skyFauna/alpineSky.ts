@@ -22,6 +22,7 @@ import { faunaRange } from '../../../../shared/faunaParams'
 import { worldLavaAltitude, worldSeed } from '../../../../shared/params'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { curveDrop, markStaticCurveTree } from '../../curve'
+import { EXIT_ROOM, comingOut } from '../../comingOut'
 import { worldPeople } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
 import { freezeMatrix } from '../../staticMatrix'
@@ -335,9 +336,11 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
 
   const nearBird = (eyePos: { x: number; y: number; z: number }, limit: number): boolean => {
     if (!(limit > 0)) return false
-    const eyePlaced = eyePos.x !== 0 || eyePos.y !== 0 || eyePos.z !== 0
-    const driver = worldPeople()[0]
-    const resumes = [...(game.pendingResumes?.() ?? [])]
+    const exit = comingOut()
+    if (exit) eyePos = exit
+    const eyePlaced = !!exit || eyePos.x !== 0 || eyePos.y !== 0 || eyePos.z !== 0
+    const driver = exit ? undefined : worldPeople()[0]
+    const resumes = exit ? [] : [...(game.pendingResumes?.() ?? [])]
     if (!eyePlaced && !driver && resumes.length === 0) return false
     const t = Number.isFinite(shown) ? shown : dayNow()
     const nearPos = (x: number, y: number, z: number, bx: number, by: number, bz: number) => {
@@ -378,8 +381,9 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   }
   const warming = typeof game.add === 'function'
   if (warming) game.add(warmUp, 'Sky life warm-up')
-  // Nobody else will open a cover for them.
-  if (!warming || worn) yield* bodies.steps()
+  // Nobody else will open a cover for them, nor for those in sight of a crossing's exit.
+  const exit = comingOut()
+  if (!warming || worn || (exit && nearBird(exit, 160 * faunaRange.value + EXIT_ROOM))) yield* bodies.steps()
 
   // One registry id per species, so a pair or a flock shares a Field guide page (#885) and a
   // later family's eagle cannot collide with this one: 'Raven third' is 'alpine-raven'.

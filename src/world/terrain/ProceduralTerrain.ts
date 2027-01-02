@@ -30,6 +30,7 @@ import { ClipmapField, GroundReader } from './clipmapField'
 import { currentFootGround, setFootGround } from './vegBlend'
 import { updateGroundPatch, type GroundPatch } from './groundPatch'
 import { curveParam, syncCurveObject, updateCurve } from '../curve'
+import { comesOutAt, comingOut } from '../comingOut'
 import { localTerrainCeiling, updateGroundClearance } from './limbEase'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import { geographyOf, type GeographyPlace } from '../guide/geography'
@@ -431,7 +432,7 @@ export class ProceduralTerrain implements Terrain {
     this.fauna?.update(this.animalsAt)
     this.colony?.draw(this.colonyFrame)
     this.colonyFrame = 0
-    this.goatTrails?.update(this.fauna?.goats?.bands(), this.game.camera, this.game.worldInView)
+    this.goatTrails?.update(this.fauna?.goats?.bands(), this.game.camera, this.game.worldInView && !comingOut())
     this.goatTrails?.wearSeams?.(this.fauna?.goats)
   }
   private fauna?: CastHandle
@@ -744,7 +745,7 @@ export class ProceduralTerrain implements Terrain {
     }
     this.goatTrails ??= new GoatTrails(this.game.scene, this.sampler, { at: (x, z) => this.snowAt(x, z), sun: this.sunDirScratch })
     if (reshaped) this.goatTrails.snowMoved()
-    this.goatTrails.update(bands, this.game.camera, reshaped || this.game.worldInView)
+    this.goatTrails.update(bands, this.game.camera, reshaped || (this.game.worldInView && !comingOut()))
   }
 
   private dropFauna(): void {
@@ -1833,6 +1834,15 @@ export class ProceduralTerrain implements Terrain {
     this.seam = followers
   }
 
+  /** What an entry does for the goats as its cover lifts (`prepareArrivalColliders`), a piece at a time behind a crossing's picture. The grass is planted later, round the worn ground. */
+  private *goatExitSteps(x: number, z: number): Generator<SliceStep, void> {
+    const goats = this.fauna?.goats, trails = this.goatTrails
+    if (!goats || !trails) return
+    yield* goats.seamSteps(x, z)
+    yield* trails.entrySteps({ x, z }, goats)
+    trails.wearSeams(goats)
+  }
+
   prepareArrivalColliders(x: number, z: number): void {
     // If shader preparation timed out, finish the remaining slices before the cover lifts.
     const goats = this.fauna?.goats
@@ -2369,7 +2379,7 @@ export class ProceduralTerrain implements Terrain {
    * piece at a time: finished in one go it would stop the picture for as long as all that is left takes.
    */
   spreadSlowWork(on: boolean, covered?: () => boolean): void {
-    if (!on) this.finishPart?.(false)
+    if (!on) { this.finishPart?.(false); comesOutAt(null) }
     this.crossingCovered = on ? covered : undefined
     this.spreadsLast = !on && !this.ready
     this.spreadsSlowWork = on || this.spreadsLast
@@ -3249,9 +3259,12 @@ export class ProceduralTerrain implements Terrain {
     else this.glacialFlora.rebuild()
     this.fireRefresh?.drop()
     if (pause && !watched) yield
-    if (covered()) {
-      const p = this.data.worldArch?.pose.p
-      yield* this.underCover(this.faunaSteps(null, p && { x: p[0], z: p[2] }))
+    // Where the driver comes out: at the ring, or at the pad of a room that has none.
+    const ring = this.data.worldArch?.pose.p, at = !covered() ? null : ring ? { x: ring[0], y: ring[1], z: ring[2] } : this.materializationPoint().position
+    comesOutAt(at && { x: at.x, y: at.y, z: at.z })
+    if (at) {
+      yield* this.underCover(this.faunaSteps(null, { x: at.x, z: at.z }))
+      yield* this.underCover(this.goatExitSteps(at.x, at.z))
     } else if (crossing) drain(this.faunaSteps())
     else if (watched) { yield* this.faunaSteps(changed); yield }
     // Under the galaxy, yield for input and cancellation without spending a
@@ -5090,6 +5103,7 @@ export class ProceduralTerrain implements Terrain {
 
   dispose(): void {
     this.finishPart?.(true)
+    comesOutAt(null)
     this.disposed = true
     if (this.colonyLifetime) this.game.remove(this.colonyLifetime)
     this.dropColony()

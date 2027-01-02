@@ -1,6 +1,7 @@
 import { PerspectiveCamera, Scene } from 'three/webgpu'
 import { params } from '../../shared/params'
 import { applyPlanet } from '../../src/world/planets'
+import { comingOut } from '../../src/world/comingOut'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { Volcanics } from '../../src/world/terrain/volcanics'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -323,6 +324,40 @@ describe('a staged terrain rebuild', () => {
     }
     expect(unseen.wake(null, 0)).toBe(true)
     expect([made, solid()]).toEqual([5, 5])
+  }, 60_000)
+
+  /** With the goats' worn rock and their trail, which an ordinary entry finishes as its cover lifts. Also in a room with no ring. */
+  it('tells the animals where a covered crossing comes out, and forgets it with the picture', async () => {
+    await initPhysics()
+    const rebuild = (how: 'plain' | 'covered' | 'interrupted') => {
+      const world = createWorld(9.81), seen: string[] = []
+      const say = (what: string, at: { x: number; z: number } | null = comingOut()) => { seen.push(`${what} ${at ? `${at.x} ${at.z}` : '-'}`) }
+      const goats = { bands: () => undefined, *seamSteps(x: number, z: number) { say('seam', { x, z }); yield; say('laid') } }
+      const t = page({ game: { world }, building: 1, prepare() {}, materializationPoint: () => ({ position: { x: 5, y: 6, z: 7 }, heading: 0 }),
+        *faunaSteps(this: object, _: unknown, at: { x: number; z: number } | null = null) {
+          say('cast'); say('told', at); yield
+          Object.assign(this, { fauna: { goats }, goatTrails: { *entrySteps() { say('trail') }, wearSeams() { seen.push('worn') } } })
+        } })
+      t.unseen = new UnseenSolids(world)
+      if (how !== 'plain') t.spreadSlowWork(true, () => true)
+      const steps = t.rebuildSteps(1)
+      try {
+        while (!seen.some(s => s.startsWith('seam')) && !steps.next().done) { /* reach the goats */ }
+        if (how === 'interrupted') t.spreadSlowWork(false)
+        else for (const _ of steps) { /* to the end */ }
+        if (how === 'covered') { expect(comingOut()).not.toBeNull(); t.spreadSlowWork(false) }
+        expect(comingOut()).toBeNull()
+      } finally {
+        steps.return(undefined)
+        world.free()
+      }
+      return seen
+    }
+    const covered = ['cast 5 7', 'told 5 7', 'seam 5 7', 'laid 5 7', 'trail 5 7', 'worn']
+    expect(rebuild('covered')).toEqual(covered)
+    // What was begun is finished while the picture still stands.
+    expect(rebuild('interrupted')).toEqual(covered)
+    expect(rebuild('plain').filter(s => !s.endsWith(' -'))).toEqual([])
   }, 60_000)
 
   it('keeps colliders made in an update asleep until shown', async () => {
