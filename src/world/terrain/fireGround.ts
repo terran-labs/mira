@@ -1,21 +1,41 @@
-import { Vector3 } from 'three/webgpu'
-import { Fn, If, cos, float, max, mix, sin, smoothstep, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Vector3, Vector4 } from 'three/webgpu'
+import { Fn, If, cos, float, max, mix, renderGroup, sin, smoothstep, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { params } from '../../../shared/params'
+import { effectiveGroundCoverGridN } from '../../core/captureLimits'
 import type { GroundNode } from './material'
 import { fireGroundLook } from './pbrTerrainPackRegistry'
 import { fireLook, greenCover, type FireLook } from './fireLook'
 
 // Sample the planting rule at its two elevation limits. The same shader
 // and pack serve open groves, dense fern beds and exposed cut banks.
-const strata: Record<FireLook, number> = { A: .19, B: .12, C: 1 }
+const ground: Record<FireLook, { beds: number; humus: number }> = {
+  A: { beds: 1 / 3, humus: .57 },
+  B: { beds: 1 / 3, humus: 1 },
+  C: { beds: 1, humus: 1 },
+}
 const look = fireLook()
 const ridge = greenCover(1, 1, 78, look)
-const floorLook = uniform(new Vector3(ridge, greenCover(1, 1, 18, look) - ridge, strata[look]))
+const floorLook = uniform(new Vector4(ridge, greenCover(1, 1, 18, look) - ridge, ground[look].beds, ground[look].humus))
+// Area weighted colour of the far sierraFern, including its planting
+// tint and the shade cast by overlapping fronds at the edge of the stand.
+const fernColour = uniform(new Vector3(.02196, .07084, .00754))
+// Match GroundCover's live budget and its last possible frond, including
+// expanded capture grids. A change of quality never rebuilds the material.
+const plantBudget = new Vector3()
+const value = (id: string) => Number(params.get(id)?.value ?? 0)
+const plants = uniform(plantBudget).setGroup(renderGroup).onRenderUpdate(() => {
+  const amount = value('cover.density') > 0 ? value('terrain.groundCover') * value('terrain.flowers')
+    * value('cover.flowers') * value('cover.undergrowth') : 0
+  const reach = effectiveGroundCoverGridN(64, 1.6) * .8 * .95 * (value('cover.reach') || 1)
+  return plantBudget.set(reach, amount, look === 'A' ? 1 : 0)
+})
 
 export interface FireFloor {
   at: GroundNode
   distance: GroundNode
   shade: GroundNode
   litter: GroundNode
+  fernBed: GroundNode
 }
 
 /** Linear reflectance of the forest floor and the fraction of fine detail
@@ -34,9 +54,12 @@ function fireEarth(floor: FireFloor, soil: GroundNode, bank: GroundNode, slope: 
       const stain = drift.mul(.25).add(swale.mul(.21)).add(big.mul(.52)).add(mid.mul(.36)).toVar()
       const fleck = fine.mul(grain).toVar()
       const rust = smoothstep(.38, .78, stain.add(fleck.mul(.26)))
-      const moss = smoothstep(.12, .65, hollow.mul(.83).add(shade.mul(.44)).sub(stain.mul(.63)).add(fleck.mul(.32)))
-      const earth = mix(vec3(...fireGroundLook.colour[2]), vec3(.069, .029, .014), rust).toVar()
-      earth.assign(mix(earth, vec3(.023, .038, .012), moss))
+      // Moss needs all three conditions: a shaded hollow and a small tuft.
+      // A dark patch between fronds must still read as humus.
+      const moss = smoothstep(.24, .62, hollow).mul(smoothstep(.46, .89, shade))
+        .mul(smoothstep(.44, .67, fleck.sub(mid.mul(.11))))
+      const earth = mix(vec3(...fireGroundLook.colour[2]), vec3(.059, .028, .016), rust).mul(floorLook.w).toVar()
+      earth.assign(mix(earth, vec3(.012, .017, .008), moss))
       const leaves = smoothstep(.17, .54, fleck.add(mid.mul(.15))).mul(litter).mul(grain)
       earth.assign(mix(earth, vec3(.122, .094, .049), leaves))
 
@@ -44,26 +67,46 @@ function fireEarth(floor: FireFloor, soil: GroundNode, bank: GroundNode, slope: 
       // in metres so they thin away instead of flickering on distant cliffs.
       const face = smoothstep(.176, .241, slope).toVar()
       If(face.greaterThan(0), () => {
-        const height = at.y.add(drift.mul(1.6)).add(swale.mul(.39)).add(big.mul(.84)).add(fleck.mul(.11))
+        // In a gully the exposed beds slump downslope and are locally
+        // buried by loose soil. Let each bed thin at a different place.
+        const fold = swale.mul(.48).add(mid.mul(.82)).clamp(-1, 1).toVar()
+        const slip = mid.add(fleck.mul(.16)).add(hollow.mul(.62)).sub(swale.mul(.25)).toVar()
+        const slump = smoothstep(.33, .53, slip)
+        const gully = smoothstep(.43, .75, slip.add(hollow.mul(.34))).toVar()
+        const height = at.y.add(drift.mul(1.6)).add(swale.mul(.39)).add(big.mul(.84))
+          .add(fleck.mul(.11)).add(slump.mul(.85))
         const bed = height.mul(1 / 6.8).fract().toVar()
         const blur = foot.mul(.11).add(.009).min(.14).toVar()
-        const strip = (centre: number, width: number) => {
+        const strip = (centre: number, width: GroundNode) => {
           const offset = bed.sub(centre).abs()
-          return smoothstep(blur.negate(), blur, float(width).sub(offset)).mul(float(width).div(blur).min(1))
+          return smoothstep(blur.negate(), blur, width.sub(offset)).mul(width.div(blur).min(1))
         }
-        const layer = mix(vec3(.046, .034, .042), vec3(.032, .016, .011), strip(.43, .194)).toVar()
-        layer.assign(mix(layer, vec3(.115, .041, .018), strip(.78, .122)))
-        layer.assign(mix(layer, vec3(.205, .161, .099), strip(.652, .023)))
-        layer.assign(mix(layer, vec3(.008, .007, .009), strip(.21, .036)))
-        earth.assign(mix(earth, layer, face.mul(floorLook.z)))
+        const ash = smoothstep(-.25, .32, fold.add(big.mul(.31))).mul(.021)
+        const layer = mix(vec3(.046, .034, .042), vec3(.032, .016, .011), strip(.43, fold.mul(.049).add(.185))).toVar()
+        layer.assign(mix(layer, vec3(.077, .032, .020), strip(.78, mid.mul(.054).add(.114))))
+        layer.assign(mix(layer, vec3(.205, .161, .099), strip(.652, ash)))
+        layer.assign(mix(layer, vec3(.008, .007, .009), strip(.21, fold.mul(-.014).add(.036))))
+        earth.assign(mix(earth, layer, face.mul(floorLook.z).mul(gully.oneMinus())))
       })
-      // Match greenCover at the handover to the fern albedo (#516d38).
-      const low = smoothstep(18, 78, at.y).oneMinus()
-      const cover = smoothstep(.16, .74, bank).mul(smoothstep(.76, .96, slope.oneMinus()))
-        .mul(floorLook.x.add(floorLook.y.mul(low)))
-      const green = cover.mul(smoothstep(17, 52, distance)).mul(litter.mul(-.68).add(1))
-      const colour = mix(earth, vec3(.0823, .1529, .0395), green)
-      out.assign(vec4(colour.mul(stain.mul(.34).add(1)), grain))
+      earth.mulAssign(stain.mul(.34).add(1))
+      // Never tint the bare ground visible between the real fronds.
+      If(distance.greaterThan(plants.x).and(floor.fernBed.greaterThan(0)), () => {
+        const low = smoothstep(18, 78, at.y).oneMinus()
+        const cover = smoothstep(.16, .74, bank).mul(smoothstep(.84, .96, slope.oneMinus()))
+          .mul(floorLook.x.add(floorLook.y.mul(low))).mul(plants.y).mul(floor.fernBed)
+          .mul(mix(float(1), litter, plants.z)).toVar()
+        // Cross two warped runs of fronds (4 and 7 m) with the 20 m
+        // swales. The same gaps break up the sides and the interior.
+        const detail = smoothstep(.6, 3, foot).oneMinus()
+        const curl = sin(at.xz.dot(vec2(1.35, .72)).add(mid.mul(5)).add(swale.mul(2))).mul(detail).toVar()
+        const tuft = sin(at.xz.dot(vec2(-.63, .67)).add(big.mul(7)).add(curl)).mul(detail).toVar()
+        const gaps = curl.mul(.23).add(tuft.mul(.16)).add(mid.mul(.18)).add(swale.mul(.17)).add(.5)
+        const filled = smoothstep(-.08, .08, cover.mul(.66).add(.08).sub(gaps)).mul(cover.mul(2).min(1))
+        const tone = curl.mul(-.20).add(tuft.mul(.07)).sub(mid.mul(.36)).add(swale.mul(.19)).add(1)
+        const beyond = smoothstep(plants.x, plants.x.add(14), distance)
+        earth.assign(mix(earth, fernColour.mul(tone), filled.mul(beyond)))
+      })
+      out.assign(vec4(earth, grain))
     })
     return out
   })().toVar()
