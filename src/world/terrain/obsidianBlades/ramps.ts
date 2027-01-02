@@ -65,21 +65,33 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
   let returning = false
 
   // A long flight can clear the intended river and find another one.
-  // Keep those crossings, but find at least one exit onto open land.
+  // Require every active river launch to keep 30 m of dry rollout past
+  // the heaviest unboosted landing envelope (#2170).
   function dryExit(s: Shelf) {
     const c = s.corridor
     if (!c) return false
     let end = c.fullEnd
     const range = stockLaunchSpeedSquared(c.speed ** 2, c.run) / worldGravity.def.default
-    for (let d = c.gap; d <= end; d += cell) {
-      const x = s.x + d * s.dirX, z = s.z + d * s.dirZ
+    for (let d = c.gap; ; d += cell) {
+      const atD = Math.min(d, end)
+      const x = s.x + atD * s.dirX, z = s.z + atD * s.dirZ
       if (Math.max(Math.abs(x), Math.abs(z)) >= half - cell) return false
       const k = Math.round((z + half) / cell) * n + Math.round((x + half) / cell)
       if (taken[k] === 1 || heights[k] < 1) return false
+      // Rivers and pools already carry lateral padding in `taken`; pad low
+      // sea-level lava the same way so a drifting landing stays dry.
+      if (atD >= c.gap + (returning ? 5 : 0)) {
+        for (const side of [-4, 4]) {
+          const sx = x + side * s.dirZ, sz = z - side * s.dirX
+          if (Math.max(Math.abs(sx), Math.abs(sz)) >= half - cell) return false
+          if (heights[Math.round((sz + half) / cell) * n + Math.round((sx + half) / cell)] < 1) return false
+        }
+      }
       // A rising bank can intersect every launch angle well before the
       // flat-ground range. Still clear scenery over the entire corridor.
-      if (returning && d + 30 < end &&
-        sample.heightAt(x, z) > s.ground + s.rise + 2 + .5 * (range - d * d / range)) end = d + 30
+      if (atD + 30 < end &&
+        sample.heightAt(x, z) > s.ground + s.rise + 2 + .5 * (range - atD * atD / range)) end = atD + 30
+      if (d >= end) break
     }
     return true
   }
@@ -160,6 +172,19 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
       grade = Math.max(-.24, grade - .12, Math.min(downhill ? 0 : .24, grade + .12, want))
       line.push(line[j - 1] + cell * grade)
     }
+    if (s.corridor) {
+      // Shave convex crests so fast heavy vehicles stay planted into the ramp toe
+      // instead of launching early off an approach hump (#2170).
+      const maxCrest = .004 * cell * cell
+      for (let pass = 0; pass < nSteps; pass++) {
+        let moved = false
+        for (let j = 1; j < line.length - 1; j++) {
+          const capY = .5 * (line[j - 1] + line[j + 1]) + maxCrest
+          if (line[j] > capY) { line[j] = capY; moved = true }
+        }
+        if (!moved) break
+      }
+    }
     // Both rasters visit increasing grid indices, so the overlap
     // needs a single cursor and no grid-sized scratch buffer.
     let deck = 0
@@ -183,7 +208,7 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
         const shift = heights[k] - original + weight * apronShift(target - heights[k])
         patch.push(k)
         before.push(heights[k])
-        heights[k] = original + apronShift(shift)
+        heights[k] = Math.max(1, original + apronShift(shift))
       }
     }
     const first = s.corridor ? s.length : 0
@@ -198,6 +223,12 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
     // A fractional run begins between the samples taken from the toe.
     if (s.corridor) for (let d = s.corridor.run; d >= first; d--) {
       if (!sound(d)) return false
+    }
+    // Reject unshavable ridges on the fast run-up that still unload heavy suspensions.
+    if (s.corridor) {
+      for (let d = start; d <= s.corridor.run - 12; d += cell) {
+        if (at(d) - .5 * (at(d - 12) + at(d + 12)) > 1.25) return false
+      }
     }
     return true
   }
@@ -240,6 +271,16 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
           if (!taken[k] && !held?.[k] && roadDist[k] >= ROAD_FLAT_HALF && heights[k] >= 1) continue
           const u = i * cell - half - x, v = j * cell - half - z
           if (sign * (dx * u + dz * v) >= gap - 4 && Math.abs(dz * u - dx * v) <= width / 2 + 2) return false
+        }
+        // Fast exact pre-probe: dryExit always needs at least 30 m past the far edge.
+        if (needDryExit) {
+          for (let d = 0; d <= 30; d += cell) {
+            const offset = -sign * (gap + d)
+            const px = x + dx * offset, pz = z + dz * offset
+            if (Math.max(Math.abs(px), Math.abs(pz)) >= half - cell) return false
+            const k = Math.round((pz + half) / cell) * n + Math.round((px + half) / cell)
+            if (taken[k] === 1 || heights[k] < 1) return false
+          }
         }
       }
     }
@@ -318,7 +359,7 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
     }
     patch.length = before.length = 0
     if ((landing !== -1 && !fit(a, 2 * gap, !landing)) || (landing !== 1 && !fit(b, 2 * gap, !landing))
-      || (needDryExit && !dryExit(a) && !dryExit(b))
+      || (river && needDryExit && ((a.corridor && !dryExit(a)) || (b.corridor && !dryExit(b))))
       || !approach(a, b) || !approach(b, a) || (returning && !clearToe(a))) {
       for (let i = patch.length - 1; i >= 0; i--) heights[patch[i]] = before[i]
       for (let i = 0; i < cells.length; i++) heights[cells[i]] = old[i]
@@ -383,17 +424,37 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
       taken.fill(1, j * n + Math.max(0, ix0 - 1), j * n + Math.min(n, ix0 + nx + 1))
     }
   }
+  if (lava.lake) disc(lava.lake.x, lava.lake.z, lava.lake.radius + 7)
 
   // Try both directions before giving up either lip. If just one
   // bank is sound, slide the midpoint to fit the receiving slope.
   let placed = 0
   function crossing(x: number, z: number, u: number, v: number, preferred: boolean) {
+    const turns = preferred ? [0, .24, -.24, .46, -.46, .62, -.62] : [0, .24, -.24]
     for (const landing of [0, 1, -1]) {
-      for (const turn of preferred ? [0, .24, -.24, .46, -.46] : [0, .24, -.24]) {
+      for (const turn of turns) {
         const norm = Math.sqrt((u * u + v * v) * (1 + turn * turn))
         const dx = (u + v * turn) / norm, dz = (v - u * turn) / norm
         for (const gap of [22, 18, 26, 30]) {
           if (cap(x, z, dx, dz, gap, 22, true, landing)) return true
+        }
+      }
+      // If a two-way crossing hits a second lava hazard straight ahead, slide
+      // slightly along the river before dropping to a one-way bank (#2170).
+      if (landing === 0 && preferred) {
+        const len = Math.sqrt(u * u + v * v)
+        if (len > 0) {
+          const tx = -v / len, tz = u / len
+          for (const along of [16, -16]) {
+            const sx = x + along * tx, sz = z + along * tz
+            for (const turn of [0, .35, -.35]) {
+              const norm = Math.sqrt((u * u + v * v) * (1 + turn * turn))
+              const dx = (u + v * turn) / norm, dz = (v - u * turn) / norm
+              for (const gap of [22, 18, 26]) {
+                if (cap(sx, sz, dx, dz, gap, 22, true, 0)) return true
+              }
+            }
+          }
         }
       }
     }
@@ -409,6 +470,7 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
   }
 
   const wanted = Math.max(2, riverLips / 2)
+  needDryExit = true
   for (let i = 0; i < riverLips; i += 2) {
     const a = ledges[i], b = ledges[i + 1]
     if (crossing((a.x + b.x) / 2, (a.z + b.z) / 2, a.dirX, a.dirZ, true)) placed++
@@ -416,7 +478,7 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
   // Search along the stream only for missing crossings.
   function fill(target: number, narrow = false) {
     for (const { points } of lava.rivers) {
-      for (let i = 4; i < points.length - 4 && placed < target; i++) {
+      for (let i = 4; i < points.length - 4 && placed < target; i += narrow && placed >= 2 ? 2 : 1) {
         const a = points[i - 3], b = points[i + 3], p = points[i]
         const u = b.z - a.z, v = a.x - b.x
         if (a.y - b.y > 6 || u * u + v * v < 1) continue
@@ -448,14 +510,16 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
     return false
   }
   if (placed < 2) fill(2)
-  if (result.some(dryExit)) {
-    if (placed >= 2) fill(wanted)
-  } else if (lava.rivers.length) {
-    needDryExit = true
-    fill(placed + 1, true)
-    needDryExit = false
-  }
+  if (placed < wanted) fill(wanted)
   if (placed < 2) fill(2, true)
+  if (placed < wanted) fill(wanted, true)
+  if (placed < 2) {
+    // Keep at least two buggy-safe river crossings even on cramped islands.
+    needDryExit = false
+    fill(2)
+    if (placed < 2) fill(2, true)
+  }
+  needDryExit = false
   dryLedges(ledges.length - 2 * placed + result.length)
 
   // Commit all the original sites first. The outward drive, its landing
@@ -554,7 +618,7 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
         const length = length2D(u, v)
         if (length < 1) continue
         const sign = u * s.dirX + v * s.dirZ > 0 ? -1 : 1
-        for (const turn of [0, .15, -.15, .3, -.3, .45, -.45]) {
+        for (const turn of [0, .15, -.15, .3, -.3, .45, -.45, .6, -.6]) {
           const norm = 1 / Math.sqrt(1 + turn * turn)
           const dx = -(s.dirX + s.dirZ * turn) * norm, dz = -(s.dirZ - s.dirX * turn) * norm
           if (sign * (dx * u + dz * v) < .6 * length) continue
