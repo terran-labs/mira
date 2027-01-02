@@ -202,19 +202,6 @@ export function greenhouse(body: StockParts, trimParts: StockParts, panes: Stock
     0
   )
   if (!near) return
-  trimParts.rings(
-    trim,
-    [0.574, 1.86, 2.103].map(y =>
-      [
-        [0.066, 0.004],
-        [0.099, 0.004],
-        [0.094, 0.019],
-        [0.074, 0.021],
-      ].map(([w, h]): Point => [w - outer(y), y, roof(y) + h])
-    ),
-    0
-  )
-  trimParts.box(trim, [0.044, 0.065, 0.038], [-0.85, 2.115, 1.271], 0.004)
   trimParts.box(dark, [1.83, 0.088, 0.048], [0, 2.164, 1.21], 0, [0, 0, 0], 0)
   trimParts.box(dark, [1.74, 0.046, 0.452], [0, -0.913, 1.367], 0, [0, 0, 0], 0)
   trimParts.box(dark, [1.064, 0.042, 0.672], [0, -0.913, 0.815], 0, [0, 0, 0], 0)

@@ -145,13 +145,18 @@ export const CYBER_BAJA_TYRE_HALF_WIDTH = 0.21
 export const BAJA_WHEEL_OUTSET = 0.14 - (CYBER_BAJA_TYRE_HALF_WIDTH - OFFROAD_SHAPE.tyreHalfWidth) * (1 + (BAJA_TYRE_SCALE - 1) * 0.5)
 export const BAJA_LIP = OFFROAD_SHAPE.hub.x + BAJA_WHEEL_OUTSET + CYBER_BAJA_TYRE_HALF_WIDTH + 0.037
 
-// Tuck the rear collision ramp into the rising skid. Only Behemoth has
-// the deep step beam, which reaches almost to the rolled edge of the arch.
+// Follow the folded shoulders at both wheel crowns and tuck the rear
+// collision ramp into the deep step beam. The cabin anchors stay fixed.
 const bumperZ = OFFROAD_TAIL - 0.24
+const rearCrown = 2.1
 const BAJA_SHAPE: CyberShape = {
   ...OFFROAD_SHAPE,
   stations: [
-    ...OFFROAD_SHAPE.stations.slice(0, -1),
+    ...OFFROAD_SHAPE.stations.slice(0, 2),
+    { ...OFFROAD_SHAPE.stations[2], belt: [BAJA_LIP, 1.034] },
+    ...OFFROAD_SHAPE.stations.slice(3, 5),
+    { z: rearCrown, belt: [BAJA_LIP, 1.034], top: [deckEdge(-rearCrown), deckHeight(-rearCrown)] },
+    OFFROAD_SHAPE.stations[5],
     { z: bumperZ, belt: [BAJA_LIP - 0.065, 0.65], top: [deckEdge(-bumperZ), deckHeight(-bumperZ)], sill: 0.435 },
     { ...OFFROAD_SHAPE.stations.at(-1)!, sill: 0.585 },
   ],

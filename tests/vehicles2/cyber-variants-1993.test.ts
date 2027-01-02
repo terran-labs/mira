@@ -6,7 +6,7 @@ import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { LEVIATHAN_CARRY } from '../../src/vehicles/cyber/leviathanCarry'
 import { CANTRAIL_WIDTH, deckEdge, OFFROAD_GLASS_END, OFFROAD_PEAK, OFFROAD_TAIL, sideGlassX } from '../../src/vehicles/cyber/shape'
-import { belt, roof } from '../../src/vehicles/cyber/variantPanels'
+import { belt, cowl, outer, roof } from '../../src/vehicles/cyber/variantPanels'
 import { loadCyberShape } from '../../src/vehicles/cyber/stockBase'
 import { lampPoseFor } from '../../src/vehicles/effects/lamps'
 import { detailDistances, mergedSurfaces, type VehicleDetail } from '../../src/vehicles/skins/mergeStatic'
@@ -33,6 +33,10 @@ function checkSideWindows(near: T.Object3D, carry: T.Matrix4, ground: number) {
       const y = -point.z, z = point.y
       const material = surfaces?.[surfaceId.getX(i)] ?? mesh.material
       const lining = material.name === 'cyber-interior-light'
+      // Leave the sight line between the windshield seals clear.
+      if (y > OFFROAD_PEAK + 0.06 && y < cowl - 0.06 && Math.abs(point.x) < outer(y) - 0.062 && z > roof(y) + 1e-5) {
+        outside.add(material.name)
+      }
       // Allow for the Float32 round trip at the exact window perimeter.
       if (!lining && (y < -0.90001 || y > 2.18 || z < belt(y) + 0.084 - 1e-5 || z > roof(y) - 0.062 + 1e-5)) continue
       if (material.name === 'cyber-glass') sides.add(Math.sign(point.x))

@@ -68,6 +68,41 @@ function frame(config: number) {
 }
 type Frame = ReturnType<typeof frame>
 
+/** Fold each quarter out to a narrow rolled steel edge. The inner contour
+ * stays on the suspension stop drawing even where the outer skin narrows
+ * into the rocker, the nose reveal and the wraparound rear beam. */
+function bajaQuarter(body: StockParts, kit: StockParts, path: Pair[], side: number, front: boolean, level: 0 | 1 | 2) {
+  const sections = path.map(([y, z], j) => {
+    const lead = front && j === path.length - 1
+    const beam = !front && j <= 1
+    const foot = j === 0 || j === path.length - 1
+    const lip = lead ? 1.009 : beam ? BAJA_LIP - 0.014 : foot ? 1.049 : BAJA_LIP
+    const root = z < 0.46 ? 0.913 : 0.973
+    const a = path[Math.max(0, j - 1)], b = path[Math.min(path.length - 1, j + 1)]
+    const angle = Math.atan2(b[1] - a[1], b[0] - a[0])
+    // Miter both ends of the crown at the same height. The return behind
+    // the side panel stays buried even on the sloping lower door skin.
+    const dy = lead ? 0.023 : -0.106 * Math.sin(angle)
+    const dz = lead ? 0.065 : j === 2 || j === 3 ? 0.092 : 0.106 * Math.cos(angle)
+    const point = (x: number, t: number): Point => [side * x, y + dy * t, z + dz * t]
+    return { root, lip, point }
+  })
+  if (level === 0) {
+    kit.rings(dark, sections.map(({ lip, point: p }) => [
+      p(0.55, 0), p(lip - 0.009, 0), p(lip - 0.004, 0.055), p(lip - 0.004, 0.16),
+      p(0.55, 0.28),
+    ]), 0)
+  }
+  body.rings(steel, sections.map(({ root, lip, point: p }) => {
+    if (level === 2) return [p(0.968, 0), p(lip, 0.18), p(0.968, 1)]
+    if (level === 1) return [p(0.55, 0), p(lip, 0), p(lip, 0.32), p(root, 1), p(0.55, 0.28)]
+    return [
+      p(root, 0.14), p(lip - 0.003, 0.115), p(lip, 0.15), p(lip, 0.299),
+      p(lip - 0.002, 0.334), p(lip - 0.007, 0.364), p(root, 1),
+    ]
+  }), 0)
+}
+
 function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
   const [front, rear] = f.arch
   if (!f.tracks && !f.six) bajaBumper(kit, f.lip, rear[0][0], near)
@@ -135,6 +170,10 @@ function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
         )
     }
     for (const [i, path] of f.arch.entries()) {
+      if (!f.six && !f.tracks) {
+        bajaQuarter(body, kit, path, s, i === 0, near ? 0 : 1)
+        continue
+      }
       const section = (j: number, x: number, d: number): Point => {
         const [y, h] = path[j]
         const a = path[Math.max(0, j - 1)],
@@ -148,7 +187,7 @@ function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
         }
         return [s * x, y - Math.sin(angle) * d, h + Math.cos(angle) * d]
       }
-      const width = f.tracks ? 0.088 : f.six ? 0.078 : 0.085
+      const width = f.tracks ? 0.088 : 0.078
       const { lip } = f
       kit.rings(
         trim,
@@ -359,6 +398,9 @@ function distant(f: Frame) {
   if (f.tracks || f.six) {
     p.box(trim, [1.98, 0.232, 0.213], [0, tail + 0.121, 0.559], 0, [0, 0, 0], 0)
   } else {
+    for (const s of [-1, 1]) {
+      for (const [i, path] of f.arch.entries()) bajaQuarter(p, p, path, s, i === 0, 2)
+    }
     p.rings(trim, [-f.lip, -1, 1, f.lip].map(x => {
       const tuck = Math.abs(x) > 1 ? 0.218 : 0.01
       return [
