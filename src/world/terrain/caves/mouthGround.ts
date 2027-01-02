@@ -39,6 +39,8 @@ export const MOUTH_GROUND = {
   /** The rock of the edge, by metres under the hill: moss comes in over the first two and thins out over the next, and the cave's own
    * fresh stone comes in over the last. The lip first shows some 0.3 m under its hill, and moss there already drew that step. */
   moss: [0.4, 1.5, 1, 3.2], fresh: [1.6, 4.2],
+  /** What the moss leaves of the rock's own light. With less blue than this, grey rock in a warm morning turned the colour of mustard. */
+  mossy: [0.46, 0.57, 0.4],
   /** How much of the daylight thrown into a cave comes off the earth and stone of its mouth, and how much off the open land. */
   thrown: 0.7,
 } as const
@@ -62,7 +64,7 @@ export const mouthFresh = (under: N, mid: N, fine: N): N =>
 export const mouthMoss = (rock: N, under: N, up: N, mid: N, fine: N): N => {
   const share = float(1).sub(smoothstep(MOUTH_GROUND.moss[2], MOUTH_GROUND.moss[3], float(under).add(float(mid).mul(1.3)).add(float(fine).mul(0.8))))
     .mul(float(1).sub(smoothstep(MOUTH_GROUND.steep, MOUTH_GROUND.level, up))).mul(smoothstep(MOUTH_GROUND.moss[0], MOUTH_GROUND.moss[1], float(under).add(float(fine).mul(0.2))))
-  return mix(vec3(rock), vec3(rock).mul(vec3(0.5, 0.62, 0.3)), share.mul(0.85))
+  return mix(vec3(rock), vec3(rock).mul(vec3(...MOUTH_GROUND.mossy)), share.mul(0.85))
 }
 
 /**
