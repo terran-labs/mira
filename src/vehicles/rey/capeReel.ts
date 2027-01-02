@@ -17,7 +17,10 @@ export class CapeReel {
   update(p: ReyPoseInput): void {
     const dt = Number.isFinite(p.dt) ? clamp(p.dt, 0, .1) : 0
     const depth = p.waterDepth ?? -Infinity
-    if (p.swimming) this.wet = true
+    // A shelving beach can leave him wading for several strides before
+    // buoyancy takes over. Start at knee depth so the hem cannot drag.
+    const wading = !p.boardActive && Number.isFinite(depth) && depth > .38 - REY_REST_HEIGHT
+    if (p.swimming || wading) this.wet = true
     else if (p.reset || !(depth > -REY_REST_HEIGHT) || p.boardActive) this.wet = false
     const pre = p.capeRetract ?? 0
     const target = this.wet ? 1 : Number.isFinite(pre) ? clamp(pre, 0, 1) : 0

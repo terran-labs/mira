@@ -109,12 +109,15 @@ export class SwimPose {
 
   /** Direction, in pelvis space, of a constant-length piece of tail. */
   tailTangent(t: number, out: Vector3): Vector3 {
-    const phase = this.phase - 1.12 - 4.7 * t
-    const wave = (.09 + .26 * this.drive) * (.54 + 1.48 * t)
+    const phase = this.phase - 1.12 - 4.1 * t
+    const wave = (.09 + .29 * this.drive) * (.54 + 1.48 * t)
     const sway = reyTailWave.value * wave * Math.sin(phase) - this.hipBend
     const yaw = lerp(sway - .46 * this.turn * t, .046 * t * Math.sin(phase), this.tow)
-    const lift = lerp(.15 - .13 * this.drive + .12 * t * Math.cos(phase) + .24 * this.plunge,
-      .028 * Math.cos(phase), this.tow)
+    // Clear the heels at the root, then flatten into the slipstream.
+    // A restrained vertical stroke keeps the wave visible in profile.
+    const arch = .15 + this.drive * (.24 - .4 * t)
+    const lift = lerp(arch + (.07 + .18 * t) * Math.cos(phase) + .24 * this.plunge,
+      .04 + .028 * Math.cos(phase), this.tow)
     return out.set(Math.sin(yaw), -Math.cos(yaw), lift).normalize()
   }
 
@@ -142,7 +145,7 @@ export class SwimPose {
     const scull = .5 + .5 * Math.sin(beat - .42)
     const paddle = .65 + swim * .78 + reach * (.21 + .52 * swim)
     const sweep = lerp(.68 + .32 * pull, .12 + .04 * pull, swim)
-    const shoulder = lerp(paddle, .34 + .26 * reach - .49 * swim, under)
+    const shoulder = lerp(paddle, .34 + (.26 - .17 * swim) * reach - .43 * swim, under)
     const out = lerp(.64 + .4 * pull, sweep, under)
     const elbow = lerp(.48 + .69 * scull - .23 * reach, .52 + .19 * pull - .36 * swim, under)
     this.bend(arm.shoulder, lerp(shoulder, Math.PI - .095, tow),

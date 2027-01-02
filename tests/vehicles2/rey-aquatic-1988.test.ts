@@ -73,6 +73,21 @@ it('takes pre-impact cues and resumes a saved dive without first showing loose c
   expect(rig.rebreather.seated).toBe(true)
 })
 
+it('draws the hem out of shallow water before buoyancy takes over and can reverse mid-fold', () => {
+  const rig = swimmer()
+  const wade = { ...standing, waterDepth: -.3 }
+  for (let i = 0; i < 10; i++) rig.update(wade)
+  const partial = rig.capeReel.retraction
+  expect(partial).toBeGreaterThan(0)
+  expect(partial).toBeLessThan(1)
+  rig.update(standing)
+  expect(rig.capeReel.retraction).toBeLessThan(partial)
+  expect(rig.capeReel.retraction).toBeGreaterThan(0)
+  for (let i = 0; i < 60; i++) rig.update(wade)
+  expect(rig.capeReel.retraction).toBe(1)
+  expect(rig.rebreather.seated).toBe(false)
+})
+
 it('keeps the wave moving down a finite tail and avoids a flip on dive, turn and ascent', () => {
   const rig = swimmer()
   const bones = [rig.head, rig.torso, rig.pelvis, rig.rightLeg.hip, rig.leftLeg.knee,
