@@ -28,7 +28,9 @@ import { createEnvironment } from '../../src/world/Environment'
 import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 import { shaderScopeErrors } from '../lib/shaderScope'
+// @ts-expect-error Plain Node asset gate shared with release checks.
 import { inspectTerrainKtx2 } from '../../tools/check-shipped-assets.mjs'
+// @ts-expect-error Plain Node build-size gate shared with release checks.
 import { LIMITS } from '../../tools/build-size-check.mjs'
 
 const saved = params.snapshot('all')

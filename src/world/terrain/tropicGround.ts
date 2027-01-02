@@ -18,7 +18,7 @@
  *  - Multi-scale dark volcanic jungle humus/loam interwoven with varied lush emerald turf on
  *    gentle slopes, keeping close micro-contrast crisp without distant tiling.
  */
-import { Fn, If, abs, color, float, max, min, mix, pow, sin, smoothstep, vec3, vec4 } from 'three/tsl'
+import { Fn, If, abs, color, float, mix, pow, sin, smoothstep, vec4 } from 'three/tsl'
 import type { GroundNode } from './material'
 
 /** Grounded linear/sRGB palette anchors for Kauai volcanic basalt, seepage, moss, and jungle loam. */
