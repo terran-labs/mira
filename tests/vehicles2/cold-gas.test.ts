@@ -68,7 +68,8 @@ it('recycles the same wisps and GPU buffers through bursts, live quality drops a
   for (const p of gas.pool) {
     expect(pool.has(p) && vectors.has(p.position) && vectors.has(p.velocity)).toBe(true)
   }
-  expect([...balls.array, ...state.array].every(Number.isFinite)).toBe(true)
+  expect(balls.array).toBe(state.array)
+  expect(balls.array.every(Number.isFinite)).toBe(true)
   params.set(id, 0)
   skin.setThrusters(fire, 1 / 60)
   expect(gas.count).toBe(0)

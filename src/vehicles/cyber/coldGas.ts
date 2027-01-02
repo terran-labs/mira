@@ -97,14 +97,13 @@ export class ColdGas {
   private readonly direction = new T.Vector3()
   private readonly inverse = new T.Matrix4()
   private readonly geometry = new T.InstancedBufferGeometry()
-  private readonly balls = this.buffer()
-  private readonly states = this.buffer()
+  private readonly records = new T.InstancedInterleavedBuffer(
+    new Float32Array((mouths.length * slices + capacity) * 8), 8,
+  ).setUsage(T.StreamDrawUsage)
+  private readonly range = { start: 0, count: 0 }
+  private readonly balls = new T.InterleavedBufferAttribute(this.records, 4, 0)
+  private readonly states = new T.InterleavedBufferAttribute(this.records, 4, 4)
   readonly mesh = new T.Mesh(this.geometry, material ??= gasMaterial())
-
-  private buffer() {
-    return new T.InstancedBufferAttribute(new Float32Array((mouths.length * slices + capacity) * 4), 4)
-      .setUsage(T.DynamicDrawUsage)
-  }
 
   constructor() {
     const g = this.geometry
@@ -251,7 +250,13 @@ export class ColdGas {
       this.column(i, i < bumper ? main.dryShare(i) : sides[i - bumper].dryShare(0), step, limit)
     }
     this.mesh.visible = this.geometry.instanceCount > 0
-    if (this.mesh.visible) this.balls.needsUpdate = this.states.needsUpdate = true
+    if (this.mesh.visible) {
+      // One contiguous upload. Three empties the range list after each submission.
+      this.range.count = this.geometry.instanceCount * this.records.stride
+      this.records.clearUpdateRanges()
+      this.records.updateRanges.push(this.range)
+      this.records.needsUpdate = true
+    }
   }
 
   dispose(): void {
