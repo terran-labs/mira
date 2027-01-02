@@ -1,6 +1,9 @@
 import { PerspectiveCamera, Scene } from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { params, sunSpatialScale } from '../../shared/params'
+import { DEW_CARRIER_COUNT, DEW_SEND_INTERVAL_S, decodeDewShifts, encodeDewShifts } from '../../shared/dewCarriers'
+import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
+import { type Peer, Room } from '../../server/room'
 import type { Game, System } from '../../src/core/Game'
 import { drain } from '../../src/core/sliced'
 import { createCast } from '../../src/world/creatures/cast'
@@ -240,4 +243,120 @@ it('keeps one real carrier on the Desert map and in Search even with the camera 
     for (const [id,value] of restore) params.set(id,value)
   }
   expect(members()).toEqual([])
+})
+
+it('aligns a late joiner within 5 cm from frame 1 when a driver is steering beside the line (#1968)',()=>{
+  expect(DEW_CARRIER_COUNT).toBe(COUNT)
+  // Wire codec rejects malformed shapes and out-of-range offsets.
+  const encoded = encodeDewShifts(123.45, Array.from({ length: COUNT * 2 }, (_, i) => (i % 2 ? -0.75 : 1.25)))
+  expect(decodeDewShifts(encoded)).toEqual({
+    t: 123.45,
+    shifts: Array.from({ length: COUNT * 2 }, (_, i) => (i % 2 ? -0.75 : 1.25)),
+  })
+  expect(decodeDewShifts(encoded.slice(0, 14))).toBeNull()
+  expect(decodeDewShifts([Number.NaN, ...encoded.slice(1)])).toBeNull()
+  expect(decodeDewShifts([100, 16_001, ...encoded.slice(2)])).toBeNull()
+
+  class FakePeer implements Peer {
+    json: ServerMessage[] = []
+    send(data: string | Uint8Array): void { if (typeof data === 'string') this.json.push(JSON.parse(data)) }
+    close(): void {}
+    welcome() { return this.json.find((m): m is Extract<ServerMessage, { type: 'welcome' }> => m.type === 'welcome')! }
+  }
+
+  // Paired 60 Hz simulation over 36 s: a driver circles at radius 6 m beside the walking carriers.
+  // Five late joiners arrive mid-turn (including between room reports) and test both keeping turning and stopping.
+  const baseMs = 1_800_000_000_000
+  const dt = 1 / 60
+  const joinSeconds = [3.1, 6.7, 11.4, 17.8, 24.3]
+  const carAt = (t: number, stopAt: number) => {
+    const u = Math.min(t, stopAt)
+    const omega = 0.55, r = 6
+    const a = u * omega
+    const moving = t < stopAt
+    const x = site.x + 6 + r * Math.cos(a)
+    const z = 1.5 + r * Math.sin(a)
+    return {
+      id: 1, x, y: ground(x) + 1, z, radius: 2, beam: 1.2, long: 2,
+      vx: moving ? -r * omega * Math.sin(a) : 0,
+      vz: moving ? r * omega * Math.cos(a) : 0,
+    }
+  }
+
+  for (const stops of [false, true]) {
+    let clockMs = baseMs
+    const room = new Room('desert-1968', { now: () => clockMs })
+    const driverPeer = new FakePeer()
+    room.connect(driverPeer)
+    room.receive(driverPeer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: 'Driver', largeWelcome: true }))
+    expect(driverPeer.welcome().dewShifts).toBeNull()
+
+    const driver = build()
+    const shiftBuf = new Array<number>(COUNT * 2).fill(0)
+    let lastSent = -Infinity
+    let reporting = false
+    const joiners: { line: ReturnType<typeof build>; firstGap: number; maxGap: number; maxStep: number; prev: { x: number; z: number }[] }[] = []
+    let nextJoin = 0
+    let stopAt = Infinity
+
+    for (let step = 0; step <= 36 * 60; step++) {
+      const elapsed = step * dt
+      const now = baseMs * 0.001 + elapsed
+      clockMs = Math.round(now * 1000)
+      const since = 40 + elapsed
+      const car = carAt(elapsed, stopAt)
+      driver.update(now, sun(since), step === 0 ? -1 : dt, [car])
+
+      const { active } = driver.sidesteps(shiftBuf)
+      if (active && (driver.hasMovingVehicle([car], id => id === 1) || reporting)) {
+        reporting = true
+        if (now - lastSent >= DEW_SEND_INTERVAL_S) {
+          lastSent = now
+          room.receive(driverPeer, JSON.stringify({ type: 'dew-shifts', s: encodeDewShifts(now, shiftBuf) }))
+        }
+      } else if (reporting && !active) {
+        reporting = false
+        lastSent = now
+        room.receive(driverPeer, JSON.stringify({ type: 'dew-shifts', s: null }))
+      }
+
+      for (const j of joiners) {
+        j.line.update(now, sun(since), dt, [car])
+        for (let i = 0; i < COUNT; i++) {
+          const a = driver.line[i], b = j.line.line[i]
+          j.maxGap = Math.max(j.maxGap, Math.hypot(a.x - b.x, a.z - b.z))
+          j.maxStep = Math.max(j.maxStep, Math.hypot(b.x - j.prev[i].x, b.z - j.prev[i].z))
+          j.prev[i].x = b.x
+          j.prev[i].z = b.z
+        }
+      }
+
+      if (nextJoin < joinSeconds.length && elapsed >= joinSeconds[nextJoin]) {
+        nextJoin++
+        if (stops && stopAt === Infinity && nextJoin === 3) stopAt = elapsed + 0.05
+        const latePeer = new FakePeer()
+        room.connect(latePeer)
+        room.receive(latePeer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: `Friend${nextJoin}`, largeWelcome: true }))
+        const record = decodeDewShifts(latePeer.welcome().dewShifts)
+        const late = build()
+        if (record) late.adopt(record.shifts, Math.max(0, now - record.t))
+        late.update(now, sun(since), -1, [car])
+        let firstGap = 0
+        const prev = late.line.map((b, i) => {
+          const a = driver.line[i]
+          firstGap = Math.max(firstGap, Math.hypot(a.x - b.x, a.z - b.z))
+          return { x: b.x, z: b.z }
+        })
+        joiners.push({ line: late, firstGap, maxGap: firstGap, maxStep: 0, prev })
+      }
+    }
+
+    expect(joiners).toHaveLength(joinSeconds.length)
+    for (const j of joiners) {
+      expect(j.firstGap).toBeLessThanOrEqual(0.05)
+      expect(j.maxGap).toBeLessThanOrEqual(0.05)
+      // Smooth walking pace, never a sudden teleport.
+      expect(j.maxStep).toBeLessThan(0.05)
+    }
+  }
 })

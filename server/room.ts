@@ -130,6 +130,10 @@ import {
   CREATURE_PLANS, agreedCreatureEvent, creatureKey, creatureTripFits, decodeCreatureEvent, encodeCreatureEvent,
   creatureCooldown, creatureFollows, creatureTripReach, type CreatureEvent, type CreatureEventWire,
 } from '../shared/creatureEvents'
+import {
+  DEW_CLAIM_MS, DEW_CLOCK_OFF_MS, DEW_STALE_MS, DEW_STATES_PER_SECOND,
+  decodeDewShifts, encodeDewShifts, type DewShiftsWire,
+} from '../shared/dewCarriers'
 import { decodeHornTune, encodeHornTune, TUNE_ROOM_GAP, TUNE_WINDOW } from '../shared/botTune'
 import { DEFAULT_VOICE_CHANNEL, type VoiceChannel, voiceOn } from '../shared/voice'
 import { RoomVoice } from './voice'
@@ -1085,6 +1089,9 @@ export class Room {
         if (e && !this.acceptCreature(player, e)) this.sendTo(peer, { type: 'creature-refused', e: encodeCreatureEvent(e) })
         break
       }
+      case 'dew-shifts':
+        this.onDewShifts(peer, player, msg.s)
+        break
       case 'tune':
         this.onTune(player, msg.e)
         break
@@ -2102,6 +2109,7 @@ export class Room {
       portalSync: true,
       portals: this.livePortals(),
       floes: true,
+      dewShifts: this.liveDewShifts(),
       roomKind: this.kind(),
       ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}),
       ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}),
@@ -2119,6 +2127,7 @@ export class Room {
       const savedPortals = welcome.portals ?? []
       delete welcome.creatures
       delete welcome.chimeVehicle
+      delete welcome.dewShifts
       delete welcome.portals
       delete welcome.botPlay
       delete welcome.clouds
@@ -2218,6 +2227,43 @@ export class Room {
       else out.push(claim.bytes.slice())
     }
     return out
+  }
+
+  /** Latest Desert dew-carrier sidestep offsets while stepping aside for a moving vehicle (#1968). */
+  private dewClaim: { by: number; at: number; wire: DewShiftsWire; windowStart: number; count: number } | null = null
+
+  private onDewShifts(peer: Peer, player: Player, raw: unknown): void {
+    if (player.heldUntil) return
+    const now = this.now(), id = player.info.id
+    if (raw === null) {
+      if (this.dewClaim && (this.dewClaim.by === id || !this.floeClaimantPresent(this.dewClaim.by))) {
+        this.dewClaim = null
+        this.broadcast({ type: 'dew-shifts', s: null }, peer)
+      }
+      return
+    }
+    const rec = decodeDewShifts(raw)
+    if (!rec || Math.abs(rec.t * 1000 - now) > DEW_CLOCK_OFF_MS) return
+    let claim = this.dewClaim
+    if (claim && claim.by !== id && now - claim.at < DEW_CLAIM_MS && this.floeClaimantPresent(claim.by)) return
+    if (!claim || claim.by !== id) {
+      claim = { by: id, at: now, wire: encodeDewShifts(rec.t, rec.shifts), windowStart: now, count: 0 }
+      this.dewClaim = claim
+    }
+    if (now - claim.windowStart >= 1000) { claim.windowStart = now; claim.count = 0 }
+    if (++claim.count > DEW_STATES_PER_SECOND) return
+    claim.at = now
+    claim.wire = encodeDewShifts(rec.t, rec.shifts)
+    this.broadcast({ type: 'dew-shifts', s: claim.wire }, peer)
+  }
+
+  private liveDewShifts(): DewShiftsWire | null {
+    if (!this.dewClaim) return null
+    if (this.now() - this.dewClaim.at >= DEW_STALE_MS) {
+      this.dewClaim = null
+      return null
+    }
+    return this.dewClaim.wire
   }
 
   /** False only for a state the room cannot read (wrong size, undecodable). */
@@ -4427,6 +4473,7 @@ export class Room {
     // A new world has other animals on other routes: no trip from the old one carries over.
     this.creatures.clear()
     this.floeClaims.clear()
+    this.dewClaim = null
     this.clearAllPortals(false)
     this.cooldowns.clear()
     this.asides.clear()

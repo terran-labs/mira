@@ -1,4 +1,5 @@
 import { faunaRange } from '../../../../shared/faunaParams'
+import { DEW_SEND_INTERVAL_S, encodeDewShifts } from '../../../../shared/dewCarriers'
 import { nearestImage, wrapDistance } from '../../../../shared/wrap'
 import { FarGroup } from '../../../core/farGroup'
 import { resolvedQualityProfile } from '../../../core/quality'
@@ -20,6 +21,7 @@ import { COUNT, DUNE_HOME, duneGrounds } from './dune'
 import { guideToCarriers } from './guide'
 import { fanLevels, fanSteps } from './index'
 import { poseFan } from './motion'
+import { currentDewShifts, dewRoom } from './sync'
 import { walkingLine } from './walk'
 
 type Eye = { x:number; z:number }
@@ -86,7 +88,9 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
   drop.push(()=>{ far.dispose(); beads.dispose(); game.remove?.(cover) })
   drop.push(guideToCarriers(()=>home.here && faunaRange.value ? group.line : undefined,()=>group.activity()))
   const detail = new LodField(fanLevels,COUNT)
+  const shiftBuf = new Array<number>(COUNT * 2).fill(0)
   let last = -Infinity, shown = 0, visible = true
+  let reporting = false, lastSent = -Infinity
   function hide() {
     if (!visible) return
     for (const fan of fans) fan.root.visible = false
@@ -114,7 +118,35 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
     // reconstruct the feet and solve the skeletons within sight.
     morningAt(site,size,shown,morning)
     const cars = worldVehicles()
-    group.update(shown,morning,dt,cars)
+    // Before the carriers have been drawn on screen, start from the room's current sidesteps
+    // so late joiners match an active driver from frame 1 without ever snapping a visible carrier (#1968).
+    let stepDt = dt
+    if (fresh || !visible) {
+      const agreed = currentDewShifts(shown)
+      if (agreed) {
+        group.adopt(agreed.shifts, Math.max(0, shown - agreed.t))
+        stepDt = -1
+      }
+    }
+    group.update(shown,morning,stepDt,cars)
+    const room = dewRoom()
+    if (room) {
+      const { active } = group.sidesteps(shiftBuf)
+      const ownsNear = group.hasMovingVehicle(cars, id => room.speaksFor(id))
+      if (active && (ownsNear || reporting)) {
+        reporting = true
+        if (shown - lastSent >= DEW_SEND_INTERVAL_S || shown < lastSent) {
+          lastSent = shown
+          room.send(encodeDewShifts(shown, shiftBuf))
+        }
+      } else if (reporting && !active) {
+        reporting = false
+        lastSent = shown
+        room.send(null)
+      }
+    } else {
+      reporting = false
+    }
     detail.begin()
     const eye = camera.position, range = reach(), zoom = lodViewFactor(camera.fov)
     if (!far.mayDraw(eye) || !range || away(eye)>=range/zoom) return hide()

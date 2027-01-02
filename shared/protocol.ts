@@ -17,6 +17,7 @@ import type { BuildHalf, BuildRefusal, WireLift } from './buildState'
 import { MAX_VOICE_JSON_BYTES, VOICE_SDP_MESSAGES, type VoiceChannel, type VoiceEndReason, type VoiceIceServer } from './voice'
 import { wrapDistance } from './wrap'
 import type { CreatureEventWire } from './creatureEvents'
+import type { DewShiftsWire } from './dewCarriers'
 import type { HornTuneWire } from './botTune'
 
 export { MAX_WORLD_VEHICLES }
@@ -894,6 +895,11 @@ export type ClientMessage =
    */
   | { type: 'creature'; e: CreatureEventWire }
   /**
+   * Live sidestep offsets of Desert's dew carriers while stepping aside for a moving vehicle (#1968).
+   * Sent only to a room whose welcome carries `dewShifts`. Null clears once settled back to base/parked.
+   */
+  | { type: 'dew-shifts'; s: DewShiftsWire | null }
+  /**
    * The host's bots start a tune on their horns (shared/botTune.ts, issue 1023). Sent only to a
    * room whose welcome says `tunes`: an older room counts the type as malformed.
    */
@@ -985,6 +991,11 @@ export type ServerMessage =
        * frames straight after this welcome. Absent from older rooms: a client then simulates floes alone.
        */
       floes?: true
+      /**
+       * Current sidestep offsets of Desert's dew carriers when stepping aside for a moving car (#1968),
+       * or null when settled. Present (even null) only from a room that accepts `dew-shifts`.
+       */
+      dewShifts?: DewShiftsWire | null
     }
   | { type: 'pong'; t: number; serverTime: number }
   | { type: 'join'; player: PlayerInfo }
@@ -1084,6 +1095,8 @@ export type ServerMessage =
   | { type: 'creature'; e: CreatureEventWire; chimeVehicle?: WireVehicleKind }
   /** Only to the proposer, so a declined step never starts on just one screen. */
   | { type: 'creature-refused'; e: CreatureEventWire }
+  /** Live sidestep offsets of Desert's dew carriers for late-join alignment (#1968). Older clients ignore it. */
+  | { type: 'dew-shifts'; s: DewShiftsWire | null }
   /** The bots start a tune on their horns (#1023), to everyone, the host included. Older clients ignore it. */
   | { type: 'tune'; e: HornTuneWire }
 

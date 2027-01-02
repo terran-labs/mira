@@ -84,8 +84,10 @@ import { ChargeAimReporter } from '../../shared/chargeAim'
 import { BIN_FLOE_STATE } from '../../shared/protocol'
 import { FloeSync } from './floeSync'
 import { agreedCreatureEvent, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import type { DewShiftsWire } from '../../shared/dewCarriers'
 import { decodeHornTune, encodeHornTune, TUNE_LEAD } from '../../shared/botTune'
 import { receiveCreatureEvent, refuseCreatureEvent, resetCreatureEvents } from '../world/creatures/events'
+import { receiveDewShifts, resetDewShifts } from '../world/creatures/dewCarriers/sync'
 import { Pesters } from '../gear/pester/Pesters'
 import { PortalGun } from '../gear/portal/PortalGun'
 import { pesterAllowed, pesterBump, pesterCooldown, pesterMax } from '../gear/pester/params'
@@ -504,6 +506,8 @@ export class NetClient implements System {
   private roomTunes = false
   /** This room agrees animals' trips (welcome `creatures`, shared/creatureEvents.ts). */
   private roomCreatures = false
+  /** This room relays Desert dew-carrier sidesteps for late joiners (`welcome.dewShifts`, #1968). */
+  private roomDewShifts = false
   /** This room relays shared Portal Gun pairs (`portal`, #37). */
   private roomPortals = false
   /** The room accepts player reports (its welcome announced `canReport: true`). */
@@ -1470,6 +1474,16 @@ export class NetClient implements System {
   /** Propose an animal's trip; it plays here only once the room relays it back. */
   sendCreature(e: CreatureEvent): void {
     if (this.creaturesAgreed) this.send({ type: 'creature', e: encodeCreatureEvent(e) })
+  }
+
+  /** A room that relays dew-carrier sidestep offsets for late joiners is connected (#1968). */
+  get dewShiftsAgreed(): boolean {
+    return this.connected && this.roomDewShifts
+  }
+
+  /** Report current dew-carrier sidesteps (or null when settled) to the room (#1968). */
+  sendDewShifts(s: DewShiftsWire | null): void {
+    if (this.dewShiftsAgreed) this.send({ type: 'dew-shifts', s })
   }
 
   get isHost(): boolean {
@@ -3822,6 +3836,8 @@ export class NetClient implements System {
         this.roomTunes = msg.tunes === true
         this.roomCreatures = Array.isArray(msg.creatures)
         resetCreatureEvents((msg.creatures ?? []).flatMap(raw => agreedCreatureEvent(raw, msg.chimeVehicle) ?? []))
+        this.roomDewShifts = msg.dewShifts !== undefined
+        resetDewShifts(msg.dewShifts ?? null)
         this.roomCanReport = msg.canReport === true
         this.uiDirty = true
         this.chargeAim.reset()
@@ -4032,6 +4048,9 @@ export class NetClient implements System {
         if (e) receiveCreatureEvent(e)
         break
       }
+      case 'dew-shifts':
+        receiveDewShifts(msg.s)
+        break
       case 'tune': {
         const e = decodeHornTune(msg.e)
         // A tune that began a while ago, held up by a hidden tab, is over for everyone else.
@@ -4131,6 +4150,7 @@ export class NetClient implements System {
         this.portalWorldKey = worldIdentity()
         // The room forgot the old world's animal trips with it.
         resetCreatureEvents()
+        resetDewShifts(null)
         this.zoneTimer = 0
         this.mapTimer = 0
         this.onGame({ type: 'game', game: msg.game })
@@ -4503,6 +4523,8 @@ export class NetClient implements System {
     // had lost its GPU once threw from disposing a remote vehicle); the first error is thrown
     // on afterwards, for the Connection to report. Reconnecting never waits on any of this.
     this.welcomed = false
+    this.roomDewShifts = false
+    resetDewShifts(null)
     this.roomCanReport = false
     this.clearPendingReports('failed')
     this.clock.reset()
