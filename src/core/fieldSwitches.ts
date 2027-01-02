@@ -37,8 +37,10 @@ export type SwitchKey = 'blank' | 'shadows0' | 'shadows1' | 'shading0' | 'postBa
   | 'hitchTrace' | 'frameCanary' | 'frameProbe' | 'canvasOpaque' | 'presentHold' | 'canvasBackdrop' | 'shadowCascades' | 'shadowMap512' | 'shadowMap1024' | 'shadowMap2048' | 'shadowColor0' | 'shadowHard' | 'shadowFade0'
   | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16' | 'airVolume0' | 'pbrRocks0' | 'fissures0' | 'snowDeform1' | 'gpuGrass1' | 'sandCraft0' | 'skyComputePmrem1' | 'aoGtvbao' | 'waterLean0' | 'seaIceGlint0' | 'fireBlackbody0' | 'tapPipes1' | 'tapPipes0' | 'ddgi0' | 'ddgi1' | 'causticMap0' | 'causticMap1' | 'wakeCaustics0' | 'wakeCaustics1' | 'gridStep2' | 'gridStep4' | 'skyVars0' | 'lateShaders1' | 'lateShaders0' | 'capture' | 'meet'
   | 'vehicleShade0'
+  | 'riftView0'
   | 'cameraCaves0'
   | 'ownEdges0'
+  | 'meniscus0'
 
 /** How the rows group the switches; a group is a sub-heading. */
 export type SwitchGroup = 'Graphics' | 'Sun shadows' | 'Renderer' | 'Interface' | 'Governor' | 'Recorder'
@@ -117,7 +119,9 @@ export const FIELD_SWITCHES: readonly FieldSwitch[] = [
   { key: 'skyComputePmrem1', name: 'skyComputePmrem', value: '1', values: '`1`', label: 'Single-pass compute sky PMREM (probe)', note: 'Prefilter SkyEnvironmentMap IBL cubemap mips in one WebGPU compute pass instead of 24 fragment cube-face draws.', live: false, group: 'Graphics', row: true },
   { key: 'aoGtvbao', name: 'ao', value: 'gtvbao', values: '`gtvbao`', label: 'GT-VBAO visibility-bitmask AO (probe)', note: 'Use cosine-weighted visibility-bitmask GT-VBAO in place of GTAO where ambient occlusion is enabled.', live: true, group: 'Graphics', row: true },
   { key: 'waterLean0', name: 'waterLean', value: '0', values: '`0`', label: 'Legacy water sun glitter (LEAN off)', note: 'Revert water sun glitter, grazing reflection tilt and wind-aligned aged foam streaks to the legacy sun-path shading.', live: true, group: 'Graphics', row: true },
+  { key: 'meniscus0', name: 'water.meniscus', value: '0', values: '`0`', label: 'Plain waterline film', note: 'Keep the aligned waterline and soft blur without the optical rim or surfacing sheen.', live: true, group: 'Graphics', row: true },
   { key: 'vehicleShade0', name: 'vehicleShade', value: '0', values: '`0`', label: 'Phone vehicle shadows off', note: 'Hide the soft vehicle shadows on phones at Medium.', live: true, group: 'Graphics', row: true },
+  { key: 'riftView0', name: 'riftView', value: '0', values: '`0`', label: 'Rift camera straight ahead', note: 'Keep the opening camera directly behind the vehicle on Rift in phone portrait mode.', live: false, group: 'Graphics', row: true },
   { key: 'seaIceGlint0', name: 'seaIceGlint', value: '0', values: '`0`', label: 'Level ice highlights', note: 'Use a flat surface for sea ice highlights on computers, as on phones.', live: false, group: 'Graphics', row: true },
   { key: 'fireBlackbody0', name: 'fireBlackbody', value: '0', values: '`0`', label: 'Legacy fire ramps (blackbody off)', note: 'Revert lava melt, flames, Yeti campfires and embers to legacy RGB fire ramps and unscaled sparks.', live: true, group: 'Graphics', row: true },
   { key: 'tapPipes1', name: 'tapPipes', value: '1', values: '`1`', label: 'On', note: 'Keep each planet\'s shader requests on this device and hand them to the browser at the next tap on it, so they are built during the flight down. The first entry to a planet still builds them after it.', live: false, group: 'Renderer', row: true, choice: 'World shaders built at the tap' },

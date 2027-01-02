@@ -1682,7 +1682,7 @@ class Layer {
   }
 
   /** Take away what already grows where these stand. Everything else stays as it is, so nothing is seen to grow back. */
-  clearUnder(feet: SceneryOccupancy): void {
+  clearUnder(feet: Pick<SceneryOccupancy, 'overlaps'>): void {
     if (this.spec.motes) return
     // From the end: taking a slot out moves the last one into its place.
     for (let i = this.activeCount - 1; i >= 0; i--) {
@@ -2583,12 +2583,15 @@ class Layer {
         p.scale = 0; p.lx = 0; p.lz = 0; p.shape = 0
         const again = hash2(h | 0, t, 0x5ca7)
         if (this.rootCover) this.rootCover(g, again, p)
-        else this.spec.grow(g, again, p)
+        else this.spec.grow(g, again, p, true)
       }
       g.patch = patch; g.pocket = pocket
     }
     if (!(p.scale > 0)) return Math.round(rootCover)
-    if (!this.spec.motes && !permitsRoot(this.sampler, wx, wz)) return false
+    if (!this.spec.motes) {
+      const shift = seamShift.value as THREE.Vector2
+      if (!permitsRoot(this.sampler, wx, wz, y, shift.x, shift.y)) return false
+    }
     if (apron) p.scale = Math.min(p.scale, 0.44)
     p.scale *= roadScale * rockScale
     const batch = this.batches[p.shape] ?? this.batches[0]
@@ -4874,6 +4877,12 @@ export class GroundCover implements System {
     puddles.end()
   }
 
+  // Fire's landing can be bare. Ask for its merged plant shader alongside
+  // the trees, before the vehicles, even when the first camera sees none.
+  *precompileLongestMeshes(): Iterable<THREE.Mesh> {
+    if (this.sampler.data.settings.look === 0 && this.group.visible && this.merged) yield this.merged.mesh
+  }
+
   /** Every mesh the cover draws with, shown in a covered draw whether or not any of its plants grow round here (#1045). */
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (!this.group.visible) return
@@ -4907,11 +4916,6 @@ export class GroundCover implements System {
   private photographedRock(): boolean {
     const { data } = this.sampler
     return alpineLandscapeEnabled(data) && data.settings.alpineRelief === 4 && pbrRocksActive('alpine')
-  }
-
-  /** Plant again if the entry has just changed which rock the ground draws. */
-  matchGround(): void {
-    if (!this.disposed && this.photographedRock() !== this.plantedPbr) this.rebuild()
   }
 
   private slidersChanged(): boolean {
@@ -5019,6 +5023,13 @@ export class GroundCover implements System {
   }
 
   /** The merged draw, for tests and the lab. */
+  /** The arrival can be chosen after planting. Clear just the fully trodden
+   * tufts now. Distant patches use the same map when their tiles come in. */
+  clearTread(map: TrailMap) {
+    const tread = { overlaps: (x: number, z: number) => map.wearAt(x, z) > .7 }
+    for (const layer of this.layers) layer.clearUnder(tread)
+  }
+
   get mergedDraw(): MergedCover | null { return this.merged }
 
   private updateLayers(dt: number): void {

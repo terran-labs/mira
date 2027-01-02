@@ -86,6 +86,23 @@ it('finds the glade behind two close caps between tall mushrooms', () => {
   expect(a.position.distanceTo(b.position)).toBeGreaterThan(1.6)
 })
 
+it('a tending gardener waves with one hand while the other stays on the cap', () => {
+  const body = createBody(42, ['phone'])
+  const pose = { cap: new Vector3(0, -.5, .7), tending: 1, look: 0, turn: 0, wave: 0 }
+  try {
+    const [left, right] = body.rig.arms
+    body.rig.pose(7, pose)
+    const working = left.chain.end.clone(), rest = right.chain.end.clone()
+    pose.wave = 1
+    body.rig.pose(7, pose)
+    expect(right.chain.end.y).toBeGreaterThan(rest.y)
+    expect(left.chain.end.distanceTo(working)).toBeLessThan(1e-5)
+    pose.wave = 0
+    body.rig.pose(7, pose)
+    expect(right.chain.end.distanceTo(rest)).toBeLessThan(1e-5)
+  } finally { body.dispose() }
+})
+
 it('keeps both gardeners within reach of their work beside a taller mushroom', () => {
   const low = sites[0].plants.map(p => ({ ...p, scale: .82 }))
   const plants = [...low, { ...low[0], x: -6.35, z: -.7, scale: 1.95 }]
@@ -401,7 +418,7 @@ it('plants the same seven caps after a slider settles as for a player joining th
   }
 })
 
-it('requests one mantle first among Mire animals and keeps both gardeners in the meeting view', () => {
+it('warms both body shaders on one hidden Waft and keeps both gardeners in the meeting view', () => {
   const { ctx } = mireWorld(canonicalSeed('swamp'))
   const systems: System[] = []
   ctx.game.add = system => { systems.push(system); return system }
@@ -411,15 +428,35 @@ it('requests one mantle first among Mire animals and keeps both gardeners in the
     const before = view()
     const early = systems.flatMap(s => [...s.precompileLongestMeshes?.() ?? []])
     const mantles = ctx.game.scene.getObjectsByProperty('name', 'Waft folded mantle')
+    const hands = ctx.game.scene.getObjectsByProperty('name', 'Waft eyes and hands')
     expect(early[0]?.name).toBe('Waft folded mantle')
     expect(early.filter(mesh => mantles.includes(mesh))).toHaveLength(1)
+    expect(early.filter(mesh => hands.includes(mesh))).toHaveLength(1)
+    expect(hands.map(mesh => mesh.visible)).toEqual([false, false])
     expect(mantles.map(mesh => mesh.visible)).toEqual([false, false])
     expect(view()).toEqual(before)
 
     const { x, y, z } = before.eye
+    const group = systems.flatMap(s => [...s.farGroups?.() ?? []]).find(g => g.name === 'Waft gardeners')!
+    const distant = { x: x + ctx.data.size / 2, y, z }
+    ctx.game.camera.position.copy(distant)
+    expect(group.unseenFrom([distant])).toBe(true)
+    expect(group.unseenFrom([distant, { x: x + ctx.data.size, y, z }])).toBe(false)
+    ctx.game.camera.position.set(x, y, z)
+    expect(group.unseenFrom([distant])).toBe(false)
+    ctx.game.camera.position.copy(distant)
+    let ready!: () => void
+    const held = group.leave((_, done) => { ready = done; return () => {} })
+    for (const mantle of mantles) expect(held.some(mesh => mesh === mantle)).toBe(true)
+    expect(held.filter(mesh => mesh.name === 'Waft eyes and hands')).toHaveLength(2)
+    expect(held.filter(mesh => mesh.name === 'Waft ground light')).toHaveLength(2)
+    cast.living.find(one => one.family.id === 'waft')!.member.update(42)
+    expect(mantles.map(mesh => mesh.visible)).toEqual([false, false])
+    ready()
     ctx.game.camera.position.set(x, y, z)
     cast.living.find(one => one.family.id === 'waft')!.member.update(42)
     expect(mantles.map(mesh => mesh.visible)).toEqual([true, true])
+    expect(hands.map(mesh => mesh.visible)).toEqual([true, true])
   } finally { cast.dispose() }
 })
 

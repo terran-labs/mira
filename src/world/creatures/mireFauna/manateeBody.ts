@@ -94,29 +94,25 @@ const sample = (a: number[][], t: number) => {
     return b+u*.5*(c-p+u*(2*p-5*b+4*c-d+u*(3*(b-c)+d-p)))})
 }
 
-/** The natural colours live on the skin. The two texture coordinates
- * carry eye gloss and the patch of algae that catches the night light. */
+/** The natural colours live on the skin. Keep macro anatomy smooth per vertex
+ * so fine mottling and algae breakup happen strictly in fragment space (#1757). */
 function paint(geometry: T.BufferGeometry, rest: number[][], styles: number[], age: number) {
   const colours = new Float32Array(rest.length*3), uv = new Float32Array(rest.length*2)
   const c = new T.Color()
   for (let i = 0; i<rest.length; i++) {
     const [x, y, z] = rest[i], style = styles[i]
-    const bloom = .5 + .25*sin(16*x+11*z+age)*cos(18*y-6*z)+.15*sin(34*z-25*x)+.10*cos(49*x+21*y)
-    const mottle = .5 + .28*sin(7.3*x-9.1*z+1.7*age)*cos(8.4*y+6.2*z)+.22*cos(13.7*x+11.2*y-4.9*z)
-    const algae = ease(.10, .40, y+.08*(bloom-.5))*ease(.30, .95, x)*[1, .75, .42, .12][age]*(.45+.55*bloom)
+    const algae = ease(.08, .38, y)*ease(.28, .92, x)*[1, .75, .42, .12][age]
     const belly = ease(-.06, -.44, y)*ease(.10, .66, x)
-    const fold = x+.095*y-.39*y*y
-    const ripple = style === 0 ? bell(fold, .545, .032)+.55*bell(fold, .615, .030) : 0
-    const value = (1-.045*ripple*ease(.14, -.12, y))*(.88+.14*bloom+.10*(mottle-.5))
+    const countershade = mix(.92, 1.05, ease(-.35, .35, y))
     c.setHex([0x6d716c, 0x6d716c, 0x1a1715, 0x575650, 0x2c2522, 0xa18e73, 0x827769, 0xb9a88a][style])
     if (style < 2) {
       const flipperTip = style === 1 ? ease(.40, .61, abs(z)) : 0
-      c.multiplyScalar([1, .92, 1.10, 1.24][age]*value*(1 - .10*flipperTip))
+      c.multiplyScalar([1, .92, 1.10, 1.24][age]*countershade*(1 - .10*flipperTip))
       c.r += .088*belly; c.g += .064*belly; c.b += .038*belly
-      c.r += .014*algae; c.g += .068*algae; c.b *= 1-.72*algae
     }
     c.toArray(colours, 3*i)
-    uv[2*i] = style === 2 ? 1 : 0
+    // The grazing bed in the same draw has zero UVs. Only hide takes the flank maps.
+    uv[2*i] = style === 2 ? 1 : style < 2 ? -1 : 0
     uv[2*i+1] = algae
   }
   geometry.setAttribute('color', new T.BufferAttribute(colours, 3))
@@ -125,7 +121,7 @@ function paint(geometry: T.BufferGeometry, rest: number[][], styles: number[], a
 
 function* skin(age: number, lod: number, names: string[]): Generator<SliceStep, T.BufferGeometry> {
   const girth = [1, .95, .91, .91][age], head = [1, 1.015, 1.10, 1.24][age]
-  const ring = [48, 44, 28, 18][lod], sub = [2, 2, 1, 1][lod], sides = [20, 18, 12, 8][lod]
+  const ring = [52, 44, 28, 18][lod], sub = [2, 2, 1, 1][lod], sides = [20, 18, 12, 8][lod]
   const verts: T.Vector3[] = [], rest: number[][] = [], faces: number[] = [], styles: number[] = []
   const slots: number[] = [], weights: number[] = []
   const farIndex: Record<string, number> = { skull:0, jaw:0, shoulder:1, chest:1, neck:0, trunk:2, back:2, loin:3, stock:3, wrist:4, fan:4, edge:4 }

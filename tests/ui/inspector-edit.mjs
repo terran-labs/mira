@@ -56,12 +56,15 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     const minHead = touch ? 48 : 44, minRow = touch ? 44 : 40
     const gravity = await reveal(page, 'world.gravity')
     const presets = gravity.getByRole('group', { name: 'World gravity presets' })
+    const density = page.locator('aside.world-inspector .wi-row[data-id="world.atmosphere"]')
+    const airPresets = density.getByRole('group', { name: 'Atmospheric density presets' })
+    assert.deepEqual(await airPresets.getByRole('button').allTextContents(), ['Vacuum', 'Mars', 'Earth', 'Thick air'])
     const choices = presets.getByRole('button')
     assert.deepEqual((await choices.allTextContents()).map(label => label.split(' ')[0]), ['Earth', 'Mars', 'Moon'])
     assert.equal(await page.locator('aside.world-inspector .wi-card[data-section="performance"] .wi-gravity-presets, aside.world-inspector .wi-card[data-section="performance"] .wi-gravity-quick').count(), 0)
     // One centred line: all three share a top and a middle, and their span is centred on the World
     // row itself, not only on the group (#757: the group was centred while its buttons sat right).
-    const line = () => presets.evaluate(group => {
+    const line = (controls = presets) => controls.evaluate(group => {
       const row = group.closest('.wi-row').getBoundingClientRect(), card = group.closest('.wi-card').getBoundingClientRect()
       const buttons = [...group.children].map(button => button.getBoundingClientRect())
       return {
@@ -72,21 +75,23 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
       }
     })
     const oneLine = (l, label) => {
-      assert.ok(new Set(l.tops).size === 1 && new Set(l.middles).size === 1, `${label}: the gravity presets share one line ${JSON.stringify(l)}`)
-      assert.ok(Math.abs(l.offset) <= 1, `${label}: the gravity presets are centred in the World row ${JSON.stringify(l)}`)
-      assert.ok(l.inside, `${label}: the gravity presets stay inside the World card ${JSON.stringify(l)}`)
+      assert.ok(new Set(l.tops).size === 1 && new Set(l.middles).size === 1, `${label}: the presets share one line ${JSON.stringify(l)}`)
+      assert.ok(Math.abs(l.offset) <= 1, `${label}: the presets are centred in the World row ${JSON.stringify(l)}`)
+      assert.ok(l.inside, `${label}: the presets stay inside the World card ${JSON.stringify(l)}`)
     }
     oneLine(await line(), mode)
+    oneLine(await line(airPresets), mode + ' density')
     if (mode === 'phone') {
       // The narrowest phone the game supports.
       const size = page.viewportSize()
       await page.setViewportSize({ width: 320, height: 640 }); await page.waitForTimeout(400)
       await gravity.scrollIntoViewIfNeeded()
       oneLine(await line(), 'phone at 320 px')
+      oneLine(await line(airPresets), 'density at 320 px')
       // Bug caught (#757): at 320 px the World slider rows left their name a 2 px track, so
       // "Gravity (m/s²)" stacked one character per line. The name, its slider and number, and the
       // reset all keep room, here and in the rows above and below it.
-      for (const id of ['sun.timeOfDay', 'world.gravity', 'world.lavaAltitude']) {
+      for (const id of ['sun.timeOfDay', 'world.gravity', 'world.atmosphere', 'world.lavaAltitude']) {
         const row = page.locator(`aside.world-inspector .wi-row[data-id="${id}"]`)
         await row.scrollIntoViewIfNeeded()
         const r = await row.evaluate(row => {

@@ -1,4 +1,5 @@
 import { Quaternion, Vector3 } from 'three/webgpu'
+import type { NpcContact } from '../../world/npcContact'
 import { REY_REST_HEIGHT, reyGaitLift, reyGaitStep, reyWalkSpeed } from './params'
 
 export interface ReyGroundContact {
@@ -8,6 +9,9 @@ export interface ReyGroundContact {
 
 export type ReyTerrainProbe = (x: number, z: number, referenceY: number, out: ReyGroundContact) => boolean
 
+// Metres along the sole from its load centre, positive toward the toe.
+const HEEL = -.07, TOE = .11
+const PIVOT_COS = Math.cos(38 * Math.PI / 180)
 const UP = new Vector3(0, 1, 0)
 const contact = (): ReyGroundContact => ({ point: new Vector3(), normal: new Vector3(0, 1, 0) })
 const smooth = (u: number) => u * u * (3 - 2 * u)
@@ -91,6 +95,15 @@ export class ReyFootGait {
   private readonly direction = new Vector3()
   private readonly offset = new Vector3()
   private readonly terrain = contact()
+  private readonly heel = contact()
+  private readonly toe = contact()
+  private readonly turnout = new Vector3()
+  private closingFirst?: ReyGaitFoot
+  private steppingBack = false
+  private readonly closingRoot = new Vector3()
+  private pivotFoot?: ReyGaitFoot
+  private pivotTime = 0
+  private readonly pivotFacing = new Vector3()
   private uphillSwing: ReyGaitFoot | undefined
   private readonly uphillLanding = new Vector3()
   private readonly uphillDirection = new Vector3()
@@ -105,7 +118,9 @@ export class ReyFootGait {
   get handingOffUphill(): boolean { return this.uphillSwing !== undefined }
 
   reset(): void {
+    this.closingFirst = undefined
     this.left.pitch = this.right.pitch = 0
+    this.pivotFoot = undefined
     this.ready = false
     this.rootStep.set(0, 0, 0)
     this.moving = false
@@ -126,18 +141,49 @@ export class ReyFootGait {
     return this.offset.set(foot.side * (0.145 + this.sideways * 0.035), 0, -0.039).applyQuaternion(rotation)
   }
 
-  private sample(foot: ReyGaitFoot, root: Vector3, rotation: Quaternion, along: number, probe?: ReyTerrainProbe): boolean {
+  private sample(foot: ReyGaitFoot, root: Vector3, rotation: Quaternion, along: number, probe?: ReyTerrainProbe, facing = this.forward): boolean {
     const offset = this.soleOffset(foot, rotation)
     const x = root.x + offset.x + this.direction.x * along
     const z = root.z + offset.z + this.direction.z * along
-    return this.sampleAt(x, z, root.y, probe)
+    return this.sampleAt(x, z, root.y, probe, facing)
   }
 
-  private sampleAt(x: number, z: number, referenceY: number, probe?: ReyTerrainProbe): boolean {
-    if (probe?.(x, z, referenceY, this.terrain)) return true
-    this.terrain.point.set(x, referenceY - REY_REST_HEIGHT, z)
-    this.terrain.normal.set(0, 1, 0)
-    return !probe
+  /** Keep the world anchor at the load centre even when only one end hits.
+   * Use the chord for pitch and the two surface normals for cross slope. */
+  private sampleAt(x: number, z: number, referenceY: number, probe?: ReyTerrainProbe, facing = this.forward): boolean {
+    const { point, normal } = this.terrain
+    const { heel, toe } = this
+    const fx = facing.x, fz = facing.z
+    const rear = probe?.(x + fx * HEEL, z + fz * HEEL, referenceY, heel)
+      && Number.isFinite(heel.point.y) && heel.normal.y > .2
+    const front = probe?.(x + fx * TOE, z + fz * TOE, referenceY, toe)
+      && Number.isFinite(toe.point.y) && toe.normal.y > .2
+    if (!rear && !front) {
+      point.set(x, referenceY - REY_REST_HEIGHT, z)
+      normal.copy(UP)
+      return !probe
+    }
+    const hit = rear ? heel : toe
+    normal.copy(hit.normal)
+    if (rear && front) normal.add(toe.normal)
+    normal.divideScalar(normal.y)
+    const grade = -normal.dot(facing)
+    if (rear && front) {
+      const slope = (toe.point.y - heel.point.y) / (TOE - HEEL)
+      // A riser between flat treads is not a ramp. Support the entire
+      // sole on the high tread instead of cutting through the stair lip.
+      if (Math.abs(slope - grade) > .28) {
+        normal.copy(UP)
+        point.set(x, Math.max(heel.point.y, toe.point.y), z)
+      } else {
+        normal.addScaledVector(facing, grade - slope)
+        point.set(x, heel.point.y - HEEL * slope, z)
+      }
+    } else {
+      point.set(x, hit.point.y - (rear ? HEEL : TOE) * grade, z)
+    }
+    normal.normalize()
+    return true
   }
 
   private revalidatePlant(foot: ReyGaitFoot, referenceY: number, probe: ReyTerrainProbe): void {
@@ -223,20 +269,59 @@ export class ReyFootGait {
     if (foot.planted) return
     // Stagger the next free boot only. Once planted, a weight shift
     // must never move it. Keep the compact stance on steep ground.
-    let hasSurface = this.sample(foot, root, rotation, 0, probe)
+    const turnout = this.turnout.copy(this.forward).applyAxisAngle(UP, -foot.side * .21)
+    let hasSurface = this.sample(foot, root, rotation, 0, probe, turnout)
     const stagger = foot.side * .103 * smooth(Math.max(0, Math.min(1, (this.terrain.normal.y - .94) / .05)))
     if (hasSurface && stagger) {
       const { x, z } = this.terrain.point
-      hasSurface = this.sampleAt(x - this.forward.x * stagger, z - this.forward.z * stagger, root.y, probe)
-      if (!hasSurface) hasSurface = this.sampleAt(x, z, root.y, probe)
+      hasSurface = this.sampleAt(x - this.forward.x * stagger, z - this.forward.z * stagger, root.y, probe, turnout)
+      if (!hasSurface) hasSurface = this.sampleAt(x, z, root.y, probe, turnout)
     }
     const alpha = snap ? 1 : 1 - Math.exp(-18 * dt)
     foot.sole.point.lerp(this.terrain.point, alpha)
     foot.sole.normal.lerp(this.terrain.normal, alpha).normalize()
-    const turnout = this.offset.copy(this.forward).applyAxisAngle(UP, -foot.side * .21)
     foot.facing.lerp(turnout, alpha).normalize()
     foot.planted = hasSurface && foot.sole.point.distanceToSquared(this.terrain.point) < 0.000025
     if (foot.planted) foot.sole.point.copy(this.terrain.point)
+  }
+
+  /** Replant the more twisted boot first. The support boot never follows
+   * the yaw of the root until it too has lifted off. */
+  private pivot(dt: number, root: Vector3, rotation: Quaternion, probe?: ReyTerrainProbe): boolean {
+    if (!this.pivotFoot) {
+      if (!this.left.planted || !this.right.planted) return false
+      const left = this.turnout.copy(this.forward).applyAxisAngle(UP, .21).dot(this.left.facing)
+      const right = this.turnout.copy(this.forward).applyAxisAngle(UP, -.21).dot(this.right.facing)
+      if (Math.min(left, right) >= PIVOT_COS) return false
+      const foot = this.pivotFoot = left < right ? this.left : this.right
+      foot.takeoff.copy(foot.sole.point)
+      this.pivotFacing.copy(foot.facing)
+      foot.planted = false
+      foot.pitch = 0
+      this.pivotTime = 0
+    }
+    const foot = this.pivotFoot
+    this.pivotTime += dt
+    const u = Math.min(1, this.pivotTime / .16)
+    const t = smooth(u)
+    const heading = this.turnout.copy(this.forward).applyAxisAngle(UP, -foot.side * .21)
+    const angle = Math.atan2(this.pivotFacing.z * heading.x - this.pivotFacing.x * heading.z, this.pivotFacing.dot(heading))
+    foot.facing.copy(this.pivotFacing).applyAxisAngle(UP, angle * t)
+    const hit = this.sample(foot, root, rotation, 0, probe, foot.facing)
+    foot.sole.point.lerpVectors(foot.takeoff, this.terrain.point, t)
+    foot.sole.point.y += .075 * Math.sin(Math.PI * u)
+    foot.sole.normal.lerp(this.terrain.normal, t).normalize()
+    if (u === 1) {
+      this.pivotFoot = undefined
+      foot.planted = hit
+      if (hit) {
+        this.footfalls++
+        this.footfall.side = foot.side
+        this.footfall.point.copy(foot.sole.point)
+        this.footfall.facing.copy(foot.facing)
+      }
+    }
+    return true
   }
 
   private leadingPlant(): ReyGaitFoot {
@@ -312,7 +397,7 @@ export class ReyFootGait {
   private poseUphillSwing(foot: ReyGaitFoot, progress: number, referenceY: number, probe?: ReyTerrainProbe): boolean {
     const eased = walkingSwing(progress, this.uphillEaseIn)
     const point = foot.sole.point.lerpVectors(foot.takeoff, this.uphillLanding, eased)
-    const hit = probe?.(point.x, point.z, referenceY, this.terrain) ?? false
+    const hit = this.sampleAt(point.x, point.z, referenceY, probe)
     // Follow the real surface under the swing. Keep the planned arc if terrain detail drops or a probe misses.
     if (hit) {
       point.y = Math.max(point.y, this.terrain.point.y)
@@ -426,8 +511,32 @@ export class ReyFootGait {
     this.phase = this.cycle * TAU
   }
 
+  /** The embrace has a fixed deadline. Finish one boot at a time, starting
+   * with the free or trailing one. Keep each landing until the step back. */
+  private closeStep(foot: ReyGaitFoot, u: number, rotation: Quaternion, probe?: ReyTerrainProbe) {
+    const progress = Math.max(0, Math.min(1, u))
+    if (!progress || (progress === 1 && foot.planted)) return
+    // Keep the takeoff inside the leg's reach as the weight transfers.
+    // Dropping that constraint at toe-off pops the hips up in one frame.
+    if (foot.takeoffPhase === undefined) foot.beginSwing()
+    const hit = this.sample(foot, this.closingRoot, rotation, 0, probe)
+    foot.sole.point.lerpVectors(foot.takeoff, this.terrain.point, smooth(progress))
+    foot.sole.point.y += reyGaitLift.value * Math.sin(Math.PI * progress)
+    foot.sole.normal.lerp(this.terrain.normal, progress).normalize()
+    foot.facing.lerp(this.forward, progress).normalize()
+    foot.pitch *= 1 - progress
+    foot.planted = hit && progress === 1
+    if (foot.planted) {
+      foot.resetTakeoff()
+      this.footfalls++
+      this.footfall.side = foot.side
+      this.footfall.point.copy(foot.sole.point)
+      this.footfall.facing.copy(foot.facing)
+    }
+  }
+
   update(dt: number, speed: number, root: Vector3, rotation: Quaternion, probe: ReyTerrainProbe | undefined,
-    forwardSpeed: number, lateralSpeed: number): void {
+    forwardSpeed: number, lateralSpeed: number, greeting = false, contact?: NpcContact): void {
     this.forward.set(0, 0, -1).applyQuaternion(rotation).setY(0).normalize()
     this.rootStep.subVectors(root, this.previous)
     const translation = Math.hypot(this.rootStep.x, this.rootStep.z)
@@ -455,22 +564,56 @@ export class ReyFootGait {
     }
     this.hadTerrainProbe = probe !== undefined
 
-    const effort = smooth(Math.max(0, Math.min(1, (speed - 1.65) / 4.6)))
+    const hug = contact?.hug ?? 0
+    if (contact && hug && !reseat) {
+      // Plan fresh steps back to the capsule on set-down. The approach
+      // can end mid-swing, so replaying its takeoff could leave a foot up.
+      if (!this.closingFirst || (!this.steppingBack && contact.lift > 0)) {
+        this.steppingBack = contact.lift > 0
+        const support = this.closingFirst ?? this.leadingPlant()
+        this.closingFirst = support === this.left ? this.right : this.left
+        // A render frame can cross touchdown and lift together.
+        if (this.steppingBack && this.closingFirst.takeoffPhase !== undefined) {
+          this.closeStep(this.closingFirst, 1, rotation, probe)
+        }
+        this.closingRoot.copy(root).addScaledVector(contact.embrace, this.steppingBack ? -1 : 1 / hug - 1).setY(root.y)
+        for (const foot of [this.left, this.right]) {
+          foot.resetTakeoff()
+          foot.stance = foot.swung = false
+        }
+        this.moving = false
+        this.uphillSwing = this.pivotFoot = undefined
+      }
+      const second = this.closingFirst === this.left ? this.right : this.left
+      const phase = 2 * (this.steppingBack ? 1 - hug : hug)
+      // Leave a brief double support at each handoff, including set-down.
+      this.closeStep(this.closingFirst, phase / .95, rotation, probe)
+      this.closeStep(second, (phase - 1) / .95, rotation, probe)
+      return
+    }
+    this.closingFirst = undefined
+
+    const effort = smooth(Math.max(0, Math.min(1, (speed - reyWalkSpeed.value) / 4.6)))
     this.runBlend += (effort - this.runBlend) * (reseat ? 1 : 1 - Math.exp(-10 * dt))
-    if (speed < 0.22 && travel <= dt * 0.22) {
+    if (speed < 0.22 && (reseat || translation <= dt * 0.22)) {
       this.moving = false
       this.uphillSwing = undefined
       this.uphillCarry = 0
+      if (this.pivot(dt, root, rotation, probe)) return
       this.settle(this.left, root, rotation, dt, reseat, probe)
       this.settle(this.right, root, rotation, dt, reseat, probe)
       return
     }
+    this.pivotFoot = undefined
     const run = Math.min(1, speed / Math.max(1, reyWalkSpeed.value))
     // A pair of half-metre steps used to repeat over three times a second
     // at a jog. Lengthen the airborne part instead of speeding up the feet.
     const climbing = this.climbGrade(this.leadingPlant()) > .25
     const maxCadence = climbing ? 5.8 - run * 1.5 : 1.68 + Math.min(2.64, .30 * speed + .62 * this.runBlend)
-    const cycleLength = 2 * Math.max(reyGaitStep.value, speed / maxCadence)
+    // Shorten steps on the slow approach instead of hanging a foot in
+    // the air for a full second as the walker brakes to a stop.
+    const step = greeting ? Math.min(reyGaitStep.value, Math.max(.22, speed * .5)) : reyGaitStep.value
+    const cycleLength = 2 * Math.max(step, speed / maxCadence)
     this.sideways = Math.min(1, Math.abs(this.forward.x * this.direction.z - this.forward.z * this.direction.x))
     const span = Math.min(SUPPORT_TRAVEL - this.sideways * 0.08, cycleLength * 0.54)
     const duty = span / cycleLength

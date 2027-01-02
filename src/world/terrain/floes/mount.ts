@@ -3,18 +3,21 @@
  *
  * The plan is rebuilt when the lead planner's open water is (a new world, a new sea level, a
  * `sea.leads.*` setting; watched through `seaLeadRevision()`), or a `sea.floes.*` setting changes.
- * Every input is the room's, so every client plans the same floes.
+ * Every input is the room's, so every client plans the same floes. With the world in view it takes a few
+ * milliseconds a frame, and the old slabs stand until the new ones are planned.
  */
 import * as THREE from 'three/webgpu'
 import { worldGravity } from '../../../../shared/params'
 import { wrapDistance } from '../../../../shared/wrap'
 import {
-  seaFloeDamping, seaFloeDrift, seaFloeGiant, seaFloeMassShare, seaFloePeriod, seaFloeRefMass, seaFloesPerBasin, seaFloesPerLead, seaFloeTipAtRim, seaFloeTipSmall,
+  seaFloeDamping, seaFloeDrift, seaFloeGiant, seaFloeMassShare, seaFloeMoored, seaFloePeriod, seaFloeRefMass, seaFloesPerBasin, seaFloesPerLead, seaFloeTipAtRim, seaFloeTipMoored, seaFloeTipSmall,
 } from '../../../../shared/seaFloeParams'
 import { FarGroup } from '../../../core/farGroup'
+import { flashSwitches } from '../../../core/flashSwitches'
 import type { Game, System } from '../../../core/Game'
-import { drain, type SliceStep } from '../../../core/sliced'
+import { LateJob, drain, type SliceStep } from '../../../core/sliced'
 import { lowestHeight } from '../../curve'
+import { MEET, meetAnimal } from '../../meetLinks'
 import { waterTime } from '../../water/seaWaves'
 import { COVER_CELL, registerSunCover, type SunCoverSource } from '../../water/sunCover'
 import { COVER_BLOCK } from '../caves/skyAccessNodes'
@@ -24,6 +27,7 @@ import { LEAD_KIND, leadEdgeAt, leadOpenAt, type LeadPlan } from '../seaLeads'
 import { HeightSampler } from '../sampler'
 import type { TerrainData } from '../generate'
 import { penguinsCross } from '../../creatures/iceFauna/leadPenguins'
+import { planBelugaSteps } from '../../creatures/iceFauna/belugas'
 import { planNarwhalsSteps, type NarwhalPod } from '../../creatures/iceFauna/narwhals'
 import type { IceWorld } from '../../creatures/iceFauna/plan'
 import { Floes, type FloeRider, type FloeView } from './Floes'
@@ -49,6 +53,10 @@ export interface FloeGameHooks extends FloeWorld {
 }
 
 let active: Floes | null = null
+/** The plan being made anew, or the last that was. */
+let late: LateJob | undefined
+/** Whether the slabs of changed water or settings are still being planned. Who plans by the slabs waits for them, or would plan them all in one frame. */
+export function floesUnderWay(): boolean { active?.view(); return !!late && !late.done }
 /** The floes in play, for the terrain's `seaFloes()` and the room's sync; null with none mounted. */
 export function activeFloes(): Floes | null { return active }
 /** A start on the widest floe in play, or null with none (Floes.arrival): for a link that starts a visit there. */
@@ -60,15 +68,16 @@ export function activeFloeView(): FloeView | null { return active && active.coun
  * The stretches of open water that take floes, from the lead plan. A basin takes a spread of
  * sizes, a great lead a few calved slabs, a pool one small floe where one fits, an ordinary lead
  * none (it is too narrow to float one clear of its shelf). Nor does a pool that penguins may swim
- * across, wherever they do: which pools they cross depends on what stands beside them.
+ * across, wherever they do: which pools they cross depends on what stands beside them. One slab of a
+ * basin is moored to its shore, unless `moor` says not in this one.
  */
-export function floeSites(leads: LeadPlan, perBasin: number, perLead: number): FloeSite[] {
+export function floeSites(leads: LeadPlan, perBasin: number, perLead: number, moor: (basin: number) => boolean = () => true): FloeSite[] {
   const sites: FloeSite[] = []
   for (let s = 0; s + 1 < leads.shapes.length; s++) {
     const a = leads.shapes[s], b = leads.shapes[s + 1], kind = leads.kinds[s]
     const birds = penguinsCross(kind, leads.caps[a * 5 + 4] - leads.shelf)
     const count = kind === LEAD_KIND.basin ? perBasin : kind === LEAD_KIND.great ? perLead : kind === LEAD_KIND.pool && !birds ? Math.min(1, perBasin) : 0
-    if (count > 0) sites.push({ caps: leads.caps.subarray(a * 5, b * 5), kind: kind === LEAD_KIND.great ? 'lead' : 'basin', count })
+    if (count > 0) sites.push({ caps: leads.caps.subarray(a * 5, b * 5), kind: kind === LEAD_KIND.great ? 'lead' : 'basin', count, moor: kind === LEAD_KIND.basin && moor(s) })
   }
   return sites
 }
@@ -102,14 +111,36 @@ function narwhalWaterFromPod(pod: NarwhalPod | null): Float64Array | null {
   return Float64Array.from(runs)
 }
 
-function* narwhalWaterSteps(data: TerrainData, leads: LeadPlan): Generator<SliceStep, Float64Array | null> {
-  if (!leads.count) return null
+/** The frozen sea as its animals plan on it. */
+function iceWorld(data: TerrainData, leads: LeadPlan): IceWorld {
   const sampler = new HeightSampler(data)
   // The same ground the animals plan on (iceFauna/index.ts iceWorldOf): the bed under open water, else ice or land.
   const ground = (x: number, z: number): number => leadEdgeAt(leads, x, z) < 0 ? sampler.heightAt(x, z) : Math.max(sampler.heightAt(x, z), leads.sea)
-  const world: IceWorld = { seed: data.seed, size: data.size, ice: leads.sea, clear: undefined, ground, leads, cell: data.cell }
-  const pod = yield* planNarwhalsSteps(world, leads, data.cell)
-  return narwhalWaterFromPod(pod)
+  return { seed: data.seed, size: data.size, ice: leads.sea, clear: undefined, ground, leads, cell: data.cell }
+}
+
+function* narwhalWaterSteps(data: TerrainData, leads: LeadPlan): Generator<SliceStep, Float64Array | null> {
+  return leads.count ? narwhalWaterFromPod(yield* planNarwhalsSteps(iceWorld(data, leads), leads, data.cell)) : null
+}
+
+/**
+ * The plan of a world, with a moored slab in each basin unless that takes the belugas' last home: then the slab gives
+ * way, in the one basin that does it or, failing that, in all of them.
+ */
+function* sharedFloesSteps(leads: LeadPlan, seed: number, avoid: Float64Array | null, data: TerrainData | null, pod: NarwhalPod | null): Generator<SliceStep, FloePlan> {
+  const plan = yield* planWorldFloesSteps(leads, seed, avoid), moored = plan.moorings?.length ?? 0
+  if (!data || !moored) return plan
+  const world = iceWorld(data, leads)
+  const home = function* (floes: FloePlan) { return (yield* planBelugaSteps(data, world, leads, pod, floes, undefined, true)) !== null }
+  if (yield* home(plan)) return plan
+  const without = yield* planWorldFloesSteps(leads, seed, avoid, () => false)
+  if (!(yield* home(without))) return plan
+  for (let left = 0; left < leads.kinds.length; left++) {
+    if (leads.kinds[left] !== LEAD_KIND.basin) continue
+    const fewer = yield* planWorldFloesSteps(leads, seed, avoid, basin => basin !== left)
+    if (yield* home(fewer)) return fewer
+  }
+  return without
 }
 
 /** Metres from (x, z) to the nearest of a run of line segments (narwhalWater) on a wrapping tile. */
@@ -134,7 +165,7 @@ export function planWorldFloes(leads: LeadPlan, seed: number, avoid: Float64Arra
   return drain(planWorldFloesSteps(leads, seed, avoid))
 }
 
-function* planWorldFloesSteps(leads: LeadPlan, seed: number, avoid: Float64Array | null): Generator<SliceStep, FloePlan> {
+function* planWorldFloesSteps(leads: LeadPlan, seed: number, avoid: Float64Array | null, moor?: (basin: number) => boolean): Generator<SliceStep, FloePlan> {
   if (leads.count === 0) return emptyFloePlan(leads.size, leads.sea)
   const deep = avoid && avoid.length >= 4
     ? (x: number, z: number, depth: number): number => {
@@ -143,12 +174,16 @@ function* planWorldFloesSteps(leads: LeadPlan, seed: number, avoid: Float64Array
       return open > 0 ? Math.min(open, lineDistance(avoid, x, z, leads.size) - FLOE_POD_CLEAR) : open
     }
     : (x: number, z: number, depth: number): number => leadOpenAt(leads, x, z, depth)
-  return yield* planFloesSteps(seed, leads.size, leads.sea, floeSites(leads, seaFloesPerBasin.value, seaFloesPerLead.value), deep,
-    { giant: seaFloeGiant.value, drift: seaFloeDrift.value })
+  const shore = {
+    edge: (x: number, z: number): number => leadEdgeAt(leads, x, z),
+    free: (x: number, z: number): number => avoid && avoid.length >= 4 ? lineDistance(avoid, x, z, leads.size) - FLOE_POD_CLEAR : Infinity,
+  }
+  return yield* planFloesSteps(seed, leads.size, leads.sea, floeSites(leads, seaFloesPerBasin.value, seaFloesPerLead.value, moor), deep,
+    { giant: seaFloeGiant.value, drift: seaFloeDrift.value, moored: seaFloeMoored.value, shore })
 }
 
 /** Settings that change where the slabs are, and those that change only how they tip. */
-const PLANNED_BY = [seaFloesPerBasin, seaFloesPerLead, seaFloeGiant, seaFloeDrift]
+const PLANNED_BY = [seaFloesPerBasin, seaFloesPerLead, seaFloeGiant, seaFloeDrift, seaFloeMoored]
 
 // An ice-edge visit can be placed before the physical slabs are mounted.
 // Share the placement, including the narwhals' reserved water, so neither
@@ -170,15 +205,15 @@ export function* floeHomesSteps(leads: LeadPlan, seed: number, data: TerrainData
   const old = homes.get(leads)
   if (old && old.data === data && old.seed === seed && currentFloeHomes(old)) return old
   const settings = PLANNED_BY.map(p => p.value)
-  const avoid = knownPod !== undefined ? narwhalWaterFromPod(knownPod) : (data ? yield* narwhalWaterSteps(data, leads) : null)
+  const pod = knownPod !== undefined ? knownPod : data && leads.count ? yield* planNarwhalsSteps(iceWorld(data, leads), leads, data.cell) : null
   yield
-  const plan = yield* planWorldFloesSteps(leads, seed, avoid)
+  const plan = yield* sharedFloesSteps(leads, seed, narwhalWaterFromPod(pod), data, pod)
   const entry = { data, seed, settings, plan }
   if (currentFloeHomes(entry)) homes.set(leads, entry)
   return entry
 }
 
-const TUNED_BY = [seaFloeTipAtRim, seaFloeTipSmall, seaFloeRefMass, seaFloePeriod, seaFloeDamping, worldGravity, seaFloeMassShare]
+const TUNED_BY = [seaFloeTipAtRim, seaFloeTipSmall, seaFloeRefMass, seaFloePeriod, seaFloeDamping, worldGravity, seaFloeMassShare, seaFloeTipMoored]
 
 /** What mountFloes needs that takes long to make: the slabs' builds, and the plan of one world with what it was made for.
  * No builds on a world without open water: it has no slab to draw (#1113). */
@@ -208,6 +243,7 @@ function changed(was: number[], k: number, now: number): boolean {
 /** `start`: that work, made ahead of time. A plan made for another world or other settings than those in play is made again. */
 export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart): System & { floes: Floes } {
   let plan: FloePlan = start?.plan ?? emptyFloePlan()
+  let coveredPlan: FloePlan | undefined
   let releaseCover: (() => void) | undefined
   const cover: SunCoverSource = {
     pieces(add) {
@@ -229,6 +265,8 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
   let revision = 0
   // Whether the last covered preparation built the slabs' shader, and whether one has been asked for.
   let prepared = false, asked = false
+  // The terrain the slabs were last planned on.
+  let ground = hooks.data()
   const planned: number[] = start?.planned ?? [], tuned: number[] = []
   // Asked many times a step (every wheel's grip, every slab's top), so it compares numbers and makes nothing.
   const refresh = (): number => {
@@ -238,14 +276,23 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
     if (changed(planned, 2, hooks.seed())) anew = true
     for (let k = 0; k < PLANNED_BY.length; k++) if (changed(planned, k + 3, PLANNED_BY[k].value)) anew = true
     if (anew) {
-      const data = hooks.data()
-      plan = leads ? { ...drain(floeHomesSteps(leads, hooks.seed(), data)).plan } : emptyFloePlan()
-      revision++
+      const data = hooks.data(), seed = hooks.seed(), here = data === ground
+      ground = data
+      late?.drop()
+      late = new LateJob((function* () {
+        plan = leads ? { ...(yield* floeHomesSteps(leads, seed, data)).plan } : emptyFloePlan()
+        revision++
+      })())
+      // A world just made is planned at once: somebody is about to be set down in it.
+      if (leads?.count && here && game.worldInView) void late.sliced(); else late.now()
     }
     // The slabs ride the sea as it is now. While the level glides the lead plan keeps its old water
     // (it is planned again once the sea settles), so the height is taken live, never from the plan's making.
     if (plan.count) plan.sea = seaLevel()
-    if (anew || (plan.count && !releaseCover)) {
+    // A sliced replan leaves the old ice in play. Change its shade only when
+    // the replacement actually arrives, including when the last slab goes.
+    if (coveredPlan !== plan) {
+      coveredPlan = plan
       releaseCover?.()
       releaseCover = plan.count ? registerSunCover(cover) : undefined
     }
@@ -257,7 +304,7 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
   const floes = new Floes(game.scene, {
     plan: () => plan,
     tuning: () => ({
-      tipGiant: seaFloeTipAtRim.value, tipSmall: seaFloeTipSmall.value, refMass: seaFloeRefMass.value, period: seaFloePeriod.value,
+      tipGiant: seaFloeTipAtRim.value, tipSmall: seaFloeTipSmall.value, tipMoored: seaFloeTipMoored.value, refMass: seaFloeRefMass.value, period: seaFloePeriod.value,
       damping: seaFloeDamping.value, giantRadius: seaFloeGiant.value / 2, gravity: Math.abs(worldGravity.value) || 9.81, massShare: seaFloeMassShare.value,
     }),
     revision: refresh,
@@ -287,6 +334,9 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
   }, 'there')
   /** The slabs for a covered preparation: all of them on a world with open water, none on any other. */
   const prepare = (): Iterable<THREE.Mesh> => {
+    // The cover hides what is left of a plan under way: no slab may come up after it has gone.
+    refresh()
+    late?.now()
     prepared = !!hooks.leads()?.count
     return prepared ? floes.precompileMeshes() : []
   }
@@ -301,11 +351,15 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
     // veil of a change of graphics level, shown or not. Any other world has no slab and prepares nothing (#1113).
     precompileMeshes: prepare,
     precompileQualityMeshes: prepare,
-    farGroups: () => hooks.leads()?.count ? [far] : [],
+    // Never defer Ice floes when landing via a Glacial ?meet= link (walrus, beluga, polar-bear, #1738).
+    farGroups: () => {
+      const meet = meetAnimal(flashSwitches.meet)
+      return hooks.leads()?.count && !(meet && MEET[meet].planet === 'ice') ? [far] : []
+    },
     fixedUpdate: (dt: number) => { if (!game.isPaused) floes.fixedUpdate(dt) },
     renderUpdate: () => { floes.update() },
     dispose: () => {
-      if (active === floes) active = null
+      if (active === floes) { active = null; late?.drop() }
       releaseCover?.()
       far.dispose()
       floes.dispose()

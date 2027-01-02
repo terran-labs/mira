@@ -18,6 +18,8 @@ export interface InputState {
   /** Yaw, -1 to +1. */
   w: number
   brakes: boolean
+  /** Local foot motor only. Remote gait follows replicated velocity. */
+  sprint?: boolean
   /** Toggled ability: buggy wings, jet hover mode. */
   special: boolean
   fire: boolean
@@ -98,6 +100,13 @@ export class Input {
   readonly external: Partial<Omit<InputState, 'special' | 'zorb'>> = {}
   /** E/Q also drive vertical trim for the hovercraft's submarine mode. */
   hoverSubTrim = false
+  private reyControls = false
+  get jumpOnSpace() { return this.reyControls }
+  set jumpOnSpace(on: boolean) {
+    this.reyControls = on
+    if (on) this.state.zorb = false
+    else delete this.state.sprint
+  }
   private strafeEnabled = false
   /** The hovercraft uses these physical keys separately from gamepad yaw and throttle. */
   get hoverStrafeEnabled(): boolean { return this.strafeEnabled }
@@ -299,11 +308,12 @@ export class Input {
       if (e.code === 'KeyW' || e.code === 'ArrowUp' || e.code === 'KeyS' || e.code === 'ArrowDown') {
         this.throttleEdge('driveKeys', 0, 'cancel', e.timeStamp)
       }
-      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.cancelThrottle()
+      const shift = e.code === 'ShiftLeft' || e.code === 'ShiftRight', swapped = this.jumpOnSpace
+      if (swapped ? e.code === 'Space' : shift) this.cancelThrottle()
       if (e.code === 'KeyR' || (e.code === 'KeyE' && !this.strafeEnabled)) this.throttleDown(e.code, 1, e.timeStamp)
       if (e.code === 'KeyF' || (e.code === 'KeyQ' && !this.strafeEnabled)) this.throttleDown(e.code, -1, e.timeStamp)
       if (e.code === 'Space') {
-        this.pressSpecial(true)
+        if (!swapped) this.pressSpecial(true)
         e.preventDefault()
       }
       if (e.code === 'KeyZ') this.toggleZorb()
@@ -408,6 +418,7 @@ export class Input {
   /** Call once per rendered frame, before the fixed steps. */
   poll(): InputState {
     const s = this.gather()
+    if (this.jumpOnSpace) s.zorb = false
     if (this.locked) {
       s.x = 0; s.y = 0; s.z = 0; s.w = 0; s.fire = false
       if (!s.brakes) { s.brakes = true; this.cancelThrottle() }
@@ -417,6 +428,7 @@ export class Input {
 
   private gather(): InputState {
     const s = this.state
+    if (this.jumpOnSpace) s.sprint = false
     if (this.typing) {
       if (this.keys.size) this.keys.clear()
       this.mouseFire = false
@@ -464,7 +476,7 @@ export class Input {
         const vw = (keys.has('KeyE') ? 1 : 0) - (keys.has('KeyQ') ? 1 : 0) + mouseW
         s.w = vw < -1 ? -1 : vw > 1 ? 1 : vw
       }
-      s.brakes = keys.has('ShiftLeft') || keys.has('ShiftRight')
+      s.brakes = this.jumpOnSpace ? keys.has('Space') : keys.has('ShiftLeft') || keys.has('ShiftRight')
       s.fire = keys.has('KeyL') || keys.has('Enter') || this.mouseFire
     } else {
       s.x = 0; s.y = 0; s.z = 0; s.w = this.hoverSubTrim ? 0 : mouseW
@@ -536,6 +548,12 @@ export class Input {
       if (s.w || performance.now() >= this.crabTapUntil) this.crabTapUntil = 0
       else s.w = this.crabDirection
     }
+    if (this.jumpOnSpace) {
+      // Full stick travel sprints, leaving the other thumb free to jump.
+      s.sprint = keys.has('ShiftLeft') || keys.has('ShiftRight') ||
+        Math.hypot(ext.x ?? 0, ext.y ?? 0) > .86 || !!pad?.buttons[10]?.pressed
+      if (keys.has('KeyC')) s.z = -1
+    }
     s.brakes ||= ext.brakes ?? false
     if (s.brakes && !this.brakeWasDown) this.cancelThrottle()
     this.brakeWasDown = s.brakes
@@ -564,6 +582,7 @@ export class Input {
     this.throttleButtons.clear()
     const s = this.state
     s.x = 0; s.y = 0; s.z = 0; s.w = 0
+    if (this.jumpOnSpace) s.sprint = false
     s.brakes = false; s.special = false; s.fire = false; s.zorb = false
     for (const key in this.external) delete this.external[key as keyof typeof this.external]
     this.mouseFire = false
@@ -660,6 +679,11 @@ export class Input {
   }
 
   toggleZorb(): void {
+    if (this.jumpOnSpace) {
+      this.state.zorb = false
+      this.pressSpecial()
+      return
+    }
     this.physicalSpecial = null
     this.cancelThrottle()
     this.state.zorb = !this.state.zorb

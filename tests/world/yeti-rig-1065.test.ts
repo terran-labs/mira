@@ -70,6 +70,23 @@ describe('Yeti skin', () => {
     } finally { dispose() }
   })
 
+  it('lets a walking Yeti lift a palm in reply and return it to the stride', () => {
+    const { y, top, dispose } = model(false, 1, 1)
+    try {
+      const arm = y.bones.arms.find(a => a.s > 0)!
+      const look = { ...yetiLookAtRest(), pace: 1, stride: .25, replyBeat: 1 }
+      const palm = (wave: number) => {
+        look.wave = wave
+        y.animate(1, look)
+        top.updateMatrixWorld(true)
+        return arm.foot.getWorldPosition(new THREE.Vector3())
+      }
+      const rest = palm(0)
+      expect(palm(1).y).toBeGreaterThan(rest.y)
+      expect(palm(0).distanceTo(rest)).toBeLessThan(1e-5)
+    } finally { dispose() }
+  })
+
   it('articulates a sign from the chest at each age and releases it when the cue clears', () => {
     const p = new THREE.Vector3()
     for (const index of [0, 1, 3, 4]) {

@@ -50,8 +50,25 @@ function setup(ownerKind: string, targetKind: string, targetYaw = 0, ownerYaw = 
     expect(grapple.mine?.to).toBe(2)
     return grapple.mine!
   }
-  return { world, grapple, owner, target, sent, latch, step, close: () => { grapple.dispose(); world.free() } }
+  return { game, world, grapple, owner, target, sent, latch, step, close: () => { grapple.dispose(); world.free() } }
 }
+
+it('hides the grapple landing ring during filming and keeps live cords in the shot', ({ onTestFinished }) => {
+  const { game, world, grapple, latch, close } = setup('buggy', 'jet')
+  onTestFinished(close)
+  world.createCollider(RAPIER.ColliderDesc.cuboid(12, 15, 1).setTranslation(0, 5, -32))
+  world.step()
+  const look = grapple['look']
+  for (const capturing of [false, true, true, false]) {
+    Object.assign(game, { capturing })
+    grapple.update(.02)
+    expect(look.sparks.visible).toBe(!capturing)
+  }
+  latch()
+  Object.assign(game, { capturing: true })
+  grapple.update(.02)
+  expect(look.cord.visible).toBe(true)
+})
 
 describe('vehicle tow receivers', () => {
   it('measures the configured receiver after a hit and follows its banked pose', ({ onTestFinished }) => {

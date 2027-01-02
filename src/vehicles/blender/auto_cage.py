@@ -24,6 +24,7 @@ from typing import Callable, Iterable, Sequence
 import bpy
 import bmesh
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 MAX_GLB_BYTES = 1024 * 1024  # Default budget for an authored GLB export
 
@@ -582,6 +583,43 @@ def _evaluated_triangle_count(objects: Sequence[bpy.types.Object]) -> int:
     return total
 
 
+def bake_micro_ao(objects, radius=0.035):
+    """Short-range vertex AO on one assembled set of static parts, in metres.
+
+    Sample an evenly spaced cone per split normal. No light direction, bitmap or
+    runtime texture is baked into the result. Moving parts get a separate pass.
+    """
+    positions, triangles = [], []
+    for obj in objects:
+        mesh = obj.data
+        mesh.calc_loop_triangles()
+        base = len(positions)
+        positions.extend(obj.matrix_world @ v.co for v in mesh.vertices)
+        triangles.extend(tuple(base + v for v in t.vertices) for t in mesh.loop_triangles)
+    tree = BVHTree.FromPolygons(positions, triangles, all_triangles=True)
+    for obj in objects:
+        mesh = obj.data
+        layer = mesh.color_attributes.new(name="MicroAO", type="BYTE_COLOR", domain="CORNER")
+        mesh.color_attributes.active_color = layer
+        cache = {}
+        for loop, split in zip(mesh.loops, mesh.corner_normals):
+            n = (obj.matrix_world.to_3x3() @ split.vector).normalized()
+            key = (loop.vertex_index, *n)
+            if key not in cache:
+                start = obj.matrix_world @ mesh.vertices[loop.vertex_index].co + n * 0.00025
+                tangent = n.orthogonal().normalized()
+                bitangent = n.cross(tangent)
+                occlusion = 0.0
+                for i in range(8):
+                    angle = i * math.tau / 8
+                    ray = n * 0.6 + 0.8 * (math.cos(angle) * tangent + math.sin(angle) * bitangent)
+                    distance = tree.ray_cast(start, ray, radius)[3]
+                    if distance is not None:
+                        occlusion += 1 - distance / radius
+                cache[key] = 1 - 0.55 * occlusion / 8
+            layer.data[loop.index].color = (cache[key],) * 3 + (1.0,)
+
+
 def export_glb_bundle(
     objects: Sequence[bpy.types.Object],
     out_path: str | os.PathLike[str],
@@ -610,6 +648,8 @@ def export_glb_bundle(
         use_selection=True,
         export_apply=True,
         export_normals=True,
+        export_vertex_color="ACTIVE",
+        export_animations=False,
         export_yup=True,
         export_materials="EXPORT",
         export_texcoords=False,

@@ -17,11 +17,10 @@ import { headlightLevel } from '../world/headlightDaylight'
  */
 import * as THREE from 'three/webgpu'
 import {
-  buggyAirGyroPitch, buggyAirGyroRoll, buggyAirMaxSteer, buggyAirRoll, buggyBumpDamp, buggyRoughGroundAssist, buggySpringRate, buggyTravel,
+  buggyAirGyroPitch, buggyAirGyroRoll, buggyAirMaxSteer, buggyAirRoll, buggyBumpDamp, buggyRoughGroundAssist, buggySpringRate, buggyTravel, worldAtmosphere,
 } from '../../shared/params'
 import { buggyCornerDownforce } from '../../shared/previewParams'
 import { seaLevel } from '../world/seaLevel'
-import { atmosphereValue } from '../world/weather/params'
 import { BUGGY_EYE } from '../core/chaseStand'
 import { levelNumber, qualityLevel, resolvedQualityProfile } from '../core/quality'
 import type { Game } from '../core/Game'
@@ -50,6 +49,7 @@ import {
 } from './chassis/BrushDrivetrain'
 import { finStability, type FinOut, type FinState, type FinTune } from './chassis/ChassisStability'
 import { DEFAULT_WHEEL_STEER_SMOOTH, smoothWheelSteer } from './chassis/SteeringRig'
+import { BrakeSpinState, type SpinTyreOut } from './chassis/BrakeSpin'
 import { DriftTrialState, driftForceProbe } from './chassis/DriftTrial'
 import { ContactNormalSmoother, castWheelGround, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from './chassis/WheelContact'
 import { addWheelSurface, reactAt, supportingVehicle, vehicleLoad } from './chassis/VehicleContact'
@@ -386,6 +386,7 @@ const BUGGY_ARM_OUT: AirArmInput = { throttle: 0, brakes: false }
 const BUGGY_FIN_TUNE: FinTune = { finCoeff: 0, yawStability: 0, aeroMax: 35, assistFrom: 6, assistTo: 18 }
 const BUGGY_FIN_STATE: FinState = { sideSpeed: 0, yawRate: 0, speed: 0, finZ: 1.8, steer: 0, strength: 0, mass: 30, yawInertia: 1 }
 const BUGGY_FIN_OUT: FinOut = { side: 0, yawTorque: 0 }
+const SPIN_OUT: SpinTyreOut = { side: 0, along: 0, drive: 0 }
 const BAJA_BUMP_REBOUND = 0.55
 /** Reusable Baja hydraulic shock options scratch passed into progressiveSuspensionLoad (#688). */
 const BAJA_SHOCK_OPTS: BajaShockOptions = {
@@ -395,7 +396,6 @@ const BAJA_SHOCK_OPTS: BajaShockOptions = {
   gravity: 9.81,
   blowOffSpeed: 2.5,
   bumpRebound: BAJA_BUMP_REBOUND,
-  loadMax: 6.0,
 }
 const INV_DEG = 1 / DEG
 const INV_90 = 1 / 90
@@ -424,6 +424,7 @@ const CATCH_END = 360
  * more than GLIDE_G g, and trades speed for height at GLIDE_GRAVITY of free fall.
  */
 const GLIDE_LIFT = 0.07
+const MIN_WING_AUTHORITY = 0.7
 const GLIDE_G = 5
 const GLIDE_GRAVITY = 0.6
 /**
@@ -681,7 +682,9 @@ export class MiraBuggy extends Vehicle {
   brakes = false
   /** Shift + throttle as a rear handbrake this step (buggy.handbrakeGrip): rear wheels locked, fronts driven. */
   handbrake = false
-  get handbraking(): boolean { return this.handbrake }
+  get handbraking(): boolean { return this.handbrake || this.brakeSpin.active }
+  /** Brake and steer spins on ice and snow (#2059). */
+  private readonly brakeSpin = new BrakeSpinState()
   /** The powered drift trial's per-pull state (#550; stock unless vehicle.ebrakeDriftTrial is on). */
   private readonly driftTrial = new DriftTrialState()
   /** This step's share of the stock rear handbrake drag (1 is stock). */
@@ -1247,7 +1250,9 @@ export class MiraBuggy extends Vehicle {
         let rsFade = 0
         if (myVelocity >= gripFade) rsFade = 1
         else if (myVelocity > gfHalf) { const u = (myVelocity - gfHalf) / (gripFade - gfHalf); rsFade = u * u * (3 - 2 * u) }
-        s *= lerp(1, buggyRearSteerFast.value, rsFade)
+        // Rear wheels that steer with the fronts would hold the tail in a spin (#2059).
+        const rearFast = buggyRearSteerFast.value
+        s *= lerp(1, rearFast < 0 ? rearFast * this.brakeSpin.assist : rearFast, rsFade)
       }
       targetRear = -Math.atan2(s, 1 - Math.abs(s))
       // Precision creep (issue 463) and stopped-on-brake full steering lock (#550): ease the
@@ -1272,7 +1277,8 @@ export class MiraBuggy extends Vehicle {
     const gripScale = this.chassis.gripScale ?? 1
     const powerScale = this.chassis.powerScale ?? 1
     const nextGenGrip = nextGen ? lerp(buggyGrip.value, buggySlide.value, Math.min(1, fast)) * gripScale : 0
-    const handbrakeEase = this.handbrake ? 1 - buggyHandbrakeEase.value : 1
+    this.brakeSpin.step(this.input.brakes && nextGen && !this.creep && !this.shouldWingsBeOpen && !this.botDriven && !this.object.userData.autopilot, this.inputRaw.x, Math.sqrt(horizSpeedSq), yawRate, dt)
+    const handbrakeEase = (this.handbrake ? 1 - buggyHandbrakeEase.value : 1) * this.brakeSpin.assist
     if (nextGen) {
       // Opposite front and rear angles turn on a radius of about WHEELBASE / (tan f + tan r).
       // Cap that sum so full lock asks for buggy.steerLimit times the grip the tyres have.
@@ -1635,8 +1641,10 @@ export class MiraBuggy extends Vehicle {
       this.hitCompress[i] = 1 - (toi - this.tyreExtra) * invSpringLength
       this.totalSuspensionCompression += this.hitCompress[i]
 
-      if (loopSurfaces.has(hitCollider)) this.onLoop = true
-      else if (bankedSurfaces.has(hitCollider)) this.onBank = true
+      const loop = loopSurfaces.has(hitCollider)
+      const bank = !loop && bankedSurfaces.has(hitCollider)
+      if (loop) this.onLoop = true
+      if (bank) this.onBank = true
       const target = supportingVehicle(hitCollider)
       if (target) this.wheelSupportBody = target
       const pv = ub.velocityAtPoint(worldOrigin, this.v3)
@@ -1657,6 +1665,11 @@ export class MiraBuggy extends Vehicle {
       const bumpStart = this.chassis.wheelRadius + (BUMP_START - WHEEL_RADIUS)
       const inBump = toi - this.tyreExtra < bumpStart - 0.02
       const extRate = prevToi >= 0 && dt > 0 ? (toi - prevToi) / dt : (pv.x * hitNormalX + pv.y * hitNormalY + pv.z * hitNormalZ)
+      // On the circuit a small chassis pitch at speed can look like several
+      // m/s of rebound even when travel is stationary. Damp actual travel
+      // on the continuous deck, using the contact normal on touchdown.
+      const deck = this.chassis === BUGGY_CHASSIS && (loop || bank)
+      if (nextGen && deck) hitVel.y = extRate
       const fastStraight = Math.abs(vl.z) > 14 && Math.abs(vl.x) <= Math.abs(vl.z) * 0.22
       if (nextGen && inBump && fastStraight && hitVel.y > 0.3 && extRate < hitVel.y * 0.5) {
         this.stuckBumpTime[i] = Math.min(0.4, this.stuckBumpTime[i] + dt)
@@ -1689,7 +1702,7 @@ export class MiraBuggy extends Vehicle {
       }
 
       if (nextGen) {
-        const load = this.tyre(i, dt, nextGenGrip, mass, damp, invMotorTorque, traction, landing, freeLongMass, inverted, shocksVal, reboundVal, bumpVal, sideGripVal, sideHoldVal, handbrakeGripVal, creepCurvature, serviceBrakeMoving, realReboundShare, bodyBroadsideAngle, target, driveShare)
+        const load = this.tyre(i, dt, nextGenGrip, mass, damp, invMotorTorque, traction, landing, freeLongMass, inverted, shocksVal, reboundVal, bumpVal, sideGripVal, sideHoldVal, handbrakeGripVal, creepCurvature, serviceBrakeMoving, realReboundShare, bodyBroadsideAngle, target, driveShare, deck)
         if (!inverted && load !== 0) ub.addForceAtPosition(this.v2.set(this.up.x * load, this.up.y * load, this.up.z * load), worldOrigin)
         continue
       }
@@ -2106,7 +2119,7 @@ export class MiraBuggy extends Vehicle {
    * so a hard hit is absorbed before the body strikes the ground and bounces off it. The damper
    * is also firmer on rebound than on compression (buggy.rebound). Next-gen never pulls: a wheel cannot hold the body down to the ground.
    */
-  private suspensionForce(i: number, dt: number, mass: number, nextGen: boolean, shocks: number, rebound: number, bump: number, realReboundShare = 1): number {
+  private suspensionForce(i: number, dt: number, mass: number, nextGen: boolean, shocks: number, rebound: number, bump: number, realReboundShare = 1, deck = false): number {
     const wings = this.areWingsOpen
     const isBuggy = this.chassis === BUGGY_CHASSIS
     // Scale spring stiffness by (4 / wheelCount) and shock damping by (tyreMass / (MASS / 4)) so
@@ -2129,10 +2142,17 @@ export class MiraBuggy extends Vehicle {
         BAJA_SHOCK_OPTS.vN = this.hitVelocity[i].y
         BAJA_SHOCK_OPTS.share = this.tyreMass
         BAJA_SHOCK_OPTS.dt = dt
-        BAJA_SHOCK_OPTS.gravity = Math.max(1, -this.ub.world.gravity.y)
+        const gravity = Math.max(1, -this.ub.world.gravity.y)
+        BAJA_SHOCK_OPTS.gravity = gravity
         BAJA_SHOCK_OPTS.bumpRebound = BAJA_BUMP_REBOUND * realReboundShare
         const effRebound = 1 + (reboundScale - 1) * realReboundShare
-        return progressiveSuspensionLoad(spring, damper, effRebound, x, effBump * springBase, bumpDamp, BAJA_SHOCK_OPTS)
+        // At 90 m/s a 50 m loop needs 162 m/s² of normal acceleration.
+        // Six lunar g would cap the spring at just 9.72 m/s². Reserve
+        // the last 20 cm for a progressive mechanical stop, still using
+        // the shock's damping and stability limits.
+        const stop = deck ? this.tyreMass * 180 : 0
+        BAJA_SHOCK_OPTS.loadMax = deck ? 24 * 9.81 / gravity : 6
+        return progressiveSuspensionLoad(spring, damper, effRebound, x, effBump * springBase + stop, bumpDamp, BAJA_SHOCK_OPTS)
       }
       if (damper < 0) damper *= reboundScale
       if (x > 0) {
@@ -2171,11 +2191,12 @@ export class MiraBuggy extends Vehicle {
     bodyBroadsideAngle = 0,
     target: RAPIER.RigidBody | null = null,
     driveShare = 1,
+    deck = false,
   ): number {
     const hv = this.hitVelocity[i]
     const eff = this.wheelEffects[i]
     // Load is the force the suspension pass applies at this wheel; cache for the suspension pass.
-    const spring = inverted ? 0 : this.suspensionForce(i, dt, mass, true, shocks, rebound, bump, realReboundShare)
+    const spring = inverted ? 0 : this.suspensionForce(i, dt, mass, true, shocks, rebound, bump, realReboundShare, deck)
     const load = vehicleLoad(target, spring, hv.y, mass, this.wheelCount, dt, 9.81)
     this.suspForce[i] = load
     // Longitudinal slip acts on the body and the motor together; locked brakes make the motor
@@ -2243,8 +2264,9 @@ export class MiraBuggy extends Vehicle {
     const hbBase = this.wheelCount > 4
       ? lerp(handbrakeGrip, 1, this.wheels[i].steerShare < 1 ? 0.6 : 0.45)
       : handbrakeGrip
-    if (rearLoose) mu *= lerp(this.driftTrial.rearGrip(hbBase), 1, recovery)
-    else if (!isFront && !serviceAbs) mu *= this.driftTrial.releaseGrip(hbBase)
+    const rearShare = rearLoose ? lerp(this.driftTrial.rearGrip(this.brakeSpin.rearGrip(hbBase)), 1, recovery)
+      : !isFront && !serviceAbs ? this.driftTrial.releaseGrip(hbBase) : 1
+    mu *= rearShare
     // A tyre dragged sideways lets go. Steering works the tyre at a modest angle to its travel
     // (the buggy drifts at 20 to 40 degrees), and there it keeps its full grip. Past that, as
     // when the buggy lands or spins broadside, friction falls to buggy.sideGrip, so it slides
@@ -2265,7 +2287,9 @@ export class MiraBuggy extends Vehicle {
       mu = Math.min(mu, lerp(mu, floor, broadside))
     }
     // What the wheel is on: ice slides, wet shallows a little (surfaceGrip.ts).
-    const cap = load === 0 ? 0 : mu * traction * load * gripAt(this.terrain, this.hitPoint.x, this.hitPoint.z, this.hitPoint.y)
+    const ground = gripAt(this.terrain, this.hitPoint.x, this.hitPoint.z, this.hitPoint.y)
+    this.brakeSpin.feel(ground)
+    const cap = load === 0 ? 0 : mu * traction * load * ground
     // Regen is torque limited: past its force the wheel turns with the ground, not the motor.
     const regenCap = this.drive === 'regen' && !this.brakes && !rearLoose && !this.serviceBrake ? this.regenForce * this.wheelShare : Infinity
     let sliding: boolean
@@ -2295,6 +2319,17 @@ export class MiraBuggy extends Vehicle {
       fz *= f
       this.windZ[i] *= f
     }
+    let spinDrive = 0
+    if (this.brakeSpin.weight > 0) {
+      const o = this.origins[i]
+      SPIN_OUT.side = fx; SPIN_OUT.along = fz; SPIN_OUT.drive = 0
+      // With the throttle held the motor pulls on the outside wheels, and feels it.
+      const pull = this.handbrake ? -freeLongMass * (hv.z - this.motorStep) * damp : 0
+      this.brakeSpin.tyre(SPIN_OUT, o.x, o.z - this.chassis.comZ, this.lastSteerQ === 0 ? 1 : this.steerCos, this.lastSteerQ === 0 ? 0 : this.steerSin,
+        slipX, hv.z, this.tyreMass, dt, pull, rearShare > 0.05 ? cap / rearShare : cap)
+      fx = SPIN_OUT.side; fz = SPIN_OUT.along
+      spinDrive = SPIN_OUT.drive
+    }
     if (fz > 0) fz *= driveShare
     if (this.lastSteerQ === 0) this.ub.transformDirectionUnity(fx, 0, fz, this.v2)
     else this.ub.transformDirectionUnity(fx * this.steerCos - fz * this.steerSin, 0, fx * this.steerSin + fz * this.steerCos, this.v2)
@@ -2315,7 +2350,8 @@ export class MiraBuggy extends Vehicle {
       this.ub.addForceAtPosition(this.v2, this.hitPoint)
     }
     reactAt(target, this.hitPoint, this.v2.x + this.up.x * load, this.v2.y + this.up.y * load, this.v2.z + this.up.z * load, dt)
-    if (!locked) this.motorSpeed -= fz * dt * invMotorTorque
+    const reaction = (locked ? 0 : fz) * this.brakeSpin.assist + spinDrive
+    if (reaction !== 0) this.motorSpeed -= reaction * dt * invMotorTorque
     eff.slip = sliding ? (slip >= 0 ? slip : Math.sqrt(slipSq)) : 0
     return load
   }
@@ -2490,7 +2526,11 @@ export class MiraBuggy extends Vehicle {
       0.8,
     )
     const mis = this.motorInputSmoothed
-    const air = Math.max(0, atmosphereValue())
+    // Open wings steer and catch a fall even in vacuum. Blend the assistance
+    // out by Earth density and leave passive drag and surface handling alone.
+    const density = worldAtmosphere.value
+    const air = grounded === 0 && !onLiquidSurface && density < 1
+      ? lerp(MIN_WING_AUTHORITY, 1, density) : density
     const stallSpeed = air > 1 ? 16 / air : 16
     const aeroTorque = air <= 1 ? air : 1 + (air - 1) * 0.45
     const vel = ub.getVelocity(this.vFly)
@@ -2508,7 +2548,7 @@ export class MiraBuggy extends Vehicle {
       ? buggyWingStallRecovery(locVel.z, -ub.r12, ub.r11, pitchDownRate, air, this.wingState, stallGain, BUGGY_STALL_OUT)
       : (BUGGY_STALL_OUT.stall = 0, BUGGY_STALL_OUT.pitchAlpha = 0, BUGGY_STALL_OUT)
     if (locVelSq > stallSpeed) {
-      ub.drag = (myVelocity / buggyFlightDrag.value) * 0.3 * air
+      ub.drag = (myVelocity / buggyFlightDrag.value) * 0.3 * density
 
       if (this.brakes) {
         // Airbrakes, VB 402-408.
@@ -2578,7 +2618,7 @@ export class MiraBuggy extends Vehicle {
     } else {
       // Deep low-speed stall, VB 474-479. Airborne stalls use the unified smooth aerodynamic
       // nose-down recovery (#687); grounded or disabled recovery retains the legacy low-speed fall.
-      ub.drag = (myVelocity / buggyFlightDrag.value) * 9 * air
+      ub.drag = (myVelocity / buggyFlightDrag.value) * 9 * density
       if (airborneStallEligible) {
         ub.angularDrag = BUGGY_STALL_TUNE.stallAngularDrag
         const airAuthority = Math.min(1, air)
@@ -2653,6 +2693,7 @@ export class MiraBuggy extends Vehicle {
     this.brakes = false
     this.handbrake = false
     this.driftTrial.reset()
+    this.brakeSpin.reset()
     this.driftLock = 1
     this.serviceBrake = false
     this.creep = false

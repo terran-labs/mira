@@ -213,6 +213,18 @@ function addParcel(
   }
 }
 
+/** A hand-held version of the hut's parcel. Keep the ribbon and bow in the same draw. */
+export function solsticeParcel() {
+  const box = new MergedBucket()
+  addParcel(box, box, 0, 0, 0, .78, .56, .58, 0, new THREE.Color(0xb92336), new THREE.Color(0xffce52), 0, true)
+  const geometry = box.geometry()
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .84, side: THREE.DoubleSide })
+  const mesh = new THREE.Mesh(geometry, material)
+  mesh.name = 'Solstice gift'
+  mesh.castShadow = mesh.receiveShadow = true
+  return { mesh, dispose() { geometry.dispose(); material.dispose() } }
+}
+
 /** Add a tied fabric gift sack (bulbous body, cinched neck, flared collar, ribbon tie). */
 function addGiftSack(
   knit: MergedBucket,

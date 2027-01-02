@@ -11,7 +11,7 @@ Follow the [release protocol](../../../ops/RELEASE.md) for checks by stage, live
 
 ## One managed live preview
 
-Keep one managed Tailscale HTTPS preview throughout Mira work. Track the latest verified accepted candidate on top of live beta. Use the verified beta when no candidate is ahead. Never put unreviewed work on it. Keep it through handoffs. Use matched captures for design alternatives.
+Keep one managed Tailscale HTTPS preview throughout Mira work. Track reviewed, Phase 1 verified player-visible tips on top of live beta under [Fast-Lane Roll-In](../../../ops/PROTOCOL.md#fast-lane-roll-in). Never put unreviewed work on it. Keep it through handoffs. Use matched captures for design alternatives.
 
 Read the `paseo-preview` skill first. Reuse the managed service. Stop superseded Mira previews through the broker and retire their entries with `remove_artifact` before switching. Use `paseo-preview.mjs stop` for obsolete services. If the service uses a target file, store the absolute worktree path as plain text locally, never a symlink. Preserve other projects' services and owner holds.
 
@@ -30,6 +30,6 @@ Register the verified URL with `publish_artifact`, `kind: "url"` and `lineage: "
 
 The Coordinator authorizes one public beta launch by exact revision after the gates pass. Pause phone work and yield conflicting captures. Active beta players alone never delay launch. On failure, stop, verify rollback and follow the documented recovery path. Never retry automatically.
 
-After beta succeeds, verify both public build identities, update the preview and journal, release the register freeze and resume the live Pixel check. Triage closes only fully verified beta issues with the version and commit and clears workflow labels. Leave partial or parked issues open. Queue the beta's long sweeps and save the required M5 browser results including WebKit for promotion.
+After beta succeeds, verify both public build identities, update the preview and journal, release the register freeze and resume the live Pixel check. Triage closes only fully verified beta issues with the version and commit and clears workflow labels. Leave partial or parked issues open. Queue the beta's long sweeps and save the required Nexus Chrome production verification results and receipt for promotion.
 
 Production requires fresh approval in the owner's words naming the exact beta version. Check for regressions against owner intent, active players and holds. Hold promotion on any known regression against owner intent. Report blockers on the owner card. Require every production gate and verify the frozen fingerprint. Promote those exact bytes only. Neither a schedule, a silent card, a previous approval nor a beta launch authorizes production.

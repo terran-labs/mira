@@ -224,8 +224,8 @@ export class LobbySettings {
     bindMuteButton(this.mute, signal, 'lobby-mute-icon', () => options.cue?.())
     this.search.type = 'button'; this.search.className = 'lobby-search'
     // Its tooltip names the shortcut that opens it from anywhere (searchShortcut.ts).
-    this.search.dataset.tip = `Search Mira (${SEARCH_SHORTCUTS_TEXT})`
-    this.search.setAttribute('aria-label', 'Search Mira')
+    this.search.dataset.tip = `Find (${SEARCH_SHORTCUTS_TEXT})`
+    this.search.setAttribute('aria-label', 'Find')
     this.search.setAttribute('aria-keyshortcuts', SEARCH_ARIA_SHORTCUTS)
     this.search.setAttribute('aria-haspopup', 'dialog')
     this.search.setAttribute('aria-controls', 'lobby-spotlight')

@@ -29,6 +29,7 @@ import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
 import { plantTalus } from '../../src/world/terrain/graniteBoulders/talus'
 import { alpineRoadClearance } from '../../src/world/terrain/alpineLandform'
 import { carveGraniteShelves, GOAT_LEDGES, ROAD_ENVELOPE, SHELVES, type GraniteShelf } from '../../src/world/terrain/alpineGeo/shelves'
+import { sharedTerrain } from './sharedTerrain'
 
 afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
@@ -47,11 +48,8 @@ function alpine(seed: number, shelves: number) {
   return { ...currentTerrainSettings(), alpineShelves: shelves }
 }
 
-const worlds = new Map<number, TerrainData>()
 function world(seed: number): TerrainData {
-  let d = worlds.get(seed)
-  if (!d) { d = generateTerrain(seed, alpine(seed, 1)); worlds.set(seed, d) }
-  return d
+  return sharedTerrain(seed, alpine(seed, 1))
 }
 
 /**
@@ -135,7 +133,7 @@ describe('granite shelves (#820)', () => {
   it('leaves no new step against untouched ground and keeps the rock joined at cave mouths', () => {
     const limit = SHELVES.maxStep + 0.01
     for (const seed of [...SEEDS, 373048]) {
-      const on = world(seed), off = generateTerrain(seed, alpine(seed, 0))
+      const on = world(seed), off = sharedTerrain(seed, alpine(seed, 0))
       const n = on.resolution, m = n - 1, a = on.heights, b = off.heights
       expect(on.cell).toBe(4)
       const at = (h: Float32Array, i: number, j: number) => h[((j % m) + m) % m * n + ((i % m) + m) % m]
@@ -162,7 +160,7 @@ describe('granite shelves (#820)', () => {
   // Bug caught: ledges taken back out of the ground left scars, walls across a neighbour, or floors nothing
   // could use again. A shelf that no ground can join makes every ledge give way, so nothing may be left.
   it('leaves the hill as it was when every ledge has to go', () => {
-    const d = generateTerrain(4, alpine(4, 0))
+    const d = sharedTerrain(4, alpine(4, 0))
     const carve = (keepJoined: GraniteShelf[]) => {
       const heights = d.heights.slice(), claimed = new Float32Array(heights.length).fill(NaN)
       claimed[5] = 12

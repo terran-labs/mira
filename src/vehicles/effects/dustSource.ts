@@ -17,20 +17,21 @@
  *
  * Amounts are relative to dry soil, one registry entry per surface (fx.dustAmount.*), so the
  * owner can tune the table live. 0 gives none at all. `fx.dustScale` (the cloud size he chose,
- * 1.35) stays on top in the particle shader. The colour is the ground's drawn palette colour at
- * that point (groundTone.ts), toned only a little, so dust reads as the ground it rose from.
+ * 1.35) stays on top in the particle shader. On Fire only loose ash lifts from the dark slab.
  *
- * Costs nothing per frame beyond what the emitters already sampled: `surfaceAt` and `heightAt`
+ * Outside Fire the emitters already sample these inputs. `surfaceAt` and `heightAt`
  * are the reads they made before; the cave test is a bounds check per cavern.
  */
 import { defineParam } from '../../../shared/params'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { SurfaceKind } from '../../world/terrain/surface'
-import { SURFACE_KINDS } from '../../world/terrain/surface'
+import { FIRE_DRAWN_SOIL, SURFACE_KINDS } from '../../world/terrain/surface'
 import { terrainMarsRealism } from '../../../shared/previewParams'
 import { marsRealismActive } from '../../world/terrain/marsRegolith'
 import { DUSTS, dustStyleFor, type DustStyle } from './treads'
 import { terrainDustColour, type RGB } from './groundTone'
+import { LOOK_KALRAITH } from '../../world/terrain/regionalGeology'
+import { shaderF16Enabled } from '../../core/shaderF16'
 
 /** The surfaces the lookup knows: the terrain's kinds, plus caves, decks and wet ground. */
 export type DustSurface = SurfaceKind | 'cave' | 'deck' | 'wet'
@@ -46,7 +47,7 @@ export const DUST_AMOUNTS: Readonly<Record<DustSurface, number>> = {
   track: 0.75,
   snow: 0.45,
   grass: 0.08,
-  glass: 0.12,
+  glass: 0,
   mud: 0.08,
   road: 0.03,
   ice: 0,
@@ -98,6 +99,7 @@ export const SPRAY_RGB: Readonly<RGB> = [0.72, 0.78, 0.84]
 export interface DustTerrain {
   heightAt(x: number, z: number): number
   readonly size: number
+  fireSoilCoverAt?(x: number, y: number, z: number, useF16: boolean): number
   surfaceAt?(x: number, z: number): SurfaceKind
   lookIndex?(): number
   alpineRevision?(): number
@@ -128,11 +130,12 @@ const scratch: DustSource = { surface: 'dust', kind: 'dust', amount: 0, rgb: [0,
  * The dust a point gives off. `y` is the height the dust rises from: a wheel's contact point, or
  * the surface found under a hovering or landing craft. Writes into and returns `out`; allocates nothing.
  */
-export function dustSourceAt(terrain: DustTerrain, x: number, y: number, z: number, out: DustSource = scratch): DustSource {
+export function dustSourceAt(terrain: DustTerrain, x: number, y: number, z: number, out: DustSource = scratch,
+  renderer?: { hasFeature?(name: string): boolean }, contactKind?: SurfaceKind): DustSource {
   const look = terrain.lookIndex?.() ?? 0
   const alpineRev = terrain.alpineRevision?.() ?? 0
   const marsReal = marsRealismActive(look, terrainMarsRealism.value)
-  const kind = (terrain.surfaceAt?.(x, z) ?? 'dust') as SurfaceKind
+  const kind = contactKind ?? terrain.surfaceAt?.(x, z) ?? 'dust'
   out.kind = kind
   const ground = terrain.heightAt(x, z)
   // Inside a cave, or standing on something that is not the ground: clean hard rock or a deck.
@@ -161,6 +164,13 @@ export function dustSourceAt(terrain: DustTerrain, x: number, y: number, z: numb
   // Mars's realism plume keeps its share over ordinary dry soil on top of the owner's table.
   const plain = DUSTS[kind]
   out.amount = dustAmount(kind) * (style !== plain && plain && plain.amount > 0 ? style.amount / plain.amount : 1)
+  // Fire's coarse soil regions include swept ridges. Only a deposit thick enough
+  // to cover the glass can lift, and a thinner deposit yields less (#2021).
+  if (look === LOOK_KALRAITH && kind === 'dust' && terrain.fireSoilCoverAt) {
+    const useF16 = shaderF16Enabled.value && renderer?.hasFeature?.('shader-f16') === true
+    const cover = terrain.fireSoilCoverAt(x, ground, z, useF16)
+    out.amount *= cover >= FIRE_DRAWN_SOIL ? cover : 0
+  }
   terrainDustColour(look, kind, x, z, terrain.size, style, marsReal, out.rgb, alpineRev)
   return out
 }

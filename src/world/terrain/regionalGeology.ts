@@ -152,6 +152,8 @@ export function kalraithObsidianGeology(
   z: number,
   size: number,
   out: KalraithObsidianGeology = { zone: 0, spine: 0, junction: 0, benchEdge: 0 },
+  // Residents use arithmetic waves so a close call cannot move a solid court.
+  sine = Math.sin, cosine = Math.cos,
 ): KalraithObsidianGeology {
   if (!Number.isFinite(x + z + size) || !(size > 0)) {
     out.zone = 0
@@ -165,26 +167,26 @@ export function kalraithObsidianGeology(
   const v = z * inv
 
   // Two-stage exact-periodic tectonic + sinuous meander warp.
-  const u1 = u + 0.64 * Math.sin(v + 0.6) + 0.36 * Math.cos(2 * u - v - 0.5)
-  const v1 = v + 0.64 * Math.cos(u - 0.9) + 0.36 * Math.sin(u + 2 * v + 0.7)
-  const wu = u1 + 0.32 * Math.sin(2 * v1 + u1 + 0.4) + 0.14 * Math.cos(3 * u1 - 2 * v1 - 1.2)
-  const wv = v1 + 0.32 * Math.cos(2 * u1 - v1 - 0.9) + 0.14 * Math.sin(2 * u1 + 3 * v1 + 0.6)
+  const u1 = u + 0.64 * sine(v + 0.6) + 0.36 * cosine(2 * u - v - 0.5)
+  const v1 = v + 0.64 * cosine(u - 0.9) + 0.36 * sine(u + 2 * v + 0.7)
+  const wu = u1 + 0.32 * sine(2 * v1 + u1 + 0.4) + 0.14 * cosine(3 * u1 - 2 * v1 - 1.2)
+  const wv = v1 + 0.32 * cosine(2 * u1 - v1 - 0.9) + 0.14 * sine(2 * u1 + 3 * v1 + 0.6)
 
   // Two oblique primary lava-flow conduits with gentle along-flow swell.
-  const rA = 1 - Math.abs(Math.sin(wu + 2 * wv + 0.15))
-  const rB = 1 - Math.abs(Math.sin(2 * wu - wv - 0.65))
-  const vA = rA * (0.84 + 0.16 * Math.sin(2 * wu - wv + 0.4))
-  const vB = rB * (0.84 + 0.16 * Math.cos(wu + 2 * wv - 0.7))
+  const rA = 1 - Math.abs(sine(wu + 2 * wv + 0.15))
+  const rB = 1 - Math.abs(sine(2 * wu - wv - 0.65))
+  const vA = rA * (0.84 + 0.16 * sine(2 * wu - wv + 0.4))
+  const vB = rB * (0.84 + 0.16 * cosine(wu + 2 * wv - 0.7))
   const trunk = vA > vB ? vA : vB
   const junction = vA * vB
 
   // Secondary braided tributary veins branching off primary trunks.
-  const rC = 1 - Math.abs(Math.sin(3 * wu + 2 * wv + 0.85 + 0.52 * Math.sin(2 * wu - 3 * wv)))
+  const rC = 1 - Math.abs(sine(3 * wu + 2 * wv + 0.85 + 0.52 * sine(2 * wu - 3 * wv)))
   const corridor = smooth(0.26, 0.72, trunk)
   const trib = smooth(0.68, 0.94, rC) * (0.28 + 0.72 * corridor)
 
   // Fine tapering flow tongues and cooled fracture splays along vein margins.
-  const splay = 0.55 * Math.sin(5 * wu - 4 * wv - 0.3) + 0.45 * Math.cos(4 * wu + 6 * wv + 1.1)
+  const splay = 0.55 * sine(5 * wu - 4 * wv - 0.3) + 0.45 * cosine(4 * wu + 6 * wv + 1.1)
 
   const mainVein = trunk > trib * 0.90 ? trunk : trib * 0.90
   const raw = mainVein + 0.25 * junction + 0.085 * splay * smooth(0.32, 0.86, trunk)
@@ -255,9 +257,9 @@ export const LOOK_OBSIDIAN = 5
  * First callers: the animal and plant casts of #863 (branch `feat/863-cast`), for this function,
  * `badlandsCountry` and `LOOK_OBSIDIAN` alike.
  */
-export function obsidianCountry(look: number, x: number, z: number, size: number): number {
+export function obsidianCountry(look: number, x: number, z: number, size: number, zone = kalraithObsidianZone): number {
   if (look === LOOK_OBSIDIAN) return 1
-  return look === LOOK_KALRAITH ? kalraithObsidianZone(x, z, size) : 0
+  return look === LOOK_KALRAITH ? zone(x, z, size) : 0
 }
 
 /**

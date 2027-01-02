@@ -31,7 +31,42 @@ const waitTicks = (n = 5) => new Promise<void>(resolve => {
   step()
 })
 
+/**
+ * Let the sliced builder work until `ready`. Counted in turns of a zero timer, which is what the builder
+ * waits for between its slices here, and not in seconds: on a busy computer each turn takes longer, and
+ * the builder still does at least one piece of the work in each of its own (#1949, #1970).
+ */
+const framesUntil = async (ready: () => boolean, most = 10_000) => {
+  for (let f = 0; f < most && !ready(); f++) await new Promise<void>(resolve => setTimeout(resolve, 0))
+  return ready()
+}
+
+/**
+ * Drive `LateJob.queued` deterministically on fake zero-delay timers and a synthetic 3 ms clock per slice,
+ * preventing CPU contention on loaded runners from starving the 2 ms frame budget (#1949, #1970).
+ */
+async function withSyntheticFrames<T>(run: () => Promise<T>): Promise<T> {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  let elapsed = 0
+  const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => elapsed += 3)
+  try {
+    return await run()
+  } finally {
+    try {
+      // Drain any trailing nextFrame() timer scheduled by pumpQueuedLateJobs before restoring
+      // real timers so module-level queuedPumpRunning never stays stuck true for later tests.
+      for (let i = 0; i < 10_000 && vi.getTimerCount() > 0; i++) {
+        await vi.advanceTimersToNextTimerAsync()
+      }
+    } finally {
+      nowSpy.mockRestore()
+      vi.useRealTimers()
+    }
+  }
+}
+
 afterEach(() => {
+  vi.useRealTimers()
   setWorldPeople(() => [])
   params.set(faunaRange.def.id, faunaRange.def.default)
   vi.restoreAllMocks()
@@ -99,7 +134,7 @@ describe('LateJob.queued sequential scheduling (#1512)', () => {
 
     open = true
     void a.queued(0.001, gate)
-    await expect.poll(() => order.length, { timeout: 2000 }).toBe(2)
+    expect(await framesUntil(() => order.length === 2)).toBe(true)
     expect(order).toEqual(['a:0', 'a:1'])
     expect(a.done).toBe(false)
     await waitTicks(4)
@@ -198,13 +233,15 @@ describe('Fire residents deferred off the first second after landing (#1512)', (
         if (s.birds.skins.bodies.done && !finishedOrder.includes('birds')) finishedOrder.push('birds')
       }
       s.game.landingSettled = true
-      s.plates.update(0.02)
-      s.chime.update(1.1)
-      s.birds.update(1.1)
-      await expect.poll(() => {
-        record()
-        return finishedOrder.length
-      }, { timeout: 10_000, interval: 10 }).toBe(3)
+      await withSyntheticFrames(async () => {
+        s.plates.update(0.02)
+        s.chime.update(1.1)
+        s.birds.update(1.1)
+        for (let f = 0; f < 10_000 && finishedOrder.length < 3; f++) {
+          await vi.advanceTimersToNextTimerAsync()
+          record()
+        }
+      })
       expect(finishedOrder, 'sequential FIFO completion order').toEqual(['plates', 'chime', 'birds'])
     } finally {
       s.dispose()
@@ -257,10 +294,16 @@ describe('Fire residents deferred off the first second after landing (#1512)', (
       for (const sys of s.systems) await sys.warmCpuDuringBatch?.(async () => {})
       expect(s.scene.children.filter(o => o.name.startsWith('Chime '))).toHaveLength(1)
       s.game.worldInView = true
-      s.chime.update(0.2)
-      expect(s.chime.singer, 'Chime caller built before entering draw reach').toBeDefined()
-      expect(s.scene.children.filter(o => o.name.startsWith('Chime '))).toHaveLength(1)
-      await expect.poll(() => s.scene.children.filter(o => o.name.startsWith('Chime ')).length).toBe(s.choir.seats.length)
+      await withSyntheticFrames(async () => {
+        s.chime.update(0.2)
+        expect(s.chime.singer, 'Chime caller built before entering draw reach').toBeDefined()
+        expect(s.scene.children.filter(o => o.name.startsWith('Chime '))).toHaveLength(1)
+        // One slice per frame on a synthetic clock so CPU load cannot starve the 2 ms budget (#1970).
+        await vi.advanceTimersToNextTimerAsync()
+        expect(s.scene.children.filter(o => o.name.startsWith('Chime ')).length, 'the first slice leaves work for later frames').toBeLessThan(s.choir.seats.length)
+        await vi.runAllTimersAsync()
+      })
+      expect(s.scene.children.filter(o => o.name.startsWith('Chime '))).toHaveLength(s.choir.seats.length)
       s.camera.position.x = s.home.x
       s.chime.update(0.3)
       expect(s.scene.children.filter(o => o.name.startsWith('Chime '))).toHaveLength(s.choir.seats.length)
@@ -271,9 +314,14 @@ describe('Fire residents deferred off the first second after landing (#1512)', (
       for (const sys of s.systems) await sys.warmCpuDuringBatch?.(async () => {})
       expect(s.birds.skins.bodies.done).toBe(false)
       s.game.worldInView = true
-      s.birds.update(0.2)
-      expect(s.birds.skins.bodies.done).toBe(false)
-      await expect.poll(() => s.birds.skins.bodies.done).toBe(true)
+      await withSyntheticFrames(async () => {
+        s.birds.update(0.2)
+        expect(s.birds.skins.bodies.done).toBe(false)
+        await vi.advanceTimersToNextTimerAsync()
+        expect(s.birds.skins.bodies.done, 'the first slice leaves work for later frames').toBe(false)
+        await vi.runAllTimersAsync()
+      })
+      expect(s.birds.skins.bodies.done).toBe(true)
       s.camera.position.x = s.bank.x
       s.birds.update(0.3)
       expect(s.birds.skins.bodies.done).toBe(true)

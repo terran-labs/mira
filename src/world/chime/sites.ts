@@ -13,14 +13,16 @@
  * again on the ground as it now is, one spoiled row would deal the others and the singer's home
  * afresh. So a stroke never moves a word: each row is only asked whether its ground still takes it.
  */
-import { wrapCoord, wrapDistance } from '../../../shared/wrap'
+import { VISIT_FAR } from '../../../shared/creatureEvents'
+import { wrapCoord } from '../../../shared/wrap'
 import { drain, type SliceStep } from '../../core/sliced'
 import type { TerrainStaticObstacle } from '../Terrain'
 import { nearCavern } from '../terrain/caves/cavernLayout'
 import type { TerrainData } from '../terrain/generate'
 import { lavaSurfaceAt } from '../terrain/lava'
 import { builtOn, keepPlants } from '../terrain/madeGround'
-import { kalraithObsidianZone } from '../terrain/regionalGeology'
+import { length2D } from '../terrain/noise'
+import { bearing, COMPASS, glassZone, PARKING, RIM, surveyDistance, surveyYaw } from './survey'
 import { HeightSampler } from '../terrain/sampler'
 import { materializationPointOf } from '../terrain/spawn'
 import { classifySurface, sampleGrid } from '../terrain/surface'
@@ -58,6 +60,7 @@ const ROW_FALL = 1.2
 /** The same round the middle of a court, and how much its ground may bend, metres: its stones stand as deep in it as that and more. */
 export const COURT_REACH = 20
 const COURT_GIVE = 0.25
+const FORKS = [[7.2,7.5,8,1],[13.8,6.1,3.3,0],[13.8,-6.1,4.4,0],[7.2,-7.5,7,1],[2.6,-15.3,5.1,0]] as const
 
 /** Radius that covers a plate's rounded corners, for steering close by. */
 const PLATE_REACH = 1.5
@@ -85,7 +88,7 @@ export function chimeObstacles(data: TerrainData, use: 'route' | 'steer'): Terra
 export function clearOfPlates<P extends { x: number; z: number }>(data: TerrainData, plants: P[], reach: (plant: P) => number): P[] {
   const plates = plateClearings(data)
   if (!plates.length) return plants
-  return plants.filter(p => !plates.some(at => wrapDistance(p.x, p.z, at.x, at.z, data.size) < at.radius + reach(p)))
+  return plants.filter(p => !plates.some(at => surveyDistance(p.x, p.z, at.x, at.z, data.size) < at.radius + reach(p)))
 }
 
 /** Leave the courtyard and its entrance open to drivers. */
@@ -100,7 +103,7 @@ interface Plan { sites: ChimeSite[]; home?: SingerPlace }
 const found = new WeakMap<TerrainData, Plan>()
 
 function seeded(seed: number): () => number {
-  let a = (Math.round(seed) ^ 0x1095c41e) >>> 0
+  let a = (Math.floor(seed + .5) ^ 0x1095c41e) >>> 0
   return () => {
     a = (a + 0x6d2b79f5) >>> 0
     let t = a
@@ -110,7 +113,7 @@ function seeded(seed: number): () => number {
   }
 }
 
-function planFor(data: TerrainData | undefined): Plan | undefined {
+export function chimePlan(data: TerrainData | undefined): Plan | undefined {
   if (!data || data.settings.look !== LOOK_FIRE) return
   if (!found.has(data)) drain(chimeSearchSteps(data))
   return found.get(data)
@@ -119,7 +122,12 @@ function planFor(data: TerrainData | undefined): Plan | undefined {
 /** The search, a few tries at a time (#866), before anything asks for its result. */
 export function* chimeSearchSteps(data: TerrainData): Generator<SliceStep, void> {
   if (data.settings.look !== LOOK_FIRE || found.has(data)) return
-  const laid = data.made && planFor(data.made), plan = laid ? onShaped(laid, data, data.made!) : yield* search(data)
+  const laid = data.made && chimePlan(data.made), plan = laid ? onShaped(laid, data, data.made!) : yield* search(data)
+  adoptChimePlan(data, plan, !!laid)
+}
+
+/** A court found in the worker needs the same building exclusions on the page. */
+export function adoptChimePlan(data: TerrainData, plan: Plan, laid = false): void {
   if (found.has(data)) return
   found.set(data, plan)
   // A player's piece that reaches any of it has the world made again, for the row to be put away (#542).
@@ -128,11 +136,11 @@ export function* chimeSearchSteps(data: TerrainData): Generator<SliceStep, void>
 
 /** Where this world's words stand. Empty on any world but Fire, and on a Fire world with no level glass. */
 export function chimeSites(data: TerrainData | undefined): readonly ChimeSite[] {
-  return planFor(data)?.sites ?? []
+  return chimePlan(data)?.sites ?? []
 }
 
 export function singerPlace(data: TerrainData): SingerPlace | undefined {
-  return planFor(data)?.home
+  return chimePlan(data)?.home
 }
 
 /** One disc encloses each path, from home to the last planted foot. */
@@ -151,7 +159,8 @@ function lanesOf(place: SingerPlace | undefined): { x: number; z: number; radius
   if (!place) return []
   const { x, z, yaw } = place
   const half = CHIME_STEP * CHIME_STRIDES
-  const dx = half * Math.cos(yaw), dz = half * Math.sin(yaw)
+  const { c, s } = bearing(yaw)
+  const dx = half * c, dz = half * s
   const radius = half + CHIME_RADIUS
   return [{ x: x+dx, z: z-dz, radius }, { x: x+dz, z: z+dx, radius }]
 }
@@ -178,7 +187,7 @@ function reading(data: TerrainData, sampler: HeightSampler) {
   const roadDistance = (x: number, z: number): number => sampleGrid(data, data.roadDist, x, z)
   // The game's own rule for obsidian underfoot, on the world as it was generated.
   const isGlass = (x: number, z: number): boolean => {
-    const obsidianZone = kalraithObsidianZone(x, z, data.size)
+    const obsidianZone = glassZone(x, z, data.size)
     if (!(obsidianZone > 0.55)) return false
     const height = sampler.heightAndNormalAt(x, z, normal)
     return classifySurface({
@@ -192,8 +201,8 @@ function reading(data: TerrainData, sampler: HeightSampler) {
     if (!Number.isFinite(py) || !isGlass(px, pz) || roadDistance(px, pz) < 9) return
     // Level under the whole plate, and dry: no lava under it or lapping its foot.
     for (let k = 0; k < 8; k++) {
-      const a = (k / 8) * Math.PI * 2
-      const sx = px + Math.cos(a) * PLATE_HALF * 1.3, sz = pz + Math.sin(a) * PLATE_HALF * 1.3, sy = sampler.heightAt(sx, sz)
+      const { c, s } = COMPASS[2 * k]
+      const sx = px + c * PLATE_HALF * 1.3, sz = pz + s * PLATE_HALF * 1.3, sy = sampler.heightAt(sx, sz)
       if (!Number.isFinite(sy) || Math.abs(sy - py) > 0.3 || lava(sx, sz) > sy - 1) return
     }
     return py
@@ -201,7 +210,7 @@ function reading(data: TerrainData, sampler: HeightSampler) {
   /** Whether anything molten lies within a few plates' width of a row. */
   function molten(x: number, z: number): boolean {
     for (let k = 0; k < 16; k++) {
-      const a = (k / 16) * Math.PI * 2, r = k % 2 ? 9 : 14, sx = x + Math.cos(a) * r, sz = z + Math.sin(a) * r
+      const { c, s } = COMPASS[k], r = k % 2 ? 9 : 14, sx = x + c * r, sz = z + s * r
       if (lava(sx, sz) > sampler.heightAt(sx, sz) - 0.4) return true
     }
     return false
@@ -211,7 +220,7 @@ function reading(data: TerrainData, sampler: HeightSampler) {
 
 /** Whether the ground within `reach` metres of a place, or its way to a road, is not as the world was made. No row stands near the seam. */
 function shapedNear(data: TerrainData, made: TerrainData, x: number, z: number, reach: number): boolean {
-  const n = data.resolution, half = data.size / 2, at = (v: number) => Math.min(n - 1, Math.max(0, Math.round((v + half) / data.cell)))
+  const n = data.resolution, half = data.size / 2, at = (v: number) => Math.min(n - 1, Math.max(0, Math.floor((v + half) / data.cell + .5)))
   for (let j = at(z - reach); j <= at(z + reach); j++) for (let i = at(x - reach); i <= at(x + reach); i++) {
     const k = j * n + i
     if (data.heights[k] !== made.heights[k] || data.roadDist[k] !== made.roadDist[k] || data.volcanic[k] !== made.volcanic[k]) return true
@@ -229,7 +238,7 @@ function courtOn(site: ChimeSite, sampler: HeightSampler, made: HeightSampler, {
   const stands = ({ x, z }: Point, radius: number): boolean => {
     if (roadDistance(x, z) < 8) return false
     for (let k = 0; k < 9; k++) {
-      const a = (k / 8) * Math.PI * 2, r = k < 8 ? radius : 0, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r
+      const { c, s } = COMPASS[2 * (k % 8)], r = k < 8 ? radius : 0, px = x + c * r, pz = z + s * r
       if (!(Math.abs(risen(px, pz) - lift) <= COURT_GIVE) || lava(px, pz) > sampler.heightAt(px, pz) - 1) return false
     }
     return true
@@ -273,9 +282,9 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
   // One inhabited court. The three outer drums teach the notes. The broad
   // centre drum plays their sum. Keep the east drum next to the original
   // singer so that shared encounter links still see a sign beside its face.
-  function court(site: ChimeSite, home: SingerPlace): ChimeSite | undefined {
-    const end = site.plates.at(-1)!, { yaw } = site
-    const c = Math.cos(yaw), s = Math.sin(yaw)
+  function court(end: { x: number; z: number }, home: SingerPlace): ChimeSite | undefined {
+    const { yaw } = home
+    const { c, s } = bearing(yaw)
     const point = (u: number, v: number) => {
       const x = end.x + (u - 8.5)*c + v*s, z = end.z - (u - 8.5)*s + v*c
       return { x, y: sampler.heightAt(x, z), z }
@@ -289,9 +298,8 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
       const at = point(u, v)
       if (!clear(at) || !isGlass(at.x, at.z)) return
       let min = at.y, max = at.y
-      for (let i = 0; i < 24; i++) {
-        const a = i*Math.PI/12
-        const p = point(u + radius*Math.cos(a), v + radius*Math.sin(a))
+      for (const rim of RIM) {
+        const p = point(u + radius*rim.c, v + radius*rim.s)
         if (!clear(p)) return
         min = Math.min(min, p.y)
         max = Math.max(max, p.y)
@@ -305,7 +313,7 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
     // Keep the eastern pair of forks inside the caller's parking arc.
     // A fork on the arc costs two friends their places within earshot.
     for (const side of [-1, 1]) {
-      for (const [u, v, height, fork] of [[7.2,7.5,8,1],[13.8,6.1,3.3,0],[13.8,-6.1,4.4,0],[7.2,-7.5,7,1],[2.6,-15.3,5.1,0]]) {
+      for (const [u, v, height, fork] of FORKS) {
         const p = point(side*u, v)
         if (!clear(p)) return
         stones.push({ ...p, height, radius: fork ? 1 : .73, fork: !!fork })
@@ -315,15 +323,18 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
     for (const [u, v, age] of [[-4.6,-1.3,'elder'],[-1.9,-4.6,'adult'],[1.8,-4.6,'child'],[4.45,-1.4,'child']] as const) {
       const p = point(u,v)
       if (!clear(p)) return
-      choir.push({ ...p, age, yaw: yaw + Math.atan2(v, -u) })
+      choir.push({ ...p, age, yaw: yaw + surveyYaw(v, -u) })
     }
     return { ...centre, yaw, plates, sanctuary: { stones, choir } }
   }
   function row(x: number, z: number, spin: number): ChimeSite | undefined {
     // Face the road if one is near: toward where its distance falls fastest.
     let fx = roadDistance(x - 8, z) - roadDistance(x + 8, z), fz = roadDistance(x, z - 8) - roadDistance(x, z + 8)
-    if (Math.hypot(fx, fz) < 0.5) { fx = Math.sin(spin); fz = Math.cos(spin) }
-    const fl = Math.hypot(fx, fz)
+    if (length2D(fx, fz) < 0.5) {
+      const { c, s } = bearing(spin)
+      fx = s; fz = c
+    }
+    const fl = length2D(fx, fz)
     fx /= fl; fz /= fl
     // The row runs across the way the plates face.
     const rx = fz, rz = -fx
@@ -337,79 +348,187 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
       plates.push({ x: px, y: py, z: pz, radius: PLATE_HALF })
     }
     if (high - low > ROW_FALL || molten(x, z)) return
-    return { x, y: high, z, yaw: Math.atan2(fx, fz), plates }
+    return { x, y: high, z, yaw: surveyYaw(fx, fz), plates }
   }
+  const beside = singerSearch(data, sampler)
+  // On folded Fire the four drums can fit a shelf even when a straight
+  // teaching row cannot. Turn both walks with the court on a two metre grid.
+  // If the shelves are narrow, try the centres of its squares as well.
+  let resident: SingerPlace | undefined
+  if (data.fireRegions) {
+    const cx = Math.floor(from.x / 4 + .5) * 4, cz = Math.floor(from.z / 4 + .5) * 4
+    const sides = [[1, 0], [0, 1], [-1, 0], [0, -1]]
+    // A shelf can hold the choir but end at a lip under the visitors.
+    // Prefer room for seven vehicles across the arc in hearing range.
+    // Use the same 20 degree slope and three metre reach as meet's footing.
+    const up = { x: 0, y: 1, z: 0 }, reach = VISIT_FAR - .7
+    const minUp = .9396926207859084, rise = 1.291910702798607
+    function parking(home: SingerPlace): number {
+      const { c, s } = bearing(home.yaw)
+      let count = 0
+      for (const p of PARKING) {
+        const x = home.x + reach * (p.c * c + p.s * s), z = home.z + reach * (p.s * c - p.c * s)
+        const y = sampler.heightAndNormalAt(x, z, up)
+        if (up.y < minUp || lava(x, z) > y || blocked(x, z)) continue
+        if (sides.every(([u, v]) => {
+          const a = x + 3 * u, b = z + 3 * v, h = sampler.heightAt(a, b)
+          return Math.abs(h - y) < rise && lava(a, b) <= h
+        })) count++
+      }
+      return count
+    }
+    let tried = 0, best = -1, stop = Infinity, firstOffset = 0
+    rings: for (const offset of [0, 1]) for (let r = 100; r <= size / 2; r += 2) {
+      if (resident && (offset !== firstOffset || r > stop)) break rings
+      for (const [u, v] of sides) for (let t = -r; t < r; t += 2) {
+        if (++tried % 128 === 0) yield
+        const x = wrapCoord(cx + offset + r * u - t * v, size)
+        const z = wrapCoord(cz + offset + r * v + t * u, size)
+        if (Math.abs(x) > half || Math.abs(z) > half || roadDistance(x, z) < 20) continue
+        // The singer stands within 12 m of the centre (8.5 + 2.65
+        // along the row and at most 1.5 across). No turn here can reach 145 m.
+        if (surveyDistance(x, z, from.x, from.z, size) < 145 - 12) continue
+        // The centre drum cannot stand below the glass line or span a step
+        // deeper than its skirt. Check its two diameters before reading veins.
+        const y = sampler.heightAt(x, z)
+        if (y < 5 || Math.abs(sampler.heightAt(x + 2.42, z) - sampler.heightAt(x - 2.42, z)) > SKIRT_DEPTH ||
+            Math.abs(sampler.heightAt(x, z + 2.42) - sampler.heightAt(x, z - 2.42)) > SKIRT_DEPTH ||
+            !isGlass(x, z) || blocked(x, z)) continue
+        turn: for (const { yaw, c, s } of COMPASS) {
+          const dx = 8.5 * c, dz = -8.5 * s
+          const end = { x: x + dx, z: z + dz }
+          if (Math.abs(sampler.heightAt(end.x, end.z) - y) >= 3 ||
+              Math.abs(sampler.heightAt(x - dx, z - dz) - y) >= 3) continue
+          // Check the outer stones before surveying both walks. Use the
+          // exact order of operations in court(), even for its centre.
+          const centre = sampler.heightAt(end.x - dx, end.z - dz)
+          for (let i = FORKS.length - 1; i >= 0; i--) {
+            const [u, v] = FORKS[i]
+            for (const side of [-1, 1]) {
+              const d = side*u - 8.5
+              if (Math.abs(sampler.heightAt(end.x + d*c + v*s, end.z - d*s + v*c) - centre) >= 3) continue turn
+            }
+          }
+          if (!isGlass(end.x, end.z) || !isGlass(x - dx, z - dz)) continue
+          const p = beside(end, yaw, 0)
+          if (!p || surveyDistance(p.x, p.z, from.x, from.z, size) < 145) continue
+          const candidate = court(end, p)
+          if (!candidate) continue
+          const room = parking(p)
+          if (room <= best) continue
+          // Look up to one court farther, keeping the best even on narrow shelves.
+          if (!resident) { stop = r + COURT_REACH; firstOffset = offset }
+          best = room
+          resident = p
+          sites[0] = candidate
+          if (room === PARKING.length) break rings
+        }
+      }
+    }
+  }
+
+  /**
+   * Site satellite cymatics arrays intentionally near the keystone species' Chime Sanctuary (#1702)
+   * rather than stranding bare rows across the desert. Keeps clear of the sanctuary court, its
+   * front approach lane, and any existing sanctuary/satellite footprint using cross-engine
+   * deterministic survey helpers (#1699).
+   */
+  function* clusterSatellitesNearSanctuary(sanctuary: ChimeSite, sanctuaryIndex: number): Generator<SliceStep, number> {
+    const golden = Math.PI * (3 - Math.sqrt(5))
+    const baseAngle = next() * Math.PI * 2
+    // Keep clear of the front 40 m approach point used by visitors and build-mode clearance checks.
+    const { c: sc, s: ss } = bearing(sanctuary.yaw)
+    const frontX = wrapCoord(sanctuary.x + ss * 40, size)
+    const frontZ = wrapCoord(sanctuary.z + sc * 40, size)
+    const placed: ChimeSite[] = []
+    const want = SITES_MOST - 1
+    const rings: readonly [number, number, number, number, number][] = [
+      // Primary ring (80..240 m) keeps a 60 m sculpt around a satellite clear of the sanctuary court.
+      [80, 160, 2400, 80, 72],
+      // Fallback inner ring (56..80 m) on tight obsidian shelves.
+      [56, 24, 480, 52, 48],
+    ]
+    let stepOffset = 0
+    for (const [rMin, rSpan, maxTries, minSanctuary, minSep] of rings) {
+      for (let k = 0; k < maxTries && placed.length < want; k++) {
+        if ((stepOffset + k) % 128 === 0) yield
+        const r = rMin + (k / maxTries) * rSpan
+        const a = baseAngle + (stepOffset + k) * golden
+        const { c, s } = bearing(a)
+        const x = wrapCoord(sanctuary.x + c * r, size)
+        const z = wrapCoord(sanctuary.z + s * r, size)
+        if (Math.abs(x) > half || Math.abs(z) > half) continue
+        if (roadDistance(x, z) < 12 || !isGlass(x, z)) continue
+        if (surveyDistance(x, z, sanctuary.x, sanctuary.z, size) < minSanctuary) continue
+        if (surveyDistance(x, z, frontX, frontZ, size) < 26) continue
+        if (placed.some(p => surveyDistance(x, z, p.x, p.z, size) < minSep)) continue
+        // Orient the satellite array gently toward the sanctuary if no closer road dictates facing.
+        const toSanctuary = surveyYaw(sanctuary.x - x, sanctuary.z - z)
+        const candidate = row(x, z, toSanctuary)
+        if (candidate) placed.push(candidate)
+      }
+      stepOffset += maxTries
+    }
+    if (!placed.length) return sanctuaryIndex
+    const nextSites: ChimeSite[] = []
+    let p = 0
+    let newSanctuaryIndex = 0
+    for (let i = 0; i < sites.length; i++) {
+      if (i === sanctuaryIndex) {
+        newSanctuaryIndex = nextSites.length
+        nextSites.push(sanctuary)
+      } else if (p < placed.length) {
+        nextSites.push(placed[p++])
+      }
+    }
+    while (nextSites.length < SITES_MOST && p < placed.length) nextSites.push(placed[p++])
+    sites.length = 0
+    for (const s of nextSites) sites.push(s)
+    return newSanctuaryIndex
+  }
+
+  if (resident) {
+    yield* clusterSatellitesNearSanctuary(sites[0], 0)
+    if (sites.length > 1) return { sites, home: resident }
+  }
+
   // Two passes: first beside a road, where a driver will pass; then anywhere the glass is level.
   for (let pass = 0; pass < 2 && sites.length < SITES_MOST; pass++) {
-    for (let tries = 0; tries < 5000 && sites.length < SITES_MOST; tries++) {
+    // On broken glass look longer for the first separate teaching row.
+    const extra = resident && pass === 1
+    for (let tries = 0; sites.length < SITES_MOST && tries < (extra && sites.length === 1 ? 25000 : 5000); tries++) {
       if (tries % 256 === 0) yield
       const x = (next() * 2 - 1) * half, z = (next() * 2 - 1) * half, spin = next() * Math.PI * 2
       const road = roadDistance(x, z)
       if (road < 12 || (pass === 0 && road > 45) || !isGlass(x, z)) continue
-      if (sites.some(s => wrapDistance(x, z, s.x, s.z, size) < SITE_SPACING)) continue
+      if (sites.some(s => surveyDistance(x, z, s.x, s.z, size) < SITE_SPACING)) continue
       const site = row(x, z, spin)
       if (site) sites.push(site)
     }
   }
 
+  if (resident) return { sites, home: resident }
+
   // Only the closest suitable site grows into a sanctuary.
-  const distance = (p: { x: number; z: number }) => wrapDistance(from.x, from.z, p.x, p.z, size)
+  const distance = (p: { x: number; z: number }) => surveyDistance(from.x, from.z, p.x, p.z, size)
   yield
-  const beside = singerSearch(data, sampler)
   // A row and its caller fit more places than the full ring of stones.
   let fallback: { site: ChimeSite; singer: SingerPlace } | undefined
   let home: SingerPlace | undefined, chosen: ChimeSite | undefined
   for (const [i, site] of sites.entries()) {
-    const p = beside(site, i)
+    const p = beside(site.plates.at(-1), site.yaw, i)
     if (!p || (home && distance(p) >= distance(home))) continue
     if (!fallback || distance(p) < distance(fallback.singer)) fallback = { site, singer: p }
-    const candidate = court(site, p)
+    const candidate = court(site.plates.at(-1)!, p)
     if (candidate) { home = p; chosen = candidate }
-  }
-  /**
-   * Site satellite cymatics arrays intentionally near the keystone species' Chime Sanctuary (#1702)
-   * rather than stranding bare rows across the desert. Keeps clear of the sanctuary court, its
-   * front approach lane, and any existing sanctuary/satellite footprint.
-   */
-  const clusterSatellitesNearSanctuary = (sanctuary: ChimeSite, sanctuaryIndex: number): void => {
-    const golden = Math.PI * (3 - Math.sqrt(5))
-    const baseAngle = next() * Math.PI * 2
-    // Keep clear of the front 40 m approach point used by visitors and build-mode clearance checks.
-    const frontX = wrapCoord(sanctuary.x + Math.sin(sanctuary.yaw) * 40, size)
-    const frontZ = wrapCoord(sanctuary.z + Math.cos(sanctuary.yaw) * 40, size)
-    const placed: ChimeSite[] = []
-    const want = SITES_MOST - 1
-    // Spiral from 56 m out to 160 m around the sanctuary (widening to 240 m on steep obsidian).
-    const maxTries = 640
-    for (let k = 0; k < maxTries && placed.length < want; k++) {
-      const r = 56 + (k / maxTries) * 184
-      const a = baseAngle + k * golden
-      const x = wrapCoord(sanctuary.x + Math.cos(a) * r, size)
-      const z = wrapCoord(sanctuary.z + Math.sin(a) * r, size)
-      if (Math.abs(x) > half || Math.abs(z) > half) continue
-      if (roadDistance(x, z) < 12 || !isGlass(x, z)) continue
-      if (wrapDistance(x, z, sanctuary.x, sanctuary.z, size) < 52) continue
-      if (wrapDistance(x, z, frontX, frontZ, size) < 26) continue
-      if (placed.some(p => wrapDistance(x, z, p.x, p.z, size) < 48)) continue
-      // Orient the satellite array gently toward the sanctuary if no closer road dictates facing.
-      const toSanctuary = Math.atan2(sanctuary.x - x, sanctuary.z - z)
-      const candidate = row(x, z, toSanctuary)
-      if (candidate) placed.push(candidate)
-    }
-    if (!placed.length) return
-    let p = 0
-    for (let i = 0; i < sites.length && p < placed.length; i++) {
-      if (i === sanctuaryIndex) continue
-      sites[i] = placed[p++]
-    }
-    while (sites.length < SITES_MOST && p < placed.length) sites.push(placed[p++])
   }
   // Commit the court only after the spiral has had its chance. Otherwise
   // a nearer replacement in a different slot leaves an empty second court.
-  const finish = () => {
+  function* finish(): Generator<SliceStep, Plan> {
     if (home && chosen) {
       sites[home.site] = chosen
-      clusterSatellitesNearSanctuary(chosen, home.site)
+      const slot = yield* clusterSatellitesNearSanctuary(chosen, home.site)
+      if (slot !== home.site) home = { ...home, site: slot }
     } else if (fallback) {
       home = fallback.singer
       sites[home.site] = fallback.site
@@ -417,7 +536,7 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
     return { sites, home }
   }
   const original = home ? distance(home) : Infinity
-  if (original <= 400) return finish()
+  if (original <= 400) return yield* finish()
 
   // Spiral out from the base. The end of a row plus its singer is at
   // most ten metres from its centre. Start just past the longest preset
@@ -431,22 +550,23 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
     if (k % 128 === 0) yield
     const radius = 155 + step * k, angle = offset + k * goldenAngle
     if (radius - 10 >= original) break
-    const x = wrapCoord(from.x + radius * Math.cos(angle), size)
-    const z = wrapCoord(from.z + radius * Math.sin(angle), size)
+    const { c, s } = bearing(angle)
+    const x = wrapCoord(from.x + radius * c, size)
+    const z = wrapCoord(from.z + radius * s, size)
     if (Math.abs(x) > half || Math.abs(z) > half || roadDistance(x, z) < 12 || !isGlass(x, z)) continue
-    const close = sites.findIndex(p => wrapDistance(x, z, p.x, p.z, size) < SITE_SPACING)
+    const close = sites.findIndex(p => surveyDistance(x, z, p.x, p.z, size) < SITE_SPACING)
     const index = close >= 0 ? close : sites.length < SITES_MOST ? sites.length : farthest
-    if (sites.some((p, i) => i !== index && wrapDistance(x, z, p.x, p.z, size) < SITE_SPACING)) continue
+    if (sites.some((p, i) => i !== index && surveyDistance(x, z, p.x, p.z, size) < SITE_SPACING)) continue
     const site = row(x, z, angle)
     if (!site) continue
-    const near = beside(site, index)
+    const near = beside(site.plates.at(-1), site.yaw, index)
     if (!near || distance(near) < 145 || distance(near) >= original) continue
     if (!fallback || distance(near) < distance(fallback.singer)) fallback = { site, singer: near }
-    const candidate = court(site, near)
+    const candidate = court(site.plates.at(-1)!, near)
     if (!candidate) continue
     sites[index] = candidate
-    clusterSatellitesNearSanctuary(candidate, index)
-    return { sites, home: near }
+    const slot = yield* clusterSatellitesNearSanctuary(candidate, index)
+    return { sites, home: slot === near.site ? near : { ...near, site: slot } }
   }
-  return finish()
+  return yield* finish()
 }

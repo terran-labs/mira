@@ -30,12 +30,17 @@ const styleOf = (look: number): BedBreakStyle => {
 }
 
 describe('bed breakup (#898)', () => {
+  // Keep the original fault geometry independent of Fire's current surface.
+  // With no displacement the crack never opens, so the seam and width checks need a displaced bed.
+  const fault: BedBreakStyle = { slope: dipSlope(4), throwMetres: 5, joints: 0.8, seed: 1.7, block: 40 }
+
   it('folds the beds under soil without cutting a bright line through the grass (#1686)', () => {
     // A fault can cross a bank squarely even though the cliff mask there is zero.
     // Its narrow cut once interrupted the raised ribs but had no dark rock to hide it.
     const bank = [-0.32, Math.sqrt(1 - 0.32 ** 2), 0] as const
-    for (const look of BED_LOOKS.near) {
-      const style = styleOf(look)
+    const cases = BED_LOOKS.near.map(look => ({ name: `look ${look}`, style: styleOf(look) }))
+    cases.push({ name: 'original volcanic fault', style: fault })
+    for (const { name, style } of cases) {
       let open = 0, buried = 0, steepest = 0, last = 0
       const step = 0.05
       for (let i = 0; i < 8000; i++) {
@@ -47,11 +52,12 @@ describe('bed breakup (#898)', () => {
         if (i) steepest = Math.max(steepest, Math.abs(soil.shift - last) / step)
         last = soil.shift
       }
-      expect(open, `look ${look} must cross a fault`).toBeGreaterThan(0)
+      if (style.throwMetres === 0) expect(open, name).toBe(0)
+      else expect(open, `${name} must cross a fault`).toBeGreaterThan(0)
       expect(buried).toBe(0)
       // A fold spreads the throw across half a block. Even two opposing throws
       // and the dip must stay within the slope of that broad ramp.
-      const span = BED_BREAK.rampFold * GEOLOGY_STYLES[look].block
+      const span = BED_BREAK.rampFold * (style.block ?? BED_BREAK.cell)
       expect(steepest).toBeLessThan(1.5 * 2 * style.throwMetres * (1 + BED_BREAK.tilt) / span + style.slope)
     }
   })
@@ -87,7 +93,7 @@ describe('bed breakup (#898)', () => {
 
   // Beds once faded out for metres on both sides of a fault, which read as a bald smear down the cliff.
   it('cuts a fault as a crack a metre or two wide, with whole beds right up to it', () => {
-    const B = BED_BREAK, style = styleOf(0), step = 0.05, widths: number[] = []
+    const B = BED_BREAK, style = fault, step = 0.05, widths: number[] = []
     let steepOutside = 0, torn = 0, n = 0, least = 1, most = 0
     for (let row = 0; row < 40; row++) {
       let run = 0, last = Number.NaN
@@ -114,7 +120,7 @@ describe('bed breakup (#898)', () => {
   // The width was once measured along the strike alone, and a hillside lying along the fault showed the crack as a dark
   // smear tens of metres across.
   it('never smears a crack, whichever way the ground faces', () => {
-    const B = BED_BREAK, style = styleOf(0), step = 0.1
+    const B = BED_BREAK, style = fault, step = 0.1
     let widest = 0, seen = 0
     for (const steep of [30, 45, 60, 75, 90]) for (let face = 0; face <= 90; face += 15) for (let row = 0; row < 8; row++) {
       const a = steep * Math.PI / 180, f = face * Math.PI / 180, along = Math.sin(a) * Math.cos(f), aside = Math.sin(a) * Math.sin(f)

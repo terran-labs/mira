@@ -102,6 +102,7 @@ export function* clubCast(
   sea: number,
   skin: ReturnType<typeof raveSkin>,
   seed = 1690,
+  constrain?: (m: Matrix4, seat: number, beat: number) => void,
 ) {
   const seats = tidalSeats(roof, sea)
   const bodies = new InstancedMesh(yield* miniature(near, mobile), skin.material, seats.length)
@@ -138,6 +139,7 @@ export function* clubCast(
       const seat = seats[i]
       if (seat.parent >= 0) bodies.getMatrixAt(seat.parent, parentMat)
       const mat = danceAt(seat, beat, seat.parent >= 0 ? parentMat : undefined, sea, player)
+      if (!seat.climb && seat.parent<0) constrain?.(mat,i,beat)
       bodies.setMatrixAt(i, mat)
 
       const outfit = outfits[ACTOR_SLOTS + i]

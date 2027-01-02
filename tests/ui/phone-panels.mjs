@@ -1,4 +1,4 @@
-// The panels on touch screens, in WebKit: an iPhone 14 portrait and landscape and an iPad mini
+// The panels on touch screens with an iPhone 14 portrait and landscape and an iPad mini
 // (744 by 1133) both ways up. What must stay true.
 //   MIRA_URL=http://127.0.0.1:5213/ node tests/ui/phone-panels.mjs
 // Replaces phone-polish.mjs, which checked a toast against the old top-right Panels tab.
@@ -11,12 +11,13 @@
 //   and tappable, and it closes; one margin on the right, top and bottom; one corner radius for
 //   the rows, the open panel, the search field, the buttons above and Close panels.
 import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
-import { webkit, devices } from 'playwright-core'
+import { devices } from 'playwright-core'
+import { launchCoreBrowser } from '../../tools/lib/core-browser.mjs'
 import assert from 'node:assert/strict'
 
 const base = process.env.MIRA_URL ?? 'http://127.0.0.1:5213/'
 const overlaps = (a, b) => !!a && !!b && a.x < b.x + b.width - 1 && a.x + a.width > b.x + 1 && a.y < b.y + b.height - 1 && a.y + a.height > b.y + 1
-const browser = await webkit.launch()
+const browser = await launchCoreBrowser()
 /**
  * The column has finished arriving: no animation running on the stack or inside it, and its own
  * transform back to none (it grows in from 94% scale). A fixed wait measured it mid-scale under

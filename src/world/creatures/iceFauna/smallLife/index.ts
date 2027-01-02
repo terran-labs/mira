@@ -10,6 +10,7 @@ import { worldVehicles } from '../../../people'
 import { creatureRoomEpoch } from '../../events'
 import { seaLevel } from '../../../seaLevel'
 import { activeFloeView } from '../../../terrain/floes/mount'
+import type { FloePlan } from '../../../terrain/floes/plan'
 import type { LeadPlan } from '../../../terrain/seaLeads'
 import { worldSeaKind } from '../../../terrain/settings'
 import type { WildlifeVisitor } from '../../../wildlifeRegistry'
@@ -22,9 +23,10 @@ import { ANGELS, CLUSTERS, COD, planNursery, type Point } from './nursery'
 /** The ice family owns the clock, the wildlife source and the lanes. The
  * white whales supply their home on worlds which carry them too. */
 export function smallLife(ctx: IceFaunaContext, group: Group,
-  leads: () => LeadPlan | null, narwhals: () => NarwhalPod | null, whiteWhales: () => Point | null) {
+  leads: () => LeadPlan | null, narwhals: () => NarwhalPod | null, whiteWhales: () => Point | null,
+  floes: () => FloePlan | undefined) {
   const { game } = ctx
-  let prior: LeadPlan | null | undefined, white: Point | null | undefined
+  let prior: LeadPlan | null | undefined, white: Point | null | undefined, ice: FloePlan | undefined
   let kind = NaN, at = NaN, epoch = -1, swim: SmallSwim | undefined
   let habitable = false
   const angels = new PolarDraw('angel',ANGELS*CLUSTERS,group)
@@ -65,12 +67,13 @@ export function smallLife(ctx: IceFaunaContext, group: Group,
   else skins.now()
 
   function place(t: number) {
-    const plan = leads(), beluga = whiteWhales()
-    if (plan !== prior || white !== beluga || worldSeaKind.value !== kind) {
+    const plan = leads(), beluga = whiteWhales(), slabs = floes()
+    if (plan !== prior || white !== beluga || ice !== slabs || worldSeaKind.value !== kind) {
+      ice = slabs
       prior = plan
       white = beluga
       kind = worldSeaKind.value
-      const home = planNursery(ctx.data,plan,ctx.arrival,narwhals(),beluga)
+      const home = planNursery(ctx.data,plan,ctx.arrival,narwhals(),beluga,slabs)
       // The residents own the room's lamp visits, even across a beluga replan.
       habitable = !!home
       if (home) {

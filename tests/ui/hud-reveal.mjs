@@ -60,6 +60,13 @@ async function enter(options, label) {
           }
         }
       }
+      if (shell?.hasAttribute('data-hud-reveal')) {
+        const rail = shell.querySelector('.world-inspector:not(.lobby-settings)')
+        const reveal = rail?.getAnimations().find(a => a.animationName === 'hud-reveal')
+        if (reveal?.effect.getComputedTiming().progress === 0 && +getComputedStyle(rail).opacity > 0) {
+          covered.leaks.push('inspector visible before its entrance')
+        }
+      }
       if (shell?.classList.contains('is-playing')) frames.push({ t: performance.now(), on: shell.hasAttribute('data-hud-reveal'), groups: look() })
       if (frames.length < 2000) requestAnimationFrame(tick)
     }
@@ -117,6 +124,33 @@ try {
       if (g.thumb && g.visibility === 'visible') assert.ok(g.opacity >= .3, `${label}: thumb control ${g.name} faint ${JSON.stringify(g)}`)
       // Reduced motion: every box during the reveal is its final box.
       if (label === 'reduced') { const e = end.get(g.name); if (e) assert.equal(place(g.translate), place(e.translate), `${label}: ${g.name} moved under reduced motion`) }
+    }
+    if (label === 'desktop') {
+      // Changing edit permission must leave the player's other controls in place.
+      const cards = await page.evaluate(() => {
+        const { shell } = window.mira
+        const rail = shell.inspector.element
+        const order = () => [...rail.querySelectorAll('.wi-cards > .wi-card')].map(c => c.dataset.section)
+        const row = rail.querySelector('[data-section="world"] .wi-row')
+        shell.removeCard('build')
+        const body = document.createElement('div')
+        shell.addCard('build', 'Build', body, () => 'Ready', { remember: false })
+        shell.showCard('build')
+        window.mira.params.set('hud.mode', 1)
+        const hidden = !shell.inspector.open
+        window.mira.params.set('hud.mode', 0)
+        const restored = shell.cardShown('build')
+        shell.removeCard('build')
+        const removed = !shell.cardShown('build') && !order().includes('build')
+        shell.addCard('build', 'Build', body, () => 'Ready', { remember: false })
+        const sections = order()
+        const sameRow = !!row && rail.querySelector('[data-section="world"] .wi-row') === row
+        return { hidden, restored, removed, sameRow, closed: !shell.cardShown('build'), sections }
+      })
+      assert.deepEqual(cards, {
+        hidden: true, restored: true, removed: true, sameRow: true, closed: true,
+        sections: ['game', 'players', 'world', 'build', 'performance', 'chat'],
+      })
     }
     // Pause and resume: no replay.
     await page.evaluate(() => { window.mira.shell.openMenu(); window.mira.shell.closeMenu() })

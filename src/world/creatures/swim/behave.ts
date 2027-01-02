@@ -25,6 +25,32 @@ import type { SwimPose } from './pose'
 const smooth = (u: number): number => { const c = u < 0 ? 0 : u > 1 ? 1 : u; return c * c * (3 - 2 * c) }
 const unit = (h: number): number => (h >>> 0) / 4294967296
 
+/** Optional real-time solid rock/boulder/cliff clearance predicate for detouring swimmers (#1738). */
+export type SwimObstacleCheck = (worldX: number, worldZ: number, radius: number) => boolean
+
+/** True when a swimmer of `radius` at `(x, z)` has at least `minDepth` water, no steep cliff wall within its halo, and clears solid obstacles (#1738). */
+export function waterPointClear(
+  sea: SwimSea,
+  x: number,
+  z: number,
+  radius: number,
+  minDepth: number,
+  clear?: SwimObstacleCheck,
+): boolean {
+  if (clear && !clear(x, z, radius)) return false
+  const centerDepth = sea.oceanDepthAt(x, z)
+  if (!Number.isFinite(centerDepth) || centerDepth < minDepth) return false
+  for (let k = 0; k < 6; k++) {
+    const a = (k * Math.PI) / 3
+    const px = x + Math.cos(a) * radius
+    const pz = z + Math.sin(a) * radius
+    const d = sea.oceanDepthAt(px, pz)
+    if (!Number.isFinite(d) || d < minDepth * 0.85) return false
+    if (Math.abs(d - centerDepth) > radius * 1.15) return false
+  }
+  return true
+}
+
 /** Blend a pose's place toward a target by `w`, keeping it in the water it was given. */
 export function leanToward(pose: SwimPose, x: number, y: number, z: number, hx: number, hz: number, w: number): void {
   if (!(w > 0)) return
@@ -74,17 +100,17 @@ export class BowRide {
 
   constructor(private readonly seed: number, private readonly o: BowRideOptions = BOW_RIDE) {}
 
-  private suits(p: WorldPerson, sea: SwimSea, cx: number, cz: number): boolean {
+  private suits(p: WorldPerson, sea: SwimSea, cx: number, cz: number, clear?: SwimObstacleCheck): boolean {
     const speed = Math.hypot(p.vx ?? 0, p.vz ?? 0)
     if (!(speed >= this.o.slow && speed <= this.o.fast)) return false
     if (Math.abs(p.y - sea.sea) > 3) return false
     const dx = wrapCoord(p.x - cx, sea.size), dz = wrapCoord(p.z - cz, sea.size)
     if (dx * dx + dz * dz > this.o.notice * this.o.notice) return false
-    return sea.oceanDepthAt(p.x, p.z) >= this.o.minDepth
+    return waterPointClear(sea, p.x, p.z, 1.4, this.o.minDepth, clear)
   }
 
   /** Once a frame. (cx, cz) is where the pod's middle is planned to be. */
-  update(dt: number, sea: SwimSea, cx: number, cz: number, vehicles: readonly WorldPerson[]): void {
+  update(dt: number, sea: SwimSea, cx: number, cz: number, vehicles: readonly WorldPerson[], clear?: SwimObstacleCheck): void {
     if (!(dt > 0)) return
     if (this.resting > 0) this.resting -= dt
     let target: WorldPerson | undefined
@@ -92,7 +118,7 @@ export class BowRide {
       target = vehicles.find(v => v.id === this.rider)
       this.riding += dt
       // Peel away when the ride has run its length, or the hull stops, speeds off or leaves the water.
-      if (!target || this.riding > this.limit || !this.suits(target, sea, cx, cz)) {
+      if (!target || this.riding > this.limit || !this.suits(target, sea, cx, cz, clear)) {
         this.rider = -1
         this.resting = this.o.rest
         target = undefined
@@ -100,7 +126,7 @@ export class BowRide {
     } else if (!(this.resting > 0)) {
       // The lowest id that suits, so every client picks the same hull.
       let pick: WorldPerson | undefined
-      for (const v of vehicles) if (this.suits(v, sea, cx, cz) && (!pick || v.id < pick.id)) pick = v
+      for (const v of vehicles) if (this.suits(v, sea, cx, cz, clear) && (!pick || v.id < pick.id)) pick = v
       if (pick && pick.id === this.watching) this.steadyFor += dt
       else { this.watching = pick ? pick.id : -1; this.steadyFor = 0 }
       if (pick && this.steadyFor >= this.o.steady) {
@@ -124,7 +150,7 @@ export class BowRide {
    * Put member `m` of `count` on the bow by the ride's weight: a fan just ahead of the hull,
    * clear of it, near the surface. The pose keeps its breath, leap and spin.
    */
-  apply(pose: SwimPose, sea: SwimSea, m: number, count: number): void {
+  apply(pose: SwimPose, sea: SwimSea, m: number, count: number, clear?: SwimObstacleCheck): void {
     const w = smooth(this.weight)
     if (!(w > 0)) return
     const row = Math.floor((m + 1) / 2), side = m === 0 ? 0 : m % 2 ? 1 : -1
@@ -132,8 +158,8 @@ export class BowRide {
     // The hull's image nearest the animal: a circuit may have carried the pod across the seam.
     const bx = pose.x + wrapCoord(this.x - pose.x, sea.size), bz = pose.z + wrapCoord(this.z - pose.z, sea.size)
     const x = bx + this.fx * lead - this.fz * out, z = bz + this.fz * lead + this.fx * out
+    if (!waterPointClear(sea, x, z, 1.35, 1.2, clear)) return
     const depth = sea.oceanDepthAt(x, z)
-    if (!(depth >= 1.2)) return
     // Shallow under the wave, but never lower than the bed allows.
     const y = Math.max(sea.sea - depth + 0.6, sea.sea - 0.7 - 0.25 * row)
     const air = pose.air, wasY = pose.y
@@ -193,21 +219,22 @@ export class Visit {
    * frame and return it in another, twenty metres each way. Sounded when the person first comes
    * into reach and again when they have moved, never every frame.
    */
-  private roomRound(p: WorldPerson, sea: SwimSea): boolean {
+  private roomRound(p: WorldPerson, sea: SwimSea, clear?: SwimObstacleCheck): boolean {
     const had = this.room.get(p.id)
     if (had && (p.x - had.x) ** 2 + (p.z - had.z) ** 2 < RESOUND * RESOUND) return had.open
     const r = this.ring(p.radius ?? 2)
+    const bodyClear = Math.max(0.95, this.bodyRadius + 0.35)
     let open = true
     for (let i = 0; i < SOUNDINGS && open; i++) {
       const a = i / SOUNDINGS * Math.PI * 2
-      open = sea.oceanDepthAt(p.x + Math.cos(a) * r, p.z + Math.sin(a) * r) > ROOM_DEPTH
+      open = waterPointClear(sea, p.x + Math.cos(a) * r, p.z + Math.sin(a) * r, bodyClear, ROOM_DEPTH, clear)
     }
     if (had) { had.x = p.x; had.z = p.z; had.open = open } else this.room.set(p.id, { x: p.x, z: p.z, open })
     return open
   }
 
   /** Once a frame. (px, pz) is where the animal is planned to be. `busy` holds a visit off (a leap, a den). */
-  update(dt: number, sea: SwimSea, px: number, pz: number, people: readonly WorldPerson[], busy = false): void {
+  update(dt: number, sea: SwimSea, px: number, pz: number, people: readonly WorldPerson[], busy = false, clear?: SwimObstacleCheck): void {
     if (!(dt > 0)) return
     if (this.resting > 0) this.resting -= dt
     let near: WorldPerson | undefined
@@ -216,7 +243,7 @@ export class Visit {
       const speed = Math.hypot(p.vx ?? 0, p.vy ?? 0, p.vz ?? 0)
       const inReach = dx * dx + dz * dz < this.o.reach * this.o.reach
       if (!inReach) this.room.delete(p.id)
-      const patient = inReach && speed < this.o.still && p.y < sea.sea + 2 && sea.oceanDepthAt(p.x, p.z) > 1.5 && this.roomRound(p, sea)
+      const patient = inReach && speed < this.o.still && p.y < sea.sea + 2 && sea.oceanDepthAt(p.x, p.z) > 1.5 && this.roomRound(p, sea, clear)
       const had = this.waited.get(p.id) ?? 0
       const now = patient ? had + dt : 0
       if (now > 0) this.waited.set(p.id, now)
@@ -241,7 +268,7 @@ export class Visit {
   }
 
   /** Lean the pose onto a slow circle round the guest at room time `t`, by the visit's weight. */
-  apply(pose: SwimPose, sea: SwimSea, t: number): void {
+  apply(pose: SwimPose, sea: SwimSea, t: number, clear?: SwimObstacleCheck): void {
     const w = smooth(this.weight)
     if (!(w > 0)) return
     const r = this.ring(this.gr)
@@ -249,8 +276,8 @@ export class Visit {
     const cs = Math.cos(angle), sn = Math.sin(angle)
     const gx = pose.x + wrapCoord(this.gx - pose.x, sea.size), gz = pose.z + wrapCoord(this.gz - pose.z, sea.size)
     const x = gx + cs * r, z = gz + sn * r
-    // No test of the depth here: `update` takes a guest only where the whole circle has room, and
-    // ends the visit by easing out if that stops being so. Leaving the circle in one frame is a jump.
+    const bodyClear = Math.max(0.95, this.bodyRadius + 0.35)
+    if (clear && !waterPointClear(sea, pose.x + (x - pose.x) * w, pose.z + (z - pose.z) * w, bodyClear, ROOM_DEPTH * 0.85, clear)) return
     const depth = sea.oceanDepthAt(x, z)
     // Level with the guest where the water allows, a little below a guest at the surface.
     const y = Math.min(sea.sea - 0.5, Math.max(sea.sea - depth + 0.7, this.gy - 0.2))
