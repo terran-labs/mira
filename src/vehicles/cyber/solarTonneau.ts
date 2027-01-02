@@ -49,6 +49,24 @@ export const cyberSolarUnfold = defineParam({
   default: 6, min: 0.5, max: 15, step: 0.25,
 })
 
+/** Sun elevation `sin(altitude)` (~2.3 deg) required to start auto-deploying the solar canopy (#2107). */
+export const SOLAR_DEPLOY_SUN_Y = 0.04
+/** Sun elevation `sin(altitude)` (horizon) at or below which a deployed solar canopy stows (#2107). */
+export const SOLAR_STOW_SUN_Y = 0.0
+
+/**
+ * Daytime hysteresis gate for auto-deploying solar panels (#2107):
+ * deploys once the sun is cleanly above the horizon (`sunY >= SOLAR_DEPLOY_SUN_Y`),
+ * stows once the sun reaches or drops below the horizon (`sunY <= SOLAR_STOW_SUN_Y`),
+ * and holds its prior state inside `(SOLAR_STOW_SUN_Y, SOLAR_DEPLOY_SUN_Y)` to prevent
+ * horizon chatter. Returns `true` when `sunY` is `null` (headless scenes with no sky).
+ */
+export function solarDaytime(sunY: number | null, wasDaytime: boolean): boolean {
+  if (sunY === null) return true
+  if (!Number.isFinite(sunY)) return false
+  return wasDaytime ? sunY > SOLAR_STOW_SUN_Y : sunY >= SOLAR_DEPLOY_SUN_Y
+}
+
 /** The vault cover in the body frame (+X right, +Y up over the drawing's ground, +Z rear). */
 export interface CoverFrame {
   /** z of the cover's front (roof glass's back edge) and back (tailgate). */

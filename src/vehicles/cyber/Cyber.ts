@@ -14,7 +14,7 @@ import type { Game } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, WHEEL_CLIMB_GROUPS, WHEEL_GROUND_GROUPS, groups } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
 import type { CockpitVolume } from '../../world/water/vehicleCutout'
-import { headlightLevel } from '../../world/headlightDaylight'
+import { headlightLevel, solarElevation } from '../../world/headlightDaylight'
 import { headlightDrl, sampleBodyHeadlight } from '../effects/headlights'
 import { registerVehicleConfigs, resolveVehicleConfig } from '../configs'
 import { RayCaster, ShapeCaster } from '../rayCast'
@@ -57,7 +57,7 @@ import {
   BAJA_LIFT, BAJA_LIP, BAJA_TYRE_SCALE, TRACK_CHASSIS_LIFT, TRACK_WHEEL_OUTSET, LEVIATHAN_WHEEL_OUTSET, cyberHullPoints, cyberShapeFor, levelRun, type CyberShape,
 } from './shape'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
-import { coverFrame, cyberSolarArray, cyberSolarDelay, solarReach } from './solarTonneau'
+import { coverFrame, cyberSolarArray, cyberSolarDelay, solarDaytime, solarReach } from './solarTonneau'
 import { mountSkin } from '../skins/mountSkin'
 import type { CyberSkin } from './CyberSkin'
 
@@ -1636,6 +1636,7 @@ export class Cyber extends Vehicle {
     this.inLiquid = false
     this.parkedTime = 0
     this.solarDeploying = false
+    this.solarDaylit = false
     this.sideCheckIn = 0
     this.sidesClear = false
     this.lastPos.set(NaN, 0, 0)
@@ -1707,6 +1708,7 @@ export class Cyber extends Vehicle {
   /** Parked seconds banked before opening. */
   parkedTime = 0
   private solarDeploying = false
+  private solarDaylit = false
 
   /** Current unfold progress of the Leviathan's 3x3 solar canopy, 0 stowed .. 1 deployed. */
   get solarFold(): number {
@@ -1745,9 +1747,9 @@ export class Cyber extends Vehicle {
   private readonly sideDir = new THREE.Vector3()
 
   /**
-   * Whether the Leviathan's solar array should be out: stood still on its wheels for
-   * `cyber.solarDelay` seconds with clear room on both sides and behind the tailgate;
-   * brake-held precision creep keeps it open while aligning.
+   * Whether the Leviathan's solar array should be out: daytime (`sunY` above the horizon with
+   * hysteresis), stood still on its wheels for `cyber.solarDelay` seconds with clear room on both
+   * sides and behind the tailgate; brake-held precision creep keeps it open while aligning.
    */
   solarDeploy(dt: number): boolean {
     const on = this.build.is6x6 && cyberSolarArray.value >= 1
@@ -1761,12 +1763,15 @@ export class Cyber extends Vehicle {
     const aligning = this.input.brakes && (this.creeping || neutral) &&
       speed <= CYBER_CREEP_SPEED + 1 &&
       this.parkedTime >= cyberSolarDelay.value && this.sidesClear
-    if (!on || !safe || (!still && !aligning)) {
+    const daylit = solarDaytime(solarElevation(this.game.scene), this.solarDaylit)
+    if (!on || !safe || !daylit || (!still && !aligning)) {
+      this.solarDaylit = false
       this.parkedTime = 0
       this.sideCheckIn = 0
       this.sidesClear = false
       return false
     }
+    this.solarDaylit = true
     if (still) this.parkedTime += dt
     if (this.parkedTime < cyberSolarDelay.value) return false
     this.sideCheckIn -= dt
