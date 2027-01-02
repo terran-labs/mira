@@ -310,8 +310,9 @@ describe('world arch far world', () => {
       expect(allFinite([...w.sky.sun, ...w.sky.light.key, ...w.sky.light.keyLight, ...w.sky.light.least, ...w.sky.light.dim, ...w.sky.light.night, ...w.sky.zenith, ...w.sky.toward, ...w.sky.away, ...w.sky.light.fillSky, ...w.sky.light.fillGround, w.sky.exposure, ...w.sky.fog.mid, w.liquid.level, w.lowest, w.highest])).toBe(true)
       expect(Math.hypot(...w.sky.sun)).toBeCloseTo(1, 3)
       // The ground is not one flat colour: a world drawn as a grey slab is not a place.
-      const seen = new Set<number>()
-      for (let i = 0; i < w.colors.length; i += 4 * 97) seen.add((w.colors[i] << 16) | (w.colors[i + 1] << 8) | w.colors[i + 2])
+      // Fire's shader makes the colour of its glass itself, from the hollows it is told of.
+      const seen = new Set<number>(), told = recipe === 'volcanic' ? w.rocks : w.colors
+      for (let i = 0; i < told.length; i += 4 * 97) seen.add((told[i] << 16) | (told[i + 1] << 8) | told[i + 2])
       expect(seen.size).toBeGreaterThan(8)
       const mesh = buildFarMesh(w, 120, -340)
       expect(mesh.positions.length).toBe(FAR_MESH_SIDE * FAR_MESH_SIDE * 3)
