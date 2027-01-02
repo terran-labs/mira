@@ -64,6 +64,94 @@ it('opens the public beach visit within reach of the curious seal on both screen
   }
 })
 
+it('keeps a parked hull clear of both seal beds and the elder’s greeting walk (#1148)', () => {
+  const beach = { ...b, ux:1, uz:0, x:0, z:0 }
+  const ground = () => beach.sea+1, now = 1_800_000_058
+  for (const [x,z] of [[.953,.315],[-4,1]]) {
+    const car = {id:1,x,z,y:ground()+1,hull:2}
+    const family = [0,1,2].map(i=>sealAt(beach,i,now,ground,[car]))
+    for (const [i,p] of family.entries()) {
+      expect(Math.hypot(p.x-x,p.z-z)).toBeGreaterThanOrEqual(car.hull+(i===1?.65:1.3))
+      if (i<2) expect(Math.hypot(p.x-family[2].x,p.z-family[2].z)).toBeGreaterThan(2)
+    }
+  }
+
+  const visitor = {id:1,x:-2,z:11,y:ground()+1,hull:2}
+  const trip = greeter(beach,ground)(now-8,[visitor])!
+  const mid = sealAt(beach,2,now,ground,[visitor],trip)
+  const second = {id:2,x:mid.x,z:mid.z,y:ground()+1,hull:2}
+  for (const t of [now-.5, now, now+.5]) {
+    const p = sealAt(beach,2,t,ground,[visitor,second],trip)
+    expect(Math.hypot(p.x-second.x,p.z-second.z)).toBeGreaterThanOrEqual(second.hull+1.3)
+  }
+})
+
+it('walks out and back without jumping when a visitor parks or leaves (#1148)', () => {
+  const beach = { ...b, ux:1, uz:0, x:0, z:0 }
+  const ground = () => beach.sea+1
+  const fps = 60, dt = 1/fps
+  for (const member of [0,1,2]) {
+    const [x,z] = member===2 ? [-4,1] : [-.14,.735]
+    const car = {id:1,x,z,y:ground()+1,hull:2}
+    const shift = {u:0,v:0}
+    // The driver stops as the pair rolls. A new observer starts at the
+    // parked position. Everyone sees the same seal once it gets there.
+    // Allow time to pivot at each end of the slower return.
+    for (let k=0;k<15*fps;k++) {
+      const t = 1_800_000_058+k*dt
+      const cars = k<5*fps ? [car] : []
+      const u = shift.u, v = shift.v
+      const p = sealAt(beach,member,t,ground,cars,undefined,undefined,undefined,shift,dt)
+      expect(Math.hypot(shift.u-u,shift.v-v)).toBeLessThanOrEqual(1.9*dt+1e-9)
+      if (!k) {
+        const paused = sealAt(beach,member,t,ground,cars,undefined,undefined,undefined,shift,0)
+        expect(paused).toEqual(p)
+      }
+      if (k+1===5*fps || k+1===15*fps) {
+        const late = sealAt(beach,member,t,ground,cars,undefined,undefined,undefined,{u:0,v:0})
+        expect(p).toEqual(late)
+      }
+    }
+  }
+})
+
+it('makes room once for a creeping Buggy and hauls home head first, including after a ride (#1148)', () => {
+  const beach = {...b, ux:1, uz:0, x:0, z:0}
+  const ground = () => beach.sea+1
+  const fps = 60, dt = 1/fps
+  for (const [start,stay,x,z] of [[1,10,-2.43,.83],[26.55,4,-1.23,.58]]) {
+    const steps = [{u:0,v:0},{u:0,v:0}]
+    let runs = 0, backwards = 0, furthest = 0, moving = false
+    const last = [0,1].map(i=>sealAt(beach,i,start,ground,[]))
+    for (let k=0;k<=(stay+10)*fps;k++) {
+      const s = k*dt, car = {id:1,x:x+.08*Math.sin(4*s),y:ground()+1,z,hull:1.5,vx:k ? .32*Math.cos(4*s) : 0}
+      const cars = s<stay ? [car] : []
+      const {u,v} = steps[0]
+      for (const i of [0,1]) {
+        const p = sealAt(beach,i,start+s,ground,cars,undefined,undefined,undefined,steps[i],dt)
+        // The pup's own climb is across her mother's back. Measure the
+        // walking steps, not the sideways dismount.
+        const stride = Math.hypot(steps[i].u-u,steps[i].v-v)
+        if (stride>1e-8) {
+          const dx = p.x-last[i].x, dz = p.z-last[i].z
+          backwards += Math.max(0,-dx*p.hx-dz*p.hz)
+          if (s>=stay) expect(stride).toBeLessThan(.025)
+        }
+        last[i] = p
+      }
+      const walked = Math.hypot(steps[0].u-u,steps[0].v-v)>1e-8
+      if (walked && !moving && s<stay) runs++
+      moving = walked
+      furthest = Math.max(furthest,Math.hypot(steps[0].u,steps[0].v))
+      expect(Math.hypot(steps[0].u-steps[1].u,steps[0].v-steps[1].v)).toBeLessThan(1e-6)
+    }
+    expect(runs).toBe(1)
+    expect(furthest).toBeGreaterThan(1)
+    expect(backwards).toBeLessThan(.025)
+    expect(Math.hypot(steps[0].u,steps[0].v)).toBeLessThan(.001)
+  }
+})
+
 it.each([20,30,60])('keeps the same family on the strand and clear of a parked Buggy at %i fps', fps => {
   const parked = point(b,-2,11)
   const car = { ...parked,y:height(parked.x,parked.z)+.65,hull:2.25,id:1 }
