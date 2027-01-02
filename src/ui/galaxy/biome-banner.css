@@ -261,6 +261,11 @@ html[data-focus-by="pointer"] .mira-shell .biome-pane.planet-card button:not(.ca
 }
 
 @media (max-width: 650px) {
+  .biome-banner-delete-confirm {
+    margin-top: 8px;
+    padding: 9px 12px;
+    gap: 8px;
+  }
   .mira-shell .biome-pane.planet-card:not([hidden]) {
     max-height: 49dvh;
     width: calc(100% - 20px);
@@ -293,8 +298,8 @@ html[data-focus-by="pointer"] .mira-shell .biome-pane.planet-card button:not(.ca
 @media (max-width: 650px) and (orientation: portrait) {
   .mira-shell .biome-pane.planet-card:not([hidden]) { height: 54dvh; max-height: 54dvh; }
   .biome-pane-content { grid-template-rows: minmax(0, 1fr) max(132px, 40%); }
-  /* Room for a second button, and the empty message under both. */
-  .biome-pane-content:has(:is(.biome-banner-meet, .biome-banner-village):not([hidden])) { grid-template-rows: minmax(0, 1fr) max(182px, 46%); }
+  /* Room for a second button, delete confirmation, or the empty message under both without scrolling or jumping. */
+  .biome-pane-content:has(:is(.biome-banner-meet, .biome-banner-village, .biome-banner-delete):not([hidden])) { grid-template-rows: minmax(0, 1fr) max(182px, 46%); }
   /* It scrolls, and a scrolling box cuts off whatever reaches past it: the button's glow keeps the card's own margins as its room (#1501). */
   .biome-banner-worlds { display: flex; flex-direction: column; min-height: 0; margin: -20px -18px 0; padding: 20px 18px 0; overflow-y: auto; overscroll-behavior: contain; }
   .biome-banner-worlds > * { flex: none; }
