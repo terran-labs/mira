@@ -176,6 +176,20 @@ describe('the friendly dolphin', () => {
     }
   }, 120_000)
 
+  // Every Tropic world must have its bay. Too long for each run of the tests: two worlds stand for the rest there.
+  it.runIf(REPORT).each([373048, 7, 42, 1234, 5150, 777, 31337, 90210, 894493, 2027, 11, 600613])('has a bay and keeps company in world %i too', seed => {
+    const l = lagoonOf(seed), { bay } = l.plan, angle = wetWay(l)
+    console.log('BAY', seed, JSON.stringify({ choice: bay!.choice, ring: bay!.ring, depth: bay!.depth, from: bay!.from }))
+    for (const speed of [3.5, DOLPHIN_COMPANY.fast]) {
+      const { records, ...trip } = outing(l, course(angle, speed), 20)
+      console.log('SWIM', seed, speed, JSON.stringify({ ...trip, records: records.length }))
+      expect(trip.refused).toEqual([])
+      expect(trip.apart).toBeLessThan(.01)
+      expect(trip.sand).toBeGreaterThan(DOLPHIN_COMPANY.sand - .2)
+      expect(trip.walls).toBe(0)
+    }
+  }, 60_000)
+
   it('swims home the same way for both when its guest leaves the game', () => {
     const l = lagoonOf(WORLDS[0]), angle = wetWay(l), trip = outing(l, since => since > 9 ? undefined : { vx: Math.cos(angle) * 3.5, vz: Math.sin(angle) * 3.5 }, 5)
     expect(trip.records.length).toBeGreaterThan(0)
