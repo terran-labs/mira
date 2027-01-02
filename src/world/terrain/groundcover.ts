@@ -4059,7 +4059,7 @@ export class GroundCover implements System {
     // life the device or the room has turned off is not built either.
     const nightLife = this.budget.nightlife * terrainNightLife.value
     this.withoutNightLife = !(nightLife > 0)
-    const specs = (this.budget.density > 0 ? flora.layers(this.treeLine, glacial).filter((spec) => !spec.motes || nightLife > 0) : []).map((spec) => {
+    const specs = (this.budget.density > 0 ? flora.layers(this.treeLine, glacial, data.fireCountry ? this.sampler : undefined).filter((spec) => !spec.motes || nightLife > 0) : []).map((spec) => {
       if (spec.motes) return spec
       const expandedN = effectiveGroundCoverGridN(spec.n, spec.spacing, BLOCK)
       return expandedN === spec.n ? spec : { ...spec, n: expandedN }
