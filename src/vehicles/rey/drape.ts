@@ -976,6 +976,7 @@ export class ReyDrape {
       band.trail = trail
     }
     const rest = this.rest * loose
+    // Tension draws the two forward folds back before the shoulders turn.
     // Leave the collar stitches fixed. Resolve the air stream in the same
     // torso frame so it cannot drag a loose row back through the rider.
     const tension = smoothstep(grab, 0, .58)
