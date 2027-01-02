@@ -155,7 +155,7 @@ import { MODES } from './score/Composer'
 import { worldThemeFor } from './score/WorldThemes'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
 import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, footstepVolume, masterVolume, musicMuted, musicVolume, muted, panningModel, playOnSilent } from './params'
-import { voiceVolume, voiceRange, voiceDuck, voiceDuckAttack, voiceDuckRelease } from '../../shared/params'
+import { voiceVolume, voiceRange, voiceDuck, voiceDuckAttack, voiceDuckRelease, voiceWorld } from '../../shared/params'
 import { VehicleLiquidFx, type LiquidFxSink } from '../world/water/vehicleWaterFx'
 import type { VoiceChannel } from '../../shared/voice'
 import { cameraMediumFor, waterUnderwater } from '../world/water/underwater'
@@ -173,6 +173,17 @@ export interface Position { x: number; y: number; z: number }
 const SPEECH_NEAR_DISTANCE = 40
 const SPEECH_MAX_GAIN = 2
 const SPEECH_GAIN_TIME = 0.025
+/**
+ * How far water closes over a Nearby voice at full depth (#868). The world's own lowpass closes to
+ * 320 Hz, which leaves a motor a rumble but takes every consonant from a voice: two players side by
+ * side under water would hear a mumble and think voice was broken.
+ */
+const SPEECH_WATER_HZ = 1200
+/** Move a Nearby voice's lowpass to this depth, 0 above the surface to 1 well under it, as fast as the world's own (applySubmerge). */
+function sinkSpeech(water: BiquadFilterNode, depth: number, now: number): void {
+  const hz = 20_000 * (SPEECH_WATER_HZ / 20_000) ** unit(depth)
+  water.frequency.setTargetAtTime(clampAudioHz(water, hz, 1), now, 0.08)
+}
 // The dip under heard speech (#854, audio.voiceDuck): depth at the slider's top. How fast the game
 // steps back and returns is on the registry (audio.voiceDuckAttack, audio.voiceDuckRelease): a
 // quick attack keeps the first word clear; the slow release stops the mix pumping between sentences.
@@ -631,6 +642,7 @@ export class GameAudio implements System {
     // keeps the limiter, the ceiling, the meter and the loading hold.
     this.speechBus = context.createGain(); this.speechBus.gain.value = this.silenced || this.backgrounded ? 0 : masterVolume.value
     this.speechBus.connect(limiter)
+    this.speechNear = context.createGain(); this.speechInWorld = undefined; this.routeSpeech()
     this.connectLoadingOutput(context, ceiling, this.meter)
     this.worldOut = context.createGain(); this.worldOut.connect(this.submerge).connect(this.master)
     this.music = context.createGain(); this.music.gain.value = musicMuted.value ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT)
@@ -658,6 +670,7 @@ export class GameAudio implements System {
     this.engineBus.connect(this.cavernAcoustics.input)
     this.effects.connect(this.cavernAcoustics.input)
     this.remoteBus.connect(this.cavernAcoustics.input)
+    this.speechInWorld = undefined; this.routeSpeech() // the cavern send exists only from here
     this.world = new WorldAudio(context, this.worldBus, this.engine.noise)
     this.biomeAmbience = new BiomeAmbience(context, this.worldBus, this.engine.noise)
     this.planetaryBeds = new PlanetaryMicroBeds(context, this.worldBus, this.engine.noise, worldSeed.value)
@@ -695,6 +708,8 @@ export class GameAudio implements System {
     this.cavernAcoustics?.dispose(); this.cavernAcoustics=undefined
     this.vehicleImpactCeiling?.dispose(); this.vehicleImpactCeiling=undefined
     this.speechBus?.disconnect(); this.speechBus = undefined; this.speechCount = 0
+    this.speechNear?.disconnect(); this.speechNear = undefined
+    this.speechWater?.disconnect(); this.speechWater = undefined
     for(const bus of [this.master,this.worldOut,this.music,this.labMusic,this.effects,this.engineBus,this.ambientBus,this.cueBus,this.uiCueBus,this.worldBus,this.remoteBus])bus?.disconnect()
     this.master=this.worldOut=this.music=this.labMusic=this.effects=this.engineBus=this.ambientBus=this.cueBus=this.uiCueBus=this.worldBus=this.remoteBus=undefined
     if (this.acoustics) {
@@ -734,7 +749,7 @@ export class GameAudio implements System {
     this.submergeAt = now
     if (this.submerge && this.lastSubmergeDepth !== 0) {
       this.lastSubmergeDepth = 0
-      applySubmerge(this.submerge, 0, now)
+      this.sink(0, now)
     }
     this.airMix?.update(undefined, now)
     if (this.score?.mood) this.score.mood.depth = 0
@@ -883,8 +898,43 @@ export class GameAudio implements System {
   get isPaused(): boolean { return this.paused }
   /** Where received speech plays: beside master, so the pause fade does not silence it (#966). */
   private speechBus?: GainNode
+  /** Every Nearby voice leaves through here, on its way to speechBus. Everyone voices go there directly. */
+  private speechNear?: GainNode
+  /** The water between a Nearby voice and the listener, while audio.voiceWorld is on (#868). */
+  private speechWater?: BiquadFilterNode
+  /** The setting speechNear is wired for: undefined until routed. */
+  private speechInWorld?: boolean
   /** Speech streams attached now (attachSpeech). */
   private speechCount = 0
+  /**
+   * Send Nearby speech through the world (audio.voiceWorld, the default), or straight to the speech
+   * bus when the player switched that off. Through the world means a lowpass that closes with the
+   * listener's own depth under a liquid (sinkSpeech), and the cavern's reverberation (#868). It has
+   * its own lowpass, beside the world's, because the world's output ends at master, which a pause
+   * fades to silence while voice goes on (#966). The cave's reverberation does end there, so a
+   * paused player hears the voice without the ring.
+   */
+  private routeSpeech(): void {
+    const near = this.speechNear, bus = this.speechBus
+    if (!near || !bus) return
+    const world = voiceWorld.value === true
+    if (world === this.speechInWorld) return
+    this.speechInWorld = world
+    near.disconnect()
+    this.speechWater?.disconnect(); this.speechWater = undefined
+    if (!world) { near.connect(bus); return }
+    const context = near.context, water = this.speechWater = context.createBiquadFilter()
+    water.type = 'lowpass'; water.frequency.value = clampAudioHz(context, 20000, 1)
+    kRate(water.frequency)
+    sinkSpeech(water, this.submergeDepth, context.currentTime)
+    near.connect(water).connect(bus)
+    if (this.cavernAcoustics) near.connect(this.cavernAcoustics.input)
+  }
+  /** Close the world's lowpass, and the Nearby voices' own when they have one, to this depth. */
+  private sink(depth: number, now: number): void {
+    applySubmerge(this.submerge!, depth, now)
+    if (this.speechWater) sinkSpeech(this.speechWater, depth, now)
+  }
   /**
    * The player's own pause keeps voice (#966). Speech plays on the audio clock, so while the page
    * is visible and someone's speech is attached, a pause fades the game to silence but leaves the
@@ -1140,6 +1190,7 @@ export class GameAudio implements System {
       this.master!.gain.setTargetAtTime(muted.value ? 0 : masterVolume.value, now, 0.03)
     }
     this.levelSpeech(0.03)
+    this.routeSpeech()
     this.syncMusicLevel(now)
     // Speech the player hears keeps its dip through a settings change (setSpeechPresence).
     const duck = this.duck()
@@ -1157,7 +1208,8 @@ export class GameAudio implements System {
   get cueOutput(): GainNode | undefined { return this.uiCueBus }
 
   /**
-   * Spatial speech uses the game listener. Global speech goes straight to the speech bus. Both
+   * Spatial speech uses the game listener, and passes through the world's water and caves when
+   * audio.voiceWorld is on (routeSpeech). Global speech goes straight to the speech bus. Both
    * keep playing through the player's own pause (speechHoldsClock).
    * Pass muted=true to silence either channel. A missing position also silences spatial speech.
    */
@@ -1181,7 +1233,7 @@ export class GameAudio implements System {
     panner.panningModel = panningModel()
     // Speech uses its own rolloff curve. The panner supplies direction only.
     panner.rolloffFactor = 0
-    panner.connect(bus)
+    panner.connect(this.speechNear ?? bus)
     source.connect(gain)
     let routedChannel: VoiceChannel = 'spatial'
     let targetGain: number | undefined
@@ -2235,7 +2287,7 @@ export class GameAudio implements System {
       this.submergeDepth = 0
       this.submergeAt = now
       this.lastSubmergeDepth = 0
-      applySubmerge(this.submerge, 0, now)
+      this.sink(0, now)
     }
     const heard = this.heardScratch ?? (this.heardScratch = { playing: false, speed: 0, throttle: 0, airborne: false, clearance: 0, altitude: 0, submerged: 0, lava: 0, convoy: this.convoy, relief: undefined, wind: 0 })
     heard.playing = false; heard.speed = 0; heard.throttle = 0; heard.airborne = false
@@ -2505,7 +2557,7 @@ export class GameAudio implements System {
     if (submergeDepth > 0) this.yetis?.stopAll()
     if (!(Math.abs(submergeDepth - this.lastSubmergeDepth) <= 1e-4)) {
       this.lastSubmergeDepth = submergeDepth
-      applySubmerge(this.submerge!, submergeDepth, now)
+      this.sink(submergeDepth, now)
     }
     const l = this.context.listener, p = this.position, f = this.forward, u = this.up
     if (l.positionX) {
