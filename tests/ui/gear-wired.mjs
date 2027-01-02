@@ -6,7 +6,7 @@
 //   node tests/ui/gear-wired.mjs      (game on MIRA_URL)
 import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
 import { chromium, devices } from 'playwright-core'
-import { launchCoreBrowser } from '../../tools/lib/core-browser.mjs'
+import { coreChromeOptions, launchCoreBrowser } from '../../tools/lib/core-browser.mjs'
 import { browserEnv } from '../../tools/lib/safe-env.mjs'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
@@ -22,7 +22,7 @@ const apart = (a, b) => !a || !b || a.r <= b.x || b.r <= a.x || a.b <= b.y || b.
   // Nexus maps 'chrome' to the headless shell, which refuses pointer lock.
   // Only this desktop check needs full Chromium. Keep the touch launches independent.
   const browser = await chromium.launch({
-    channel: 'chrome', headless: true,
+    ...coreChromeOptions(),
     env: { ...browserEnv(), NEXUS_FULL_CHROME: '1' },
   })
   try {
