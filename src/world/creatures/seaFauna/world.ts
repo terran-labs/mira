@@ -12,7 +12,7 @@
 import { wrapCoord } from '../../../../shared/wrap'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { BENTHIC_STRIDE, worldReefLayout } from '../../terrain/benthic'
-import { reefKindFamily } from '../../terrain/reefShapes'
+import { reefKindFamily } from '../../terrain/reefConstants'
 import type { TerrainData } from '../../terrain/generate'
 import { RECIPE_IDS } from '../../../../shared/recipes'
 import { whaleSharkWorldSteps, planWorldWhaleSharkSteps, whaleSharkOptions, type WhaleSharkSea } from '../../water/whaleSharks/world'

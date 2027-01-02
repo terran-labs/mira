@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { perlin } from '../../../terrain/noise'
 import { LOOK_NAMES, paletteFor } from '../../../terrain/palettes'
-import { reefPaletteFor } from '../../../terrain/reefShapes'
+import { reefPaletteFor } from '../../../terrain/reefConstants'
 import { Sculpt, color, joint, mix, sides, smooth, type Coat, type Paint } from '../../worldFauna/sculpt'
 import { fixed, grip, restOf, type Shares } from '../../worldFauna/skin'
 import { octopusPupil } from './reefPaint'

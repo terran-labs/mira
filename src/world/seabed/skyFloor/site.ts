@@ -19,7 +19,7 @@ import { BENTHIC_STRIDE, worldReefLayout } from '../../terrain/benthic'
 import type { TerrainData } from '../../terrain/generate'
 import { HeightSampler } from '../../terrain/sampler'
 import { reefCatalog } from '../../terrain/sceneryCatalog'
-import { buildSunkenLayout } from '../../terrain/sunkenStructures'
+import { buildSunkenLayout } from '../../terrain/sunkenLayout'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import type { WhaleSharkWorld } from '../../water/whaleSharks/plan'
 

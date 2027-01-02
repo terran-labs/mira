@@ -63,13 +63,13 @@ import { chimeObstacles, chimeSearchSteps, singerClearings } from '../chime/site
 import { slabObstacles } from '../creatures/drylandFauna/lizards/slab'
 import { monumentForceAt } from './monumentLayout'
 import {
-  coniferDeepCrowns, freeLoadedBloomSkin, getFireFloraMod, getGoatTrailsMod, getMoonAlienBaseMod,
+  freeLoadedBloomSkin, getFireFloraMod, getGoatTrailsMod, getMoonAlienBaseMod,
   getObsidianFieldMod, getStarBloomsMod, LazyArchipelagoFerns, LazyBenthicReef, LazyBiomeFloraSystem,
   LazyGlacialFlora, LazyGrottos, LazyLakeFloorScenery, LazyMarsPebbles, LazyMarsRocks, LazyMonument,
   LazyMoonMarker, LazyNaturalArches, LazySeabedLife, LazySpaceBaseSystem, LazySunkenStructures,
   LazyTrees, LazyTropicFlora, loadFireFlora, loadGoatTrails, loadMoonAlienBase, loadObsidianField,
-  loadStarBlooms, LOOK_DESERT, originalLakeFloor, prefetchBiomeFloraForSettings, preloadBiomeFloraForWorld,
-  syncLazyFireHistory,
+  loadStarBlooms, LOOK_DESERT, originalLakeFloor, prefetchBiomeFloraForSettings, prefetchConiferPrepLazy,
+  preloadBiomeFloraForWorld, syncLazyFireHistory,
 } from './biomeFloraLoader'
 import { type BaseDisc, spaceBaseOverhangs, spaceBaseSolids, spaceBaseSteerSolids, spaceBaseTop } from '../architecture/baseFootprint'
 import type { BaseArrivalCue, Occupant } from '../architecture/SpaceBaseSystem'
@@ -166,7 +166,6 @@ import type { TreeSolid } from './trees'
 import type { createFireFlora } from './fireFlora/FireFlora'
 import { plantedSolidWithin } from './plantedSolids'
 import { buildSolidObstacleGrid, SolidObstacleGrid } from './solidObstacleGrid'
-import { prefetchConiferPrep } from './conifers/coniferPrep'
 
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
@@ -1105,7 +1104,7 @@ export class ProceduralTerrain implements Terrain {
     attachTerrainPbrRenderer(game.renderer)
     // An Alpine boot world's trees: the prep worker paints and grows meanwhile; the forest is
     // planted at the covered entry, when its result can have arrived (trees.ts plantDeferredConifers).
-    if (alpineLandscapeEnabled({ settings: currentTerrainSettings() })) void prefetchConiferPrep(!!coniferDeepCrowns.value)
+    if (alpineLandscapeEnabled({ settings: currentTerrainSettings() })) void prefetchConiferPrepLazy()
     resetSeamShift()
     // As in rebuildSteps: the sea stands at this world's level, also when the page opened on a world with another (#866).
     snapSeaLevel()
@@ -2624,9 +2623,7 @@ export class ProceduralTerrain implements Terrain {
    * whoever prepares another world says it: this one's would be asked for, and never used (#993).
    */
   prepare(seed: number, settings: TerrainSettings = currentTerrainSettings(), work = handWork()): Promise<void> {
-    // An Alpine world's trees: paint the needle atlas and grow the variants in their own worker
-    // meanwhile (coniferPrep.ts); the rebuild waits for them briefly before planting.
-    if (alpineLandscapeEnabled({ settings })) void prefetchConiferPrep(!!coniferDeepCrowns.value)
+    // Prefetch active biome flora chunks (including Alpine conifer prep worker when needed).
     void prefetchBiomeFloraForSettings(settings)
     const key = terrainKey(seed, settings, work)
     if (this.prepared.has(key)) return Promise.resolve()
@@ -3130,7 +3127,7 @@ export class ProceduralTerrain implements Terrain {
     // The tree prep worker started with the terrain; give it a moment more rather than paint and
     // grow on the main thread. Past the deadline the planting does that work itself.
     if (alpineLandscapeEnabled(this.data)) {
-      yield Promise.race([prefetchConiferPrep(!!coniferDeepCrowns.value), new Promise<void>(resolve => setTimeout(resolve, CONIFER_PREP_WAIT_MS))])
+      yield Promise.race([prefetchConiferPrepLazy(), new Promise<void>(resolve => setTimeout(resolve, CONIFER_PREP_WAIT_MS))])
       if (superseded()) return
       mark = performance.now()
     }

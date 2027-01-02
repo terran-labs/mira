@@ -10,6 +10,7 @@
  * and channel-parity invariants remain intact before any dynamic chunk loads.
  */
 import './biomeFloraParams'
+import { coniferDeepCrowns } from './biomeFloraParams'
 import type * as THREE from 'three/webgpu'
 import { drain, type SliceStep } from '../../core/sliced'
 import type { CoveredWarm, Game, System } from '../../core/Game'
@@ -147,6 +148,13 @@ export const getGoatTrailsMod = () => slots.goatTrails.mod
 export const loadMoonAlienBase = () => loadSlot(slots.moonAlienBase)
 export const getMoonAlienBaseMod = () => slots.moonAlienBase.mod
 
+/** Start the Alpine conifer prep worker lazily without statically importing `coniferPrep.ts`. */
+export function prefetchConiferPrepLazy(): Promise<void> {
+  return import('./conifers/coniferPrep')
+    .then(m => m.prefetchConiferPrep(!!coniferDeepCrowns.value))
+    .catch(() => {})
+}
+
 /** Release bloom skin resources safely without statically importing `StarBlooms.ts`. */
 export function freeLoadedBloomSkin(skin: BloomSkin | undefined): void {
   if (skin) slots.starBlooms.mod?.freeBloomSkin(skin)
@@ -194,6 +202,9 @@ export function prefetchBiomeFloraForSettings(settings: TerrainSettings): Promis
   const wetSea = wantsWaterSea(settings)
   const jobs: Promise<unknown>[] = []
 
+  if (alpineLandscapeEnabled({ settings })) {
+    void import('./conifers/coniferPrep').then(m => { void m.prefetchConiferPrep(!!coniferDeepCrowns.value) }).catch(() => {})
+  }
   if (look === 0) {
     jobs.push(loadSlot(slots.fireFlora))
     jobs.push(loadSlot(slots.obsidianField))
@@ -251,6 +262,9 @@ export function preloadBiomeFloraForWorld(data: TerrainData): Promise<void> {
   const look = Math.round(settings.look)
   const jobs: Promise<unknown>[] = []
 
+  if (alpineLandscapeEnabled({ settings })) {
+    void import('./conifers/coniferPrep').then(m => { void m.prefetchConiferPrep(!!coniferDeepCrowns.value) }).catch(() => {})
+  }
   if (look === 0) {
     jobs.push(loadSlot(slots.fireFlora))
     if (terrainFireHistory.value > 0) jobs.push(loadSlot(slots.fireHistory))
