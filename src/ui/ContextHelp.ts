@@ -126,6 +126,20 @@ export const JET_TOUCH: readonly { caps: readonly string[]; hover: string; fligh
   { caps: CAPS_MODE, hover: 'Switch to fly', flight: 'Switch to hover' },
 ]
 
+/** Maximum contextual help rows that fit above the speed readout on portrait touch screens (#1753, #2128). */
+export const TOUCH_HELP_MAX_ROWS = 5
+
+/**
+ * Retention tier when touch rows exceed `TOUCH_HELP_MAX_ROWS` (lower is kept first):
+ * Escape unlock, then situational prompts and the pad vehicle switch, then unlearned vehicle
+ * keys (kept from lowest priority first so upper rows stay anchored), then already-learned rows.
+ */
+function touchRetentionRank(entry: HelpEntry): number {
+  if (entry.id === 'unlock') return 0
+  if (entry.kind === 'prompt' || entry.id === 'vehicles') return 1
+  return entry.learned ? 3 : 2
+}
+
 /**
  * The rows for this frame, sorted. The Flip prompt is left out on a desktop while the cursor is
  * free: the column's own Flip row (U) says it there, and is clickable.
@@ -138,9 +152,11 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   if (s.nearPad) out.unshift({ id: 'vehicles', kind: 'keys', priority: 30, caps: s.touch ? CAPS_EMPTY : CAPS_V, text: 'Switch vehicle', action: 'vehicles' })
   if (!s.kind || s.tipsDisabled) return out
   if (s.kind === 'rey' && !s.zorbed && s.touch) {
-    // A phone has room for five short rows between the gear drum and the minimap, and its buttons
-    // carry their own names, so the list keeps one row a button and leaves the reel, the let go
-    // and the stick to the buttons themselves (#1753).
+    // A phone has room for five short rows between the gear drum and the speed readout, and its
+    // buttons carry their own names, so the list keeps one row a button and leaves the reel, the
+    // let go and the stick to the buttons themselves (#1753). When contextual rows (like Switch
+    // vehicle near a pad) join on touch, the shared TOUCH_HELP_MAX_ROWS budget below lets the
+    // lowest-priority key rows give way (#2128).
     if (bungeeAllowed.value) out.push({ id: 'rey.hook', kind: 'keys', priority: 10, caps: ['HOOK'], text: 'Grapple by default' })
     out.push({ id: 'rey.board', kind: 'keys', priority: 13, caps: ['BOARD'], text: s.flight ? 'Step off' : 'Hoverboard' })
     out.push({ id: 'rey.jump', kind: 'keys', priority: 14, caps: [s.flight ? 'Hold JUMP' : 'JUMP'], text: s.flight ? 'Ollie' : 'Tap twice to flip' })
@@ -225,6 +241,11 @@ export function helpEntries(s: HelpState): HelpEntry[] {
     }
   }
   if (out.length > 1) out.sort((a, b) => a.priority - b.priority)
+  if (s.touch && out.length > TOUCH_HELP_MAX_ROWS) {
+    out.sort((a, b) => touchRetentionRank(a) - touchRetentionRank(b) || a.priority - b.priority)
+    out.length = TOUCH_HELP_MAX_ROWS
+    out.sort((a, b) => a.priority - b.priority)
+  }
   return out
 }
 
@@ -340,6 +361,23 @@ export class ContextHelp {
     const ids = new Set<string>()
     for (let i = 0; i < entries.length; i++) ids.add(entries[i].id)
     for (const r of this.rows) if (!ids.has(r.entry.id) && !r.leaving) { r.leaving = t + HELP_FADE_MS; r.el.classList.add('is-leaving'); this.hasLeaving = true }
+    let incoming = 0
+    for (let i = 0; i < entries.length; i++) if (!this.rows.some(r => r.entry.id === entries[i].id)) incoming++
+    if (incoming > 0) {
+      // A row replaced in place drops the displaced leaving row immediately instead of pushing it
+      // into an extra grid row while it fades out (which would overflow the 5-row phone budget, #2128).
+      const cap = Math.max(this.rows.length, entries.length)
+      let drop = this.rows.length + incoming - cap
+      if (drop > 0) {
+        for (let i = this.rows.length - 1; i >= 0 && drop > 0; i--) {
+          if (!this.rows[i].leaving || ids.has(this.rows[i].entry.id)) continue
+          this.rows[i].el.remove()
+          this.rows.splice(i, 1)
+          drop--
+        }
+        this.hasLeaving = this.rows.some(r => r.leaving > 0)
+      }
+    }
     let before: Row | undefined
     for (const entry of entries) {
       let row = this.rows.find(r => r.entry.id === entry.id)
