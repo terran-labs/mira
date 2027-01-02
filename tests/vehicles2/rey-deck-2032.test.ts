@@ -86,7 +86,9 @@ it('crawls below the deck, rounds its rim once and clears the guard before landi
       break
     }
   }
-  expect(landed).toBe(true)
+  expect(landed, JSON.stringify({
+    outside, over, position: rey.body.translation(), mode: cliff.mode, normal: cliff.normal.toArray(),
+  })).toBe(true)
   expect(translate).not.toHaveBeenCalled()
   expect(rescue).not.toHaveBeenCalled()
 })
