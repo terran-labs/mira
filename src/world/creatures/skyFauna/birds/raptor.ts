@@ -1,11 +1,12 @@
-import { Euler, Quaternion, Vector3, type Group } from 'three/webgpu'
+import { Euler, Quaternion, Uint16BufferAttribute, Float32BufferAttribute, Vector3, type BufferGeometry, type Group, type Mesh } from 'three/webgpu'
+import { drain, type SliceStep } from '../../../../core/sliced'
 import { carryHead, Chain } from '../../chain'
-import { color, joint, mix, sides, smooth, type Coat } from '../../worldFauna/sculpt'
-import { fixed, strand, type Hold } from '../../worldFauna/skin'
+import { color, joint, mix, Sculpt, sides, smooth, type Coat } from '../../worldFauna/sculpt'
+import { fixed, grip, restOf, strand, type Hold, type Shares } from '../../worldFauna/skin'
 import { gripDepth, leg } from './legs'
-import { part, type Plumage } from '../../tropicBirds/plumage'
+import { part, type Plumage, type Tier } from '../../tropicBirds/plumage'
 import { tail, wing } from '../../tropicBirds/wings'
-import type { BirdBuilder } from './types'
+import type { BirdBuilder, BirdModel } from './types'
 
 // Spine and breast, three neck links, skull, jaw, four bones in each wing
 // and each leg, and a steering fan. Reserve the same palette at warmup.
@@ -70,10 +71,43 @@ function face(ctx: Coat, head: Group, root: Group, plum: Plumage) {
   return { jaw, beakTip }
 }
 
+function* partSteps(ctx: Coat, pivot: Group, name: string, hold: Hold,
+  draw: (s: Sculpt, tier: Tier) => Generator<SliceStep, void>, glossy = false, levels = 3): Generator<SliceStep, void> {
+  const { root, bones } = hold
+  const frame = restOf(pivot, root)
+  if (!ctx.batch) throw new Error('A bird needs the wildlife skin batch')
+  const bend = { root, frame, bones, rests: bones.map(b => restOf(b, root)) }
+  if (ctx.batch.worn) { ctx.batch.add(pivot, glossy, [], bend); return }
+  const local = { ...ctx, batch: undefined, mobile: false }
+  const built: (BufferGeometry | undefined)[] = [undefined, undefined, undefined]
+  for (let t = 0; t < levels; t++) {
+    const tier = t as Tier
+    const s = new Sculpt(local, pivot, name, glossy)
+    yield* draw(s, tier)
+    yield
+    const mesh = s.finish(true) as Mesh
+    pivot.remove(mesh)
+    const g = mesh.geometry
+    const p = new Vector3(), shares: Shares = new Map()
+    const slots: number[] = [], weights: number[] = []
+    for (let i = 0; i < g.attributes.position.count; i++) {
+      shares.clear()
+      hold.weigh(p.fromBufferAttribute(g.attributes.position, i).applyMatrix4(frame), 1, shares)
+      grip(shares, bones, slots, weights)
+      if (i > 0 && i % 400 === 0) yield
+    }
+    g.setAttribute('skinIndex', new Uint16BufferAttribute(slots, 4))
+    g.setAttribute('skinWeight', new Float32BufferAttribute(weights, 4))
+    built[t] = g
+    yield
+  }
+  ctx.batch.add(pivot, glossy, built, bend)
+}
+
 /** A single loft from rump through breast and nape to crown. The first
  * ring of each limb is sewn to the body before the skin is weighted. */
-function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
-  wings: ReturnType<typeof wing>[], legs: ReturnType<typeof leg>[]) {
+function* skinSteps(ctx: Coat, body: Group, plum: Plumage, back: Hold,
+  wings: ReturnType<typeof wing>[], legs: ReturnType<typeof leg>[]): Generator<SliceStep, void> {
   const { root } = back
   const bones = [...new Set([...back.bones, ...wings.flatMap(w => w.hold.bones), ...legs.flatMap(l => l.hold.bones)])]
   const hide: Hold = {
@@ -94,7 +128,7 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
   }
   const x = .242 + plum.neck
   const local = V(0,0)
-  part(ctx,body,'Flight plumage',hide,(s,tier) => {
+  yield* partSteps(ctx,body,'Flight plumage',hide,function* (s,tier) {
     const rows = [
       [-.246,.018,0,.008,.021],[-.198,.006,0,.053,.063],[-.119,0,0,.088,.087],
       [-.058,-.004,0,.097,.096],[.005,-.004,0,.103,.1],[.071,0,0,.105,.099],
@@ -138,6 +172,7 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
       const cheek = plum.face(local.set(v.x-x,v.y-.043,v.z),h,f,t)
       return mix(mix(breast,nape,throat),cheek,crown)
     }, { rings: [20,10,4][tier], steps: 1, fixedUp: [0,1,0], sockets: [...wings,...legs].map(l => l.socket) })
+    if (!tier) yield
     if (!tier) {
       // Long scapulars overlap the inner wing. The outer pair lie
       // lower on the folded secondaries, following the curve of the back.
@@ -152,6 +187,7 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
         (p,h,f,t) => plum.breast(p,.74-.18*i,f,t).multiplyScalar(.86+.08*h+.075*t),
         { rings: 4, steps: 1, fixedUp: [0,1,0] })
       }
+      yield
     }
     if (plum.hackles && !tier) {
       // The pointed gold hackles end at staggered heights over the mantle.
@@ -164,68 +200,76 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
         (p,top,edge,u) => plum.nape(p,h,f,.28+.64*u).multiplyScalar(1-.27*Math.abs(edge)),
         { rings: 4, steps: 1, axis: [0,-f,h] })
       }
+      yield
     }
-    for (const w of wings) w.draw(s,tier)
-    for (const l of legs) l.draw(s,tier)
+    for (const w of wings) { w.draw(s,tier); if (!tier) yield }
+    for (const l of legs) { l.draw(s,tier); if (!tier) yield }
   })
 }
 
-export function raptor(plum: Plumage): BirdBuilder {
-  return (ctx, root) => {
-    // All holds and goals share this frame, one unit from bill to tail.
-    const offset = ctx.random()*2*Math.PI
-    const frame = joint(root,plum.name)
-    frame.scale.setScalar(plum.length)
-    const body = joint(frame,'Mantle and breast')
-    const chest = joint(body,'Breastbone',.04,0)
-    const base = joint(chest,'Lower neck',.065,.007)
-    const nape = joint(base,'Nape',.052,.012)
-    const atlas = joint(nape,'Upper neck',.045,.014)
-    const head = joint(atlas,'Crown and cheeks',.04+plum.neck,.01)
-    const back = strand(frame,body,[
-      { bone: chest, at: V(.054,0), way: ahead, soft: .05 },
-      { bone: base, at: V(.103,.007), way: ahead, soft: .04 },
-      { bone: nape, at: V(.147,.019), way: ahead, soft: .034 },
-      { bone: atlas, at: V(.18,.033), way: ahead, soft: .026 },
-      { bone: head, at: V(.21+plum.neck,.043), way: ahead, soft: .027 },
-    ])
-    const neck = new Chain([chest,base,nape,atlas],head,[.25,.5,.65,.75],[.10,.18,.29,.43])
-    const neckRise = .10*base.position.x + .28*nape.position.x + .57*atlas.position.x + head.position.x
-    const { jaw, beakTip } = face(ctx,head,frame,plum)
-    const wings = sides.map(side => wing(body,side,plum,true))
-    const legs = sides.map(side => leg(ctx,body,side,plum))
-    skin(ctx,body,plum,back,wings,legs)
-    const steer = tail(ctx,body,plum)
-    const perch = V(0,-gripDepth).multiplyScalar(plum.length)
-    const wanted = new Quaternion(), inverse = new Quaternion(), angles = new Euler(), origin = V(0,0)
-    return {
-      span: plum.span, length: plum.length, beakTip, perch,
-      pose(p,t) {
-        const rest = 1 - p.level
-        const breath = .015 * Math.sin(1.87*t+offset) * rest
-        const ripple = Math.sin(2.37*t+offset)
-        const pitch = upright*rest + breath
-        // The breast rises against the downbeat. Counterbend the neck
-        // to hold the eye steady without changing the flight path.
-        const rise = -.016*(p.strokeSpeed ?? 0)*p.level*p.spread*(1-p.tuck)
-        body.position.y = rise - .17*.28*(p.crouch ?? 0)
-        body.rotation.z = pitch
-        neck.spread(-.45*p.headYaw, .105*rest - .23*p.headPitch - breath - rise/neckRise)
-        // The neck absorbs the shoulder's movement. A roll beyond a
-        // normal bank takes the head with it, including a raven's full roll.
-        const roll = Math.atan2(Math.sin(root.rotation.x), Math.cos(root.rotation.x))
-        const bank = -roll * (1 - smooth(Math.abs(roll), .67, 1.62))
-        // Roll about the line of sight, so the bill stays on the subject.
-        const tilt = (plum.cant ?? 0) * rest * Math.sin(p.headYaw)
-        wanted.setFromEuler(angles.set(bank+tilt,-p.headYaw,-p.headPitch,'YZX'))
-        wanted.premultiply(inverse.copy(body.quaternion).invert())
-        carryHead(neck,head,origin,wanted,1.62)
-        jaw.rotation.z = -.48*p.beak
-        for (const w of wings) w.move(p,ripple,0)
-        const follow = .022*Math.sin(1.87*(t-.14)+offset)*rest + .033*p.flap
-        steer(p, follow - rest*(.26 + .066*smooth(1-p.spread,.72,1)), 0, -p.tailTwist)
-        for (const l of legs) l.move(p)
-      },
-    }
+function* raptorSteps(plum: Plumage, ctx: Coat, root: Group): Generator<SliceStep, BirdModel> {
+  // All holds and goals share this frame, one unit from bill to tail.
+  const offset = ctx.random()*2*Math.PI
+  const frame = joint(root,plum.name)
+  frame.scale.setScalar(plum.length)
+  const body = joint(frame,'Mantle and breast')
+  const chest = joint(body,'Breastbone',.04,0)
+  const base = joint(chest,'Lower neck',.065,.007)
+  const nape = joint(base,'Nape',.052,.012)
+  const atlas = joint(nape,'Upper neck',.045,.014)
+  const head = joint(atlas,'Crown and cheeks',.04+plum.neck,.01)
+  const back = strand(frame,body,[
+    { bone: chest, at: V(.054,0), way: ahead, soft: .05 },
+    { bone: base, at: V(.103,.007), way: ahead, soft: .04 },
+    { bone: nape, at: V(.147,.019), way: ahead, soft: .034 },
+    { bone: atlas, at: V(.18,.033), way: ahead, soft: .026 },
+    { bone: head, at: V(.21+plum.neck,.043), way: ahead, soft: .027 },
+  ])
+  const neck = new Chain([chest,base,nape,atlas],head,[.25,.5,.65,.75],[.10,.18,.29,.43])
+  const neckRise = .10*base.position.x + .28*nape.position.x + .57*atlas.position.x + head.position.x
+  const { jaw, beakTip } = face(ctx,head,frame,plum)
+  yield
+  const wings = sides.map(side => wing(body,side,plum,true))
+  const legs = sides.map(side => leg(ctx,body,side,plum))
+  yield
+  yield* skinSteps(ctx,body,plum,back,wings,legs)
+  const steer = tail(ctx,body,plum)
+  yield
+  const perch = V(0,-gripDepth).multiplyScalar(plum.length)
+  const wanted = new Quaternion(), inverse = new Quaternion(), angles = new Euler(), origin = V(0,0)
+  return {
+    span: plum.span, length: plum.length, beakTip, perch,
+    pose(p,t) {
+      const rest = 1 - p.level
+      const breath = .015 * Math.sin(1.87*t+offset) * rest
+      const ripple = Math.sin(2.37*t+offset)
+      const pitch = upright*rest + breath
+      // The breast rises against the downbeat. Counterbend the neck
+      // to hold the eye steady without changing the flight path.
+      const rise = -.016*(p.strokeSpeed ?? 0)*p.level*p.spread*(1-p.tuck)
+      body.position.y = rise - .17*.28*(p.crouch ?? 0)
+      body.rotation.z = pitch
+      neck.spread(-.45*p.headYaw, .105*rest - .23*p.headPitch - breath - rise/neckRise)
+      // The neck absorbs the shoulder's movement. A roll beyond a
+      // normal bank takes the head with it, including a raven's full roll.
+      const roll = Math.atan2(Math.sin(root.rotation.x), Math.cos(root.rotation.x))
+      const bank = -roll * (1 - smooth(Math.abs(roll), .67, 1.62))
+      // Roll about the line of sight, so the bill stays on the subject.
+      const tilt = (plum.cant ?? 0) * rest * Math.sin(p.headYaw)
+      wanted.setFromEuler(angles.set(bank+tilt,-p.headYaw,-p.headPitch,'YZX'))
+      wanted.premultiply(inverse.copy(body.quaternion).invert())
+      carryHead(neck,head,origin,wanted,1.62)
+      jaw.rotation.z = -.48*p.beak
+      for (const w of wings) w.move(p,ripple,0)
+      const follow = .022*Math.sin(1.87*(t-.14)+offset)*rest + .033*p.flap
+      steer(p, follow - rest*(.26 + .066*smooth(1-p.spread,.72,1)), 0, -p.tailTwist)
+      for (const l of legs) l.move(p)
+    },
   }
+}
+
+export function raptor(plum: Plumage): BirdBuilder {
+  const builder: BirdBuilder = (ctx, root) => drain(raptorSteps(plum, ctx, root))
+  builder.steps = (ctx, root) => raptorSteps(plum, ctx, root)
+  return builder
 }
