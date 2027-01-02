@@ -15,7 +15,7 @@ import { CrossingLook, archCrossingLook, type CrossingMode } from '../../src/wor
 import { waterSortOf } from '../../src/world/water/acrossSurface'
 import { buildStages, shaderScopeErrors, wgslReservedKeywordErrors } from '../lib/shaderScope'
 
-const IMPLEMENTED_LOOKS: readonly CrossingMode[] = [1]
+const IMPLEMENTED_LOOKS: readonly CrossingMode[] = [1, 2, 3]
 
 afterEach(() => {
   params.set(archCrossingLook.def.id, archCrossingLook.def.default)

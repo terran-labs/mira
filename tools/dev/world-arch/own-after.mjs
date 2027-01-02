@@ -1853,23 +1853,25 @@ async function main() {
 /** `of`: a commit to drive in place of the build that is served, for the same crossing before a change; or `look1`/`look2`/`look3` for a crossing look film. */
 async function drive(base, out, [to, how, size = 'desktop', of], film, check) {
   const starts = { volcanic: 'ice', archipelago: 'swamp', alpine: 'archipelago', moon: 'alpine' }
-  const lookMatch = typeof of === 'string' && /^look([123])$/.exec(of)
+  const lookMatch = typeof of === 'string' && /^look([123])(-night)?$/.exec(of)
   const crossingLook = lookMatch ? Number(lookMatch[1]) : Number(process.env.ARCH_CROSSING_LOOK) || 0
+  const nightMode = Boolean(lookMatch?.[2])
   const commitBefore = lookMatch ? null : of
   if (!starts[to] || !['held', 'on'].includes(how) || !SIZES[size] || (size === 'phone' && !film)) { check(false, `no such ${film ? 'film' : 'drive'}: ${to} ${how} ${size}`); return }
   if (commitBefore) base = (await serveBuild('before', commitBefore)).url
-  const lookTag = crossingLook > 0 ? `-look${crossingLook}` : ''
+  const lookTag = crossingLook > 0 ? `-look${crossingLook}${nightMode ? '-night' : ''}` : ''
   const name = film ? `film-${to}-${how}${lookTag}-${size}` : `drive-${to}-${how}${commitBefore ? '-before' : ''}`, dir = path.join(out, name), record = path.join(dir, 'work.json'), here = path.dirname(fileURLToPath(import.meta.url))
   await mkdir(dir, { recursive: true })
   const before = load()
   console.log(`LOAD ${name}: ${before.toFixed(1)}`)
   const lookEnv = crossingLook > 0 ? {
     ARCH_CROSSING_LOOK: String(crossingLook),
-    ARCH_CLIP_FPS: size === 'phone' ? '30' : '60',
+    ARCH_CLIP_FPS: size === 'phone' || nightMode ? '30' : '60',
     ARCH_CLIP_BEFORE_S: '2',
     ARCH_CLIP_AFTER_S: '2',
     ARCH_HOLD_STEP_CLIP: '1',
     ...(size === 'phone' ? { ARCH_PHONE_STILLS: '1' } : {}),
+    ...(nightMode ? { ARCH_NIGHT_STILL: '1' } : {}),
   } : {}
   const child = spawn(process.execPath, ['--import', import.meta.url, path.join(here, 'first-drive.mjs'), dir, ...(film ? ['--clip'] : []), ...(how === 'on' ? ['--drive-on'] : [])], {
     env: { ...process.env, ...lookEnv, NEXUS_URL: base, ARCH_FROM: starts[to], ARCH_TO: to, ARCH_WITNESS: '0', ARCH_ENTER_LIMIT_S: '240', ARCH_TRACE: '1', OWN_AFTER_RECORD: record, OWN_AFTER_SIZE: size }, stdio: ['ignore', 'pipe', 'pipe'],

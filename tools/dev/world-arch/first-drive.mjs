@@ -132,11 +132,12 @@ const clip = process.argv.includes('--clip')
 const driveOn = process.argv.includes('--drive-on')
 const crossingLook = Math.max(0, Math.min(3, Math.round(Number(process.env.ARCH_CROSSING_LOOK) || 0)))
 const phoneStills = process.env.ARCH_PHONE_STILLS === '1'
-const holdStepClip = process.env.ARCH_HOLD_STEP_CLIP === '1' || phoneStills
+const nightStill = process.env.ARCH_NIGHT_STILL === '1'
+const holdStepClip = process.env.ARCH_HOLD_STEP_CLIP === '1' || phoneStills || nightStill
 // A driver who looks aside and down a second before the plane, and has not let the view swing back by the far side.
 const lookAside = process.argv.includes('--look') ? { at: 16, round: 50, up: -14 } : null
-const night = process.argv.includes('--night')
-if (clip && night) throw new Error('the clip is by day on both sides: take --night without --clip')
+const night = process.argv.includes('--night') || nightStill
+if (clip && night && !nightStill) throw new Error('the clip is by day on both sides: take --night without --clip')
 const holdFrames = !clip && !driveOn && process.env.ARCH_HOLD_FRAMES === '1'
 const traced = process.env.ARCH_TRACE !== '0'
 const profiled = !clip && process.env.ARCH_PROFILE === '1'
@@ -485,7 +486,7 @@ try {
   result.destination = last.destination
   console.log(`FROM ${last.recipe} TO ${last.destination?.recipe ?? 'nothing'} (seed ${last.destination?.seed ?? '-'}), far world in the opening ${last.picture}`)
   // By day here and there, unless a night was asked for. The game's own clocks would have it night on one side or the other most of the time.
-  result.daylight = { near: await page.evaluate(standSun, { ...(night ? NIGHT : DAY), far: false }), far: await page.evaluate(standSun, { ...DAY, far: true }) }
+  result.daylight = { near: await page.evaluate(standSun, { ...(night ? NIGHT : DAY), far: false }), far: await page.evaluate(standSun, { ...(nightStill ? NIGHT : DAY), far: true }) }
   const day = d => (d ? `${d.high === null ? 'unknown' : d.high.toFixed(0)} degrees up at ${d.hour} h${d.off > 0 ? ' (the best there is)' : ''}` : 'NOT SET')
   console.log(`SUN stood still for the drive: here ${day(result.daylight.near)}, in the opening ${day(result.daylight.far)}`)
 
@@ -744,11 +745,14 @@ try {
     let part = 'in', late = 0, holdCount = 0, outCount = 0
     const phoneHoldBuf = []
     const outLimit = CLIP_AFTER_S > 0 ? Math.round(CLIP_AFTER_S * CLIP_FPS) : 0
+    const stillOnly = phoneStills || nightStill
     for (let i = 0; i < 4500; i++) {
       // The hold is filmed as it passes unless fixed-step hold capture was requested for smooth crossing-look playback.
-      const wantGrab = !phoneStills || (part === 'hold' && (holdCount === 4 || (holdCount >= 8 && holdCount % 6 === 0))) || (part === 'out' && outCount === Math.max(4, Math.round(CLIP_FPS * 0.27)))
-      const at = await step(part === 'in' ? 'drive' : part === 'out' || driveOn ? 'away' : 'release', wantGrab, part === 'hold' && !holdStepClip ? null : drawn, phoneStills ? 'png' : 'jpeg')
-      if (!phoneStills) {
+      const wantGrab = !stillOnly
+        || (nightStill && part === 'hold' && (holdCount === 8 || (holdCount >= 14 && holdCount % 8 === 0)))
+        || (phoneStills && ((part === 'hold' && (holdCount === 4 || (holdCount >= 8 && holdCount % 6 === 0))) || (part === 'out' && outCount === Math.max(4, Math.round(CLIP_FPS * 0.27)))))
+      const at = await step(part === 'in' ? 'drive' : part === 'out' || driveOn ? 'away' : 'release', wantGrab, part === 'hold' && !holdStepClip ? null : drawn, stillOnly ? 'png' : 'jpeg')
+      if (!stillOnly) {
         if (shots.length) shots.at(-1).seconds += at.ms / 1000
         if (at.jpg) {
           const file = `${String(shots.length).padStart(5, '0')}.jpg`
@@ -757,14 +761,14 @@ try {
         }
       } else if (at.jpg) {
         if (part === 'hold') {
-          if (holdCount === 4) {
+          if (phoneStills && holdCount === 4) {
             const file = path.join(out, 'phone-01-crossing.png')
             await writeFile(file, Buffer.from(at.jpg, 'base64'))
             result.frames.push(file)
           } else {
             phoneHoldBuf.push(Buffer.from(at.jpg, 'base64'))
           }
-        } else if (part === 'out') {
+        } else if (phoneStills && part === 'out') {
           const file = path.join(out, 'phone-03-release.png')
           await writeFile(file, Buffer.from(at.jpg, 'base64'))
           result.frames.push(file)
@@ -786,21 +790,22 @@ try {
       } else {
         outCount++
         moving(at)
+        if (nightStill && outCount > 2) break
         if (phoneStills && outCount > Math.round(CLIP_FPS * 0.7)) break
         if (outLimit > 0 ? outCount >= outLimit : Math.abs(at.front) >= CLIP_TO_M) break
       }
     }
     if (!last.lastHold) throw new Error('the clip ran out of frames before control returned')
     await page.evaluate(() => window.mira.capture.end())
-    if (phoneStills) {
+    if (stillOnly) {
       if (phoneHoldBuf.length) {
         const mid = phoneHoldBuf[Math.floor(phoneHoldBuf.length / 2)]
-        const file = path.join(out, 'phone-02-hold.png')
+        const file = path.join(out, nightStill ? 'night-hold.png' : 'phone-02-hold.png')
         await writeFile(file, mid)
         result.frames.push(file)
       }
       await rm(dir, { recursive: true }).catch(() => {})
-      console.log(`CLIP phone stills saved: ${result.frames.map(f => path.basename(f)).join(', ')} (${holdCount} hold frames)`)
+      console.log(`CLIP ${nightStill ? 'night' : 'phone'} stills saved: ${result.frames.map(f => path.basename(f)).join(', ')} (${holdCount} hold frames)`)
       return
     }
     if (!shots.length) throw new Error('the film capture drew no frame')
@@ -892,7 +897,7 @@ try {
   console.log(h ? `KEY paid for on the approach ${h.paid ?? 'none seen'}, rebuilt from ${h.built ?? 'none seen'}: prepared heights ${h.used === null ? 'UNKNOWN' : h.used ? `USED (stored ${(h.storedBefore / 1000).toFixed(1)} s before the crossing)` : 'NOT USED'}${h.differ.length ? `; settings that differ: ${h.differ.slice(0, 20).join(', ')}` : ''}` : 'KEY unknown: nothing to watch')
   const high = v => (typeof v === 'number' ? `${v.toFixed(0)} degrees` : 'unknown')
   console.log(`SUN stood ${high(result.sunBefore?.picture)} up in the opening, the light on arrival ${high(result.sunAfter?.game)} (planet hour ${Number(result.sunAfter?.hour).toFixed(1)}); before the crossing it was ${high(result.sunBefore?.game)} here`)
-  if (clip && !(result.sunBefore?.picture > 14 && result.sunBefore.game > 14 && result.sunAfter?.game > 14)) fail('the film is not by day on both sides')
+  if (clip && !nightStill && !(result.sunBefore?.picture > 14 && result.sunBefore.game > 14 && result.sunAfter?.game > 14)) fail('the film is not by day on both sides')
   const q = v => (v ? `level ${v.level} rung ${v.rung} scale ${v.ratio.toFixed(2)}` : 'unknown')
   console.log(`QUALITY before ${q(result.qualityBefore)}, after ${q(result.qualityAfter)}`)
   if (hold.pictureOffset) console.log(`PICTURE drawn ${hold.pictureOffset.flat.toFixed(1)} m and ${hold.pictureOffset.turn.toFixed(1)} degrees from the true far arch`)

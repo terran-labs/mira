@@ -48,7 +48,7 @@ total=${OWN_SECONDS:-5200}
 export ARCH_BUILD_S="${ARCH_BUILD_S:-480}"
 groups=${*:-sky drives pair wet film entry}
 serve=no
-for group in $groups; do case $group in entry | shaders) ;; circle-desktop | circle-phone | ways | faces | faces-phone | approach | sky | into | drives | pair | ground-fire-desktop | ground-fire-phone | ground-ice-desktop | ground-ice-phone | wet | wet-day | film | film-look | worlds) serve=yes ;; *) echo "no such group: $group"; exit 2 ;; esac; done
+for group in $groups; do case $group in entry | shaders) ;; circle-desktop | circle-phone | ways | faces | faces-phone | approach | sky | into | drives | pair | ground-fire-desktop | ground-fire-phone | ground-ice-desktop | ground-ice-phone | wet | wet-day | film | film-look | film-clips | film-stills | worlds) serve=yes ;; *) echo "no such group: $group"; exit 2 ;; esac; done
 mkdir -p "$out" || exit 2
 trap arch_stop EXIT
 trap 'limit_stop; exit 130' INT TERM
@@ -103,10 +103,24 @@ for group in $groups; do
       run 600 film volcanic held phone
       run 600 film volcanic on desktop
       ;;
+    film-clips)
+      for look in ${OWN_LOOKS:-1 2 3}; do
+        run 360 film moon held desktop "look$look"
+      done
+      ;;
+    film-stills)
+      for look in ${OWN_LOOKS:-1 2 3}; do
+        run 200 film moon held phone "look$look"
+        run 200 film moon held desktop "look$look-night"
+      done
+      ;;
     film-look)
       for look in ${OWN_LOOKS:-1 2 3}; do
-        run 720 film moon held desktop "look$look"
-        run 420 film moon held phone "look$look"
+        run 360 film moon held desktop "look$look"
+      done
+      for look in ${OWN_LOOKS:-1 2 3}; do
+        run 200 film moon held phone "look$look"
+        run 200 film moon held desktop "look$look-night"
       done
       ;;
     entry) for world in alpine volcanic; do run 2400 entry "$before" "$after" $world; done ;;

@@ -303,10 +303,12 @@ export class WorldArch implements System {
       this.stage = new HeldScene(this.game.scene, object => onScreen(object) || object instanceof AlienSkyMesh || object === this.shadow?.mesh || (this.letDriveOn && object === this.arch?.group))
       this.over?.restore()
       this.over = new DrawnOver(ARCH_SHEET_ORDER)
+      const entryVel = this.options.vehicle?.()?.body.linvel()
       this.crossing?.begin({
         fromRecipe: this.options?.world?.().recipe ?? '',
         toRecipe: destination?.recipe ?? this.destination(front)?.recipe ?? '',
         fromLook: this.terrain?.lookIndex?.() ?? 0,
+        speed: entryVel ? Math.hypot(entryVel.x, entryVel.y, entryVel.z) : undefined,
       })
       return
     }
