@@ -1,6 +1,6 @@
 /**
  * The owner's six notes from his first ride as Rey (31 December 2026, #1753): Space jumps and
- * the board moves to Shift, the glider's board lies across the travel, the glow under the board
+ * Z toggles the board, the glider's board lies across the travel, the glow under the board
  * follows the ground, he turns faster in the air and tucks, the grapple reels faster and he
  * levels out before he meets the ground.
  *
@@ -44,7 +44,7 @@ function spawn(y = 1.6) {
   return { rey, input, tick, upY, writes }
 }
 
-describe('Space jumps and Shift is the board, for Rey alone', () => {
+describe('Space jumps and Z is the board, for Rey alone', () => {
   afterEach(() => { vi.unstubAllGlobals() })
   const keyboard = () => {
     const target = new EventTarget() as unknown as Window
@@ -68,7 +68,7 @@ describe('Space jumps and Shift is the board, for Rey alone', () => {
     expect(input.poll().brakes).toBe(false)
   })
 
-  it('holds the jump for as long as Space is down and switches the board once a press of Shift', () => {
+  it('holds Space to jump, Shift to sprint and C to tuck', () => {
     const { input, key } = keyboard()
     input.jumpOnSpace = true
     key('keydown', 'Space')
@@ -77,37 +77,43 @@ describe('Space jumps and Shift is the board, for Rey alone', () => {
     key('keyup', 'Space')
     expect(input.poll().brakes).toBe(false)
     key('keydown', 'ShiftLeft')
-    // A held key repeats: the board is switched by the press, not flipped back by the repeats.
-    key('keydown', 'ShiftLeft', true)
-    key('keydown', 'ShiftLeft', true)
-    expect(input.poll().special).toBe(true)
-    expect(input.poll().brakes).toBe(false)
+    expect(input.poll()).toMatchObject({ sprint: true, special: false, brakes: false })
     key('keyup', 'ShiftLeft')
-    key('keydown', 'ShiftRight')
-    expect(input.poll().special).toBe(false)
+    key('keydown', 'KeyC')
+    expect(input.poll()).toMatchObject({ sprint: false, z: -1 })
+    key('keyup', 'KeyC')
+    expect(input.poll().z).toBe(0)
   })
 
-  it('gives Space back to the Zorb while the ball is out', () => {
+  it('shares Z with the thumb slot and restores the ball for the next vehicle', () => {
     const { input, key } = keyboard()
+    key('keydown', 'KeyZ')
+    expect(input.poll().zorb).toBe(true)
+    key('keyup', 'KeyZ')
     input.jumpOnSpace = true
+    expect(input.poll().zorb).toBe(false)
+    key('keydown', 'KeyZ')
+    key('keydown', 'KeyZ', true)
+    expect(input.poll()).toMatchObject({ special: true, zorb: false })
     input.toggleZorb()
-    key('keydown', 'Space')
-    expect(input.poll().special).toBe(true)
-    expect(input.poll().brakes).toBe(false)
+    expect(input.poll()).toMatchObject({ special: false, zorb: false })
+    input.jumpOnSpace = false
+    input.toggleZorb()
+    expect(input.poll().zorb).toBe(true)
   })
 
   it('names the keys the same way in the left column and in the help', () => {
     const board = accessoriesOf('rey').find(a => a.id === 'hoverboard')!
-    expect(board.cap).toBe('Shift')
-    expect(board.code).toBe('ShiftLeft')
+    expect(board.cap).toBe('Z')
+    expect(board.code).toBe('KeyZ')
     for (const other of ['buggy', 'jet', 'omega'] as const) expect(accessoriesOf(other).some(a => a.cap === 'Shift')).toBe(false)
     const text = (flight: boolean) => helpEntries({
       kind: 'rey', touch: false, locked: false, zorbed: false, flight, canFlip: false, sunk: null, liftOff: false, jetIntro: false,
     }).map(row => `${row.caps.join(' ')}: ${row.text}`).join('\n')
-    expect(text(false)).toMatch(/Space: Jump, vault and wall run/)
-    expect(text(false)).toMatch(/Shift: Hoverboard/)
+    expect(text(false)).toMatch(/Space: Jump, tap again to flip/)
+    expect(text(false)).toMatch(/Z: Hoverboard/)
     expect(text(true)).toMatch(/Hold Space: Crouch, let go to ollie/)
-    expect(text(true)).toMatch(/Shift: Step off the board/)
+    expect(text(true)).toMatch(/Z: Step off the board/)
     for (const flight of [false, true]) {
       expect(text(flight)).toMatch(/Hold Space: Overhead glider while falling/)
       expect(text(flight)).not.toMatch(/Hold Shift/)

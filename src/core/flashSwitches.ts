@@ -116,6 +116,7 @@ export interface FlashSwitches {
   /** Keep the original split and blur, bypass the capillary optics and drain. */
   meniscus0: boolean
   vehicleShade0: boolean
+  riftView0: boolean
   seaIceGlint0: boolean
   /** ?fireBlackbody=0..3: force legacy fire ramps (0) or pin a CIE 1931 Planck blackbody variant (1..3); null follows lava.fireBlackbody (#1577). */
   fireBlackbody: 0 | 1 | 2 | 3 | null
@@ -213,6 +214,7 @@ export function readFlashSwitches(search: string, pathname = ''): FlashSwitches 
     waterLean0: on(q, 'waterLean', '0'),
     meniscus0: on(q, 'water.meniscus', '0'),
     vehicleShade0: on(q, 'vehicleShade', '0'),
+    riftView0: on(q, 'riftView', '0'),
     seaIceGlint0: on(q, 'seaIceGlint', '0'),
     fireBlackbody: fb === '0' ? 0 : fb === '1' ? 1 : fb === '2' ? 2 : fb === '3' ? 3 : null,
     tapPipes: on(q, 'tapPipes') ? 1 : on(q, 'tapPipes', '0') ? 0 : null,
@@ -292,6 +294,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.waterLean0) out.push('waterLean=0')
   if (s.meniscus0) out.push('water.meniscus=0')
   if (s.vehicleShade0) out.push('vehicleShade=0')
+  if (s.riftView0) out.push('riftView=0')
   if (s.seaIceGlint0) out.push('seaIceGlint=0')
   if (s.fireBlackbody !== null) out.push('fireBlackbody=' + s.fireBlackbody)
   if (s.tapPipes !== null) out.push('tapPipes=' + s.tapPipes)
