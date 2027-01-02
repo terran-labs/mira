@@ -127,7 +127,7 @@ const HUB_Y = OMEGA.groundY + OMEGA.wheelRadius
 /** The spring is rated for standard gravity (and omega.gravityPreload blends it toward the world's). */
 const G0 = 9.81
 /** The suspension, the brush and the hub motors: the shared chassis's (src/vehicles/chassis/), as the first truck had them. */
-const SUSPENSION = DEFAULT_SUSPENSION
+const SUSPENSION: SuspensionTune = { ...DEFAULT_SUSPENSION, sidewall: 0, hardRecover: 35, hardRecoverCap: 2.5 }
 /** Start damping above the normal wheel load, reaching full strength at the spring limit. */
 const LANDING_LOAD = 1.5
 /** At full compression dissipate about half the pitch rate per physics step. */
@@ -1423,6 +1423,7 @@ export class Omega extends Vehicle {
 
   private placeWheels(alpha: number, support?: WheelRenderSupport): void {
     const hubX = this.hubX, width = this.build.width * (1 + (omegaTireScale.value - 1) * 0.5)
+    const radius = this.wheelRadius
     for (let i = 0; i < this.wheelCount; i++) {
       const wheel = this.wheels[i], bumpY = this.bumpYFor(wheel)
       const drop = this.lastDrop[i] + (this.drop[i] - this.lastDrop[i]) * alpha
@@ -1431,9 +1432,12 @@ export class Omega extends Vehicle {
       const run = this.lastRun[i] + (this.run[i] - this.lastRun[i]) * alpha
       const hub = this.wheelHub.set(wheel.side * hubX, bumpY - drop, wheelZ(wheel))
       const effect = this.wheelEffects[i]
-      if (support && effect.grounded && this.load[i] > 0 && support.setPlane(effect.point, effect.normal)) {
-        const reach = this.gear.treadReach(i, support.normal, hub.x, steer, spin, this.tyre, width, run)
-        if (reach !== null) hub.y = clamp(support.height(hub, reach), bumpY - this.build.travel * (1 + DROOP_EXTRA), bumpY)
+      if (support) {
+        const targetY = support.seatHubY(
+          hub, effect.grounded && this.load[i] > 0, effect.point, effect.normal, this.terrain, radius,
+          n => this.gear.treadReach(i, n, hub.x, steer, spin, this.tyre, width, run),
+        )
+        if (targetY !== null) hub.y = clamp(targetY, bumpY - this.build.travel * (1 + DROOP_EXTRA), bumpY)
       }
       this.gear.set(i, hub.x, hub.y, hub.z, steer, spin, this.tyre, width, run)
       if (this.linkage) {
@@ -1452,9 +1456,13 @@ export class Omega extends Vehicle {
 
   prepareWorldDraw(): void {
     // Every build seats its drawn tyres or track pods on the drawn ground, its middle axle
-    // included (issues 592, 639). Only at full detail: the farther levels hide the wheels (`gear.object`).
-    if (!this.gear.seatsTyres || this.level !== 0 || !this.object.visible || this.object.userData.materializing ||
-        !this.load.some(load => load > 0)) return
+    // included (issues 592, 639, 2150). Only at full detail: the farther levels hide the wheels (`gear.object`).
+    if (!this.gear.seatsTyres || this.level !== 0 || !this.object.visible || this.object.userData.materializing) return
+    const anyGrounded = this.load.some(load => load > 0)
+    if (!anyGrounded) {
+      const p = this.object.position
+      if (!this.terrain.renderHeightAt || p.y - this.terrain.heightAt(p.x, p.z) > this.restHeight() + 1.5) return
+    }
     this.wheelRenderSupport.setFrame(this.object)
     this.placeWheels(this.wheelAlpha, this.wheelRenderSupport)
   }

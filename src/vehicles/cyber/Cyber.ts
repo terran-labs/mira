@@ -53,7 +53,7 @@ import {
 } from './params'
 import {
   BAJA_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, LEVIATHAN_SHAPE, OFFROAD_SHAPE, CYBER_FRONT, CYBER_REAR, CYBER_HALF_LENGTH,
-  cyberHullPoints, cyberShapeFor, levelRun, type CyberShape,
+  cyberArches, cyberHullPoints, cyberMaxHubY, cyberShapeFor, levelRun, type ArchOutline, type CyberShape,
 } from './shape'
 import { coverFrame, cyberSolarArray, cyberSolarDelay, solarReach } from './solarTonneau'
 import { mountSkin } from '../skins/mountSkin'
@@ -351,6 +351,7 @@ const DOWN = { x: 0, y: -1, z: 0 }
 const FWD = { x: 0, y: 0, z: -1 }
 const SIDE = { x: 1, y: 0, z: 0 }
 const NORMAL = { x: 0, y: 1, z: 0 }
+const SLOPE_NORMAL = new THREE.Vector3()
 const POINT = { x: 0, y: 0, z: 0 }
 const FORCE = new THREE.Vector3()
 const TORQUE = new THREE.Vector3()
@@ -377,7 +378,7 @@ const ROLL_IN: RollAssistInput = { biting: false, engaged: false, into: 0, throt
 const ROLL_TUNE: RollAssistTune = { ...DEFAULT_ROLL_ASSIST, strength: ROLL_ASSIST_STRENGTH, chargeTime: ROLL_ASSIST_CHARGE }
 const BRUSH = { ...DEFAULT_BRUSH }
 const MOTOR = { ...DEFAULT_MOTOR }
-const SUSP_TUNE: SuspensionTune = { ...DEFAULT_SUSPENSION }
+const SUSP_TUNE: SuspensionTune = { ...DEFAULT_SUSPENSION, sidewall: 0, hardRecover: 35, hardRecoverCap: 2.5 }
 const WATER_MOTOR_DRAG = 6
 const LAVA_MOTOR_DRAG = 6
 
@@ -493,6 +494,8 @@ export class Cyber extends Vehicle {
   private lastHeadDrl = NaN
   private readonly wheelRenderSupport = new WheelRenderSupport()
   private readonly wheelHub = new THREE.Vector3()
+  private readonly arches: readonly ArchOutline[]
+  private readonly archCapCache: { z: number; r: number; y: number }[] = []
   private wheelAlpha = 1
 
   /** Current mounted CyberSkin, if any. */
@@ -536,8 +539,29 @@ export class Cyber extends Vehicle {
   get hubZ(): number { return this.build.chassis.wheel.z }
   /** Wheel Z position in body local frame (-Z forward). */
   private wheelZ(wheel: WheelSpec): number { return -wheel.axle * this.build.chassis.wheel.z }
-  /** Hub bump-stop height in body local frame. */
+  /** Hub bump-stop height in body local frame, uncapped. */
   private get bumpY(): number { return this.build.restHubY - this.lift + this.build.travel / 2 }
+  /**
+   * Effective hub bump-stop height for wheel `i`, capped by its fender arch (`cyberMaxHubY`) so
+   * physics stops before the drawn wheel hits `CyberSkin.maxHubY` (#2150).
+   */
+  bumpYFor(i: number): number {
+    const raw = this.bumpY
+    if (this.build.isTracks) return raw
+    const z = this.wheelZ(this.wheels[i]), r = this.wheelRadius
+    let c = this.archCapCache[i]
+    if (!c || Math.abs(c.z - z) > 1e-3 || c.r !== r) {
+      c = { z, r, y: Math.max(cyberMaxHubY(this.arches, this.build.shape.ground, z, r), this.build.restHubY) }
+      this.archCapCache[i] = c
+    }
+    return Math.min(raw, c.y)
+  }
+  /** Effective suspension travel from `bumpYFor(i)` to full spring extension, preserving `restHubY`. */
+  private travelFor(i: number): number {
+    const downTravel = this.build.travel / 2
+    const upTravel = Math.max(0.02, this.bumpYFor(i) - (this.build.restHubY - this.lift))
+    return upTravel + downTravel
+  }
 
   /** The origin's resting height above level ground, moving live with tyre size and lift. */
   override restHeight(): number {
@@ -584,14 +608,13 @@ export class Cyber extends Vehicle {
     const radius = this.wheelRadius
     const width = this.build.tyreHalfWidth * 2 * (1 + (this.tyre / this.build.tyreMul - 1) * 0.5)
     const hubX = this.hubX
-    const bumpY = this.bumpY
     // A pod's belt on the ground, grown with the pod as its radius is (issue 708).
     const length = this.build.isTracks ? TRACK_POD_TARGET_LENGTH * radius / this.build.baseRadius : undefined
     for (let i = 0; i < this.wheelCount; i++) {
       const wheel = this.wheels[i], w = this.waterWheels[i]
       w.x = wheel.side * hubX
       w.z = this.wheelZ(wheel)
-      w.y = Math.min(bumpY - this.drop[i], this.skin?.maxHubY?.(i, w.z) ?? Infinity)
+      w.y = Math.min(this.bumpYFor(i) - this.drop[i], this.skin?.maxHubY?.(i, w.z) ?? Infinity)
       w.radius = radius
       w.width = width
       w.length = length
@@ -629,12 +652,13 @@ export class Cyber extends Vehicle {
     this.hasThrusters = build.hasThrusters
     this.tyre = build.tyreMul * cyberTireScale.value
     this.lift = cyberSuspensionLift.value
+    this.arches = cyberArches(build.config)
     this.thrusters = new ThrusterPack(this.thrusterTune)
 
     this.steer = Array.from({ length: n }, () => 0)
     this.lastSteer = Array.from({ length: n }, () => 0)
-    this.drop = Array.from({ length: n }, () => build.travel / 2)
-    this.lastDrop = Array.from({ length: n }, () => build.travel / 2)
+    this.drop = Array.from({ length: n }, (_, i) => this.travelFor(i) - build.travel / 2)
+    this.lastDrop = Array.from({ length: n }, (_, i) => this.travelFor(i) - build.travel / 2)
     this.load = Array.from({ length: n }, () => 0)
     this.windS = Array.from({ length: n }, () => 0)
     this.windF = Array.from({ length: n }, () => 0)
@@ -801,7 +825,7 @@ export class Cyber extends Vehicle {
       this.setThrust('off', 0)
       for (let i = 0; i < n; i++) {
         this.steer[i] = smoothWheelSteer(this.steer[i], 0, dt)
-        this.drop[i] += (build.travel - this.drop[i]) * Math.min(1, dt * 6)
+        this.drop[i] += (this.travelFor(i) - this.drop[i]) * Math.min(1, dt * 6)
         this.load[i] = 0
         this.windS[i] = this.windF[i] = 0
         this.wheelEffects[i].grounded = false
@@ -901,15 +925,15 @@ export class Cyber extends Vehicle {
 
     // Suspension & wheel ground contacts via shared WheelSuspension + BrushDrivetrain.
     const m = this.massUnits, share = m / n
-    const travel = build.travel, droop = build.droop
-    const radius = this.wheelRadius, hubX = this.hubX, bumpY = this.bumpY
+    const baseTravel = build.travel, droop = build.droop
+    const radius = this.wheelRadius, hubX = this.hubX
     const top = Math.max(5, cyberTopSpeed.value * build.speedShare)
     const power = Math.max(0.2, cyberPower.value) * build.powerScale * BASE_SPECIFIC_POWER * share
     SUSP_TUNE.damping = build.damping
-    springRates(share, travel, Math.max(1, gravity), SUSP_TUNE, 1, RATES)
+    springRates(share, baseTravel, Math.max(1, gravity), SUSP_TUNE, 1, RATES)
     // The launch squat (#922): while armed the rear springs sit this much lower in their own travel and the front
     // holds or rises (launch.squatFront), so the truck rakes back as a loaded start does.
-    const launchDrop = this.launch.drop(travel), launchFront = this.launch.frontDrop(travel)
+    const launchDrop = this.launch.drop(baseTravel), launchFront = this.launch.frontDrop(baseTravel)
 
     const freeRoll = this.thrusterMode === 'boost'
     const creepBaseTarget = this.creep ? Math.sign(rawThrottle) * CYBER_CREEP_SPEED : 0
@@ -934,6 +958,8 @@ export class Cyber extends Vehicle {
 
     for (let i = 0; i < n; i++) {
       const wheel = this.wheels[i]
+      const bumpY = this.bumpYFor(i)
+      const travel = this.travelFor(i)
       const lx = wheel.side * hubX, lz = this.wheelZ(wheel)
       const yaw = this.steer[i], cy = Math.cos(yaw), sy = Math.sin(yaw)
       const wfx = -(r02 * cy + r00 * sy), wfy = -(r12 * cy + r10 * sy), wfz = -(r22 * cy + r20 * sy)
@@ -1194,7 +1220,7 @@ export class Cyber extends Vehicle {
       const climbDirY = -r12 * 0.98 + r11 * 0.2
       const climbDirZ = -r22 * 0.98 + r21 * 0.2
       const frontZ = this.wheelZ(this.wheels[0]) - podReach
-      const probeY = bumpY - travel * 0.45
+      const probeY = this.bumpYFor(0) - this.travelFor(0) * 0.45
       for (let i = 0; i < 2; i++) {
         const lx = this.wheels[i].side * hubX
         ORIGIN.x = p.x + r00 * lx + r01 * probeY + r02 * frontZ
@@ -1231,7 +1257,7 @@ export class Cyber extends Vehicle {
       for (let i = 0; i < n; i++) {
         const wheel = this.wheels[i], ow = this.omniWheels[i]
         ow.lx = wheel.side * hubX
-        ow.ly = bumpY - this.drop[i]
+        ow.ly = this.bumpYFor(i) - this.drop[i]
         ow.lz = this.wheelZ(wheel)
         ow.side = wheel.side
         ow.steer = this.steer[i]
@@ -1386,8 +1412,15 @@ export class Cyber extends Vehicle {
       }
     }
 
-    // Hard landing rebound limiter (soaks 100 m drops without affecting ramps or thruster lift).
-    fy += this.limitLandingRebound(dt, vy, m)
+    // Hard landing rebound limiter (soaks 100 m drops without pinning the truck into uphill slopes, #2150).
+    let atBumpStop = false
+    for (let i = 0; i < n; i++) if (this.load[i] > 0 && this.drop[i] <= 0.005) { atBumpStop = true; break }
+    let vySlope = 0
+    if (grounded > 0) {
+      this.terrain.normalAt(p.x, p.z, SLOPE_NORMAL)
+      if (SLOPE_NORMAL.y > 0.25) vySlope = Math.max(0, -(SLOPE_NORMAL.x * vx + SLOPE_NORMAL.z * vz) / SLOPE_NORMAL.y)
+    }
+    fy += this.limitLandingRebound(dt, vy, m, grounded, vySlope, atBumpStop)
 
     if (fx !== 0 || fy !== 0 || fz !== 0) b.addForce(FORCE.set(fx, fy, fz), true)
     if (tx !== 0 || ty !== 0 || tz !== 0) b.addTorque(TORQUE.set(tx, ty, tz), true)
@@ -1497,31 +1530,37 @@ export class Cyber extends Vehicle {
   }
 
   /**
-   * Hard landing rebound limiter: caps post-impact upward velocity to `cyber.landingRebound` of
-   * impact speed so a 100 m drop on Earth or Mars settles smoothly without pogoing.
+   * Hard landing rebound limiter: caps post-impact upward rebound above the local terrain slope to
+   * `cyber.landingRebound` of airborne impact speed so a 100 m drop on Earth or Mars settles
+   * smoothly without pogoing, while never arming during grounded downhill driving or pinning the
+   * truck into rising uphill slopes (#2150).
    */
-  private limitLandingRebound(dt: number, vy: number, mass: number): number {
-    if (vy < -HARD_LANDING) {
+  private limitLandingRebound(
+    dt: number, vy: number, mass: number, grounded: number, vySlope: number, atBumpStop: boolean,
+  ): number {
+    if (grounded === 0 && vy < -HARD_LANDING) {
       this.impactSpeed = Math.max(this.impactSpeed, -vy)
       this.sinceImpact = 0
       return 0
     }
     this.sinceImpact += dt
     if (this.sinceImpact > LANDING_WINDOW) { this.impactSpeed = 0; return 0 }
-    if (this.thrusterMode === 'lift' || (this.input.special && this.hasThrusters)) return 0
+    if (atBumpStop || this.thrusterMode === 'lift' || (this.input.special && this.hasThrusters)) return 0
     const cap = Math.max(MIN_REBOUND, this.impactSpeed * Math.max(0, cyberLandingRebound.value))
-    if (vy > cap && dt > 0) return -mass * (vy - cap) / dt
+    const vyRebound = vy - vySlope
+    if (vyRebound > cap && dt > 0) return -mass * (vyRebound - cap) / dt
     return 0
   }
 
   /** Place each drawn wheel or track pod at its blended suspension pose, optionally seated on drawn ground. */
   private placeWheels(alpha: number, support?: WheelRenderSupport, skin = this.skinReady ? this.skin : null): void {
     const hubX = this.hubX
-    const bumpY = this.bumpY
-    const minY = bumpY - this.build.travel - this.build.droop
+    const radius = this.wheelRadius
     if (skin) skin.setSuspensionRestY(this.build.restHubY - this.lift)
     for (let i = 0; i < this.wheelCount; i++) {
       const wheel = this.wheels[i]
+      const bumpY = this.bumpYFor(i)
+      const minY = bumpY - this.travelFor(i) - this.build.droop
       const drop = this.lastDrop[i] + (this.drop[i] - this.lastDrop[i]) * alpha
       const steer = this.lastSteer[i] + (this.steer[i] - this.lastSteer[i]) * alpha
       const rock = this.lastPodRock[i] + (this.podRock[i] - this.lastPodRock[i]) * alpha
@@ -1529,9 +1568,12 @@ export class Cyber extends Vehicle {
       if (skin) {
         if (this.build.isTracks) skin.setPodRock(i, rock)
         const eff = this.wheelEffects[i]
-        if (support && eff.grounded && this.load[i] > 0 && support.setPlane(eff.point, eff.normal)) {
-          const reach = skin.treadReach(i, support.normal)
-          if (reach !== null) hub.y = clamp(support.height(hub, reach), minY, bumpY)
+        if (support) {
+          const targetY = support.seatHubY(
+            hub, eff.grounded && this.load[i] > 0, eff.point, eff.normal, this.terrain, radius,
+            n => skin.treadReach(i, n),
+          )
+          if (targetY !== null) hub.y = clamp(targetY, minY, bumpY)
         }
         skin.setWheel(i, hub, steer, this.spin)
       } else {
@@ -1553,10 +1595,14 @@ export class Cyber extends Vehicle {
     return Boolean(this.skinReady && this.skin?.treadReach && this.skin.treadReach(0, UP_AXIS) !== null)
   }
 
-  /** Seat each grounded drawn wheel/track pod onto drawn ground before rendering (#592, #639). */
+  /** Seat each grounded or approaching drawn wheel/track pod onto drawn ground before rendering (#592, #639, #2150). */
   prepareWorldDraw(): void {
-    if (!this.skinReady || !this.skin?.treadReach || !this.object.visible || this.object.userData.materializing ||
-        !this.load.some(l => l > 0)) return
+    if (!this.skinReady || !this.skin?.treadReach || !this.object.visible || this.object.userData.materializing) return
+    const anyGrounded = this.load.some(l => l > 0)
+    if (!anyGrounded) {
+      const p = this.object.position
+      if (!this.terrain.renderHeightAt || p.y - this.terrain.heightAt(p.x, p.z) > this.restHeight() + 1.5) return
+    }
     this.wheelRenderSupport.setFrame(this.object)
     this.placeWheels(this.wheelAlpha, this.wheelRenderSupport)
   }
@@ -1629,7 +1675,11 @@ export class Cyber extends Vehicle {
     this.omniContactHold = 0
     this.rollState.charge = 0; this.rollState.t = 0
     this.windS.fill(0); this.windF.fill(0)
-    this.drop.fill(this.build.travel / 2); this.lastDrop.fill(this.build.travel / 2)
+    for (let i = 0; i < this.wheelCount; i++) {
+      const restDrop = this.travelFor(i) - this.build.travel / 2
+      this.drop[i] = restDrop
+      this.lastDrop[i] = restDrop
+    }
     this.steer.fill(0); this.lastSteer.fill(0)
     this.podRock.fill(0); this.lastPodRock.fill(0)
     this.load.fill(0)

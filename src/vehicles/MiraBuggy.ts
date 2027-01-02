@@ -2915,20 +2915,31 @@ export class MiraBuggy extends Vehicle {
   prepareWorldDraw(): void {
     const skin = this.skin
     if (!this.skinReady || !skin?.treadReach || !this.object.visible ||
-        this.object.userData.materializing || !this.hitDistance.some(d => d >= 0)) return
+        this.object.userData.materializing) return
+    const anyGrounded = this.hitDistance.some(d => d >= 0)
+    if (!anyGrounded) {
+      const p = this.object.position
+      if (!this.terrain.renderHeightAt || p.y - this.terrain.heightAt(p.x, p.z) > this.restHeight() + 1.5) return
+    }
     const support = this.wheelRenderSupport
     support.setFrame(this.object)
     const base = this.chassis.wheel.y
     // The same drawn radius update() hangs the wheels by.
     const visualRadius = this.drawnTyreRadius
+    const radius = this.wheelRadius
     for (let i = 0; i < this.wheelCount; i++) {
       const hit = this.hitDistance[i], wheel = this.wheels[i], effect = this.wheelEffects[i]
-      if (hit < 0 || !effect.grounded || !support.setPlane(effect.point, effect.normal)) continue
-      const reach = skin.treadReach(i, support.normal)
-      if (reach === null || !Number.isFinite(reach)) continue
-      this.wheelPos.set(this.hubX * wheel.side, base + visualRadius - hit, -this.hubZ * wheel.axle)
-      const height = support.height(this.wheelPos, reach)
-      this.wheelPos.y = THREE.MathUtils.clamp(height, base - this.suspensionRange, base + visualRadius)
+      this.wheelPos.set(
+        this.hubX * wheel.side,
+        base - (hit === -1 ? this.suspensionRange : hit - visualRadius),
+        -this.hubZ * wheel.axle,
+      )
+      const targetY = support.seatHubY(
+        this.wheelPos, hit >= 0 && effect.grounded, effect.point, effect.normal, this.terrain, radius,
+        n => skin.treadReach!(i, n),
+      )
+      if (targetY === null) continue
+      this.wheelPos.y = THREE.MathUtils.clamp(targetY, base - this.suspensionRange, base + visualRadius)
       skin.setWheel(i, this.wheelPos, this.drawnSteer(i), this.spin)
     }
   }

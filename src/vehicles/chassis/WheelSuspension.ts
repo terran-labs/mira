@@ -45,6 +45,10 @@ export interface SuspensionTune {
   sidewall: number
   /** The most the hard stop pushes, as a multiple of the wheel's share of the weight at g0. */
   hardMax: number
+  /** Optional non-bouncing hard-stop penetration recovery rate (1/s; 0 = velocity arrest only, #2150). */
+  hardRecover?: number
+  /** Optional cap on upward recovery velocity from hard-stop penetration (m/s, default 2.5; #2150). */
+  hardRecoverCap?: number
 }
 
 export const DEFAULT_SUSPENSION: Readonly<SuspensionTune> = {
@@ -115,9 +119,18 @@ export function suspensionLoad(squeeze: number, travel: number, vN: number, rate
   const sprung = springTerm + dampTerm
   let load = Math.max(0, Math.min(sprung, share * tune.g0 * tune.loadMax))
   const hardAt = travel + tune.sidewall * radius
-  if (squeeze > hardAt && vN < 0 && dt > 0) {
-    // The hard stop: take away the closing speed in one step, and no more.
-    load = Math.max(load, Math.min(share * -vN / dt + share * tune.g0, share * tune.g0 * tune.hardMax))
+  const recoverRate = tune.hardRecover !== undefined && tune.hardRecover > 0 ? tune.hardRecover : 0
+  if (dt > 0 && (squeeze > hardAt || (recoverRate > 0 && vN < 0 && squeeze - vN * dt > hardAt))) {
+    const recoverCap = tune.hardRecoverCap !== undefined && tune.hardRecoverCap > 0 ? tune.hardRecoverCap : 2.5
+    // Predictive C0-continuous velocity target: while approaching hardAt within one step, decelerate
+    // just enough to reach hardAt instead of tunnelling past the bump stop; once past hardAt, arrest
+    // closing speed and gently push out penetration without exceeding recoverCap (zero pogo rebound).
+    const vTarget = squeeze < hardAt
+      ? -(hardAt - squeeze) / dt
+      : (recoverRate > 0 ? Math.min(recoverCap, (squeeze - hardAt) * recoverRate) : 0)
+    if (vN < vTarget) {
+      load = Math.max(load, Math.min(share * (vTarget - vN) / dt + share * tune.g0, share * tune.g0 * tune.hardMax))
+    }
   }
   return Number.isFinite(load) ? load : 0
 }
