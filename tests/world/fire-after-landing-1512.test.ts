@@ -52,8 +52,16 @@ async function withSyntheticFrames<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run()
   } finally {
-    nowSpy.mockRestore()
-    vi.useRealTimers()
+    try {
+      // Drain any trailing nextFrame() timer scheduled by pumpQueuedLateJobs before restoring
+      // real timers so module-level queuedPumpRunning never stays stuck true for later tests.
+      for (let i = 0; i < 10_000 && vi.getTimerCount() > 0; i++) {
+        await vi.advanceTimersToNextTimerAsync()
+      }
+    } finally {
+      nowSpy.mockRestore()
+      vi.useRealTimers()
+    }
   }
 }
 
