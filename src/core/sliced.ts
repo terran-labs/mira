@@ -8,6 +8,8 @@
  * `drain` runs a job to the end at once, ignoring the promises it yields: the fallback when
  * something needs the result immediately.
  */
+import { realNow } from './clock'
+
 /** Covered work can yield 'task' to run several short slices between paints. */
 export type SliceStep = void | undefined | PromiseLike<unknown> | 'task'
 
@@ -57,7 +59,7 @@ export async function runSliced(job: Iterator<SliceStep, unknown>, budgetMs: num
   }
   let budget = allowed()
   await (atOnce ? undefined : nextFrame())
-  let start = performance.now()
+  let start = realNow()
   let lastFrame = start
   for (;;) {
     const step = job.next()
@@ -66,17 +68,17 @@ export async function runSliced(job: Iterator<SliceStep, unknown>, budgetMs: num
       // Waiting costs no frame time: start a fresh budget when it is over.
       try { await step.value } catch { /* The job reads the outcome itself. */ }
       budget = allowed()
-      start = performance.now()
+      start = realNow()
     }
-    const now = performance.now()
+    const now = realNow()
     if (now - start < budget) continue
     if (step.value === 'task' && now - lastFrame < frameBudgetMs) {
       await nextTask()
-      start = performance.now()
+      start = realNow()
     } else {
       await nextFrame()
       budget = allowed()
-      start = performance.now()
+      start = realNow()
       lastFrame = start
     }
   }
@@ -120,9 +122,9 @@ async function frameWithRoom(): Promise<void> {
  * other waits, where waiting for the next animation frame would be idle time. See `workBesideMotion` for the rest.
  */
 export async function breathe(budgetMs = 8): Promise<void> {
-  if (hurried || performance.now() - turnStart < (moving ? Math.min(budgetMs, besideMs) : budgetMs)) return
+  if (hurried || realNow() - turnStart < (moving ? Math.min(budgetMs, besideMs) : budgetMs)) return
   await (moving ? frameWithRoom() : nextTurn())
-  turnStart = performance.now()
+  turnStart = realNow()
 }
 
 /**
@@ -185,9 +187,9 @@ async function pumpQueuedLateJobs(): Promise<void> {
       const budget = Number.isFinite(next.budgetMs) && next.budgetMs > 0 ? next.budgetMs : 2
       // Even priority work must wait for the next frame. scheduler.yield()
       // can resume repeatedly before the browser paints (#1663).
-      const start = performance.now()
+      const start = realNow()
       while (next.job.advanceOnce()) {
-        if (performance.now() - start >= budget) break
+        if (realNow() - start >= budget) break
       }
       if (next.job.done) pruneQueuedLateJobs()
     }
@@ -238,11 +240,11 @@ export class LateJob {
 
   /** For `System.warmCpuDuringBatch`: the page gets a turn whenever this has held it for `sliceMs`. */
   async covered(yieldFrame: (label: string) => Promise<void>, label: string, sliceMs = 8): Promise<void> {
-    let start = performance.now()
+    let start = realNow()
     while (this.step()) {
-      if (performance.now() - start < sliceMs) continue
+      if (realNow() - start < sliceMs) continue
       await yieldFrame(label)
-      start = performance.now()
+      start = realNow()
     }
   }
 

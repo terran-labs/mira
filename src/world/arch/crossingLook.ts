@@ -539,8 +539,8 @@ export class CrossingLook {
       const edge: N = float(1).sub(smoothstep(0.68, 1.0, abs(v)))
       const thread: N = exp(v.mul(v).mul(-140.0)).mul(edge)
       const stone: N = vec3(0.032, 0.040, 0.048).mul(edge)
-      const glow: N = mix(this.uFromColor, this.uToColor, ap.mul(0.45)).mul(thread.mul(0.44))
-      const rgb: N = clamp(stone.add(glow).mul(env), vec3(0), vec3(0.65)).mul(this.uGain)
+      const glow: N = mix(this.uFromColor, this.uToColor, ap.mul(0.45)).mul(thread.mul(0.56))
+      const rgb: N = clamp(stone.add(glow).mul(env), vec3(0), vec3(0.68)).mul(this.uGain)
       const alpha: N = clamp(edge.mul(0.65).add(thread.mul(0.25)).mul(env), 0, 0.72)
       return vec4(rgb, alpha)
     })().toVar()
@@ -653,7 +653,7 @@ export class CrossingLook {
       // True 3D passage along the line of travel: from right past the camera lens (-1.4 m)
       // through the ring's real touch depth (-8 m) to the vanishing tunnel ahead (-38 m).
       // During the 1.2 s tail, the whole passage glides smoothly forward past the camera.
-      const tailAdvance: N = easeTail.mul(36.0)
+      const tailAdvance: N = easeTail.mul(26.0)
       const zPhysRaw: N = mix(float(-1.4), float(-38.0), sAttr).add(tailAdvance).toVar()
       const zPhys: N = min(zPhysRaw, float(-0.45)).toVar()
       const depthPhys: N = zPhys.negate().toVar()
@@ -726,7 +726,7 @@ export class CrossingLook {
       const easeTail: N = tail.mul(tail).mul(float(3).sub(tail.mul(2))).toVar()
 
       // Match physical z to fade bands smoothly as they pass behind the camera lens and out of the vanishing point.
-      const zPhysRaw: N = mix(float(-1.4), float(-38.0), s).add(easeTail.mul(36.0)).toVar()
+      const zPhysRaw: N = mix(float(-1.4), float(-38.0), s).add(easeTail.mul(26.0)).toVar()
       const nearLensSoft: N = float(1).sub(smoothstep(float(-4.8), float(-1.0), zPhysRaw))
       const behindLensCut: N = float(1).sub(smoothstep(float(-1.4), float(-0.55), zPhysRaw))
       const farFade: N = float(1).sub(smoothstep(0.76, 1.0, s))
@@ -832,9 +832,9 @@ export class CrossingLook {
       // Outside the wave front: the real copied departing world (alpha = 1 -> 0 across the crest).
       // Calm reduced-motion mode sweeps cleanly with a gentle radial dissolve.
       const outsideMask: N = smoothstep(float(-0.075), float(0.095), distFront).mul(frontAlive).toVar()
-      // Right on the advancing wave front: sculpted dark refractive trough + subtle sky/accent liquid crest.
-      const crestBand: N = exp(distFront.mul(distFront).div(-0.0038)).mul(frontAlive).mul(live).toVar()
-      const troughBand: N = exp(distFront.sub(0.052).mul(distFront.sub(0.052)).div(-0.0060)).mul(frontAlive).mul(live).toVar()
+      // Right on the advancing wave front: sculpted dark refractive trough + crisp liquid-glass crest.
+      const crestBand: N = exp(distFront.mul(distFront).div(-0.0026)).mul(frontAlive).mul(live).toVar()
+      const troughBand: N = exp(distFront.sub(0.046).mul(distFront.sub(0.046)).div(-0.0044)).mul(frontAlive).mul(live).toVar()
       const trailEnv: N = smoothstep(float(-0.40), float(-0.03), distFront).mul(float(1).sub(smoothstep(float(-0.04), float(0.02), distFront))).mul(frontAlive).mul(live)
       const trailRipples: N = pow(max(sin(distFront.mul(32.0)).mul(0.5).add(0.5), 0.0001), 3.0).mul(trailEnv).toVar()
 
@@ -860,23 +860,23 @@ export class CrossingLook {
       const sunFace: N = smoothstep(0.18, 0.95, dot(normalize(slope2d.add(vec2(0.001, 0.001))), this.uSun2d).mul(0.5).add(0.5)).toVar()
 
       // 3. 1.2 s Tail: thin glistening water meniscus peels smoothly off the outer screen edges while player drives.
-      const peelR: N = mix(maxSpan.mul(0.52), maxSpan.mul(1.24), easeTail).toVar()
+      const peelR: N = mix(maxSpan.mul(0.58), maxSpan.mul(1.22), easeTail).toVar()
       const peelDelta: N = rW.sub(peelR).toVar()
-      const peelFade: N = float(1).sub(smoothstep(0.58, 1.0, easeTail))
+      const peelFade: N = float(1).sub(smoothstep(0.62, 1.0, easeTail))
       const peelAngle: N = atan(p.y, p.x)
       const peelBreak: N = sin(peelAngle.mul(7.0).add(flowT.mul(2.0))).mul(0.22).add(sin(peelAngle.mul(13.0).sub(r.mul(8.0))).mul(0.15)).add(0.80)
-      const peelLip: N = select(tail.greaterThan(0.001), exp(peelDelta.mul(peelDelta).div(-0.0042)).mul(peelFade).mul(peelBreak), float(0)).toVar()
+      const peelLip: N = select(tail.greaterThan(0.001), exp(peelDelta.mul(peelDelta).div(-0.0022)).mul(peelFade).mul(peelBreak), float(0)).toVar()
       const holdRimFade: N = float(1).sub(smoothstep(0.0, 0.45, easeTail))
 
       // Restrained liquid-mirror palette (ZERO white: colored by departing/destination sky & ring inlay, capped <= ring thread).
       const toShare: N = smoothstep(0.0, 1.8, t)
-      const waterTint: N = mix(mix(this.uFromSky, this.uToSky, toShare), mix(this.uFromColor, this.uToColor, toShare), 0.45).toVar()
-      const crestColor: N = mix(waterTint.mul(0.26), mix(waterTint, this.uSunTint, 0.30), radialFace.mul(0.70).add(0.20))
-      const crestLight: N = crestColor.mul(crestBand.mul(0.42).add(trailRipples.mul(0.18)))
+      const waterTint: N = mix(mix(this.uFromSky, this.uToSky, toShare), mix(this.uFromColor, this.uToColor, toShare), 0.55).toVar()
+      const crestColor: N = mix(waterTint.mul(0.28), mix(waterTint, this.uSunTint, 0.24), radialFace.mul(0.72).add(0.20))
+      const crestLight: N = crestColor.mul(crestBand.mul(0.42).add(trailRipples.mul(0.16)))
 
       const activeSwells: N = swell1Crest.mul(0.48).add(swell2Crest.mul(0.32)).add(swell3Crest.mul(0.20)).mul(rimWeight).mul(live).mul(holdRimFade).toVar()
-      const rimWavesLight: N = waterTint.mul(activeSwells.mul(0.22)).add(mix(waterTint, this.uSunTint, 0.35).mul(activeSwells.mul(sunFace).mul(0.16)))
-      const peelLight: N = mix(this.uToColor, this.uToSky, 0.45).mul(peelLip.mul(0.34))
+      const rimWavesLight: N = waterTint.mul(activeSwells.mul(0.22)).add(mix(waterTint, this.uSunTint, 0.28).mul(activeSwells.mul(sunFace).mul(0.15)))
+      const peelLight: N = mix(this.uToColor, this.uFromSky, 0.35).mul(peelLip.mul(0.36))
 
       const fxLight: N = clamp(crestLight.add(rimWavesLight).add(peelLight), vec3(0), vec3(0.55)).mul(this.uGain)
       const fxAlpha: N = clamp(troughBand.mul(0.32).add(crestBand.mul(0.14)).add(activeSwells.mul(0.10)).add(peelLip.mul(0.15)), 0, 0.44)
@@ -1107,23 +1107,24 @@ export class CrossingLook {
       const transferGlow: N = mix(this.uFromColor, this.uToColor, projT)
         .mul(exp(pathDist.mul(pathDist).mul(-9500.0)).mul(float(0.11).add(sparkPulse.mul(0.32))).mul(pathMask).mul(systemFade))
 
-      // Last orbit line -> unbends smoothly as one unbroken curve into the real horizon (`y = uHorizonY`) during the 1.2 s tail!
+      // Last orbit line -> unbends smoothly as one unbroken C-infinity curve into the real horizon (`y = uHorizonY`) during the 1.2 s tail!
       const toLaneR: N = orbitBaseR.add(this.uOrbitLayout.y.mul(orbitSpanR)).toVar()
       const unbend: N = smoothstep(0.0, 0.58, easeTail).toVar()
-      // Exact lower branch of the tilted destination orbit ellipse as a function of p.x, morphing monotonically into horizonY.
+      // Smooth Gaussian-curved lower orbit branch (zero clamp corner kink), flattening monotonically into horizonY.
       const dxOrb: N = p.x.sub(sunPos.x).toVar()
-      const dxRatio: N = clamp(dxOrb.div(max(toLaneR, 0.1)), -0.995, 0.995)
-      const ellSag: N = sqrt(max(float(1).sub(dxRatio.mul(dxRatio)), 0.0001)).mul(toLaneR).mul(orbitTiltY)
-      const yOrbitLower: N = sunPos.y.sub(ellSag).add(dxOrb.mul(tiltSin))
+      const dxNorm: N = dxOrb.div(max(toLaneR.mul(1.15), 0.15))
+      const ellBell: N = exp(dxNorm.mul(dxNorm).mul(-0.72)).mul(toLaneR).mul(orbitTiltY)
+      const tiltDrop: N = dxOrb.mul(tiltSin).mul(exp(dxNorm.mul(dxNorm).mul(-0.35)))
+      const yOrbitLower: N = sunPos.y.sub(ellBell).add(tiltDrop)
       const yMorphLine: N = mix(yOrbitLower, horizonY, unbend)
       const distMorphY: N = abs(ndc.y.sub(yMorphLine))
-      // While unbend = 0, show the whole destination orbit; as unbend rises, hand off smoothly to the unbending lower horizon arc.
+      // While unbend = 0, show the whole destination orbit; as unbend rises, hand off smoothly to the unbending horizon curve.
       const distFullOrbit: N = abs(ellR.sub(toLaneR))
-      const fullOrbitArc: N = exp(distFullOrbit.mul(distFullOrbit).mul(-7200.0)).mul(float(1).sub(smoothstep(0.0, 0.32, easeTail))).mul(skyArea)
-      const morphArcSpan: N = float(1).sub(smoothstep(toLaneR.mul(mix(float(0.92), float(3.2), unbend)), toLaneR.mul(mix(float(1.02), float(3.6), unbend)), abs(dxOrb)))
-      const horizonArc: N = exp(distMorphY.mul(distMorphY).mul(mix(float(-7800.0), float(-18000.0), unbend)))
+      const fullOrbitArc: N = exp(distFullOrbit.mul(distFullOrbit).mul(-7200.0)).mul(float(1).sub(smoothstep(0.0, 0.34, easeTail))).mul(skyArea)
+      const morphArcSpan: N = float(1).sub(smoothstep(aspect.mul(0.95), aspect.mul(1.08), abs(p.x)))
+      const horizonArc: N = exp(distMorphY.mul(distMorphY).mul(mix(float(-8200.0), float(-18000.0), unbend)))
         .mul(morphArcSpan)
-        .mul(smoothstep(0.0, 0.18, easeTail))
+        .mul(smoothstep(0.0, 0.22, easeTail))
       const tailLineFade: N = entryOpen.mul(float(1).sub(smoothstep(0.55, 1.0, easeTail)))
       const lastOrbitLine: N = max(fullOrbitArc, horizonArc)
         .mul(tailLineFade)
