@@ -542,8 +542,11 @@ export const vehicleSpinDrag = defineParam({ ...SPIN, id: 'vehicle.spinDrag', la
 export const vehicleSpinSteer = defineParam({ ...SPIN, id: 'vehicle.spinSteer', label: 'Steering that starts a spin', default: 0.15, min: 0.05, max: 0.9, step: 0.05 })
 /** Speed (m/s) below which the brake only stops the vehicle. */
 export const vehicleSpinMinSpeed = defineParam({ ...SPIN, id: 'vehicle.spinMinSpeed', label: 'Slowest spin (m/s)', default: 3, min: 0.5, max: 15, step: 0.5 })
-/** Most rear grip a brake, throttle and steer drift keeps on dry ground, over each vehicle's own handbrake setting. */
-export const vehicleSpinDryGrip = defineParam({ ...SPIN, id: 'vehicle.spinDryGrip', label: 'Rear grip in a dry handbrake turn', default: 0.5, min: 0.1, max: 1.5, step: 0.05 })
+/**
+ * Most rear grip a brake, throttle and steer drift keeps, under each vehicle's own handbrake setting. At 1 every
+ * vehicle drifts on dry ground as tuned. Lower is looser: at 0.5 Omega Tracks circles, and a Balanced Buggy stays sideways.
+ */
+export const vehicleSpinDryGrip = defineParam({ ...SPIN, id: 'vehicle.spinDryGrip', label: 'Most rear grip in a handbrake turn', default: 1, min: 0.1, max: 1.5, step: 0.05 })
 /**
  * Omni-angle tire-to-terrain collision and rotational self-righting torque (#1270).
  * Gives every wheeled vehicle physical omni-directional tire support when rolled, inverted, or

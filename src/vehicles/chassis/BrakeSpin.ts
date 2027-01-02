@@ -89,7 +89,7 @@ export class BrakeSpinState {
     this.catch = clamp01((rate - most) / band)
   }
 
-  /** The loose rear grip of a handbrake turn on dry ground: no more than `vehicle.spinDryGrip` while steering. */
+  /** The rear grip of a handbrake turn: the vehicle's own, and no more than `vehicle.spinDryGrip` while steering. */
   rearGrip(stock: number): number { return mix(stock, Math.min(stock, vehicleSpinDryGrip.value), smooth(this.turn)) }
 
   /**
