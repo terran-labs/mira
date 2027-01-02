@@ -158,6 +158,7 @@ import { alienBaseSteps, type MoonAlienBase } from '../moonAlienBase'
 import type { RockShell } from './graniteBoulders/rockShell'
 import { type PreparedSites, TerrainOutcroppings } from './TerrainOutcroppings'
 import { ObsidianField } from './obsidianBlades/field'
+import { MireShale } from './mireShale'
 import { obsidianObstacles } from './obsidianBlades/obstacles'
 import { DEFAULT_OUTCROP_RECIPES } from './outcropRecipes'
 import { MARS_OUTCROP_RECIPE, refreshMarsGround } from './marsButtes'
@@ -984,6 +985,16 @@ export class ProceduralTerrain implements Terrain {
   /** Monumental 3D instanced biome terrain outcroppings (#762). */
   outcroppings!: TerrainOutcroppings
   obsidian?: ObsidianField
+  private shale?: MireShale
+
+  private rebuildShale() {
+    if (this.shale) this.game.remove(this.shale)
+    const { game, data } = this
+    const slabs = data.mireCourse?.slabs
+    this.shale = slabs?.length
+      ? game.add(new MireShale(game.scene, game.world, game.camera, data.size, slabs), 'Mire shale')
+      : undefined
+  }
 
   private *rebuildObsidian(changed?: GroundTiles | null) {
     const { bladeClusters, fireShelves, size } = this.data
@@ -1555,6 +1566,7 @@ export class ProceduralTerrain implements Terrain {
     yield* this.outcroppings.rebuildSteps()
     game.add(this.outcroppings, 'Terrain outcroppings')
     yield* this.rebuildObsidian()
+    this.rebuildShale()
     this.refreshMarsGround()
     yield
     this.lakeFloor = new LakeFloorScenery(game.scene, game.world, this.sampler, game.camera, true)
@@ -1984,6 +1996,7 @@ export class ProceduralTerrain implements Terrain {
     this.alienBase?.syncColliders({ x: px, y: py, z: pz })
     this.outcroppings.syncColliders(px, pz, otherBodies)
     this.obsidian?.syncColliders(px, pz, otherBodies)
+    this.shale?.syncColliders(px, pz, otherBodies)
     this.lakeFloor.syncColliders(px, pz)
   }
 
@@ -3217,6 +3230,7 @@ export class ProceduralTerrain implements Terrain {
     if (this.staged && !watched && !crossing) {
       for (const _ of this.rebuildObsidian(changed)) yield 'task'
     } else yield* this.rebuildObsidian(changed)
+    this.rebuildShale()
     for (const [body, check] of rockChecks) if (body.isValid()) check()
     this.refreshMarsGround()
     if (covered()) yield* this.underCover(this.lakeFloor.rebuildSteps(undefined, changed), this.lakeFloor)
@@ -5113,6 +5127,7 @@ export class ProceduralTerrain implements Terrain {
     remove(this.lakeFloor)
     remove(this.outcroppings)
     remove(this.obsidian)
+    remove(this.shale)
     remove(this.glacialFlora)
     remove(this.marsPebbles)
     remove(this.cover)

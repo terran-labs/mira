@@ -77,6 +77,8 @@ export interface LayeredGroundInputs {
   generatedRoughness: GroundNode
   /** Broad and close taps together (tiers that can afford them); otherwise one scale at a time. */
   rich: boolean
+  /** Exposed stone meshes carry the wall layer even on their horizontal faces. */
+  wallOnly?: boolean
   /** Left out, height and slope place the flat roles by the look's own bands. */
   zones?: LayeredGroundZones
   /** Authored flows carry roughness and relief together. The world decides where the rough surface breaks through. */
@@ -156,7 +158,8 @@ const TURNED: Plane = {
 export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroundLook, input: LayeredGroundInputs): LayeredGroundResult {
   const { flow, p, pN, dpx, dpy, normal, aboveWater, big, mid, fine, bed, bedFade, bedsDrawn, natural, wet, generated, generatedRoughness, rich, zones } = input
   /** The roles in the order they are laid, each over the ones before it. */
-  const roles: readonly Role[] = look.coverToWater ? [PACK_ROLE_COVER, PACK_ROLE_WALL] : [PACK_ROLE_COVER, PACK_ROLE_SHORE, PACK_ROLE_LOOSE, PACK_ROLE_WALL]
+  const roles: readonly Role[] = input.wallOnly ? [PACK_ROLE_WALL]
+    : look.coverToWater ? [PACK_ROLE_COVER, PACK_ROLE_WALL] : [PACK_ROLE_COVER, PACK_ROLE_SHORE, PACK_ROLE_LOOSE, PACK_ROLE_WALL]
 
   const ground: GroundNode = Fn((): GroundNode => {
     // The generated colour and roughness are large graphs: evaluate each once, however many roles read it.
@@ -174,7 +177,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
     const fields = vec3(big, mid, fine).toVar()
 
     // Where each role lies. Edges are broken by the shared fields, never straight contour lines.
-    const wall = smoothstep(look.wallSlope[0], look.wallSlope[1], slope.add(fields.y.mul(0.03)).add(fields.z.mul(0.015))).toVar()
+    const wall = input.wallOnly ? float(1) : smoothstep(look.wallSlope[0], look.wallSlope[1], slope.add(fields.y.mul(0.03)).add(fields.z.mul(0.015))).toVar()
     const zone = zones && !look.coverToWater ? vec4(zones.at(at, h, slope, mid)).toVar() : null
     const wetK = (zone ? max(float(wet), zone.z) : float(wet)).clamp(0, 1).toVar()
     /** How much of the photographs shows: all of it, unless the biome's bed is drowned in silt. */
@@ -296,6 +299,12 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
           let detail: GroundNode, tilted: GroundNode
           /** Both shifted copies of a tile as contrast round the layer's own average (1 where it equals it), each read only where it shows. */
           const copiesOf = (between: GroundNode, copy: GroundNode, one: (shift: GroundNode, second: boolean) => void): GroundNode => {
+            // A shale plate already breaks the repeat at its bedding joints.
+            // Keep one warped projection on it from the lip to the horizon.
+            if (input.wallOnly) {
+              one(vec2(0), false)
+              return first.mul(even)
+            }
             const shiftOf = (i: GroundNode) => sin(i.mul(vec2(3, 7)).add(vec2(1, 2))).mul(0.5)
             If(between.lessThan(0.87), () => { one(shiftOf(copy), false) })
             If(between.greaterThan(0.13), () => { one(shiftOf(copy.add(1)), true) })
@@ -328,7 +337,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
             const whole = smoothstep(0.2, 1, min(through, float(1).sub(through)).div(edgeOfBed)).mul(0.65).add(0.35)
             const inside = (!bedded ? float(1) : drawn ? select(drawn, whole, float(1)) : whole).toVar()
             detail.assign(mix(vec3(1), detail, flow ? inside.mul(wallRelief) : inside))
-            const wallTilt: GroundNode = mix(firstTilt, secondTilt, smoothstep(0.25, 0.75, betweens.y)).toConst()
+            const wallTilt: GroundNode = input.wallOnly ? firstTilt : mix(firstTilt, secondTilt, smoothstep(0.25, 0.75, betweens.y)).toConst()
             // Rock keeps its generated roughness, as it keeps its colour: every bed has its own, and in low sun
             // that sheen is most of what tells one bed from the next. The photograph only breaks it up.
             tilted = flow ? vec4(wallTilt.xyz.mul(inside), wallTilt.w)
@@ -381,7 +390,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
           const dressed: GroundNode = min(under.mul(clear ? mix(vec3(1), seenHue, clear) : seenHue), vec3(0.92))
           const fade: GroundNode = role === PACK_ROLE_WALL ? (flow ? float(1) : wallRelief) : role === PACK_ROLE_LOOSE ? fades.z : fades.y
           const relief: GroundNode = vec4(tilted.xyz.mul((strength ? fade.mul(strength) : fade).mul(look.relief[role])), tilted.w)
-          if (role === PACK_ROLE_COVER) {
+          if (role === PACK_ROLE_COVER || input.wallOnly) {
             laid.assign(dressed)
             laidTilt.assign(relief)
             return

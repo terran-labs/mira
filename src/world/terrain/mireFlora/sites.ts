@@ -8,7 +8,7 @@ import { forestOccupancy } from '../forest'
 import { rng } from '../noise'
 import { PlantSpace, kindProfile, landKinds, plantStack, seatInOrder, stemSpacing } from '../plantSpace'
 import type { HeightSampler } from '../sampler'
-import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
+import { reserveMireRampLanes, SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
 import type { Kind } from './flora'
 
@@ -16,6 +16,7 @@ export type Water = (x: number, z: number) => number
 export type Site = { x: number; z: number; plants?: readonly unknown[] }
 export type Plant = Site & { y: number; kind: Kind; scale: number; yaw: number; floating: boolean }
 const tau = 2 * Math.PI
+const nearby = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]] as const
 const floats = (kind: Kind) => kind === 'lotus' || kind === 'pad'
 /** The room a plant keeps to itself, metres. */
 export const stem = (kind: Kind, scale: number) => (floats(kind) ? 1.73 : kind === 'lantern' ? 2.5 : 4.3) * scale
@@ -43,7 +44,7 @@ export function mireSites(sampler: HeightSampler, level: Water, grottos: readonl
   const { data } = sampler, { size } = data
   const sites: Plant[] = []
   if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'flora:mire-flora')) return sites
-  const occupied = structuralOccupancy(data), forest = forestOccupancy(data)
+  const occupied = structuralOccupancy(data, [], undefined, 'defer'), forest = forestOccupancy(data)
   const reserve = (p: Site, radius: number) =>
     occupied.register({ x: p.x, z: p.z, radius, category: 'Mire flora', clearance: 0 })
   reserve(materializationPointOf(sampler), 42)
@@ -95,11 +96,29 @@ export function mireSites(sampler: HeightSampler, level: Water, grottos: readonl
       }
     }
   }
-  if (unfiltered) return sites
-  // Preserve both the original random stream and the ground chosen for pads and lotuses.
+  // Draw the same grove before clearing the ramps. A rejected seed must not
+  // move the next grove or change the pads that share its random stream.
+  reserveMireRampLanes(data, occupied)
   const radius = (p: Plant) => stem(p.kind, p.scale)
-  const stems = stemSpacing(sites, size, radius, 4.3 + 2)
-  return seatInOrder(sites, landKinds.mire, p => p.kind, mirePlantStack, new PlantSpace(size), {
+  function besideLane(p: Plant): Plant | null {
+    const r = radius(p)
+    if (p.floating || !occupied.overlaps(p.x, p.z, r, 2)) return p
+    // Try nearby ground on both sides. Keep every unblocked stem in place.
+    for (let d = 4; d <= 36; d += 4) {
+      for (const [dx, dz] of nearby) {
+        const x = wrapCoord(p.x + dx * d, size), z = wrapCoord(p.z + dz * d, size)
+        const ground = sampler.heightAt(x, z)
+        if (!dry(x, z, ground, level(x, z)) || !space(x, z, r, ground, 2) || planted.overlaps(x, z, r, 2)) continue
+        planted.register({ x, z, radius: r, category: 'Mire flora', clearance: 0 })
+        return { ...p, x, y: ground - .04, z }
+      }
+    }
+    return null
+  }
+  const clear = sites.map(besideLane).filter((p): p is Plant => p !== null)
+  if (unfiltered) return clear
+  const stems = stemSpacing(clear, size, radius, 4.3 + 2)
+  return seatInOrder(clear, landKinds.mire, p => p.kind, mirePlantStack, new PlantSpace(size), {
     accepted: stems.accepted,
     moved(p, x, z) {
       if (stems.overlaps(p, x, z, radius(p) + 2)) return null

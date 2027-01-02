@@ -6,8 +6,11 @@ import { SPAWN_BLEND_RADIUS, type TerrainData } from './generate'
 import { sillSites } from './obsidianBlades/obstacles'
 import { length2D } from './noise'
 import { ROAD_FLAT_HALF } from './roadConstants'
+import { LOOK_SWAMP } from './routeSurface'
+import { KIND_DESERT } from './settings'
 import { underInsetRoof } from './terrainInsets'
 import { spaceBaseDiscs } from '../architecture/baseFootprint'
+import type { ArchitectureKind } from './architectureLayout'
 
 export interface Footprint {
   x: number
@@ -180,14 +183,69 @@ export class SceneryOccupancy<T extends Footprint = Footprint> {
   }
 }
 
+/** Surveyed distances from the ramp centre, until the shared launch survey replaces them. */
+const BOTH_WAYS = { back: 78, ahead: 78, halfWidth: 7 }
+export const MIRE_LANES: Partial<Record<ArchitectureKind, typeof BOTH_WAYS>> = {
+  'launch-ramp': { back: 70, ahead: 100, halfWidth: 6 },
+  'spine-ramp': BOTH_WAYS,
+  'split-kickers': BOTH_WAYS,
+}
+
+/** The forest pass precedes mireCourse. Use the same world check here so it also sees the lanes. */
+export function reserveMireRampLanes(data: TerrainData, occupancy: SceneryOccupancy) {
+  if (!data.architectures?.length || data.settings?.kind !== KIND_DESERT || data.settings.look !== LOOK_SWAMP) return
+  for (const ramp of data.architectures) {
+    const lane = MIRE_LANES[ramp.kind]
+    if (!lane) continue
+    const { back, ahead, halfWidth } = lane
+    // Cover even the corners halfway between two discs, including at the wrap.
+    const steps = Math.floor((back + ahead) / 6) + 1
+    const step = (back + ahead) / steps, radius = length2D(halfWidth, step / 2)
+    for (let i = 0; i <= steps; i++) {
+      const along = i * step - back
+      occupancy.register({
+        x: ramp.x + ramp.dirX * along, z: ramp.z + ramp.dirZ * along,
+        radius, category: 'ramp lane', clearance: 0,
+      })
+    }
+  }
+}
+
 /** Permanent structures reserve first, independently of visual system rebuild order. `pad` is how much ground round each arrival pad they take. */
-export function structuralOccupancy(data: TerrainData, wrecks: readonly { x: number; z: number; radius: number }[] = [], pad: number = SPAWN_BLEND_RADIUS): SceneryOccupancy {
+export function structuralOccupancy(data: TerrainData, wrecks: readonly { x: number; z: number; radius: number }[] = [],
+  pad: number = SPAWN_BLEND_RADIUS, lanes: 'reserve' | 'defer' = 'reserve'): SceneryOccupancy {
   const occupancy = new SceneryOccupancy(data.size, data)
   const reserve = (site: { x: number; z: number }, radius: number, category: string, clearance = 0) =>
     occupancy.register({ x: site.x, z: site.z, radius, category, clearance })
   if (data.monument) reserve(data.monument, data.monument.radius, 'monument', 4)
   for (const spawn of data.layout.spawns) reserve(spawn, pad, 'pad')
   for (const cluster of data.bladeClusters ?? []) reserve(cluster, cluster.radius, 'obsidian')
+  // The whole turn, including the floor and the two escape lanes, is drivable.
+  if (data.mireCourse) {
+    for (const t of data.mireCourse.tracks) {
+      reserve(t, t.radius + 34, 'raceway')
+      for (const sign of [-1, 1]) {
+        const x = t.x + sign * t.dx * t.straight / 2, z = t.z + sign * t.dz * t.straight / 2
+        reserve({ x, z }, t.radius + 40, 'raceway')
+        if (t.straight) for (const along of [30, 54, 78]) {
+          reserve({
+            x: x + sign * (along * t.dx - (t.radius + 24) * t.dz),
+            z: z + sign * (along * t.dz + (t.radius + 24) * t.dx),
+          }, 21, 'takeoff')
+        }
+      }
+    }
+    // Leave a run up, a landing and a dry bypass even for the last slab in a row.
+    for (const s of data.mireCourse.slabs) {
+      if (s.standing) {
+        reserve(s, 12, 'shale')
+        continue
+      }
+      for (let a = -36; a <= 36; a += 18) {
+        reserve({ x: s.x + s.dx * a, z: s.z + s.dz * a }, 19, 'shale')
+      }
+    }
+  }
   for (const sill of sillSites(data.lava?.rivers)) reserve(sill, sill.radius, 'obsidian')
   // The ground beneath the decks is flat enough to grow trees. Leave both
   // the deck and the run onto its toe open, including the outer corners.
@@ -202,6 +260,7 @@ export function structuralOccupancy(data: TerrainData, wrecks: readonly { x: num
   }
   for (const arch of data.arches ?? []) reserve(arch, arch.halfSpan + 2 * arch.pierRadius, 'arch')
   for (const structure of data.architectures ?? []) reserve(structure, structure.radius * structure.scale, 'architecture')
+  if (lanes === 'reserve') reserveMireRampLanes(data, occupancy)
   for (const base of data.spaceBases ?? []) {
     // Only the ground the base stands on, so scenery returns between its roads and domes (#542).
     for (const d of spaceBaseDiscs(base)) reserve(d, d.r, 'spaceBase', 6)

@@ -1024,6 +1024,8 @@ Where the scene depth copy is disabled, each visible headlight cone fragment nea
 
 ## 6. Shaders, materials and assets
 
+Mire courses (#1817). The existing terrain atlas marks cells whose neighbours differ. The shader reads one cell on uniform ground and filters nine samples at resolved edges. Plain turf skips the mud shading. Shale plates use one warped projection of the cliff layer, with the broad shift evaluated at vertices. Neither change adds a texture binding.
+
 Mire manatees and golden trout (#1790) each share two generated RGBA8 textures across the family and its levels of detail. The pigment and tangent normals add two filtered samplers to each coat. At construction, mobile and desktop through Medium use 256 by 128 pixels. Desktop with `fauna.detail` enabled uses 512 by 256. Including mip levels, a pair takes 349,528 or 1,398,104 bytes before driver padding. The coat releases both on disposal. Reference phone frame cost has not been measured.
 
 Terrain and cave rock (#1647, 30 December 2026). The terrain fragment shares Alpine scree masks and Mars ripple fields across colour, roughness and relief. Overlapping cave roofs share a single lookup of the native ground triangle. The old guard already limited execution to one triangle per pixel. Sharing the code removes two copies of the three height loads from the program. Glacial caves keep their ice shading under a separate material key. On the Pixel 11 Pro (30 December 2026, Medium, two pairs of cold link visits) the ground built in 6.93 instead of 7.40 s on Alpine 373048 and the world showed 0.50 and 0.08 s sooner. Mire 562949 changed by +0.01 and -0.09 s.
