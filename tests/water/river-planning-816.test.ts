@@ -48,5 +48,5 @@ it.each([['swamp', 562949], ['desert', 558900], ['desert', 7], ['alpine', 373048
       expect(plan().filter(([a, b], i) => a !== before[i][0] || b !== before[i][1]).length).toBe(0)
       expect(map().every((colour, i) => colour === colours[i])).toBe(true)
     }
-  }, 30_000,
+  },
 )

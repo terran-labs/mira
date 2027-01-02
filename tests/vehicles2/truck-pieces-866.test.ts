@@ -51,7 +51,7 @@ describe('trucks made in pieces (#866)', () => {
     expect(a.map(m => [m.name, m.material])).toEqual(b.map(m => [m.name, m.material]))
     // Compared as strings: a mismatch would otherwise print every vertex.
     a.forEach((m, i) => expect(JSON.stringify(m) === JSON.stringify(b[i]), m.name).toBe(true))
-  }, 30_000)
+  })
 
   it('gives trucks that load at the same time one whole shape, even when one is wanted at once', async () => {
     const module = await freshCyber()
@@ -62,7 +62,7 @@ describe('trucks made in pieces (#866)', () => {
     expect((await second)[0]).toBe(now)
     expect(now.children).toHaveLength(parts)
     expect(new Set(now.children.map(child => child.name)).size).toBe(parts)
-  }, 30_000)
+  })
 
   it('takes no further turns once the player waits for the truck', async () => {
     const turns = vi.spyOn(globalThis, 'MessageChannel')
