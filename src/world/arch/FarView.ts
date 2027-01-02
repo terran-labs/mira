@@ -92,6 +92,7 @@ import {
 } from './contract'
 import { FAR_AIR_DIST, FAR_AIR_HEIGHT, FAR_AIR_REACH, FAR_AIR_TOP, FAR_AIR_TURN, emptyFarAir, emptyFarDay, farDaySteps, type FarDay } from './farAir'
 import { FarDim } from './farDim'
+import { FarLava, LAVA_EDGE } from './farLava'
 import { FAR_FADE_SECONDS, FAR_LAND_SECONDS, FAR_QUIET_SECONDS, copyFarHour, emptyFarHour, emptyFarNumbers, readFarHour, slideAir, slideNumbers, slideSky } from './farHour'
 import { FarPlanets, type FarSight } from './farPlanets'
 import { FarPool, POOL_OVER_DARK, POOL_STEEPEST, poolSurface, throughPool } from './farPool'
@@ -589,6 +590,7 @@ export class FarView {
   private readonly uBeds: N = uniform(new THREE.Vector4(2, 0, 0, 0))
   private readonly uSilt: N = uniform(0)
   private readonly uInlandLava: N = uniform(0)
+  private readonly lava = new FarLava()
   private readonly uDeep: N = uniform(new THREE.Color())
   private readonly uShallow: N = uniform(new THREE.Color())
   private readonly uFloor: N = uniform(new THREE.Color())
@@ -1802,6 +1804,7 @@ export class FarView {
     this.uSun.value.fromArray(at.sun); this.uKey.value.fromArray(at.key); this.uSunFlat.value.fromArray(at.bearing)
     this.uSunlight.value.fromArray(at.keyLight); this.uSunUp.value = at.sunUp[0]
     this.dusk.show(at)
+    this.lava.show(at)
     this.uGlass.value.fromArray(at.glass)
     this.uFogToward.value.fromArray(at.toward); this.uFogAway.value.fromArray(at.away); this.uFogSide.value.fromArray(at.side)
     this.uFillSky.value.fromArray(at.fillSky); this.uFillGround.value.fromArray(at.fillGround)
@@ -1881,6 +1884,7 @@ export class FarView {
     this.shadeLand = { heights: world.shade, size: world.size }
     this.shade.hide()
     this.shade.show(world.shade, false)
+    if (this.dest) this.lava.read(farRecipe(this.dest))
     this.showDay()
     const kind = world.liquid.kind
     this.uKind.value.set(kind === 'water' ? 1 : 0, kind === 'lava' ? 1 : 0, kind === 'ice' ? 1 : 0, kind === 'none' ? 1 : 0)
@@ -2368,8 +2372,7 @@ export class FarView {
       const albedo = vec3(0).toVar(), lit = vec3(0).toVar(), n: N = vec3(base).toVar()
       If(this.uGlassy.greaterThan(0.5), () => {
         const glass = this.glassGround(at, base, big, mid, dist, slope, this.footprint(world), rocks)
-        // Where a pool of lava begins, its own colour.
-        albedo.assign(mix(pow(tint.rgb, vec3(2.2)), glass.colour, tint.a))
+        albedo.assign(glass.colour)
         n.assign(glass.normal)
         const rough: N = smoothed(glass.rough, n)
         const { sky, share, gleam } = this.shine(n, sight, rough, open)
@@ -2414,9 +2417,15 @@ export class FarView {
         lit.assign(this.dusk.ground(lit, albedo, n, sight, hill))
       })
       // A lake, river or pool: molten where the world's inland liquid is, else a mirror of its sky.
-      const mirror = this.skyAt(reflect(sight, vec3(0, 1, 0))).mul(0.55).add(albedo.mul(this.uFillSky).mul(0.25 / Math.PI).mul(this.waterShade(hill.x)))
-      // Molten rock makes its own light, whatever the hour: bright enough to hold at a day exposure.
-      lit.assign(mix(mix(mirror, albedo.mul(14), this.uInlandLava), lit, tint.a))
+      // Molten rock makes its own light, whatever the hour. Its edge is sharp, and lies halfway to the first dry sample.
+      If(this.uInlandLava.greaterThan(0.5), () => {
+        If(tint.a.lessThan(LAVA_EDGE[1]), () => {
+          lit.assign(mix(this.lava.inland(at.xz, this.uTile.z, tint.a, dist, this.uTime), lit, smoothstep(LAVA_EDGE[0], LAVA_EDGE[1], tint.a)))
+        })
+      }).Else(() => {
+        const mirror = this.skyAt(reflect(sight, vec3(0, 1, 0))).mul(0.55).add(albedo.mul(this.uFillSky).mul(0.25 / Math.PI).mul(this.waterShade(hill.x)))
+        lit.assign(mix(mirror, lit, tint.a))
+      })
       // The far ground ends two tiles out: it melts into the horizon before its edge.
       const edge = smoothstep(this.uEdge.mul(0.7), this.uEdge.mul(0.97), length(world.xz))
       return this.stored(this.aired(lit, world, edge, n))
@@ -2535,7 +2544,7 @@ export class FarView {
     m.colorNode = Fn(() => {
       const world = this.flatWorld().toVarying('farFlat')
       const uv = world.xz.add(this.uTile.xy).mul(this.uTile.z).add(0.5).add(0.5 / (FAR_WORLD_CELLS - 1))
-      const deepness = texture(this.depthTex, uv).r
+      const deepness = texture(this.depthTex, uv).r.toVar()
       const sight: N = normalize(world.sub(cameraPosition))
       const g1 = fastNoise3(vec3(world.x.mul(0.09), this.uTime.mul(0.12), world.z.mul(0.09)))
       const g2 = fastNoise3(vec3(world.x.mul(0.021), 3.7, world.z.mul(0.021)))
@@ -2553,9 +2562,11 @@ export class FarView {
       const fresnel = float(0.0204).add(pow(float(1).sub(cosine), 4.4).mul(1 - 0.0204).mul(smoothstep(0.025, 0.56, deepness.mul(FAR_DEPTH_SPAN))))
       const body = mix(this.uShallow, this.uDeep, smoothstep(0.0, 0.5, deepness)).mul(direct.add(this.uFillSky).div(Math.PI)).mul(this.waterShade(hill.x))
       const water = mix(body, this.skyAt(bounce).mul(0.72), fresnel).add(this.uSunlight.mul(pow(max(dot(bounce, this.uSun), 0), 420).mul(this.uSunUp).mul(hill.x.mul(hill.x)).mul(3)))
-      // Lava: dark crust, bright cracks, and a glow where it meets the shore.
-      const crack = smoothstep(0.09, 0.0, abs(g2)).add(smoothstep(0.05, 0.0, abs(g1)).mul(0.5))
-      const lava = this.uDeep.mul(0.35).mul(light).add(this.uShallow.mul(crack.mul(10).add(pow(float(1).sub(deepness), 6).mul(11))))
+      // Lava: the game's own, and worked out only where the sea is lava.
+      const lava = vec3(0).toVar()
+      If(this.uKind.y.greaterThan(0.5), () => {
+        lava.assign(this.lava.sea(world.xz.add(this.uTile.xy), this.uTile.z, deepness.mul(FAR_DEPTH_SPAN), length(world.sub(cameraPosition)), this.uTime))
+      })
       // Ice: floes in two whites with blue cracks, matt. To the game it is a thing that lies there, and not water.
       const k = this.uKind, level = vec3(0, 1, 0)
       const floe: N = mix(this.uDeep, this.uShallow, smoothstep(-0.2, 0.25, g2)).mul(float(1).sub(smoothstep(0.035, 0.0, abs(g1)).mul(0.5))).toVar()

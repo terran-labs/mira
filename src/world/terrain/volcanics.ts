@@ -27,6 +27,7 @@ import { Emitters } from '../../fx/Emitters'
 import { LavaAmbient } from '../../fx/LavaAmbient'
 import { windDrift } from '../weather'
 import { weatherTime } from '../weather/wind'
+import { lavaDims } from '../../fx/lavaLight'
 import { createLavaMaterial, getLavaContacts } from '../../fx/material'
 import { type BankDisc, type BankStrip, LavaBankField, bankLightNow, bankStyleNow, setBankLight } from './lavaBanks'
 import { LavaBankRocks } from './LavaBankRocks'
@@ -581,6 +582,7 @@ function behindView(dx: number, dz: number, radius: number, top: number, bottom:
 export class Volcanics implements System {
   private readonly group = new THREE.Group()
   // Both looks of the sea are built once and swapped, so changing the sea is instant.
+  private readonly lavaDimsNow: [number, number] = [1, 1]
   private readonly lavaSea = createLavaMaterial({ shoreline: true, far: true, clipmap: true })
   // Still lava lakes/pools carry settled confluence=(1,1) attributes and share the river material/pipeline.
   private readonly lavaRiver = createLavaMaterial({ river: true, shoreline: true, confluence: true })
@@ -2345,8 +2347,7 @@ export class Volcanics implements System {
     if (needExposureDim) {
       const over = this.exposure() / Math.max(1e-3, this.dayExposure())
       if (over > 1) {
-        dim = 1 / (over * 1.15 - 0.15)
-        crustDim = 1 / (over * 2.8 - 1.8)
+        [dim, crustDim] = lavaDims(this.exposure(), this.dayExposure(), this.lavaDimsNow)
         mistDim = 1 / (over * 1.8 - 0.8)
       }
     }

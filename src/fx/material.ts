@@ -15,6 +15,7 @@ import { clipmapNodes } from '../world/water/clipmap'
 import type { WaveSource } from '../world/water/surface'
 import * as p from './params'
 import { fallGrain, raftSurface } from './lavaRafts'
+import { emptyLavaLight, lavaLight } from './lavaLight'
 import { qualityLevel } from '../core/quality'
 import { lavaCrustCracks, lavaFarTexture } from '../../shared/previewParams'
 import { BANK_CRUST_RGB, type BankLook, bankLightNow, bankLookNow } from '../world/terrain/lavaBanks'
@@ -1481,6 +1482,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const lastSwellKx = new Float64Array(SWELL).fill(NaN)
   const lastSwellKz = new Float64Array(SWELL).fill(NaN)
   let lastWear: ReturnType<typeof p.surfaceLook> | null = null
+  const lightNow = emptyLavaLight(), valuesNow = { red: 0, green: 0, blue: 0, glow: 0, crust: 0, crustGlow: 0 }, bankNow = { colour: BANK_CRUST_RGB, light: bankLightNow(), sheen: 1 }
   const update = (dt: number, level = 0, exposureDim = 1, crustExposureDim = exposureDim, fire = false, seaAge?: number) => {
     fireLava.value = fire ? 1 : 0
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
@@ -1498,8 +1500,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     const invBankDepth = 1 / Math.max(1e-4, bankLook.crustDepth)
     bankInv.value.set(invBankDepth * 2, 1 / Math.max(1e-4, bankLook.fissureWidth), invBankDepth * (1 / 0.7), invBankDepth * (1 / 1.6))
     // The crust is unlit like the rest of the lava, so it is given the light the ground beside it has.
-    const bankLight = bankLightNow(), sheen = 1 + bankLook.crustSheen * 6
-    bankCrustCol.value.set(BANK_CRUST_RGB[0] * bankLight.x * sheen, BANK_CRUST_RGB[1] * bankLight.y * sheen, BANK_CRUST_RGB[2] * bankLight.z * sheen)
+    bankNow.light = bankLightNow(); bankNow.sheen = 1 + bankLook.crustSheen * 6
     crackWiden.value = p.crackWiden.value
     crackGlow.value = p.crackGlow.value
     // Preview on (lava.crustCracks): no collar at all, and the wake only while something moves.
@@ -1536,22 +1537,17 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     const gR = p.glowRed.value, gG = p.glowGreen.value, gB = p.glowBlue.value
     molten.value.setRGB(gR, gG, gB)
     const gd = glow.value * dim.value
-    hotCol.value.set(gR * gd, gG * gd, gB * gd)
-    whiteCol.value.set(gd * 1.2, 0.64 * gd * 1.2, 0.24 * gd * 1.2)
-    amberCol.value.set(gd, 0.36 * gd, 0.05 * gd)
+    valuesNow.red = gR; valuesNow.green = gG; valuesNow.blue = gB
+    valuesNow.glow = glow.value; valuesNow.crust = crust.value; valuesNow.crustGlow = crustGlowU.value
+    lavaLight(valuesNow, dim.value, crustDim.value, bankNow, wear, lightNow)
+    hotCol.value.fromArray(lightNow.hot); whiteCol.value.fromArray(lightNow.white); amberCol.value.fromArray(lightNow.amber)
+    bankCrustCol.value.fromArray(lightNow.bankCrust); crustFloorCol.value.fromArray(lightNow.crustFloor); farCol.value.fromArray(lightNow.far)
     const cg = crustGlowU.value, cd = crustDim.value, cBaseGain = cd * (0.35 + 0.65 * cg), cMoltenGain = glow.value * cd
-    crustFloorCol.value.set(
-      0.032 * cBaseGain + gR * cMoltenGain * 0.03,
-      0.02 * cBaseGain + gG * cMoltenGain * 0.03,
-      0.022 * cBaseGain + gB * cMoltenGain * 0.03,
-    )
     const cEmberGain = cMoltenGain * 0.09 * cg
     crustEmberCol.value.set(gR * cEmberGain, gG * cEmberGain, gB * cEmberGain)
     const shoreEmberGain = 0.22 * glow.value * cd
     shoreEmberCol.value.set(gR * shoreEmberGain, gG * 0.72 * shoreEmberGain, gB * 0.5 * shoreEmberGain)
-    const farGain = wear.far * (1 - 0.45 * crust.value * wear.skin)
-    const fx = hotCol.value.x * farGain, fy = hotCol.value.y * farGain, fz = hotCol.value.z * farGain
-    farCol.value.set(fx, fy, fz)
+    const [fx, fy, fz] = lightNow.far
     const baseGain = macroStyle.value < 1.5 ? 0.8 : macroStyle.value < 2.5 ? 1 : 0.5
     farBaseCol.value.set(fx * baseGain, fy * baseGain, fz * baseGain)
     invFarWeight.value = 1 / Math.max(fx * 0.5 + fy * 0.4 + fz * 0.1, 1e-4)
