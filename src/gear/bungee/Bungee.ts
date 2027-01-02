@@ -405,7 +405,8 @@ export class Bungee implements System {
   private readonly shared: { look: TetherLook; release(): void }
   private readonly look: TetherLook
   /** This Bungee's landing marker in the shared look, or -1 (bots aim without one). */
-  private readonly marker: number
+  private readonly markerSlot: number
+  private get marker() { return this.stowed ? -1 : this.markerSlot }
   private readonly ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 })
   /** Scratch for drawing, so a frame allocates nothing per cord. */
   private readonly points = Array.from({ length: TETHER_SEGMENTS + 1 }, () => new THREE.Vector3())
@@ -416,6 +417,7 @@ export class Bungee implements System {
   private readonly sailRgb = [0, 0, 0]
 
   private fireWas = false
+  private stowed = false
   /**
    * The player's press, held (heldFire.ts): a launch refused while the Grapple recharges goes
    * as soon as it is ready. Once it has gone, holding reels in, as it always has.
@@ -440,7 +442,7 @@ export class Bungee implements System {
   constructor(private readonly game: Game, private readonly hooks: BungeeHooks, target: Window = window) {
     this.shared = sharedLook(game, 'bungee', () => new TetherLook(game))
     this.look = this.shared.look
-    this.marker = hooks.control ? -1 : this.look.takeMarker()
+    this.markerSlot = hooks.control ? -1 : this.look.takeMarker()
     if (hooks.control) return
     const isEditable = (el: EventTarget | null): boolean =>
       typeof HTMLElement !== 'undefined' && el instanceof HTMLElement
@@ -577,6 +579,7 @@ export class Bungee implements System {
     }
     const vel = this.launchVelocity(aim.o, aim.d, me.body, new THREE.Vector3())
     this.startHook(this.hooks.self(), aim.o, vel)
+    this.stowed = false
     this.stats.launched++
     this.hooks.cue?.('bungeeLaunch', aim.o)
     this.hooks.send?.({ s: 'hook', o: this.canonical(aim.o), d: [vel.x, vel.y, vel.z], t: this.hooks.now() })
@@ -674,6 +677,7 @@ export class Bungee implements System {
    * this is not a release the player chose. Shared materials are kept (see warm.ts).
    */
   reset(): void {
+    this.stowed = false
     const had = this.mine !== undefined
     for (const id of [...this.cords.keys()]) this.remove(id)
     this.dropLoose()
@@ -912,7 +916,7 @@ export class Bungee implements System {
     this.reel = 0
     for (const id of [...this.cords.keys()]) this.remove(id)
     this.dropLoose()
-    this.look.freeMarker(this.marker)
+    this.look.freeMarker(this.markerSlot)
     this.look.flush()
     this.shared.release()
   }
@@ -924,16 +928,20 @@ export class Bungee implements System {
     const inHand = this.hooks.inHand()
     const control = this.hooks.control?.()
     const inputBlocked = !control && (this.game.input.suspended || this.game.input.typing)
+    const fireDown = control ? inHand && control.fire : !inputBlocked && input.fire
     let fire: boolean, pressed: boolean
     if (control) {
       // A bot: as always.
-      fire = inHand && control.fire
+      fire = fireDown
       pressed = fire && !this.fireWas
       this.fireWas = fire
     } else {
-      pressed = this.trigger.step(!inputBlocked && input.fire, inHand).pressed
+      pressed = this.trigger.step(fireDown, inHand).pressed
       fire = this.trigger.held
       if (!fire) this.waiting = false
+    }
+    if (this.stowed && (!inHand || (!fireDown && !this.hooks.vehicleOf(this.hooks.self())?.traversal?.cliff.mode))) {
+      this.stowed = false
     }
     let pad: Gamepad | null = null
     if (!this.hooks.control && !inputBlocked) {
@@ -1377,7 +1385,7 @@ export class Bungee implements System {
     const move = owner.traversal
     if (move && ownsA && c.owner === this.hooks.self() && !this.hooks.control && c.to === null &&
       !c.mover && c.floraHandle === undefined && !owner.zorbed && !owner.isHoverboarding && !owner.gliderDeployed) {
-      move.hook(owner.body.translation(), e.b, c.reelRate ?? 0, bungeeMinLength.value, bungeeLength.value, this.leaveAnchor)
+      move.hook(owner.body.translation(), e.b, c.reelRate ?? 0, bungeeMinLength.value, bungeeLength.value, this.leaveAnchor, c.normal)
       c.rest = THREE.MathUtils.clamp(move.swing.length, bungeeMinLength.value, bungeeLength.value)
       c.mass = e.ma
       c.pull = e.ma * move.swing.tension
@@ -1846,7 +1854,20 @@ export class Bungee implements System {
    */
   private daydreaming(): boolean { return this.hooks.vehicleOf(this.hooks.self())?.object?.userData?.autopilot === true }
 
-  private readonly leaveAnchor = () => this.letGo('unhooked')
+  private readonly leaveAnchor = (stow = false) => {
+    if (stow) {
+      // Spend this press without changing gear under a held trigger.
+      this.stowed = true
+      this.look.showMarker(this.markerSlot, false)
+      this.trigger.clear()
+      this.waiting = false
+      this.lastPress = -Infinity
+      this.reel = 0
+      this.equipped?.setGrappleEquipped(false)
+      this.equipped = undefined
+    }
+    this.letGo('unhooked')
+  }
   private readonly candidate = new THREE.Vector3()
   private readonly best = new THREE.Vector3()
 

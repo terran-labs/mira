@@ -1,8 +1,10 @@
-import { Quaternion, Vector3 } from 'three/webgpu'
+import { Group, PerspectiveCamera, Quaternion, Vector3 } from 'three/webgpu'
 import { beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 import { FIXED_DT as dt, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { cordPull } from '../../src/gear/bungee/rope'
-import { bungeeDamping, bungeeMaxPull, bungeeStiffness } from '../../src/gear/bungee/params'
+import { bungeeCooldown, bungeeDamping, bungeeMaxPull, bungeeStiffness } from '../../src/gear/bungee/params'
+import { Bungee } from '../../src/gear/bungee/Bungee'
+import { REY_REST_HEIGHT } from '../../src/vehicles/rey/params'
 import { Rey } from '../../src/vehicles/rey/Rey'
 import { Swing } from '../../src/vehicles/rey/swing'
 import { harness } from './harness'
@@ -31,7 +33,7 @@ function scene(y = 5, angle = 0, height = 40) {
     return new Vector3().copy(rey.body.translation())
   }
   const translate = vi.spyOn(rey.body, 'setTranslation')
-  return { rey, normal, input, tick, translate, world: h.world, move: rey.traversal, cliff: rey.traversal.cliff }
+  return { ...h, rey, normal, input, tick, translate, move: rey.traversal, cliff: rey.traversal.cliff }
 }
 
 it.each([0, .42])('climbs hand over foot and traverses both ways at wall tilt %s', angle => {
@@ -75,7 +77,7 @@ it.each([0, .42])('climbs hand over foot and traverses both ways at wall tilt %s
   expect(translate).not.toHaveBeenCalled()
 })
 
-it('plants both boots, leans away from the rock, descends and kicks free of the rope', () => {
+it('plants both boots, leans away, descends and kicks into a tethered arc', () => {
   const { rey, input, tick, cliff, move, translate } = scene()
   const release = vi.fn()
   move.hook(rey.body.translation(), new Vector3(0, 23, 0), 0, 1, 100, release)
@@ -99,10 +101,219 @@ it('plants both boots, leans away from the rock, descends and kicks free of the 
   }
   input.brakes = true
   tick()
-  expect(release).toHaveBeenCalledOnce()
+  expect(release).not.toHaveBeenCalled()
   expect(rey.body.linvel().z).toBeGreaterThan(0)
   expect(rey.body.linvel().y).toBeGreaterThan(0)
+  input.brakes = false
+  input.y = 0
+  const off = tick(8)
+  expect(off.z).toBeGreaterThan(start.z)
+  expect(cliff.mode).toBeUndefined()
+  expect(move.attached).toBe(true)
+  expect(off.distanceTo(move.swing.anchor)).toBeLessThanOrEqual(move.swing.length + .01)
   expect(translate).not.toHaveBeenCalled()
+})
+
+it.each([0, .42, -.55, -Math.PI / 2])('stows on a fixed face at tilt %s without a drop or bounce', angle => {
+  const { rey, tick, normal, move, cliff, input, translate } = scene(8, angle)
+  const anchor = new Vector3(0, 8, 0)
+  rey.teleport(anchor.clone().addScaledVector(normal, 1))
+  const stow = vi.fn()
+  move.hook(rey.body.translation(), anchor, 30, 1, 100, stow, normal)
+  const before = new Vector3().copy(rey.body.translation())
+  const caught = tick()
+  expect(stow).toHaveBeenCalledWith(true)
+  expect(move.attached).toBe(false)
+  expect(cliff.mode).toBe('crawl')
+  expect(cliff.contacts.every(c => c.supported && !c.lift)).toBe(true)
+  expect(caught.distanceTo(before)).toBeLessThan(.01)
+  expect(cliff.normal.dot(normal)).toBeGreaterThan(.99)
+  translate.mockClear()
+  tick(15)
+  expect(cliff.mode).toBe('crawl')
+  expect(cliff.right.length()).toBeCloseTo(1)
+  input.brakes = true
+  tick()
+  expect(cliff.mode).toBeUndefined()
+  expect(normal.dot(rey.body.linvel())).toBeGreaterThan(0)
+  expect(translate).not.toHaveBeenCalled()
+})
+
+it('lets a held winch swing clear after a kick even inside the zip launch window', () => {
+  const { rey, move, tick, input, cliff, normal } = scene()
+  const release = vi.fn()
+  move.hook(rey.body.translation(), new Vector3(0, 8, 0), 30, 1, 100, release, normal)
+  tick()
+  expect(cliff.mode).toBe('rappel')
+  move.swing.arrival = dt
+  input.brakes = true
+  const kick = tick()
+  expect(cliff.mode).toBeUndefined()
+  expect(tick(6).z).toBeGreaterThan(kick.z)
+  expect(move.attached).toBe(true)
+  expect(release).not.toHaveBeenCalled()
+})
+
+it('takes all four holds as a lateral rappel reaches the hook height without reeling', () => {
+  const { rey, tick, move, cliff, input, normal } = scene()
+  const anchor = new Vector3(5, 10, 0)
+  move.hook(rey.body.translation(), anchor, 0, 1, 100, vi.fn(), normal)
+  input.y = 1
+  expect(tick().y).toBeLessThan(anchor.y)
+  expect(cliff.mode).toBe('rappel')
+  for (let i = 0; i < 80 && move.attached; i++) tick()
+  const line = anchor.sub(rey.body.translation())
+  expect(line.length()).toBeGreaterThan(4)
+  expect(Math.asin(line.normalize().y) * 180 / Math.PI).toBeCloseTo(25, -1)
+  expect(move.attached).toBe(false)
+  expect(cliff.mode).toBe('crawl')
+  expect(cliff.contacts.every(c => c.supported)).toBe(true)
+})
+
+it('stands on a flat landing and never grabs open water', () => {
+  const { rey, tick, move, cliff, terrain } = scene()
+  const anchor = new Vector3(0, 0, 8)
+  const stow = vi.fn()
+  rey.teleport(anchor.clone().addScaledVector(up, REY_REST_HEIGHT))
+  move.hook(rey.body.translation(), anchor, 30, 1, 100, stow, up)
+  tick(4)
+  expect(stow).toHaveBeenCalledWith(true)
+  expect(cliff.mode).toBeUndefined()
+  expect(rey.wheelsGrounded).toBeGreaterThan(0)
+  terrain.liquidKindAt = () => 'water'
+  terrain.liquidHeightAt = () => 3
+  anchor.y = 3
+  rey.teleport(anchor.clone().addScaledVector(up, REY_REST_HEIGHT))
+  move.hook(rey.body.translation(), anchor, 30, 1, 100, stow, up)
+  tick()
+  expect(stow).toHaveBeenCalledOnce()
+  expect(cliff.mode).toBeUndefined()
+})
+
+it.each(['structure', 'creature', 'vehicle'])('only a fixed grapple stows under held fire on a %s', target => {
+  const { rey, game, world, tick, input, move, cliff } = scene(9)
+  vi.stubGlobal('window', { performance })
+  vi.stubGlobal('document', { pointerLockElement: null })
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  Object.assign(game, { time: 0, camera: new PerspectiveCamera(), canvas: {} })
+  const desc = target === 'structure' ? RAPIER.RigidBodyDesc.fixed() : RAPIER.RigidBodyDesc.kinematicVelocityBased()
+  const body = world.createRigidBody(desc.setTranslation(0, 9, 4))
+  world.createCollider(RAPIER.ColliderDesc.cuboid(6, 8, 1).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)), body)
+  if (target !== 'structure') body.setLinvel({ x: .4, y: 0, z: 0 }, true)
+  const other = { body, object: new Group() }
+  rey.teleport(new Vector3(0, 9, 9))
+  tick()
+  const gun = new Bungee(game, {
+    self: () => 1, vehicleOf: id => id === 1 ? rey : other,
+    idOfBody: h => target === 'vehicle' && h === body.handle ? 2 : null,
+    owns: id => id === 1, lagOf: () => 0, wrapSize: () => 0, now: () => game.time, inHand: () => true,
+    movers: () => target === 'creature' ? {
+      refuses: () => false, catch: () => ({ key: 3, local: [0, 0, 1] }),
+      anchor: (_, __, p, v) => { p.copy(body.translation()).z++; v.copy(body.linvel()); return true },
+    } : undefined,
+  }, { addEventListener() {}, removeEventListener() {} } as unknown as Window)
+  onTestFinished(() => gun.dispose())
+  const step = () => {
+    game.time += dt
+    gun.fixedUpdate(dt)
+    tick()
+    gun.update(dt)
+  }
+  input.fire = true
+  for (let i = 0; i < 10 && !gun.attached; i++) step()
+  expect(gun.attached).toBe(true)
+  for (let i = 0; i < 60 && gun.attached; i++) step()
+  expect(gun.attached).toBe(target !== 'structure')
+  expect(move.attached).toBe(false)
+  if (target !== 'structure') {
+    expect(cliff.mode).toBeUndefined()
+    return
+  }
+  expect(cliff.mode).toBe('crawl')
+  expect(cliff.contacts.every(c => c.supported)).toBe(true)
+  const markers = (gun as unknown as { look: { markerShown: boolean[] } }).look.markerShown
+  for (let t = 0; t < bungeeCooldown.value + dt; t += dt) step()
+  expect(gun.stats.launched).toBe(1)
+  expect(rey.rig.object.getObjectByName('rey-grapple')?.visible).toBe(false)
+  expect(markers.some(Boolean)).toBe(false)
+  input.fire = false
+  step()
+  expect(cliff.mode).toBe('crawl')
+  expect(rey.rig.object.getObjectByName('rey-grapple')?.visible).toBe(false)
+  expect(markers.some(Boolean)).toBe(false)
+  input.fire = true
+  step()
+  expect(gun.stats.launched).toBe(2)
+  gun.letGo()
+  expect(gun.mine).toBeUndefined()
+})
+
+it('restores the grapple launcher and reticle after leaving a stowed wall once fire is released', () => {
+  const { rey, game, tick, input, cliff } = scene(2)
+  vi.stubGlobal('window', { performance })
+  vi.stubGlobal('document', { pointerLockElement: null })
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  Object.assign(game, { time: 0, camera: new PerspectiveCamera(), canvas: {} })
+  rey.teleport(new Vector3(0, 2, 6))
+  tick()
+  const gun = new Bungee(game, {
+    self: () => 1, vehicleOf: id => id === 1 ? rey : undefined,
+    idOfBody: () => null, owns: id => id === 1, lagOf: () => 0, wrapSize: () => 0,
+    now: () => game.time, inHand: () => true,
+  }, { addEventListener() {}, removeEventListener() {} } as unknown as Window)
+  onTestFinished(() => gun.dispose())
+  const markers = (gun as unknown as { look: { markerShown: boolean[] } }).look.markerShown
+  const step = () => {
+    game.time += dt
+    gun.fixedUpdate(dt)
+    tick()
+    gun.update(dt)
+  }
+  input.fire = true
+  for (let i = 0; i < 10 && !gun.attached; i++) step()
+  expect(gun.attached).toBe(true)
+  for (let i = 0; i < 60 && gun.attached; i++) step()
+  expect(gun.attached).toBe(false)
+  expect(cliff.mode).toBe('crawl')
+  expect(gun.stats.launched).toBe(1)
+  expect(rey.rig.object.getObjectByName('rey-grapple')?.visible).toBe(false)
+  expect(markers.some(Boolean)).toBe(false)
+  // Kick off the wall onto open ground while fire is still held: stays stowed and never refires.
+  input.brakes = true
+  step()
+  input.brakes = false
+  for (let i = 0; i < 240 && !rey.wheelsGrounded; i++) step()
+  expect(cliff.mode).toBeUndefined()
+  expect(rey.wheelsGrounded).toBeGreaterThan(0)
+  expect(gun.stats.launched).toBe(1)
+  expect(rey.rig.object.getObjectByName('rey-grapple')?.visible).toBe(false)
+  expect(markers.some(Boolean)).toBe(false)
+  // Releasing fire on open ground restores both wrist launcher and reticle without firing or swapping gear.
+  input.fire = false
+  step()
+  expect(cliff.mode).toBeUndefined()
+  expect(gun.stats.launched).toBe(1)
+  expect(rey.rig.object.getObjectByName('rey-grapple')?.visible).toBe(true)
+  expect(markers.some(Boolean)).toBe(true)
+})
+
+it.each([0, .65])('extends the legs and flies head first along a rapid zip at pitch %s', pitch => {
+  const { rey, move, tick } = scene()
+  const pull = new Vector3(0, Math.sin(pitch), -Math.cos(pitch))
+  const start = new Vector3(0, 18, 90)
+  rey.teleport(start)
+  rey.body.setLinvel(pull.clone().multiplyScalar(35), true)
+  move.hook(start, start.clone().addScaledVector(pull, 75), 40, 1, 100, vi.fn())
+  tick(20)
+  expect(move.attached).toBe(true)
+  expect(move.cliff.mode).toBeUndefined()
+  const { head, pelvis, leftLeg, rightLeg } = rey.rig
+  const axis = head.getWorldPosition(new Vector3()).sub(pelvis.getWorldPosition(new Vector3()))
+  expect(axis.normalize().dot(pull)).toBeGreaterThan(.95)
+  for (const { hip, knee, ankle } of [leftLeg, rightLeg]) {
+    const trail = hip.getWorldPosition(new Vector3()).sub(ankle.getWorldPosition(new Vector3()))
+    expect(trail.dot(pull)).toBeGreaterThan(.94 * (knee.position.length() + ankle.position.length()))
+  }
 })
 
 it('rises along the wall when swinging away from the plumb line', () => {
