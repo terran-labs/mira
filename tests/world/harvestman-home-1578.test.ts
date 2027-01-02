@@ -1,5 +1,6 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { roomSeconds } from '../../src/core/clock'
+import type { System } from '../../src/core/Game'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { setWorldPeople } from '../../src/world/people'
 import { forEachWildlife } from '../../src/world/wildlifeRegistry'
@@ -8,7 +9,7 @@ import { meetReply, meetThrough } from '../../src/world/creatures/meet'
 import { harvestmanSteps } from '../../src/world/creatures/harvestman'
 import { crossingClock, openingPlaces } from '../../src/world/creatures/harvestman/day'
 import { coatSteps } from '../../src/world/creatures/harvestman/coat'
-import { PerspectiveCamera, Scene, MeshStandardMaterial, SkinnedMesh, Vector3 } from 'three/webgpu'
+import { Mesh, PerspectiveCamera, Scene, MeshStandardMaterial, SkinnedMesh, Vector3, type BufferGeometry, type Material, type Object3D } from 'three/webgpu'
 import { wrapDistance } from '../../shared/wrap'
 import { animalGround } from '../../tools/lib/plantGround'
 import { drain } from '../../src/core/sliced'
@@ -245,6 +246,92 @@ it('links to all three at noon, lists them in Search, and holds their feet in a 
   } finally {
     cast.dispose()
     setWorldPeople(()=>[])
+    setDayClock(roomSeconds)
+  }
+})
+
+// What a player would notice: a world that opens a third of a second later for animals nobody can see
+// from the pad, or animals that stand there undressed or jump into view once somebody is beside them.
+it('asks for their skin after an ordinary landing, and under the cover when the start can see them',()=>{
+  const {ctx,home,others}=bank(562949)
+  const scene=new Scene(),camera=new PerspectiveCamera(),systems:System[]=[]
+  const queued:Mesh[]=[]
+  const game=Object.assign(ctx.game,{scene,camera,isPaused:false,worldInView:false,landingSettled:false,backend:'webgpu',
+    add:(s:System)=>{systems.push(s)},remove(){},
+    warmHiddenMeshes:(m:Mesh[])=>{queued.push(...m);return ()=>{}}})
+  const at=(p:{x:number;z:number})=>new Vector3(p.x,ctx.sampler.heightAt(p.x,p.z)+3,p.z)
+  const stand=(p:{x:number;z:number})=>camera.position.copy(at(p))
+  function live() {
+    const cast=drain(harvestmanSteps(ctx,others))
+    if(!('family' in cast) || !cast.family) throw Error('Missing harvestmen')
+    return cast
+  }
+  const pad=ctx.data.layout.spawns[0]
+  setDayClock(()=>1800000000)
+  setWorldPeople(()=>[])
+  stand(pad)
+  let cast=live()
+  const saddles=(all:Iterable<Object3D>)=>[...all].filter(m=>m instanceof Mesh && (m.material as Material).name==='Harvestman saddle')
+  const shown=()=>scene.getObjectByName('Mire harvestmen')!.visible
+  try {
+    const system=systems[0], group=[...system.farGroups!()][0]
+    expect(system.precompileLongestMeshes).toBeUndefined()
+    // The entry takes what it leaves out of its covered draws.
+    expect(group.unseenFrom([at(pad)])).toBe(true)
+    let built=()=>{}
+    const left=group.leave((_meshes,ready)=>{built=ready;return ()=>{}})
+    expect(saddles(system.precompileMeshes!()).every(m=>left.includes(m as Mesh))).toBe(true)
+    let withdrawn=0
+    for(let i=0;i<2;i++) system.queueLateShaders!((meshes,_ready,reach,afterLanding)=>{
+      expect(saddles(meshes)).toHaveLength(meshes.length)
+      expect(afterLanding).toBe(true)
+      expect(reach!(camera.position,meshes[0])).toBeGreaterThan(reach!(new Vector3(home.x+90,0,home.z),meshes[0]))
+      return ()=>{withdrawn++}
+    })
+    // A change of level behind its veil prepares them too.
+    expect(saddles(system.precompileQualityMeshes!()).length).toBeGreaterThan(0)
+    Object.assign(game,{worldInView:true})
+    cast.bodies!.now()
+    stand(home.parking)
+    const fault=vi.spyOn(console,'error').mockImplementation(()=>{})
+    cast.update(1)
+    expect(shown()).toBe(false)
+    expect(fault).toHaveBeenCalledOnce()
+    fault.mockRestore()
+    built()
+    const skin=saddles(left)[0] as Mesh<BufferGeometry,MeshStandardMaterial>
+    const fade=cast.arrival!
+    expect(skin.material).toBe(cast.family[0].skins[0].material)
+    const seen:number[]=[]
+    for(let t=1;t<2;t+=.1){ cast.update(t); expect(shown()).toBe(true); seen.push(fade.value) }
+    expect(seen[0]).toBe(0)
+    expect(seen.at(-1)).toBe(1)
+    expect(seen).toEqual([...seen].sort((a,b)=>a-b))
+    // Left before the skin has come: both requests go, and a late answer wakes nobody.
+    group.leave((_meshes,ready)=>{built=ready;return ()=>{withdrawn++}})
+    cast.dispose()
+    expect(withdrawn).toBe(2)
+    built()
+    cast.update(3)
+    // A saved vehicle beside them: everything is there before the cover lifts, and nothing fades.
+    Object.assign(game,{worldInView:false})
+    systems.length=0
+    cast=live()
+    const near=[...systems[0].farGroups!()][0]
+    expect(near.unseenFrom([at(home.parking)])).toBe(false)
+    expect(saddles(systems[0].precompileMeshes!()).length).toBeGreaterThan(0)
+    cast.bodies!.now()
+    Object.assign(game,{worldInView:true})
+    cast.update(4)
+    expect(shown()).toBe(true)
+    expect(cast.arrival!.value).toBe(1)
+    expect(queued).toEqual([])
+    cast.dispose()
+    // A bank chosen again in play has no entry to ask for it.
+    cast=live()
+    expect(saddles(queued).length).toBeGreaterThan(0)
+  } finally {
+    cast.dispose()
     setDayClock(roomSeconds)
   }
 })

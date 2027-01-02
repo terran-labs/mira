@@ -1,11 +1,13 @@
 import { MeshStandardNodeMaterial, type Node } from 'three/webgpu'
 import { float, materialColor, mix, positionGeometry, renderGroup, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { ditherThreshold } from '../../lod/ditherThreshold'
 import { skyAccessLight } from '../../terrain/caves/skyAccessNodes'
 import { buildDermalDetail } from '../dermalDetail'
 import { thinParts } from '../thinParts'
 import { useAnimalLight } from '../worldFauna/coatLight'
 
-/** One amber shell material across the family, all three sizes and all distances. */
+/** One amber shell material across the family, all three sizes and all distances.
+ * `arrival` runs from 0 to 1 when somebody was on the bank before the shader was. */
 export function amberSkin(mobile:boolean) {
   const skin = new MeshStandardNodeMaterial()
   skin.name = 'Harvestman saddle'
@@ -19,7 +21,8 @@ export function amberSkin(mobile:boolean) {
   const stem = across.sub(along.mul(along.oneMinus()).mul(1.78)).abs().lessThan(.49)
   const bead = vec2(u.sub(8), across)
   const ink = u.lessThan(6).select(stem, bead.dot(bead).lessThan(1))
-  skin.maskNode = v.greaterThanEqual(0).or(ink)
+  const arrival = uniform(1)
+  skin.maskNode = v.greaterThanEqual(0).or(ink).and(ditherThreshold().lessThan(arrival))
 
   const grainMask = v.abs().min(1)
   const { normal, grain } = buildDermalDetail({
@@ -61,5 +64,5 @@ export function amberSkin(mobile:boolean) {
   }
   useAnimalLight(skin)
   if (mobile) thinParts(skin,'stroke')
-  return skin
+  return { skin, arrival }
 }

@@ -1,10 +1,15 @@
 import { Group, type SkinnedMesh } from 'three/webgpu'
 import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import { nearestImage, wrapDistance } from '../../../../shared/wrap'
+import { FarGroup } from '../../../core/farGroup'
+import { flashSwitches } from '../../../core/flashSwitches'
+import type { System } from '../../../core/Game'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { LateJob, type SliceStep } from '../../../core/sliced'
 import { markStaticCurveTree } from '../../curve'
+import { lodFadeSeconds } from '../../lod/lodTransitions'
+import { meetAnimal } from '../../meetLinks'
 import { deflectVehicle, worldPeople, worldVehicles } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
@@ -31,7 +36,7 @@ export function* harvestmanSteps(ctx: WorldFaunaContext, others: OtherHomes = {}
   const bank = home, { camera } = game
   const surface = crossingFloor(bank,sampler)
   const mobile = resolvedQualityProfile() === 'mobile'
-  const material = amberSkin(mobile), warm = new FaunaBatch()
+  const { skin: material, arrival } = amberSkin(mobile), warm = new FaunaBatch()
   const top = new Group()
   top.name = 'Mire harvestmen'
   top.visible = false
@@ -89,20 +94,45 @@ export function* harvestmanSteps(ctx: WorldFaunaContext, others: OtherHomes = {}
     }
     markStaticCurveTree(top)
   })())
-  const meshes = () => warm.warmMeshes(camera)
-  let meeting = false
-  const system = {
-    precompileMeshes:meshes, precompileQualityMeshes:meshes, dispose() {},
+  // Nobody else wears their skin, and it takes a phone longer to build than
+  // any other here. The entry leaves it for after the landing unless the
+  // bank can be seen from there (#1578).
+  let meeting = meetAnimal(flashSwitches.meet) === 'harvestman', asked = false
+  const seenAtStart = () => meeting || nearArrival(game,away,range()+8)
+  function meshes() {
+    asked = true
+    return [...warm.warmMeshes(camera)]
+  }
+  const late = new FarGroup('Mire harvestmen',meshes,away,eye => away(eye)<range()+8,'hidden',undefined,
+    { inSight:seenAtStart,sight:range })
+  let cancelWarm: (() => void) | undefined
+  function covered() {
+    // A second landing can be beside them while the first one's request
+    // still waits. This cover builds the skin, so nothing is left to wait for.
+    if (!late.ready && !game.worldInView && seenAtStart()) {
+      cancelWarm?.()
+      cancelWarm = undefined
+      late.dispose()
+    }
+    return meshes()
+  }
+  const system: System = {
+    precompileMeshes:covered, precompileQualityMeshes:covered, dispose() {},
+    farGroups:() => [late],
+    // Put the same skin in line by the metres left until they are in sight.
+    queueLateShaders(request) {
+      if (late.ready || cancelWarm) return
+      cancelWarm = request(meshes(),() => { cancelWarm = undefined },eye => Math.max(0,away(eye)-range()),true)
+    },
     async warmCpuDuringBatch(next:(label:string)=>Promise<void>) {
-      if (!bodies.done && (meeting || nearArrival(game,away,range()+8)))
-        await bodies.covered(next,'On the rooted bank',2)
+      if (!bodies.done && seenAtStart()) await bodies.covered(next,'On the rooted bank',2)
     },
   }
   game.scene.add(top)
   const registered = typeof game.add === 'function'
   if (registered) game.add(system,'Mire harvestmen')
 
-  let last = NaN, shown = NaN, opened = NaN, disposed = false
+  let last = NaN, shown = NaN, opened = NaN, drawn = NaN, disposed = false
   let current: ReturnType<typeof clock.tick>
   const familyMark = () => disposed ? undefined : family.find(a=>!a.absent)?.actor
   const unregister = registerWildlifeSource(emit => {
@@ -131,7 +161,8 @@ export function* harvestmanSteps(ctx: WorldFaunaContext, others: OtherHomes = {}
         leader.z = bank.z+bank.dz*current.x
         leader.y = surface.offset+surface.floor(current.x,0)+HIP
       }
-      if (!game.isPaused && faunaShield.value && vehicles.length && faunaRange.value>0) {
+      // Nobody is turned aside by an animal that is not there to be seen yet.
+      if (late.ready && bodies.done && !game.isPaused && faunaShield.value && vehicles.length && faunaRange.value>0) {
         for (const {actor,field,absent} of family) if (!absent) {
           if (stepCreatureShield(field,actor,vehicles,seconds,faunaShieldBounce.value,bounce,undefined,cooldowns,size))
             deflectVehicle(bounce.vehicleId,bounce.vx,bounce.vy,bounce.vz,bounce.wx,bounce.wy,bounce.wz)
@@ -139,12 +170,23 @@ export function* harvestmanSteps(ctx: WorldFaunaContext, others: OtherHomes = {}
       }
     }
     const sight = range(), distance = away(eye)
+    // Planned afresh in play, after a change of the ground: no entry asks for them.
+    if (!asked && game.worldInView && game.backend==='webgpu') late.leave(game.warmHiddenMeshes.bind(game))
+    const open = late.mayDraw(eye), close = sight>0 && distance<sight+5
     if (!bodies.done && game.worldInView && sight>0) {
       if (!Number.isFinite(opened)) opened = seconds
-      if (game.landingSettled===undefined || distance<sight+8 || seconds-opened>=1) buildResident(bodies,game,away,eye,sight+8)
+      // Whoever is here before them sees them fade in, so no frame has to make a whole body.
+      if (game.landingSettled===undefined || distance<sight+8 || seconds-opened>=1)
+        buildResident(bodies,game,away,eye,sight+8,{canDraw:false})
     }
-    top.visible = bodies.done && sight>0 && distance<sight+5
-    if (!top.visible) return
+    const dt = seconds-drawn
+    drawn = seconds
+    top.visible = open && bodies.done && close
+    if (!top.visible) {
+      arrival.value = close && game.worldInView ? 0 : 1
+      return
+    }
+    if (arrival.value<1) arrival.value = lodFadeSeconds.value>0 ? Math.min(1,arrival.value+Math.max(0,dt)/lodFadeSeconds.value) : 1
     top.position.set(nearestImage(bank.x,eye.x,size),surface.offset,nearestImage(bank.z,eye.z,size))
     const near = nearEnd(mobile ? 25 : 32), far = farStart(near,45)
     for (const [i,a] of family.entries()) {
@@ -189,6 +231,8 @@ export function* harvestmanSteps(ctx: WorldFaunaContext, others: OtherHomes = {}
     disposed = true
     unregister()
     bodies.drop()
+    cancelWarm?.()
+    late.dispose()
     if (registered) game.remove(system)
     warm.dispose()
     for (const {skins} of family) for (const part of skins) part.skeleton.dispose()
@@ -201,7 +245,7 @@ export function* harvestmanSteps(ctx: WorldFaunaContext, others: OtherHomes = {}
       const at = along(bank,s.x,s.z)
       return after.clear?.(at.x,at.z,s.scale*SPAN)!==false
     })
-  const handle = { update,whereabouts,stays,dispose,round:()=>bank,bodies,family,clock }
+  const handle = { update,whereabouts,stays,dispose,round:()=>bank,bodies,family,clock,arrival }
   top.userData.fauna = handle
   update(0)
   return handle
