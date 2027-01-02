@@ -9,6 +9,7 @@ import { smooth, type Ground } from '../worldFauna/sculpt'
 import type { YetiLook } from './yeti'
 import { harpHand, newHarpGesture } from './yetiHarpPlay'
 import type { YetiGathering } from './yetiLife'
+import { SEAT_RISE } from './yetiPassage'
 import type { YetiSkeleton } from './yetiSkeleton'
 
 export interface DrumHit { time: number; hand: 'L' | 'R'; force?: number }
@@ -131,7 +132,7 @@ export class DrumPlay {
     this.strength = 0
   }
 
-  prepare(clock: number, pose: CreaturePose, look: YetiLook, walks: boolean, accompaniment?: Stroke[]) {
+  prepare(clock: number, pose: CreaturePose, look: YetiLook, walks: boolean, accompaniment?: Stroke[], seatUntil?: number) {
     if (!this.directed) {
       if (this.film !== undefined) {
         if (this.start !== this.film) {
@@ -152,8 +153,11 @@ export class DrumPlay {
         Math.abs(dx * site.hz - dz * site.hx - .120) > .08) return
     const t = this.part.time = contactTime(notes, this.previous, clock)
     this.previous = clock
+    // A driver can shorten a long stop to one rise. Fit the entire put-down
+    // into that rise without interrupting an earlier scheduled departure.
+    const leave = seatUntil === undefined ? pose.until : Math.min(seatUntil, pose.until * RAISED / SEAT_RISE)
     const window = Math.min(t - notes[0].time + 3, notes[notes.length - 1].time + 3 - t,
-      walks && !this.directed ? Math.min(pose.since, pose.until) : Infinity)
+      (walks || seatUntil !== undefined) && !this.directed ? Math.min(pose.since, leave) : Infinity)
     if (!(window > 0)) return
     this.raised = window >= RAISED
     const stand = smooth(window, 0, 1.05)

@@ -26,6 +26,15 @@ import { hourWhere } from './sky/hourWhere'
 import { wrapHour } from './sky/skyMath'
 import type { MeetSoFar, MeetStart, Terrain } from './Terrain'
 import type { Environment } from './Environment'
+import { activeTropicWhales } from './creatures/seaFauna/activeWhales'
+
+/** Offline, finishArrivalPlacement chooses the boat and camera after
+ * this wait. The destination alone tells us what must be ready. */
+export function prepareLinkVisit(start: LinkStart, terrain: Pick<Terrain, 'prepareGeckoVisit'>, placed?: Promise<void>) {
+  if (start.afloat) return Promise.resolve(placed).then(() => activeTropicWhales()?.prepareVisit())
+  if (start.geckoVisit) return Promise.resolve(placed).then(() => terrain.prepareGeckoVisit?.())
+  return placed
+}
 
 /** The normal frame updates flora and sunlight before the chase camera.
  * On the first draw that would sample the pad's horizon and longitude.

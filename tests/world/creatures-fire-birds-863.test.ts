@@ -133,6 +133,29 @@ function travel(hz:number) {
   return {measure,report}
 }
 
+it('hands a sidestep back to the Emberling’s own feet as a turn begins or a walk ends', () => {
+  const pack = planEmberlings(bank,seed), frames = birdFrames(pack,bank)
+  const leg = pack.groups[0].members[0].legs[2], dt = 1/60
+  const car = {id:8,x:5,y:0,z:0,radius:1,vx:-5,vz:0}
+  let worst = 0
+  for (const at of [leg.turn!.start,leg.start+leg.pre+leg.move+leg.post]) {
+    // Meet the change of stride on either foot, including mid swing.
+    for (let k=1;k<15;k++) {
+      const pass = birdEncounter(bank,0,2048)(at-k/10,[car])!
+      expect(pass).toBeDefined()
+      const feet = (t:number) => {
+        sampleBirds(bank,pack,2048,t,land,frames,pass)
+        const {body} = frames.walkers[0]
+        for (const f of body.feet) expect(f.y).toBeGreaterThanOrEqual(land(f.x,f.z)-1e-6)
+        return body.feet.map(f=>new T.Vector3(f.x-body.x,f.y-body.y,f.z-body.z))
+      }
+      const before = feet(at-dt/2)
+      feet(at+dt/2).forEach((p,i)=>{ worst=Math.max(worst,p.distanceTo(before[i])) })
+    }
+  }
+  expect(worst).toBeLessThan(.025)
+})
+
 it('keeps feet clear and flies over a vehicle parked on the walk, the perch or the orbit', () => {
   const plan = planEmberlings(bank,seed), frames = birdFrames(plan,bank)
   let crossings = 0, samples = 0

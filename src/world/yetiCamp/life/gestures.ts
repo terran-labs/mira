@@ -35,8 +35,8 @@ const signSteps = [
 ] as const
 
 /** A shallow dip separates strokes. A full turn here made the palm flash edge on and back. */
-function sign(hand: YetiHandGoal, t: number, child: boolean): number {
-  const amount = hold(t, 1, .14)
+function sign(hand: YetiHandGoal, t: number, child: boolean, strength: number): number {
+  const amount = strength * hold(t, 1, .14)
   if (!amount) return 0
   let step = 0
   while (step < signSteps.length - 1 && t > signSteps[step].end) step++
@@ -98,14 +98,15 @@ export function gestures(index: number, seconds: number, out: YetiCue, context: 
   const delay = speech ? speech.replyDelay : 2.3
   const lesson = !speech || (!speech.skipped && speech.meaning === 'visitor')
   const teacher = index === 0, child = index === 3
-  const teaching = lesson && teacher ? sign(out.right, (elapsed + .22) / (delay + .32), false) : 0
-  const reply = lesson && child ? sign(out.right, (elapsed - delay + .12) / 2, true) : 0
-  const watch = !lesson ? 0 : child ? -hold(elapsed + LOOK_UP, delay + LOOK_UP, .32)
-    : teacher ? hold(elapsed - delay + WATCH_BEFORE_REPLY, WATCH_DURATION, .45) : 0
-  const hello = speech ? (!speech.skipped && speech.meaning === 'welcome' && teacher ? hold(elapsed + .16, 2.1, .48) : 0)
-    : teacher ? hold(beat - 18, 2.6, .6) : 0
+  const strength = context.signWeight ?? 1
+  const teaching = lesson && teacher ? sign(out.right, (elapsed + .22) / (delay + .32), false, strength) : 0
+  const reply = lesson && child ? sign(out.right, (elapsed - delay + .12) / 2, true, strength) : 0
+  const watch = strength * (!lesson ? 0 : child ? -hold(elapsed + LOOK_UP, delay + LOOK_UP, .32)
+    : teacher ? hold(elapsed - delay + WATCH_BEFORE_REPLY, WATCH_DURATION, .45) : 0)
+  const hello = strength * (speech ? (!speech.skipped && speech.meaning === 'welcome' && teacher ? hold(elapsed + .16, 2.1, .48) : 0)
+    : teacher ? hold(beat - 18, 2.6, .6) : 0)
   if (hello) welcome(out.left, hello)
-  const praise = lesson && teacher ? hold(elapsed - delay - 1.4, .82, .4) : 0
+  const praise = lesson && teacher ? strength * hold(elapsed - delay - 1.4, .82, .4) : 0
   out.turn = weight * (.51 * watch + .08 * sin(.4 * local) - .21 * hello)
   out.tilt = weight * (.11 * watch + .05 * sin(.58 * local) - .09 * reply)
   out.nod = weight * (.08 * reach + .16 * praise - .09 * (reply + hello) + .1 * watch)
