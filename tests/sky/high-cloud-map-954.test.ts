@@ -17,7 +17,7 @@ import { HighCloudMap, atHigh, carried, farShare, fromMap, mapLayout, toMap, typ
 import { skyCloudMap } from '../../src/world/sky/skyParams'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 
-afterEach(() => { params.set(skyCloudMap.def.id, skyCloudMap.def.default); params.set(qualityProfile.def.id, qualityProfile.def.default) })
+afterEach(() => { params.set('terrain.look', params.get('terrain.look')!.def.default); params.set(skyCloudMap.def.id, skyCloudMap.def.default); params.set(qualityProfile.def.id, qualityProfile.def.default) })
 
 type V3 = [number, number, number]
 /** The way from an eye `eye` metres over the sea to a cloud `height` up, `x`, `z` metres away along the ground of a planet. */
@@ -76,10 +76,14 @@ describe("the map of High's clouds (#954)", () => {
       expect(shaderScopeErrors(vertex, fragment, lang), quad.name).toEqual([])
     }
     map.dispose()
+    // Not the default world: Volcanic has a sky of its own, and never this map.
+    params.set('terrain.look', 1)
     params.set(skyCloudMap.def.id, true)
     const sky = new AlienSkyMesh(), { vertex, fragment } = buildStages(sky, Builder)
     expect(shaderScopeErrors(vertex, fragment, lang), 'dome').toEqual([])
-    const cover = sky.getObjectByName('High cloud cover') as THREE.Mesh, drawn = buildStages(cover, Builder)
+    const cover = sky.getObjectByName('High cloud cover') as THREE.Mesh
+    expect(cover, 'the dome was built with the map').toBeDefined()
+    const drawn = buildStages(cover, Builder)
     expect(shaderScopeErrors(drawn.vertex, drawn.fragment, lang), 'cover').toEqual([])
     // At the clouds' own depth, or a hill before them would be painted over.
     expect(drawn.fragment).toMatch(lang === 'wgsl' ? /frag_depth/ : /gl_FragDepth/)

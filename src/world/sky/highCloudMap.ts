@@ -149,8 +149,9 @@ const placeNode = (d: N, lies: N): N => {
 const directionNode = (at: N, lies: N): N => {
   const r2: N = dot(at, at).toVar(), flat: N = float(1).div(r2.add(1)).toVar(), s: N = r2.min(1).toVar()
   const whole = lies.y.greaterThan(0.5).toVar()
-  const side = select(whole, sqrt(s.oneMinus()).mul(2).mul(sqrt(s.div(r2.max(1e-9)))), flat.mul(2)).toVar()
-  return vec3(at.x.mul(side), select(whole, s.mul(2).oneMinus(), r2.oneMinus().mul(flat)).mul(lies.x), at.y.mul(side))
+  const side: N = select(whole, sqrt(s.oneMinus()).mul(2).mul(sqrt(s.div(r2.max(1e-9)))), flat.mul(2)).toVar()
+  const up: N = select(whole, s.mul(2).oneMinus(), r2.oneMinus().mul(flat)).mul(lies.x)
+  return vec3(at.x.mul(side), up, at.y.mul(side))
 }
 /** About how far the clouds are toward a direction, from how far up or down their middle is: where nothing is known better. */
 const guessNode = (d: N, away: N): N => away.div(abs(d.y).max(0.12)).clamp(120, 1500)
