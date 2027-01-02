@@ -15,7 +15,8 @@ const cameras = [
     "beach": [964.9832739, -827.2084483, -0.9991622, -0.040925],
     "ridge": [-72, 472, 0.0854739, -0.9963404],
     "ford": [274.8741143, 439.6273328, 0.9832035, 0.1825129],
-    "edge": [-116.3296029, 451.9923612, -0.7660444, -0.6427876]
+    "edge": [311.661311, 648.771855, 0.64278761, 0.76604444],
+    "backup": [299.431658, 434.44577, 0.34202014, 0.93969262]
   },
   {
     "seed": 255104,
@@ -91,12 +92,14 @@ async function ticks(page, n) {
   await page.waitForFunction(t => window.mira.game.tick >= t, tick + n, { timeout: 120000 })
 }
 
+const edgeOnly = process.argv.includes('--edge-only')
 const report = []
 const browser = await chromium.launch({ channel:'chrome', headless:true, env:browserEnv(),
   args:['--enable-unsafe-webgpu','--use-angle=metal','--ignore-gpu-blocklist'] })
 try {
   for (const c of cameras) for (const mix of ['forest','garden','swell']) {
     const { seed } = c
+    if (edgeOnly && !c.backup) continue
     const page = await browser.newPage({ viewport:{width:1536,height:864},deviceScaleFactor:1 })
     const row = { seed,mix,frames:[],errors:[] }
     report.push(row)
@@ -121,10 +124,11 @@ try {
       },null,{timeout:120000})
       row.world = await page.evaluate(prepare,{seed,mix})
       console.log('World',seed,mix,row.world.backend,row.world.hit,row.world.trees)
-      for (const view of ['seat','beach','ridge','ford','edge']) for (const hour of [12,8]) {
+      const views = edgeOnly ? ['edge','backup'] : ['seat','beach','ridge','ford','edge']
+      for (const view of views) for (const hour of [12,8]) {
         const pose = await page.evaluate(({view,coords,hour}) => {
           window.mira.params.set('sun.timeOfDay',hour)
-          return window.country.place(view,coords)
+          return window.country.place(view === "backup" ? "edge" : view,coords)
         }, {view,coords:c[view],hour})
         await ticks(page,150)
         await page.waitForFunction(() => !window.mira.player.object.userData.materializing && !window.mira.shell.transitioning,null,{timeout:90000})
