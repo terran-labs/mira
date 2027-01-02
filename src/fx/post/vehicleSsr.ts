@@ -402,8 +402,8 @@ export function buildVehicleSsrLayerNode(
                   const fres = spec.rgb.add(vec3(1).sub(spec.rgb).mul(pow(float(1).sub(ndotv), float(5.0))))
                   // Match showroom.ts envGain scaling (paintGloss * probeLift * brushedLift).
                   const envScale = u.paintGloss.mul(select(isBrushed.greaterThan(0.5), float(2.38), float(1.22)))
-                  const rawDelta = hitCol.sub(probeEst).mul(fres).mul(envScale).mul(conf)
-                  const delta = max(min(rawDelta, vec3(4.0)), vec3(-2.0))
+                  const rawDelta: N = hitCol.sub(probeEst).mul(fres).mul(envScale).mul(conf)
+                  const delta: N = rawDelta.min(4.0).max(-2.0)
                   out.assign(vec4(delta, conf))
                 })
               })

@@ -260,12 +260,11 @@ export function applyBrushedSteel30X(
       const tintMul = panelTint.mul(grainTint)
         .mul(float(1.0).sub(seam.mul(0.42)))
         .mul(float(1.0).add(edgeMask.mul(0.10)))
-      out.assign(vec4(
-        mix(roughIn, brushedRough, act),
-        mix(metalIn, brushedMetal, act),
-        mix(float(1), tintMul, act),
-        patina.mul(act),
-      ))
+      const rOut: N = mix(roughIn, brushedRough, act)
+      const mOut: N = mix(metalIn, brushedMetal, act)
+      const tOut: N = mix(float(1), tintMul, act)
+      const pOut: N = patina.mul(act)
+      out.assign(vec4(rOut, mOut, tOut, pOut))
     })
     return out
   })(baseRoughness, baseMetalness, posFwSq, normalGrad, active).toVar()
