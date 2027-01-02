@@ -68,6 +68,7 @@ export interface BungeeVehicle {
   readonly gliderDeployed?: boolean
   readonly rig?: {
     setGrappleEquipped(on: boolean): void
+    setGrappleLoad?(load: number): void
     getGrappleMuzzleWorld(out: THREE.Vector3, target?: THREE.Vector3): THREE.Vector3
   }
   readonly isHoverboarding?: boolean
@@ -1681,6 +1682,9 @@ export class Bungee implements System {
     const look = this.look
     const owner = this.hooks.vehicleOf(c.owner)
     if (!owner || c.slot < 0) { look.hideCord(c.slot); return }
+    if (owner.kind === 'rey' && !owner.zorbed) {
+      owner.rig?.setGrappleLoad?.(!c.hook && c.mass > 0 ? c.pull / (c.mass * EARTH_G) : 0)
+    }
     // Drawn between the rendered (interpolated) vehicles, not the physics bodies, so the cord
     // stays anchored at any frame rate (outer Zorb shell when Zorbed #515, Jet COM or facing
     // nose/hitch for vehicle tows #475/#657, front nose for static/flora #452).

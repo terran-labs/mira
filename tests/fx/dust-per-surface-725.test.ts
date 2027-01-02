@@ -95,10 +95,10 @@ describe('dust-free surfaces give none (#725)', () => {
 })
 
 /** A stand-in of a registered vehicle: wheeled kinds report four grounded wheels, others hover low. */
-function standIn(kind: string) {
+function standIn(kind: string, board = false) {
   const object = new T.Group(), speed = 10
   let x = 0, z = 0
-  const hovers = kind === 'hovercraft' || kind === 'jet'
+  const hovers = board || kind === 'hovercraft' || kind === 'jet'
   const y = hovers ? 1.2 : 0.5
   const offsets = [[-1.1, -1.3], [1.1, -1.3], [-1.1, 1.3], [1.1, 1.3]]
   const contacts = offsets.map(() => ({ grounded: true, point: new T.Vector3(), normal: new T.Vector3(0, 1, 0), slip: 3 }))
@@ -108,8 +108,9 @@ function standIn(kind: string) {
     prevPos: new T.Vector3(), currPos: new T.Vector3(),
     input: { x: 0, y: 1, z: 1, brakes: false, special: false }, colors: { accent: '#40c0ff' },
     wheelsGrounded: hovers ? 0 : 4, wingsOpen: false, landedThisStep: false, landingImpact: 0,
-    liquidAir: () => (kind === 'hovercraft' ? 'cushion' : kind === 'jet' ? 'downwash' : null),
-    ...(hovers ? {} : { getWheelEffects() { contacts.forEach((c, i) => c.point.set(object.position.x + offsets[i][0], 0, object.position.z + offsets[i][1])); return contacts } }),
+    footfalls: 0, lastFootfall: { point: new T.Vector3(), facing: new T.Vector3(1, 0, 0), side: 1 },
+    liquidAir: () => (board || kind === 'hovercraft' ? 'cushion' : kind === 'jet' ? 'downwash' : null),
+    ...(hovers || kind === 'rey' ? {} : { getWheelEffects() { contacts.forEach((c, i) => c.point.set(object.position.x + offsets[i][0], 0, object.position.z + offsets[i][1])); return contacts } }),
     drive(dt: number) { x += speed * dt; object.position.set(x, y, z) },
   }
   object.position.set(x, y, z)
@@ -117,14 +118,24 @@ function standIn(kind: string) {
 }
 
 /** Drive a stand-in for two seconds over `terrain` and count the dust it raised. */
-function dustRaised(kind: string, terrain: Terrain): number {
+function dustRaised(kind: string, terrain: Terrain, board = false, local = true): number {
   const systems: System[] = [], camera = new T.PerspectiveCamera()
   const game = { scene: new T.Scene(), camera, frames: 0, renderer: { toneMappingExposure: 1 }, add(s: System) { systems.push(s); return s }, remove(s: System) { systems.splice(systems.indexOf(s), 1); s.dispose?.() } } as unknown as Game
-  const v = standIn(kind)
-  const detach = attachVehicleEffects(game, terrain, v as unknown as Vehicle, { local: true })
+  const v = standIn(kind, board)
+  const detach = attachVehicleEffects(game, terrain, v as unknown as Vehicle, { local })
   try {
-    const world = systems[0] as unknown as { dust: ParticleBatch; update(dt: number): void }
-    for (let i = 0; i < 40; i++) { v.drive(0.05); world.update(0.05) }
+    const world = systems[0] as unknown as { dust: ParticleBatch; postPhysics(): void; update(dt: number): void }
+    for (let i = 0; i < 40; i++) {
+      v.drive(0.05)
+      if (kind === 'rey' && !board) {
+        v.lastFootfall.point.set(v.object.position.x, 0, 0)
+        if (i % 5 === 0) v.footfalls++
+        v.landedThisStep = i === 10
+        v.landingImpact = v.landedThisStep ? 6 : 0
+        world.postPhysics()
+      }
+      world.update(0.05)
+    }
     return world.dust.emitted
   } finally {
     detach()
@@ -132,6 +143,25 @@ function dustRaised(kind: string, terrain: Terrain): number {
 }
 
 describe('every registered vehicle goes through the same lookup (#725)', () => {
+  it('keeps glass clean under tires, boots, landings and board wash on Fire (#2021)', () => {
+    for (const kind of ['buggy', 'rey']) for (const board of kind === 'rey' ? [false, true] : [false]) {
+      for (const local of [true, false]) {
+        expect(dustRaised(kind, ground(0, 'glass'), board, local)).toBe(0)
+        expect(dustRaised(kind, ground(0, 'dust'), board, local)).toBeGreaterThan(0)
+      }
+    }
+    expect(dustRaised('buggy', ground(5, 'glass'))).toBe(0)
+    expect(dustRaised('buggy', ground(0, 'track'))).toBeGreaterThan(0)
+    expect(dustRaised('buggy', ground(4, 'snow'))).toBeGreaterThan(0)
+  })
+
+  it('scales Fire dust by the loose fraction and keeps swept ridges clean', () => {
+    const amount = (cover: number) => dustSourceAt({ ...ground(0, 'dust'), fireSoilCoverAt: () => cover }, 0, 0, 0).amount
+    expect(amount(0)).toBe(0)
+    expect(amount(.8)).toBeGreaterThan(0)
+    expect(amount(.8)).toBeLessThan(amount(1))
+  })
+
   it('raises dust over dry sand and none on a cave floor or bare rock', () => {
     const DESERT = 1
     for (const { kind } of VEHICLE_KINDS) {
