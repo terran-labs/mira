@@ -1994,23 +1994,20 @@ export function lavaSurfaceAt(
   const half = size * 0.5
   const lake = lava.lake
   if (lake && lake.surface > y) {
-    const dx = size ? aroundTile(x - lake.x, size, half) : x - lake.x, dz = size ? aroundTile(z - lake.z, size, half) : z - lake.z
-    if (dx * dx + dz * dz < sq(lake.radius)) { y = lake.surface; if (hit) hit.liquid = lake.liquid }
+    if (insidePool(lake, x, z, size, half)) { y = lake.surface; if (hit) hit.liquid = lake.liquid }
   }
   const pools = lava.pools
   for (let i = 0; i < pools.length; i++) {
     const p = pools[i]
     if (!(p.surface > y)) continue
-    const dx = size ? aroundTile(x - p.x, size, half) : x - p.x, dz = size ? aroundTile(z - p.z, size, half) : z - p.z
-    if (dx * dx + dz * dz < sq(p.radius)) { y = p.surface; if (hit) hit.liquid = p.liquid }
+    if (insidePool(p, x, z, size, half)) { y = p.surface; if (hit) hit.liquid = p.liquid }
   }
   const lavaRivers = lava.rivers
   for (let ri = 0; ri < lavaRivers.length; ri++) {
     const r = lavaRivers[ri]
     const source = r.source
     if (source && source.surface > y) {
-      const dx = size ? aroundTile(x - source.x, size, half) : x - source.x, dz = size ? aroundTile(z - source.z, size, half) : z - source.z
-      if (dx * dx + dz * dz < sq(source.radius)) { y = source.surface; if (hit) hit.liquid = source.liquid }
+      if (insidePool(source, x, z, size, half)) { y = source.surface; if (hit) hit.liquid = source.liquid }
     }
     const b = r.bounds
     const w = r.width * 0.5
@@ -2127,63 +2124,84 @@ export function liquidFlowAt(
   out.z = 0
   if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(maxSpeed)) return out
   let best = -Infinity
+  const size = lava.size !== undefined && lava.size > 0 ? lava.size : 0
+  const half = size * 0.5
   const lavaRivers = lava.rivers
   for (let ri = 0; ri < lavaRivers.length; ri++) {
     const r = lavaRivers[ri]
     const b = r.bounds
     const w = r.width * 0.5
-    if (x < b.minX - w || x > b.maxX + w || z < b.minZ - w || z > b.maxZ + w) continue
-    const index = compileRiverPoints(r.points)
-    const segCount = index.segCount
-    if (segCount === 0) continue
-    const topBounds = index.topBounds
-    const subBounds = index.subBounds
-    const segs = index.segs
-    const subCount = subBounds.length >> 2
-    const topCount = topBounds.length >> 2
-    const w2 = w * w
-    for (let tc = 0; tc < topCount; tc++) {
-      const to = tc << 2
-      if (x < topBounds[to] - w || x > topBounds[to + 1] + w || z < topBounds[to + 2] - w || z > topBounds[to + 3] + w) continue
-      const subStart = tc << 2
-      const subEnd = subStart + 4 < subCount ? subStart + 4 : subCount
-      for (let sc = subStart; sc < subEnd; sc++) {
-        const bo = sc << 2
-        if (x < subBounds[bo] - w || x > subBounds[bo + 1] + w || z < subBounds[bo + 2] - w || z > subBounds[bo + 3] + w) continue
-        const sStart = sc << 4
-        const sEnd = sStart + RIVER_SUB_CHUNK < segCount ? sStart + RIVER_SUB_CHUNK : segCount
-        for (let s = sStart; s < sEnd; s++) {
-          const o = s << 4
-          if (x < segs[o] - w || x > segs[o + 1] + w || z < segs[o + 2] - w || z > segs[o + 3] + w) continue
-          const len2 = segs[o + 10]
-          if (len2 <= 0) continue
-          const ax = segs[o + 4], az = segs[o + 5], dx = segs[o + 8], dz = segs[o + 9]
-          let t = ((x - ax) * dx + (z - az) * dz) / len2
-          t = t < 0 ? 0 : t > 1 ? 1 : t
-          if (sq(ax + dx * t - x) + sq(az + dz * t - z) >= w2) continue
-          const sy = segs[o + 6] + segs[o + 7] * t
-          if (sy <= best) continue
-          best = sy
-          const speed = frozenDefault && (r.liquid ?? frozenDefault) === 'water' ? 0 : riverSpeed(segs[o + 14], maxSpeed)
-          out.x = segs[o + 12] * speed
-          out.z = segs[o + 13] * speed
-        }
-      }
+    // Keep the river continuous in its own coordinates, as in lavaSurfaceAt.
+    // A long river can meet the same query on more than one tile.
+    const reachX = size > 0 && (b.minX - w < -half || b.maxX + w > half) ? 1 : 0
+    const reachZ = size > 0 && (b.minZ - w < -half || b.maxZ + w > half) ? 1 : 0
+    for (let ix = -reachX; ix <= reachX; ix++) for (let iz = -reachZ; iz <= reachZ; iz++) {
+      const px = x + ix * size, pz = z + iz * size
+      if (px < b.minX - w || px > b.maxX + w || pz < b.minZ - w || pz > b.maxZ + w) continue
+      best = riverFlowAt(r, px, pz, w, best, maxSpeed, out, frozenDefault)
     }
   }
   // Lake and pools are still: a higher still surface there overrides the river.
   if (best > -Infinity) {
     const lake = lava.lake
-    if (lake && lake.surface > best && sq(x - lake.x) + sq(z - lake.z) < sq(lake.radius)) { out.x = 0; out.z = 0 }
+    if (lake && lake.surface > best && insidePool(lake, x, z, size, half)) { out.x = 0; out.z = 0 }
     const pools = lava.pools
     for (let i = 0; i < pools.length; i++) {
       const p = pools[i]
-      if (p.surface > best && sq(x - p.x) + sq(z - p.z) < sq(p.radius)) { out.x = 0; out.z = 0 }
+      if (p.surface > best && insidePool(p, x, z, size, half)) { out.x = 0; out.z = 0 }
     }
     for (let i = 0; i < lavaRivers.length; i++) {
       const s = lavaRivers[i].source
-      if (s && s.surface > best && sq(x - s.x) + sq(z - s.z) < sq(s.radius)) { out.x = 0; out.z = 0 }
+      if (s && s.surface > best && insidePool(s, x, z, size, half)) { out.x = 0; out.z = 0 }
     }
   }
   return out
+}
+
+function insidePool(p: LavaPool, x: number, z: number, size: number, half: number): boolean {
+  const dx = size ? aroundTile(x - p.x, size, half) : x - p.x
+  const dz = size ? aroundTile(z - p.z, size, half) : z - p.z
+  return dx * dx + dz * dz < sq(p.radius)
+}
+
+function riverFlowAt(r: LavaRiver, x: number, z: number, w: number, best: number, maxSpeed: number,
+  out: { x: number; z: number }, frozenDefault?: 'water' | 'lava'): number {
+  const index = compileRiverPoints(r.points)
+  const segCount = index.segCount
+  if (segCount === 0) return best
+  const topBounds = index.topBounds
+  const subBounds = index.subBounds
+  const segs = index.segs
+  const subCount = subBounds.length >> 2
+  const topCount = topBounds.length >> 2
+  const w2 = w * w
+  for (let tc = 0; tc < topCount; tc++) {
+    const to = tc << 2
+    if (x < topBounds[to] - w || x > topBounds[to + 1] + w || z < topBounds[to + 2] - w || z > topBounds[to + 3] + w) continue
+    const subStart = tc << 2
+    const subEnd = subStart + 4 < subCount ? subStart + 4 : subCount
+    for (let sc = subStart; sc < subEnd; sc++) {
+      const bo = sc << 2
+      if (x < subBounds[bo] - w || x > subBounds[bo + 1] + w || z < subBounds[bo + 2] - w || z > subBounds[bo + 3] + w) continue
+      const sStart = sc << 4
+      const sEnd = sStart + RIVER_SUB_CHUNK < segCount ? sStart + RIVER_SUB_CHUNK : segCount
+      for (let s = sStart; s < sEnd; s++) {
+        const o = s << 4
+        if (x < segs[o] - w || x > segs[o + 1] + w || z < segs[o + 2] - w || z > segs[o + 3] + w) continue
+        const len2 = segs[o + 10]
+        if (len2 <= 0) continue
+        const ax = segs[o + 4], az = segs[o + 5], dx = segs[o + 8], dz = segs[o + 9]
+        let t = ((x - ax) * dx + (z - az) * dz) / len2
+        t = t < 0 ? 0 : t > 1 ? 1 : t
+        if (sq(ax + dx * t - x) + sq(az + dz * t - z) >= w2) continue
+        const sy = segs[o + 6] + segs[o + 7] * t
+        if (sy <= best) continue
+        best = sy
+        const speed = frozenDefault && (r.liquid ?? frozenDefault) === 'water' ? 0 : riverSpeed(segs[o + 14], maxSpeed)
+        out.x = segs[o + 12] * speed
+        out.z = segs[o + 13] * speed
+      }
+    }
+  }
+  return best
 }
