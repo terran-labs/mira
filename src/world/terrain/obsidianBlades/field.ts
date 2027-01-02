@@ -8,7 +8,7 @@ import { markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import type { TerrainStaticObstacle } from '../../Terrain'
 import type { RockShell } from '../graniteBoulders/rockShell'
-import { type Bounds, ObsidianDraw, packObsidian } from './draw'
+import { type Bounds, ObsidianDraw, packObsidian, type ShelfGround } from './draw'
 import type { GlassSources } from './ember'
 import { length2D } from '../noise'
 import { type GroundTiles, sameValue } from '../groundTiles'
@@ -57,11 +57,13 @@ export class ObsidianField implements System {
   private reach = Infinity
   private moverCoords = new Float64Array(0)
 
-  constructor(scene: Scene, private readonly world: RAPIER.World, private readonly camera: Camera) {
+  constructor(scene: Scene, private readonly world: RAPIER.World, private readonly camera: Camera, private readonly ground?: ShelfGround) {
     this.group.name = 'Obsidian'
     freezeMatrix(this.group)
     scene.add(this.group)
   }
+
+  refreshGround() { this.draw?.refreshGround() }
 
   get active() { return this.sites.length > 0 }
   get stats() { return this.draw?.stats }
@@ -141,7 +143,7 @@ export class ObsidianField implements System {
       sites.push({ plan: s, x: s.x, z: s.z, radius: length2D(s.width / 2 + 6, s.length + 3),
         topY: s.ground + s.rise, bottom: s.ground - 2, shelf: true, dx: 0, dz: 0, solids: [] })
       contacts.push([capCollider(cap)])
-      shapes.push([capGeometry([s], heightAt, cap), capGeometry([s], heightAt, distantCap(cap))])
+      shapes.push([capGeometry([s], heightAt, cap, !!this.ground), capGeometry([s], heightAt, distantCap(cap), !!this.ground)])
       yield
     }
 
@@ -170,7 +172,7 @@ export class ObsidianField implements System {
     // Keep the previous terrain solid until its successor is complete.
     // A cancelled entry must leave no colliders in the physics world.
     // Build the materials separately from enabling all the new hulls.
-    const staged = packed && !reuse ? new ObsidianDraw(sites, packed) : undefined
+    const staged = packed && !reuse ? new ObsidianDraw(sites, packed, this.ground) : undefined
     try {
       if (staged) yield
       for (let i = 0; i < sites.length; i++) {

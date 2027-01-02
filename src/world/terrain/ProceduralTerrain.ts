@@ -188,7 +188,7 @@ import { leadsMoveBears } from '../creatures/glacialFauna/habitat'
 import { Keepsakes } from '../creatures/keepsakes'
 import { hasGlacialBasin } from './worldTraits'
 import { TREE_STRIDE, forestOccupancy, plannedTrees, plantSpread } from './forest'
-import { SceneryOccupancy } from './sceneryOccupancy'
+import { reserveLaunch, SceneryOccupancy } from './sceneryOccupancy'
 import { Volcanics } from './volcanics'
 import { activeVehicles, type Vehicle } from '../../vehicles/Vehicle'
 import { groundColour } from '../../vehicles/effects/groundTone'
@@ -379,6 +379,7 @@ export class ProceduralTerrain implements Terrain {
     this.clip = null
     this.meshes = this.makeMeshes()
     this.caverns?.refreshGroundMaterial()
+    this.obsidian?.refreshGround()
     this.refreshMarsGround()
     this.rtin?.refreshMaterial()
     if (this.lod) this.meshes.setLodDistances(...this.lod)
@@ -605,6 +606,7 @@ export class ProceduralTerrain implements Terrain {
     // Both the first home and the walks on today's ground keep off the whole way, including the causeways.
     const archWay = data.worldArch && archClearingDiscs(data.worldArch)
     if (archWay) for (const disc of archWay) solid.register({ ...disc, clearance: 0, category: 'worldArch' })
+    for (const shelf of data.fireShelves ?? []) if (shelf.corridor) reserveLaunch(solid, shelf.corridor)
     const natural = (x: number, z: number, r: number) => !forest.overlaps(x, z, r) && !solid.overlaps(x, z, r)
     this.faunaClear = (x: number, z: number, r: number) => natural(x, z, r) && !builtOn(data, x, z, r)
     // Reserve both paths and the glass for herd planning even if the host hides the plates, and as the world was
@@ -629,6 +631,7 @@ export class ProceduralTerrain implements Terrain {
     if (world.bladeClusters?.length || world.fireShelves?.length || world.lava?.rivers?.some(r => r.glassLips?.length)) {
       yield
       originalSolids ??= new SceneryOccupancy(world.size)
+      for (const shelf of world.fireShelves ?? []) if (shelf.corridor) reserveLaunch(originalSolids, shelf.corridor)
       for (const rock of obsidianObstacles(world.bladeClusters ?? [], world.fireShelves ?? [], world.lava?.rivers)) {
         originalSolids.register({ ...rock, clearance: 0, category: 'rock' })
       }
@@ -995,7 +998,9 @@ export class ProceduralTerrain implements Terrain {
       return
     }
     const { game, sampler } = this
-    const field = this.obsidian ??= game.add(new ObsidianField(game.scene, game.world, game.camera), 'Obsidian')
+    const field = this.obsidian ??= game.add(new ObsidianField(game.scene, game.world, game.camera, () => ({
+      material: this.clip?.look.material ?? this.look.material, clipmap: !!this.clip,
+    })), 'Obsidian')
     const sea = this.seaHere()
     yield* field.rebuildSteps(bladeClusters ?? [], fireShelves ?? [], (x, z) => sampler.heightAt(x, z), size, this.data.lava ? {
       cell: this.data.cell, lava: this.data.lava, rivers: this.waterRivers(sea), fissures: this.data.fireFissures, sea,

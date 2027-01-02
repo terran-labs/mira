@@ -38,6 +38,7 @@ export interface Bounds {
   radius: number
   topY: number
   bottom: number
+  shelf?: boolean
   fall?: Fall
 }
 
@@ -152,14 +153,17 @@ function copySpan(from: Packed, p: Span, to: Packed, vertex: number, first: numb
   for (let i = 0; i < p.count; i++) to.source[first + i] = from.source[p.first + i] - p.vertex + vertex
 }
 
-/** The shelves and every level of every blade share one opaque draw.
- * Shadows use their own index list on the same position buffer. */
+export type ShelfGround = () => { material: Material; clipmap: boolean }
+
+/** All sites share positions and a single shadow draw. Select the caps
+ * into one terrain draw so they can use the already bound ground pack. */
 export class ObsidianDraw {
   private shapes: Span[][]
   private spare: Span[][] = []
   private levels: LodField
   private readonly colour: Selection
   private readonly shadow: Selection
+  private readonly caps?: Selection
   private readonly fade?: BufferAttribute
   private readonly position: BufferAttribute
   private readonly frustum = new Frustum()
@@ -168,7 +172,7 @@ export class ObsidianDraw {
   readonly meshes: Mesh<BufferGeometry, Material>[]
   readonly stats = { triangles: 0, shadowTriangles: 0, draws: 0 }
 
-  constructor(private sites: Bounds[], private packed: Packed) {
+  constructor(private sites: Bounds[], private packed: Packed, private readonly ground?: ShelfGround) {
     this.levels = new LodField(OBSIDIAN_LOD, sites.length)
     const masked = solidMask(resolvedQualityProfile() === 'mobile')
     const { geometry: g, source, shapes } = packed
@@ -188,6 +192,33 @@ export class ObsidianDraw {
     this.shadow.mesh.layers.set(PLANT_SHADOW_LAYER)
     this.shadow.mesh.castShadow = true
     this.meshes = [this.colour.mesh, this.shadow.mesh]
+    if (ground) {
+      const caps = new BufferGeometry().setAttribute('position', this.position)
+      this.caps = new Selection(source, caps, ground().material)
+      this.caps.mesh.name = 'Obsidian launch lips'
+      this.caps.mesh.receiveShadow = true
+      this.meshes.push(this.caps.mesh)
+      this.refreshGround()
+    }
+  }
+
+  refreshGround() {
+    if (!this.caps || !this.ground) return
+    const mesh = this.caps.mesh
+    const { material, clipmap } = this.ground()
+    const g = mesh.geometry, shared = this.packed.geometry
+    mesh.material = material
+    mesh.userData.clipmapInset = clipmap ? 4 : 0
+    // Match the ground vertex layout exactly to reuse its pipeline.
+    if (clipmap) {
+      g.deleteAttribute('normal').deleteAttribute('road').deleteAttribute('volcanic')
+      g.setAttribute('insetFrame', shared.getAttribute('fracture'))
+    } else {
+      g.deleteAttribute('insetFrame')
+      g.setAttribute('normal', shared.getAttribute('normal'))
+      g.setAttribute('road', new BufferAttribute(new Float32Array(this.position.count).fill(1024), 1))
+      g.setAttribute('volcanic', new BufferAttribute(new Float32Array(this.position.count).fill(1), 1))
+    }
   }
 
   /** Sculpting normally changes only heights. A placed piece can also
@@ -243,7 +274,7 @@ export class ObsidianDraw {
       first += p.count
       return span
     }))
-    return new ObsidianDraw(sites, next)
+    return new ObsidianDraw(sites, next, this.ground)
   }
 
   private wrap(span: Span, dx: number, dz: number) {
@@ -276,6 +307,7 @@ export class ObsidianDraw {
     const budget = qualityBudget()
     this.frustum.setFromProjectionMatrix(this.view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
     this.colour.begin()
+    this.caps?.begin()
     this.shadow.begin()
     this.levels.begin()
     for (let i = 0; i < this.sites.length; i++) {
@@ -302,21 +334,26 @@ export class ObsidianDraw {
       const k = Math.min(parts.length - 1, this.levels.step(i, metric, dt, reaches))
       const from = Math.min(parts.length - 1, this.levels.from[i])
       const mix = this.levels.mix[i]
-      if (this.fade && mix < 1 && from !== k) {
+      if (s.shelf && this.caps) {
+        // Both resolutions have the same deck. Never draw it twice.
+        const cap = parts[mix < .5 ? from : k]
+        this.wrap(cap, dx, dz)
+        this.caps.add(cap)
+      } else if (this.fade && mix < 1 && from !== k) {
         this.show(parts[from], dx, dz, lodFadeValue(mix, true))
         this.show(parts[k], dx, dz, lodFadeValue(mix, false))
       } else this.show(parts[k], dx, dz, 1)
     }
-    this.stats.triangles = this.colour.finish()
+    this.stats.triangles = this.colour.finish() + (this.caps?.finish() ?? 0)
     this.stats.shadowTriangles = this.shadow.finish()
-    this.stats.draws = Number(this.colour.mesh.visible) + Number(this.shadow.mesh.visible)
+    this.stats.draws = Number(this.colour.mesh.visible) + Number(this.shadow.mesh.visible) + Number(!!this.caps?.mesh.visible)
   }
 
   dispose() {
     for (const mesh of this.meshes) {
       mesh.removeFromParent()
       mesh.geometry.dispose()
-      mesh.material.dispose()
+      if (mesh !== this.caps?.mesh) mesh.material.dispose()
       retire(mesh)
     }
   }
