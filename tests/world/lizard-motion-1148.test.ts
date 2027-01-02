@@ -6,6 +6,13 @@ import { randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { basilisk, scales } from '../../src/world/creatures/drylandFauna/lizards/model'
 import { newPose, sit, stand, type Move } from '../../src/world/creatures/drylandFauna/lizards/motion'
 import { chaseSeconds, period, play, runStart, schedule } from '../../src/world/creatures/drylandFauna/lizards/games'
+import { territories, world } from '../../src/world/creatures/drylandFauna/lizards/habitat'
+import { sunDayLength } from '../../src/world/sky/dayParams'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { PLANETS } from '../../src/world/planetRecipes'
+import { faunaGround } from '../../src/world/terrain/faunaGround'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { sharedTerrain } from './sharedTerrain'
 import { inspect } from '../../src/world/creatures/drylandFauna/lizards/traffic'
 
 const dt=1/60, seed=373048
@@ -94,4 +101,97 @@ it('reaches for the board while the arms are still balancing',()=>{
     ride:.25,grip:t*t,hold:0,turn:0,length:1.25,seated:0,
   })
   expect(step(reach(0),reach(dt))).toBeLessThan(.025)
+})
+
+// A smooth change of angle alone can still put the snout through the
+// ramp. Follow the actual bones on both banks for a day. Also give each
+// animal both crossings at 60 Hz, including those that stay home today.
+it.each([373048,558900,907400])('keeps the head, chest and hands above the ramp and sand on Desert %i',seed=>{
+  const data=sharedTerrain(seed,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
+  const sampler=new HeightSampler(data), {stillWater}=faunaGround(sampler,0)
+  const ground=(x:number,z:number)=>sampler.heightAt(x,z)
+  const sites=drain(territories({data,sampler,stillWater,liquidHeightAt:stillWater}))
+  expect(sites).toHaveLength(2)
+  const parts=['head','lower jaw','ribs','left fore paw','right fore paw'].map(n=>root.getObjectByName(n)!)
+  parts.push(rig.jaw)
+  const worst=()=>parts.map(()=>({depth:-Infinity,at:''}))
+  const stone=worst(), sand=worst()
+  const tail=Array.from({length:7},(_,i)=>root.getObjectByName('whip '+i)!)
+  const tip=new T.Group()
+  tip.position.x=-8.4
+  tip.name='tail tip'
+  rig.tailTip.add(tip)
+  tail.push(tip)
+  let lowest=Infinity, joint=''
+  const point=new T.Vector3(), p=newPose(), saved=sunDayLength.value
+  let samples=0
+  try {
+    sunDayLength.value=720
+    for(const site of sites) {
+      const game=schedule(site.seed,site,data.size)
+      const {rock}=game
+      const check=(m:Move,i:number,t:number)=>{
+        const size=game.pack[i].coat.size
+        stand(p,site,m,t+i*.029,ground,stillWater,undefined,rock,size)
+        // Express the rig in the local coordinates of the ramp.
+        root.position.set(m.u,p.y,m.v)
+        root.rotation.y=-m.heading
+        root.scale.setScalar(size)
+        rig.pose(p,undefined,undefined,ground)
+        root.updateMatrixWorld(true)
+        for(const [j,part] of parts.entries()) {
+          point.setFromMatrixPosition(part.matrixWorld)
+          const at=world(site,point.x,point.z)
+          const h=rock.topAt(point.x,point.z)
+          const ramp=h===undefined ? -Infinity : site.y+h
+          const soil=ground(at.x,at.z)
+          const worst=ramp>=soil ? stone : sand
+          const depth=Math.max(soil,ramp)-point.y
+          if (!Number.isFinite(depth)) throw Error(part.name)
+          if (depth>worst[j].depth) worst[j]={depth,at:[site.slot,i,t.toFixed(3),m.stage,m.u.toFixed(2),m.v.toFixed(2)].join('/')}
+        }
+        for (const bone of tail) {
+          point.setFromMatrixPosition(bone.matrixWorld)
+          const at=world(site,point.x,point.z)
+          const gap=point.y-ground(at.x,at.z)
+          if (gap<lowest) {
+            lowest=gap
+            joint=[site.slot,i,t.toFixed(3),bone.name].join('/')
+          }
+        }
+        samples++
+      }
+      for(let frame=0;frame<720*4;frame++) {
+        const t=first+frame/4
+        play(game,t).moves.forEach((m,i)=>check(m,i,t))
+      }
+      const crossing=first+96.35
+      check(play(game,crossing).moves[1],1,crossing)
+      const {head,foot}=rock.ramp
+      for(const {id} of game.pack) for(const sign of [1,-1]) {
+        const start=sign===1 ? head.u-.46 : foot.u+.46
+        for(let n=0;n*dt*.5<foot.u-head.u+.92;n++) {
+          const m=sit(start+sign*n*dt*.5,0,sign===1 ? 0 : Math.PI)
+          m.speed=.5
+          check(m,id,first+n*dt)
+        }
+      }
+    }
+  } finally {
+    sunDayLength.value=saved
+    tip.removeFromParent()
+    root.scale.setScalar(1)
+    root.position.set(0,0,0)
+    root.rotation.y=0
+  }
+  console.info('Lowest tail over sand',seed,(lowest*1000).toFixed(3),'mm',joint)
+  expect(lowest).toBeGreaterThanOrEqual(0)
+  for (const [surface,probes] of [['stone',stone],['sand',sand]] as const) {
+    console.info('Desert clearance',seed,samples,surface,parts.map((b,i)=>
+      b.name+' '+(Math.max(0,probes[i].depth)*1000).toFixed(2)+' mm '+probes[i].at).join(', '))
+    // Stone permits one millimetre. On sand a paw must never go deeper
+    // than on the live build at the same pose. Require zero penetration
+    // apart from roundoff, so even a previously clear paw stays clear.
+    expect(Math.max(...probes.map(w=>w.depth))).toBeLessThan(surface==='stone' ? .001 : 1e-6)
+  }
 })

@@ -4,7 +4,7 @@ import { animalOutput } from '../../../../fx/post/animalHistory'
 import { lampsAsPainted } from '../../../../vehicles/effects/lampDarkGround'
 import { nightVisNode } from '../../../terrain/bioGlow'
 import { useAnimalLight } from '../../worldFauna/coatLight'
-import { color, joint, mix, scenery, Sculpt, sides, smooth, type Coat } from '../../worldFauna/sculpt'
+import { color, joint, mix, scenery, Sculpt, sides, smooth, type Coat, type Ground } from '../../worldFauna/sculpt'
 import { fixed, strand } from '../../worldFauna/skin'
 import { dark, eyes, leg, milk, onSand, paw, skeleton, socket, V } from '../models/skeleton'
 import type { Pose } from './motion'
@@ -136,8 +136,46 @@ export function basilisk(root: T.Group, rider=false) {
   }
   const fade=new PoseFade([hip,ribs,neck,head,...tail],[hip.position])
   const contact=rider ? boardPose(root,frame,head) : undefined
-  const shoulder=V()
-  function pose(p: Pose, handling?:Handling, t?:number) {
+  const shoulder=V(), palm=V()
+  function beneath(floor:NonNullable<Pose['palmGround']>,cm:number,x:number,y:number,z:number) {
+    palm.set(x,y,z).multiplyScalar(cm).applyQuaternion(frame.quaternion)
+    return floor(palm.x,palm.z)-palm.y
+  }
+  const base=V(), link=V(), offset=V(), axis=V()
+  const fromHip=new T.Quaternion(), chain=new T.Quaternion()
+  // When the chest follows the ramp, the thin end of the tail may
+  // still be over level sand. Bend at its root, retaining the sideways
+  // swing and the spacing of the joints. Work in the level heading frame.
+  function clearSand(p:Pose,ground:Ground) {
+    const cm=frame.scale.x*root.scale.x, c=Math.cos(p.yaw), s=Math.sin(p.yaw)
+    fromHip.multiplyQuaternions(frame.quaternion,hip.quaternion)
+    base.copy(hip.position).applyQuaternion(frame.quaternion)
+      .add(link.copy(tail[0].position).applyQuaternion(fromHip)).multiplyScalar(cm)
+    chain.copy(fromHip)
+    offset.set(0,0,0)
+    let lift=0
+    for (let i=0;i<tail.length;i++) {
+      chain.multiply(tail[i].quaternion)
+      // Include the taper beyond the last joint, down to the tip.
+      offset.add(link.set(i+1<tail.length ? tail[i+1].position.x : -8.4,0,0).applyQuaternion(chain).multiplyScalar(cm))
+      const back=-offset.x, height=offset.y
+      if (back<=0) continue
+      const reach=Math.hypot(back,height), angle=Math.atan2(height,back)
+      const z=base.z+offset.z
+      for (let pass=0;pass<3;pass++) {
+        const x=base.x-reach*Math.cos(angle+lift)
+        const sand=ground(p.x+c*x+s*z,p.z-s*x+c*z)
+        const need=sand-root.position.y-base.y+cm*(.24+.4*(tail.length-1-i))
+        if (need<=reach*Math.sin(angle+lift)) break
+        lift=Math.asin(Math.min(1,need/reach))-angle
+      }
+    }
+    if (lift>0) {
+      axis.set(0,0,1).applyQuaternion(fromHip.invert())
+      tail[0].quaternion.premultiply(chain.setFromAxisAngle(axis,-lift))
+    }
+  }
+  function pose(p: Pose, handling?:Handling, t?:number, ground?:Ground) {
     onSand(frame,p)
     const {hold=0,ride=0,turn=0,grip=0,seated=0}=handling??{}
     // Construction and covered poses never become the previous visible pose.
@@ -188,6 +226,7 @@ export function basilisk(root: T.Group, rider=false) {
     }
     if (t!==undefined) fade.carry()
     if (contact && handling?.board) contact.fit(p,handling,handling.board)
+    if (ground && (!p.onStone || p.palmGround) && !curl && !p.climb && ride<1) clearSand(p,ground)
     if (contact && ride) contact.balance(hip,tail,ride,lean)
     for (const l of legs) {
       const legPhase = l.side*(l.fore ? -1 : 1)
@@ -215,6 +254,22 @@ export function basilisk(root: T.Group, rider=false) {
           wrist+((hang ? -.89 : 0)-wrist)*curl,yaw+(l.side*(hang ? -1.53 : .47)-yaw)*curl,
           pole+(.86-pole)*curl,under+((hang ? -.84 : -.16)-under)*curl)
       } else if (l.fore) {
+        // A running palm can land beyond the plane fitted to the feet.
+        // Lift it vertically in world space before solving the elbow.
+        const floor=p.palmGround
+        if (floor && !ride && !hold) {
+          const cm=frame.scale.x*root.scale.x, c=Math.cos(wrist), s=Math.sin(wrist)
+          // The middle finger reaches 5 cm. The two outer fingers
+          // straddle a ridge even when the palm itself is clear.
+          const gap=Math.max(beneath(floor,cm,x,y,z),beneath(floor,cm,x+5*c,y+5*s,z),
+            beneath(floor,cm,x+2.72*c,y+2.72*s,z-3.08),beneath(floor,cm,x+2.72*c,y+2.72*s,z+3.08))-p.y
+          if (gap>0) {
+            const dy=gap/(cm*Math.hypot(1,p.slopeX,p.slopeZ))
+            x+=dy*p.slopeX
+            y+=dy
+            z+=dy*p.slopeZ
+          }
+        }
         // The grip starts while the arms are still balancing. Reach
         // from that pose, not from the feet of a walking lizard.
         if (ride) {

@@ -28,6 +28,7 @@ describe('individual Rust Tumblers (#1746)', () => {
       const next = { ...newTumblerState(), x: 8, y: bank(8) }
       next.slope = tumblerSlope(next, bank)
       followRoll(next, from, heading, [], dt, bank)
+      expect(next.y).toBeCloseTo(bank(next.x), 8)
       expect(next.slope).toBeCloseTo(tumblerSlope(next, bank), 8)
       Object.assign(from, { x: next.x, y: next.y, z: next.z })
       heading = next.yaw
