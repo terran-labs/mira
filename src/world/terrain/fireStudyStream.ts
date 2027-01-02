@@ -169,6 +169,35 @@ export function makeStudyRiver(d: TerrainData, floor: Floor) {
     crossings: crossings.map((t) => points[distances.findIndex((a) => a >= t)]),
   })
 
+  // Estimate curvature over about 40 m, longer than a single cell
+  // wobble. Keep the hollow of the bend and both approaches to each
+  // ford clear. The outward normal points towards the eroded wall.
+  const bends = []
+  for (let j = 5; j < points.length - 5; j++) {
+    const p = points[j],
+      a = points[j - 5],
+      b = points[j + 5],
+      distance = distances[j]
+    if (distance < 44 || run - distance < 69 || crossings.some((t) => Math.abs(distance - t) < 58)) continue
+    const u = b.x - a.x,
+      v = b.z - a.z,
+      length = length2D(u, v)
+    if (!length) continue
+    const bow = ((p.z - a.z) * u - (p.x - a.x) * v) / length
+    const side = bow < 0 ? -1 : 1
+    const dx = (-side * v) / length,
+      dz = (side * u) / length
+    const k = at(p.x + 20 * dx, p.z + 20 * dz)
+    if (space[k] < 12 || quiet[k] < 12) continue
+    bends.push({ ...p, dx, dz, side, distance, bend: Math.abs(bow) })
+  }
+  bends.sort((a, b) => b.bend - a.bend)
+  for (const { bend, ...bank } of bends) {
+    if (country.banks.length === 4 || bend < 0.8) break
+    if (country.banks.some((p) => gap(p, bank) < 76)) continue
+    country.banks.push({ ...bank, rise: Math.min(6.4, 4.7 + 0.25 * bend) })
+  }
+
   // One write per vertex, using the nearest projected stream segment.
   // The two fords rise to 36 cm below the free surface.
   const end = points[points.length - 1],
@@ -194,21 +223,39 @@ export function makeStudyRiver(d: TerrainData, floor: Floor) {
       if (reach[k] === 60) cells.push(k)
       reach[k] = r
       water[k] = a.y + t * (p.y - a.y)
-      along[k] = distances[j - 1] + t * len
+      along[k] = (u * z < v * x ? -1 : 1) * (distances[j - 1] + t * len)
     })
   }
   for (const k of cells) {
     const r = reach[k],
-      u = along[k],
+      u = Math.abs(along[k]),
       q = water[k]
     if (!free[k] || road[k] < 12 || quiet[k] === 0) continue
     const ford = 1 - smoothstep(8, 26, Math.min(Math.abs(u - crossings[0]), Math.abs(u - crossings[1])))
     const depth = 1.67 - 1.31 * ford
     const f = Math.min(1, r / halfWidth)
     let y = q - depth * (1 - f * f) + Math.max(0, r - halfWidth) * (0.28 - 0.14 * ford)
+    const clear = smoothstep(0, 19, quiet[k]) * smoothstep(12, 24, road[k]) * free[k]
+    const original = h[k]
+    y = original + (y - original) * smoothstep(44, 11, r)
+    // The same projection feeds both banks. Leave the bed, its adjacent
+    // triangles and the crossing grades alone. Round the upstream end
+    // into a driveable ramp, with a low gravel bar across the stream.
+    if (r > halfWidth + 4 && space[k] >= 4) {
+      for (const bank of country.banks) {
+        const t = u - bank.distance
+        if (Math.abs(t) >= 36) continue
+        const edge = r - halfWidth
+        const side = along[k] * bank.side > 0
+        const toe = 5 + 1.6 * perlin(t / 13, 0, salt)
+        const rise = side ? bank.rise * smoothstep(toe, toe + 7, edge) : 0
+        const shape = q + 1.2 + 0.065 * (edge - 4) + rise
+        const w = smoothstep(4, 7, edge) * smoothstep(30, 16, edge) * smoothstep(36, 12, Math.abs(t))
+        y += (shape - y) * w * smoothstep(4, 12, space[k])
+      }
+    }
     if (u > run - 13) y = Math.min(y, h[k])
-    const taper = smoothstep(44, 11, r) * smoothstep(0, 19, quiet[k]) * smoothstep(12, 24, road[k])
-    h[k] += (y - h[k]) * taper * free[k]
+    h[k] += (y - original) * clear
     keep[k] = 1
     if (r <= halfWidth + 4) wet[k] = 1
   }

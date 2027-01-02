@@ -5,6 +5,7 @@ import { findDrops } from './lava'
 import { outcrop } from './obsidianBlades/layout'
 import { rootClear } from './obsidianBlades/ramps'
 import { HeightSampler } from './sampler'
+import { carveHighGround, type SoilRise } from './fireHighGround'
 import { makeStudyRiver } from './fireStudyStream'
 import { launchCorridor, touchesLaunch, type LaunchCorridor } from './launchCorridor'
 import { KIND_VOLCANIC, massifArchetype, type TerrainSettings } from './settings'
@@ -33,6 +34,9 @@ export interface Country {
   basins: Basin[]
   streams: Stream[]
   corridors: LaunchCorridor[]
+  banks: (Mouth & { distance: number; side: number; rise: number })[]
+  rises: SoilRise[]
+  caps: (XZ & { radius: number; top: number })[]
 }
 const sq = (v: number) => v * v
 const dist = (v: number, size: number) => v - size * Math.floor(v / size + 0.5)
@@ -280,7 +284,7 @@ export function newLand(d: TerrainData, mix: Mix) {
   const sea = clearance(shore, n, cell)
   for (let k = 0; k < N; k++) shore[k] = 1 - shore[k]
   const inland = clearance(shore, n, cell)
-  const country: Country = { sinks: [], deeps: [], basins: [], streams: [], corridors: [] }
+  const country: Country = { sinks: [], deeps: [], basins: [], streams: [], corridors: [], banks: [], rises: [], caps: [] }
   const protectedLand = new Uint8Array(N)
   const noise = subSeed(seed, 1999)
   const draws = rng(subSeed(seed, 19991))
@@ -993,6 +997,10 @@ export function districts(d: TerrainData, mix: Mix, land: ReturnType<typeof newL
     free[k] *= protectedLand[k] || wet[k] || road[k] < 12 ? 0 : ease(-20, 16, margin)
   }
   const sites = makeCountry(d, mix, { ground, free })
+  // Survey the launches before sculpting the remaining ground. Run
+  // connectivity on the finished slopes, including isolated cap tops.
+  openings(d, land, sites)
+  carveHighGround(d, land, deposit)
   // Resolve fragmented old ground against the same 43 to 57 degree
   // visibility test as the material. The retained field is always raw.
   const seen = new Int32Array(N),
@@ -1175,8 +1183,7 @@ export const fireSinksStudy: TerrainPass = {
     const mix = oceanlessStudy(d.settings)
     if (!mix) return
     const land = newLand(d, mix)
-    const { sites } = districts(d, mix, land)
-    openings(d, land, sites)
+    districts(d, mix, land)
     glassEdges(d, land)
     fillStudyWater(d, land.country)
     d.settings.landlocked = 1
