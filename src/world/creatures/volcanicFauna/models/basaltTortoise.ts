@@ -187,7 +187,8 @@ export function* basaltTortoiseSteps(ctx: Coat, root: THREE.Group, variant = 0) 
         const {fore,footZ} = spec, side = Math.sign(footZ)
         const step = body?.feet[i]
         const swing = step ? Math.sin(Math.PI*step.swing) : 0
-        if (!swing && !tuck) continue
+        // Every hip goes down with the shell, a planted leg's too: one that only followed once its foot was up jumped as it lifted.
+        if (!swing && !tuck && !sink) continue
         const lift = step ? Math.min(swing,step.lift/(.06*root.scale.x)) : 0
         upper.position.y -= sink
         goal.at.copy(foot.position)

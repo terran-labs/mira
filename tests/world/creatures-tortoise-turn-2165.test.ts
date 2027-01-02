@@ -50,6 +50,7 @@ it.each([982014, 1, 4242])('on Fire %i the tortoises walk round at the end of th
         const on = (d.x - a.x) * hx + (d.z - a.z) * hz, aside = Math.abs((d.z - a.z) * hx - (d.x - a.x) * hz) + d.r
         most.aside = Math.max(most.aside, aside)
         most.past = Math.max(most.past, on + d.r - long, d.r - on)
+        if (!clear(d.x, d.z, d.r)) expect.fail(`seed ${seed}: tortoise ${i} touches a rock or a tree at ${t.toFixed(1)} s`)
         least.lava = Math.min(least.lava, land(d.x, d.z) - lavaSurfaceAt(data.lava, d.x, d.z, sea))
         for (const p of near) least.plant = Math.min(least.plant, Math.hypot(wrapDelta(d.x, p.x, size), wrapDelta(d.z, p.z, size)) - p.reach - d.r)
         for (const others of shapes.slice(i + 1)) for (const o of others) least.apart = Math.min(least.apart, Math.hypot(o.x - d.x, o.z - d.z) - o.r - d.r)
