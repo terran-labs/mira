@@ -2,21 +2,29 @@ import { MARS_ATMOSPHERE, MARS_GRAVITY, params, worldAtmosphere, worldGravity, t
 import { EARTH_GRAVITY } from '../../world/planetFacts'
 import { canEditWorld } from '../worldPermissions'
 
-// The Moon button selects lunar gravity. Every world starts at Earth gravity.
-const lunarGravity = 1.62
-const gravity = {
-  earth: { label: 'Earth (1 g)', value: worldGravity.def.default },
-  mars: { label: `Mars (${(MARS_GRAVITY / EARTH_GRAVITY).toFixed(2)} g)`, value: MARS_GRAVITY },
-  moon: { label: `Moon (${(lunarGravity / EARTH_GRAVITY).toFixed(2)} g)`, value: lunarGravity },
-}
-const density = {
-  vacuum: { label: 'Vacuum', value: 0 },
-  mars: { label: 'Mars', value: MARS_ATMOSPHERE },
-  earth: { label: 'Earth', value: worldAtmosphere.def.default },
-  thick: { label: 'Thick air', value: 2 },
+function gravityStop(label: string, value: number) {
+  const g = Number((value / EARTH_GRAVITY).toFixed(2))
+  return { label, value, caption: ` (${g} g)` }
 }
 
-function presets<T extends string>(param: Param<number>, choices: Record<T, { label: string; value: number }>) {
+const gravity = {
+  jupiter: gravityStop('Jupiter', worldGravity.def.max!),
+  earth: gravityStop('Earth', worldGravity.def.default),
+  mars: gravityStop('Mars', MARS_GRAVITY),
+  moon: gravityStop('Moon', 1.62),
+}
+const density = {
+  venus: { label: 'Venus', value: worldAtmosphere.def.max! },
+  earth: { label: 'Earth', value: worldAtmosphere.def.default },
+  mars: { label: 'Mars', value: MARS_ATMOSPHERE },
+  moon: { label: 'Moon', value: 0 },
+}
+
+export function formatAtmosphere(value: number) {
+  return `${value.toFixed(2)} atm`
+}
+
+function presets<T extends string>(param: Param<number>, choices: Record<T, { label: string; value: number; caption?: string }>) {
   const ids = Object.keys(choices) as T[]
   return {
     param, choices, ids,
@@ -43,7 +51,14 @@ function presetButtons<T extends string>(set: ReturnType<typeof presets<T>>, lab
   const buttons = set.ids.map(id => {
     const button = document.createElement('button')
     button.type = 'button'
-    button.textContent = set.choices[id].label
+    const { label, caption } = set.choices[id]
+    button.textContent = label
+    if (caption) {
+      const detail = document.createElement('span')
+      detail.textContent = caption
+      button.append(detail)
+      button.setAttribute('aria-label', label + caption)
+    }
     button.addEventListener('click', () => set.apply(id))
     // Keep native keyboard activation without sending Space to the vehicle.
     button.addEventListener('keydown', event => {

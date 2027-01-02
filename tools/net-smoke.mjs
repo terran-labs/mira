@@ -541,11 +541,12 @@ try {
   await a.evaluate(() => window.mira.params.set('world.gravity', 500))
   // Wait for the values to arrive, up to 5 s: a fixed half second was sometimes too short on
   // a public address just after a deploy. The checks below still fail if they never do.
-  await b.waitForFunction(() => window.mira.params.get('laser.speed').value === 250 && window.mira.params.get('world.gravity').value === 18.81, null, { timeout: 5000 }).catch(() => {})
-  await a.waitForFunction(() => window.mira.params.get('world.gravity').value === 18.81, null, { timeout: 5000 }).catch(() => {})
+  const maxGravity = await a.evaluate(() => window.mira.params.get('world.gravity').def.max)
+  await b.waitForFunction(max => window.mira.params.get('laser.speed').value === 250 && window.mira.params.get('world.gravity').value === max, maxGravity, { timeout: 5000 }).catch(() => {})
+  await a.waitForFunction(max => window.mira.params.get('world.gravity').value === max, maxGravity, { timeout: 5000 }).catch(() => {})
   const [speedB, gravB, gravA] = await b.evaluate(() => [window.mira.params.get('laser.speed').value, window.mira.params.get('world.gravity').value]).then(async (r) => [...r, await a.evaluate(() => window.mira.params.get('world.gravity').value)])
   check('shared slider reaches B', speedB === 250, { speedB })
-  check('server clamps a shared slider for everyone', gravB === 18.81 && gravA === 18.81, { gravA, gravB })
+  check('server clamps a shared slider for everyone', gravB === maxGravity && gravA === maxGravity, { gravA, gravB })
   await a.evaluate(() => window.mira.params.set('world.gravity', 9.81))
   })
 
