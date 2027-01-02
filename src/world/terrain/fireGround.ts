@@ -1,6 +1,73 @@
-import { cos, float, max, mix, sin, smoothstep, vec2, vec3 } from 'three/tsl'
+import { Vector3 } from 'three/webgpu'
+import { Fn, If, cos, float, max, mix, sin, smoothstep, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import type { GroundNode } from './material'
 import { fireGroundLook } from './pbrTerrainPackRegistry'
+import { fireLook, greenCover, type FireLook } from './fireLook'
+
+// Sample the planting rule at its two elevation limits. The same shader
+// and pack serve open groves, dense fern beds and exposed cut banks.
+const strata: Record<FireLook, number> = { A: .19, B: .12, C: 1 }
+const look = fireLook()
+const ridge = greenCover(1, 1, 78, look)
+const floorLook = uniform(new Vector3(ridge, greenCover(1, 1, 18, look) - ridge, strata[look]))
+
+export interface FireFloor {
+  at: GroundNode
+  distance: GroundNode
+  shade: GroundNode
+  litter: GroundNode
+}
+
+/** Linear reflectance of the forest floor and the fraction of fine detail
+ * still resolved. Share it with the procedural ground while the pack loads. */
+function fireEarth(floor: FireFloor, soil: GroundNode, bank: GroundNode, slope: GroundNode,
+  hollow: GroundNode, big: GroundNode, mid: GroundNode, fine: GroundNode, foot: GroundNode) {
+  return Fn(() => {
+    const out = vec4(0).toVar()
+    If(soil.greaterThan(0), () => {
+      const { at, distance, shade, litter } = floor
+      const grain = smoothstep(12, 54, distance).oneMinus().toVar()
+      // Bend the broad, roughly 120 m colour changes around the hollows.
+      // Cross them with shorter swales at 20 m, independent of the pack UVs.
+      const drift = sin(at.xz.dot(vec2(.047, -.023)).add(big.mul(3.8))).toVar()
+      const swale = sin(at.xz.dot(vec2(.122, .29)).add(drift.mul(2)).add(mid.mul(2.1))).toVar()
+      const stain = drift.mul(.25).add(swale.mul(.21)).add(big.mul(.52)).add(mid.mul(.36)).toVar()
+      const fleck = fine.mul(grain).toVar()
+      const rust = smoothstep(.38, .78, stain.add(fleck.mul(.26)))
+      const moss = smoothstep(.12, .65, hollow.mul(.83).add(shade.mul(.44)).sub(stain.mul(.63)).add(fleck.mul(.32)))
+      const earth = mix(vec3(...fireGroundLook.colour[2]), vec3(.069, .029, .014), rust).toVar()
+      earth.assign(mix(earth, vec3(.023, .038, .012), moss))
+      const leaves = smoothstep(.17, .54, fleck.add(mid.mul(.15))).mul(litter).mul(grain)
+      earth.assign(mix(earth, vec3(.122, .094, .049), leaves))
+
+      // About 35 degrees. Filter the ash and coal lines by the footprint
+      // in metres so they thin away instead of flickering on distant cliffs.
+      const face = smoothstep(.176, .241, slope).toVar()
+      If(face.greaterThan(0), () => {
+        const height = at.y.add(drift.mul(1.6)).add(swale.mul(.39)).add(big.mul(.84)).add(fleck.mul(.11))
+        const bed = height.mul(1 / 6.8).fract().toVar()
+        const blur = foot.mul(.11).add(.009).min(.14).toVar()
+        const strip = (centre: number, width: number) => {
+          const offset = bed.sub(centre).abs()
+          return smoothstep(blur.negate(), blur, float(width).sub(offset)).mul(float(width).div(blur).min(1))
+        }
+        const layer = mix(vec3(.046, .034, .042), vec3(.032, .016, .011), strip(.43, .194)).toVar()
+        layer.assign(mix(layer, vec3(.115, .041, .018), strip(.78, .122)))
+        layer.assign(mix(layer, vec3(.205, .161, .099), strip(.652, .023)))
+        layer.assign(mix(layer, vec3(.008, .007, .009), strip(.21, .036)))
+        earth.assign(mix(earth, layer, face.mul(floorLook.z)))
+      })
+      // Match greenCover at the handover to the fern albedo (#516d38).
+      const low = smoothstep(18, 78, at.y).oneMinus()
+      const cover = smoothstep(.16, .74, bank).mul(smoothstep(.76, .96, slope.oneMinus()))
+        .mul(floorLook.x.add(floorLook.y.mul(low)))
+      const green = cover.mul(smoothstep(17, 52, distance)).mul(litter.mul(-.68).add(1))
+      const colour = mix(earth, vec3(.0823, .1529, .0395), green)
+      out.assign(vec4(colour.mul(stain.mul(.34).add(1)), grain))
+    })
+    return out
+  })().toVar()
+}
 
 /** The old basalt kerb and its luminous inlay stay exposed. Only the
  * travelled centre carries a layer of compacted ash over the glass. */
@@ -20,7 +87,8 @@ export function compactFireAsh(colour: GroundNode, rough: GroundNode, pattern: G
  * without a spare binding. All inputs already belong to the ground.
  */
 export function fireGround(slope: GroundNode, hollow: GroundNode, fold: GroundNode,
-  big: GroundNode, mid: GroundNode, fine: GroundNode, grit: GroundNode, foot: GroundNode, deposit: GroundNode) {
+  big: GroundNode, mid: GroundNode, fine: GroundNode, grit: GroundNode, foot: GroundNode, deposit: GroundNode,
+  floor: FireFloor) {
   const swept = big.mul(.64).add(mid.mul(.53)).sub(hollow.mul(.83)).toVar()
   const lip = slope.add(fold.max(0).mul(.13)).add(fine.mul(.012))
   const broken = smoothstep(.037, .218, lip.add(swept.mul(.29)).add(.097))
@@ -36,14 +104,15 @@ export function fireGround(slope: GroundNode, hollow: GroundNode, fold: GroundNo
   const cut = bank.sub(bank.mul(float(.55).sub(bank).max(0)).mul(notch).mul(3))
   const soil = smoothstep(.19, .549, cut).toVar()
   const shadow = soil.mul(soil.oneMinus()).mul(-1.26).add(1).toVar()
-  const earth = vec3(...fireGroundLook.colour[2]).mul(surface).mul(mid.mul(.34).add(1))
+  const floorTint = fireEarth(floor, soil, bank, slope, hollow, big, mid, fine, foot)
+  const earth = floorTint.rgb.mul(mix(float(1), surface, floorTint.w))
   const colour = mix(base.mul(surface), earth, soil).mul(tone).mul(shadow)
   const polish = .32
   const rough = mix(float(polish), float(.29), broken)
   return {
     colour, tone: tone.mul(shadow),
     roughness: mix(max(float(.26), rough.add(grit.mul(.19)).add(fine.mul(.06))), float(.87), soil),
-    flow: { soil, fold, broken: broken.toVar(), coverDetail: coverDetail.toVar(), polish, grainRough: .32, foot },
+    flow: { soil, floorTint, fold, broken: broken.toVar(), coverDetail: coverDetail.toVar(), polish, grainRough: .32, foot },
   }
 }
 

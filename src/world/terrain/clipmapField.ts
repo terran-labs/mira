@@ -12,6 +12,7 @@ import { iceLight } from '../sky/glacialOrbitNodes'
 import { AO_LEAST, CAVITY_UNPACK, type CavityField, cachedCavitySteps, cachedShade, packCavity, shadeSteps } from './cavity'
 import { wideSkyOn } from '../weather/skyReach'
 import { fireSoilGrid, hasFireDeposit } from './fireSoil'
+import { LITTER_MARK, markFireLitter, SOIL_STEP } from './fireLitter'
 import { CANOPY_SCALE, ROAD_STEPS, canopyCoverSteps, packRoadCanopy } from './canopyCover'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
 import { realHoleState } from './caves/realHoles'
@@ -406,6 +407,7 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
   for (let i = n * row, end = heights.length; i < end; i++) {
     if (heights[i] > top) top = heights[i]
   }
+  if (soil) markFireLitter(data, rgba)
   if (data.riftTraffic?.deepCuts) {
     shadeCuts(data, rgba, data.riftTraffic.deepCuts)
     if (!canopy) packCutCover(data, rgba, data.riftTraffic.deepCuts)
@@ -455,7 +457,7 @@ function packShade(data: TerrainData, shade: CavityField, i: number, rock: numbe
  * |----|-----------------------------------------------------|-----------------------------------|
  * | R  | height (metres, a plain float)                      |                                   |
  * | G  | cavity code (cavity.ts; 0 with `cavity` off)        | volcanic rock mask × 0.5, low bit for folds on baked Fire          |
- * | B  | road distance × 16 (1/16 m steps, capped at 64 m)   | canopy, Fire soil or exposed Rift cut × 0.999 |
+ * | B  | road distance × 16 (1/16 m steps, capped at 64 m)   | canopy, Fire soil or exposed Rift cut × 0.999, plus 1/2048 under Fire crowns |
  * | A  | octahedral normal nx + 1024·nz (below 2^20), smooth 2^20, micro 2^21, hole level 2^22 and 2^23 (0 to 3); no spare bit | none |
  *
  * Every packed channel is decoded per triangle corner before interpolation. With `cavity` the
@@ -533,6 +535,13 @@ const heightGradient = (f: GroundNode, h: GroundNode, dx: GroundNode, dz: Ground
 }
 /** Forest canopy, Fire soil or Rift cut cover in the fractional part of the road channel. */
 const unpackCanopy = (p: GroundNode) => p.z.sub(p.z.floor()).mul(1 / CANOPY_SCALE)
+// Recover the soil and litter separately before interpolating the triangle.
+const unpackSoil = (p: GroundNode) => {
+  const fraction = p.z.fract().toVar()
+  const code = fraction.mul(1 / SOIL_STEP).round().toVar()
+  const litter = fraction.sub(code.mul(SOIL_STEP)).mul(1 / LITTER_MARK).round()
+  return vec2(code.mul(1 / 254), litter)
+}
 const foldBit = (p: GroundNode) => p.y.fract().mul(FOLD_SCALE).fract().mul(2)
 /** (volcanic share, occlusion, signed cavity) of one atlas texel, while the cavity bake is in it. */
 const unpackCavity = (p: GroundNode) => {
@@ -1144,7 +1153,7 @@ export class ClipmapField {
       // Cave skins and launch shelves keep the original glass. A far
       // terrain chunk is another sample of the same outdoor surface.
       soil: Fn(() => select(inset.lessThan(.5).or(inset.sub(2).abs().lessThan(.5)),
-        interpolateTri(unpackCanopy(corner), unpackCanopy(b), unpackCanopy(c)), float(0)))().toVarying('vClipSoil'),
+        interpolateTri(unpackSoil(corner), unpackSoil(b), unpackSoil(c)), vec2(0)))().toVarying('vClipSoil'),
       canopy: Fn(() => interpolateTri(unpackCanopy(corner), unpackCanopy(b), unpackCanopy(c)))().toVarying('vClipCanopy'),
       normal,
       // normal is already unit-length and cameraViewMatrix is orthonormal: skip transformDirection's normalize().
