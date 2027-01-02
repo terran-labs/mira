@@ -10,6 +10,7 @@ import { BotBrain } from '../../src/bots/BotBrain'
 import { createPilot } from '../../src/bots/pilot'
 import { Mind } from '../../src/bots/mind/Mind'
 import { GrappleRideDirector, RIDE_BANTER_COOLDOWN_S } from '../../src/bots/play/GrappleRide'
+import { TowRun } from '../../src/bots/play/towRun'
 import { testWorld } from './pilot/world'
 
 beforeAll(initPhysics)
@@ -18,7 +19,7 @@ afterEach(() => {
   for (const p of params.all()) params.set(p.def.id, p.def.default)
 })
 
-function setupHarness(kind: 'hovercraft' | 'jet' | 'buggy') {
+function setupHarness(kind: 'hovercraft' | 'jet' | 'buggy', rey = false) {
   const w = testWorld(() => 0, 1200, 8)
   const player = new MiraBuggy(w.game, w.terrain, new THREE.Vector3(0, 1, 15))
   const startY = kind === 'jet' ? 2 : 1.2
@@ -41,7 +42,7 @@ function setupHarness(kind: 'hovercraft' | 'jet' | 'buggy') {
   const director = new GrappleRideDirector({
     now: () => now,
     racing: () => racing,
-    people: () => [{ id: 1, name: 'Nova' }],
+    people: () => [{ id: 1, name: 'Nova', rey }],
     playerCord: () => cord,
     bot: (id) => (id === botId ? { id: botId, brain, vehicle: botVehicle } : null),
     terrain: w.terrain,
@@ -66,6 +67,7 @@ function setupHarness(kind: 'hovercraft' | 'jet' | 'buggy') {
   }
 
   return {
+    terrain: w.terrain,
     director,
     brain,
     botVehicle,
@@ -86,6 +88,64 @@ function setupHarness(kind: 'hovercraft' | 'jet' | 'buggy') {
 }
 
 describe('GrappleRideDirector', () => {
+  it('drives a hooked buggy for Rey until release, even past the usual burst', () => {
+    const r = setupHarness('buggy', true)
+    try {
+      r.setCord({ flying: true, to: r.botId })
+      r.director.update()
+      expect(r.director.active()).toHaveLength(0)
+      r.setCord({ flying: false, to: r.botId })
+      r.stepFor(3)
+      const drive = r.brain.directive
+      expect(drive?.kind).toBe('control')
+      expect(r.botVehicle.body.linvel().z).toBeLessThan(-5)
+      r.advanceClock(60)
+      r.director.update()
+      expect(r.brain.directive).toBe(drive)
+      r.setCord(null)
+      r.director.update()
+      expect(r.brain.directive).toBeNull()
+    } finally { r.dispose() }
+  })
+
+  it('holds winged flight below the landmark tour altitude between valley walls', () => {
+    const r = setupHarness('jet', true), tour = setupHarness('jet')
+    try {
+      r.setCord({ flying: false, to: r.botId })
+      tour.setCord({ flying: false, to: tour.botId })
+      r.terrain.heightAt = (x, z) => Math.abs(x) > 85 && z < -80 ? 135 : 0
+      r.stepFor(16)
+      tour.stepFor(16)
+      const jet = r.botVehicle as Jet
+      expect(jet.hoverMode).toBe(false)
+      expect(jet.body.translation().y).toBeGreaterThan(0)
+      expect(jet.body.translation().y).toBeLessThan(tour.botVehicle.body.translation().y)
+      expect(jet.body.linvel().z).toBeLessThan(0)
+    } finally { r.dispose(); tour.dispose() }
+  })
+
+  it('aims for water on a skim, stays dry on wheels and banks away from ridges on wings', () => {
+    const w = testWorld(() => 0, 1200, 8)
+    try {
+      const t = w.terrain, here = { x: 0, z: 0 }
+      t.liquidHeightAt = x => x > 5 ? 1 : -Infinity
+      const skim = new TowRun(t, 'hovercraft').next(0, here, -Math.PI / 2)
+      expect(skim.x).toBeGreaterThan(5)
+      const drive = new TowRun(t, 'buggy').next(0, here, -Math.PI / 2)
+      expect(drive.z).toBeLessThan(0)
+      expect(drive.x).toBeLessThan(5)
+      expect(drive.speed).toBeGreaterThan(0)
+      t.forEachSolidObstacleNear = (_x, _z, _r, visit) => visit(0, -20, 2)
+      const avoid = new TowRun(t, 'buggy').next(0, here, -Math.PI / 2)
+      expect(avoid.x).toBeLessThan(0)
+      expect(avoid.z).toBeLessThan(0)
+      t.heightAt = (x, z) => Math.abs(x) < 20 && z < -60 ? 120 : 0
+      const fly = new TowRun(t, 'jet').next(0, here, -Math.PI / 2)
+      expect(fly.keepWings && fly.special && fly.tow && fly.lowPass).toBe(true)
+      expect(Math.abs(fly.x)).toBeGreaterThan(20)
+    } finally { w.free() }
+  })
+
   it('hooks a bot hovercraft into a rate-limited wild carving ride and clears on unhook', () => {
     const r = setupHarness('hovercraft')
     try {

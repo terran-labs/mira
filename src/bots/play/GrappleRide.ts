@@ -3,7 +3,7 @@
  * bot hovercraft or jet, the bot calls out a rate-limited line and launches into an energetic
  * carving skim or aerial climb until the player unhooks or a bounded burst ends.
  *
- * Host only, ticked from HostBanter alongside PlayDirector.
+ * Rey can also hook a ground vehicle and ride until release, online or solo.
  */
 import { Quaternion, Vector3 } from 'three/webgpu'
 import { isBotId } from '../../../shared/protocol'
@@ -12,6 +12,7 @@ import type { Vehicle } from '../../vehicles/Vehicle'
 import type { BotBrain, BotTerrain } from '../BotBrain'
 import { wrapDelta } from '../../../shared/wrap'
 import { pointsOfInterest } from '../nav/explore'
+import { TowRun } from './towRun'
 import { botsGrappleRide } from '../params'
 import { createPilot } from '../pilot'
 import type { DriveGoal, Pilot } from '../pilot/types'
@@ -24,6 +25,7 @@ export const RIDE_MAX_S = 25
 export interface GrappleRidePerson {
   readonly id: number
   readonly name: string
+  readonly rey?: boolean
 }
 
 export interface GrappleRideBot {
@@ -48,6 +50,7 @@ interface ActiveRide {
   readonly playerId: number
   readonly startedAt: number
   readonly baseYaw: number
+  readonly run?: TowRun
   landmarks: { x: number; z: number }[]
   waypoint: number
   elapsed: number
@@ -91,7 +94,7 @@ export class GrappleRideDirector {
       const person = people[i]
       const cord = this.hooks.playerCord(person.id)
       if (!cord || cord.flying || cord.to === null || !isBotId(cord.to)) continue
-      if (!hooksAttached.has(cord.to)) hooksAttached.set(cord.to, person)
+      if (!hooksAttached.has(cord.to) || (person.rey && !hooksAttached.get(cord.to)?.rey)) hooksAttached.set(cord.to, person)
     }
     if (this.rides.size === 0 && hooksAttached.size === 0) return
 
@@ -100,8 +103,8 @@ export class GrappleRideDirector {
       const attached = hooksAttached.get(botId)
       const info = this.hooks.bot(botId)
       const kind = info?.vehicle.kind
-      const valid = info && info.vehicle.body.isValid() && (kind === 'hovercraft' || kind === 'jet') && !this.hooks.rescuing(botId)
-      if (!valid || !attached || attached.id !== ride.playerId || (kind !== 'jet' && now - ride.startedAt >= RIDE_MAX_S) || info.brain.directive !== ride.directive) {
+      const valid = info && info.vehicle.body.isValid() && (ride.run || kind === 'hovercraft' || kind === 'jet') && !this.hooks.rescuing(botId)
+      if (!valid || !attached || attached.id !== ride.playerId || !!attached.rey !== !!ride.run || (!ride.run && kind !== 'jet' && now - ride.startedAt >= RIDE_MAX_S) || info.brain.directive !== ride.directive) {
         this.endRide(botId)
       }
     }
@@ -111,7 +114,7 @@ export class GrappleRideDirector {
       const info = this.hooks.bot(botId)
       if (!info || !info.vehicle.body.isValid()) continue
       const kind = info.vehicle.kind
-      if (kind !== 'hovercraft' && kind !== 'jet') continue
+      if (kind === 'rey' || (!person.rey && kind !== 'hovercraft' && kind !== 'jet')) continue
       if (info.brain.raceGoal || this.hooks.rescuing(botId)) continue
       this.startRide(info, person, now)
     }
@@ -135,7 +138,8 @@ export class GrappleRideDirector {
       playerId: person.id,
       startedAt: now,
       baseYaw,
-      landmarks: info.vehicle.kind === 'jet' ? pointsOfInterest(this.hooks.terrain).filter(p => p.kind !== 'spawn' && p.kind !== 'road-mid') : [],
+      run: person.rey ? new TowRun(this.hooks.terrain, info.vehicle.kind) : undefined,
+      landmarks: !person.rey && info.vehicle.kind === 'jet' ? pointsOfInterest(this.hooks.terrain).filter(p => p.kind !== 'spawn' && p.kind !== 'road-mid') : [],
       waypoint: 0,
       elapsed: 0,
       pilot,
@@ -144,7 +148,7 @@ export class GrappleRideDirector {
         step: (dt, input) => this.stepRide(ride, info.vehicle, dt, input),
       },
     }
-    if (info.vehicle.kind === 'jet' && ride.landmarks.length < 2) {
+    if (!ride.run && info.vehicle.kind === 'jet' && ride.landmarks.length < 2) {
       const radius = this.hooks.terrain.size * 0.32
       ride.landmarks.push({ x: 0, z: -radius }, { x: radius, z: 0 }, { x: 0, z: radius }, { x: -radius, z: 0 })
     }
@@ -153,7 +157,7 @@ export class GrappleRideDirector {
     this.rides.set(info.id, ride)
 
     const lastSaid = this.lastBanterAt.get(info.id) ?? -Infinity
-    if (now - lastSaid >= RIDE_BANTER_COOLDOWN_S) {
+    if ((info.vehicle.kind === 'jet' || info.vehicle.kind === 'hovercraft') && now - lastSaid >= RIDE_BANTER_COOLDOWN_S) {
       this.lastBanterAt.set(info.id, now)
       const key = info.vehicle.kind === 'jet' ? 'grapple.ride.jet' : 'grapple.ride.hovercraft'
       this.hooks.sayEvent(info.id, key, { player: person.name })
@@ -164,6 +168,12 @@ export class GrappleRideDirector {
     if (!botsGrappleRide.value || !vehicle.body.isValid() || !this.rides.has(ride.botId)) return false
     ride.elapsed += dt
     const p = vehicle.body.translation()
+    if (ride.run) {
+      const q = vehicle.body.rotation()
+      this.forward.set(0, 0, -1).applyQuaternion(this.q.set(q.x, q.y, q.z, q.w))
+      ride.pilot.drive(ride.run.next(dt, p, Math.atan2(this.forward.z, this.forward.x)), input, dt)
+      return true
+    }
     const goal = this.goal
     goal.stopWithin = undefined
     goal.noReverse = false

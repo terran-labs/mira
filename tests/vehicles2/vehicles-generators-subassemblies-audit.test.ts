@@ -327,8 +327,13 @@ describe('Vehicle generators, sub-assemblies & drivers audit invariants', () => 
       expect(allFinite(visual.mesh.scale.toArray())).toBe(true)
       visual.dispose()
 
-      const wake = sampleCraftWake(NaN, 0, NaN, 0, 0, 0, 10, 0)
-      expect(wake).toEqual({ height: 0, rampBoost: 0, inWake: false, lateralOffset: 0 })
+      const inactive = { gap: 0, across: 0, rightX: 0, rightZ: 0, height: 0, rampBoost: 0, inWake: false, lateralOffset: 0 }
+      expect(sampleCraftWake(NaN, 0, NaN, 0, 0, 0, 10, 0)).toEqual(inactive)
+      expect(sampleCraftWake(0, 12, 0, 0, 0, 0, 0, 0)).toEqual(inactive)
+      expect(sampleCraftWake(3, -10, 0, 0, 0, 0, 0, -10)).toEqual({ ...inactive, lateralOffset: 3 })
+      const max = Number.MAX_VALUE
+      expect(sampleCraftWake(max, 12, 0, 0, -max, 0, 0, -10)).toEqual(inactive)
+      expect(sampleCraftWake(0, 0, max, max, 10, -10, 10, -10)).toEqual(inactive)
 
       const glide = computePrecipiceGlide(NaN, NaN, NaN, true, NaN, NaN, NaN)
       expect(glide).toEqual({ gliding: false, liftAccel: 0, forwardAccel: 0, poseBlend: 0 })

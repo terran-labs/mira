@@ -115,6 +115,7 @@ import {
   computeWakeboardCarve,
   sampleCraftWake,
   WakeGrab,
+  WakeEdge,
 } from './wakeboarding'
 
 /** How long one wave lasts, seconds (#889). */
@@ -343,6 +344,7 @@ export class Rey extends Vehicle {
 
   // Active wakeboarding tow signal (updated via `onWakeboardTow` from Bungee)
   private readonly grab = new WakeGrab()
+  private readonly wakeEdge = new WakeEdge()
   get wakeGrab(): number { return this.grab.weight }
   private towTimer = 0
   private readonly towCraftPos = new THREE.Vector3()
@@ -791,8 +793,12 @@ export class Rey extends Vehicle {
 
     // Physical Hovercraft stern-wake crest sampling when riding over water near a moving towing craft!
     let wakeRamp = 0
-    if (this.boardActive && gnd.isLiquid && this.towTimer > 0 && this.towIsVehicle) {
-      const wake = sampleCraftWake(
+    let wake
+    const tow = this.towCraftPos
+    if (this.isWakeboarding && gnd.isLiquid && this.terrain.liquidKindAt?.(p.x, p.z) !== 'lava'
+      && Math.abs(tow.y - (this.terrain.liquidHeightAt?.(tow.x, tow.z, tow.y) ?? -Infinity)) < 3
+      && (!this.terrain.liquidKindAt || this.terrain.liquidKindAt(tow.x, tow.z) === 'water')) {
+      wake = sampleCraftWake(
         p.x, p.z, v.x, v.z,
         this.towCraftPos.x, this.towCraftPos.z,
         this.towCraftVel.x, this.towCraftVel.z,
@@ -824,6 +830,7 @@ export class Rey extends Vehicle {
     this.groundedNow = this.boardActive ? supportCount > 0 : soleGap <= .24 && v.y < 6.5
     if (this.groundedNow) this.airJumpReady = true
     this.wheelsGrounded = this.boardActive ? Math.min(2, supportCount) : this.groundedNow ? 2 : 0
+    this.wakeEdge.step(wake, this.groundedNow && wasGrounded, reyWakeRampBoost.value, reyHoverOllie.value)
     this.grab.step(dt, this.isWakeboarding && !this.groundedNow && this.tmpUp.y > .45,
       clearance - reyHoverHeight.value - .55, v.y - surfaceVy, g)
     // A press on foot is the jump (and the vault, the wall run). Held on through the air it
@@ -944,7 +951,7 @@ export class Rey extends Vehicle {
 
     // Carrying a paddle stroke over a lip must not start a flip (#1361).
     this.boardPedal.throttle = this.input.y
-    stepAirArming(this.boardArming, this.boardActive && !this.groundedNow && !this.isWakeboarding, dt, this.boardPedal)
+    stepAirArming(this.boardArming, this.boardActive && !this.groundedNow, dt, this.boardPedal)
 
     const playerBusy = this.input.brakes || this.input.fire || this.input.special || this.input.zorb ||
       Math.max(Math.abs(this.input.x), Math.abs(this.input.y), Math.abs(this.input.z), Math.abs(this.input.w)) > .05
@@ -1354,7 +1361,23 @@ export class Rey extends Vehicle {
     const horizSpeed = Math.hypot(v.x, v.z)
 
     // Wakeboarding mode when towed by a moving vehicle (e.g. Hovercraft!):
-    if (this.towTimer > 0 && this.towIsVehicle) {
+    if (this.isWakeboarding && !this.groundedNow) {
+      // Let the ordinary board air controls below handle spins and flips.
+      // A held tow ollie must not queue a second jump on touchdown.
+      resetOllie(this.ollie)
+      jumpHeld = false
+      if (isLiquid && this.tmpUp.y > .4 && v.y < surfVy - 2) {
+        const sink = surfVy - v.y
+        const gap = Math.max(.2, clearance - reyHoverHeight.value)
+        const brake = (sink * sink - 4) / (2 * gap)
+        if (gap < 4 && brake > g) {
+          this.tmpImpulse.x = this.tmpImpulse.z = 0
+          this.tmpImpulse.y = m * Math.min(6 * g, brake + g) * dt
+          this.writer.applyImpulse(this.tmpImpulse, true)
+        }
+      }
+    }
+    if (this.isWakeboarding && this.groundedNow) {
       // The tow line has its own instant ollie. Keep the charged one from firing on release.
       resetOllie(this.ollie)
       resetPump(this.pump)
@@ -1380,16 +1403,14 @@ export class Rey extends Vehicle {
         this.stabilizeUpright(dt, carve.yawRate, 13, surfNx, surfNy, surfNz, this.bankRad)
       }
 
-      // Apply crisp lateral wakeboard edge carving + gentle stern wake ramp lift!
-      const rampLift = wakeRamp > 0.05 ? wakeRamp * reyWakeRampBoost.value * 9.5 : 0
-      this.tmpImpulse.x = m * rx * carve.lateralAccel * dt
-      this.tmpImpulse.y = m * rampLift * dt
-      this.tmpImpulse.z = m * rz * carve.lateralAccel * dt
+      this.tmpImpulse.x = m * (rx * carve.lateralAccel + this.wakeEdge.dragX) * dt
+      this.tmpImpulse.y = 0
+      this.tmpImpulse.z = m * (rz * carve.lateralAccel + this.wakeEdge.dragZ) * dt
       this.writer.applyImpulse(this.tmpImpulse, true)
 
-      // Ollie off the Hovercraft's stern wake for wakeboard flips!
-      if (jumpPressed && this.groundedNow && this.jumpCooldown <= 0) {
-        const pop = reyHoverOllie.value * (1 + wakeRamp * 0.35 * reyWakeRampBoost.value)
+      if ((jumpPressed || this.wakeEdge.pop > 0) && this.jumpCooldown <= 0) {
+        const manual = jumpPressed ? reyHoverOllie.value * (1 + wakeRamp * .35 * reyWakeRampBoost.value) : 0
+        const pop = Math.max(manual, this.wakeEdge.pop)
         this.tmpImpulse.x = 0
         this.tmpImpulse.y = m * Math.max(0, pop - Math.max(0, v.y))
         this.tmpImpulse.z = 0

@@ -45,6 +45,7 @@ export interface BanterNet {
   readonly hostTerm: number
   readonly isHost: boolean
   readonly connected: boolean
+  readonly offlineSolo?: boolean
   readonly id: number
   readonly mode: number
   readonly chat: ChatChannel
@@ -70,6 +71,7 @@ export interface BanterNet {
 }
 
 export interface BanterBots {
+  readonly remote?: boolean
   readonly vehicles: readonly Vehicle[]
   readonly brainList: readonly BotBrain[]
   readonly navigator?: Navigator
@@ -131,7 +133,7 @@ export class HostBanter implements System {
   rescue: HostRescue | null = null
   /** Bots playing with people in Explore (src/bots/play): a grab for fun, and stop means stop. */
   play: PlayDirector | null = null
-  /** Bots giving players a wild ride when grappled in a hovercraft or jet. */
+  /** Active player grapples on locally simulated bots. */
   private readonly grappleTargets = new Map<number, number>()
   grappleRide: GrappleRideDirector | null = null
   /** Feisty bot jets occasionally hoisting fellow bots into the sky with Grapple. */
@@ -232,12 +234,44 @@ export class HostBanter implements System {
     return true
   }
 
+  private updateRides(): void {
+    const net = this.net
+    this.grappleRide ??= new GrappleRideDirector({
+      now: () => this.game.time,
+      racing: () => this.bots.brainList.some((b) => b.raceGoal),
+      people: () => {
+        if (net.offlineSolo) return net.vehicleOf(net.id)?.kind === 'rey' ? [{ id: net.id, name: '', rey: true }] : []
+        const list: { id: number; name: string; rey: boolean }[] = []
+        for (const p of net.players.values()) if (!p.bot) list.push({ id: p.id, name: net.displayName(p.id), rey: net.vehicleOf(p.id)?.kind === 'rey' })
+        return list
+      },
+      playerCord: (id) => net.bungee?.cordOf(id) ?? null,
+      bot: (botId) => {
+        const brain = this.bots.brainList[botId - BOT_ID_BASE]
+        return brain ? { id: botId, brain, vehicle: brain.vehicle } : null
+      },
+      terrain: this.terrain,
+      rescuing: (botId) => this.rescue?.active().some((r) => r.stuck === botId || r.rescuers.includes(botId)) ?? false,
+      sayEvent: (botId, key, ctx) => this.director?.sayEvent(botId, key, ctx) ?? false,
+    })
+    this.grappleRide.update()
+  }
+
   update(dt: number): void {
     if (!Number.isFinite(dt) || dt < 0) return
     const host = this.syncHost()
+    if (!host) {
+      if (this.net.offlineSolo && !this.bots.remote && this.net.bungee?.cordOf(this.net.id)) {
+        this.updateRides()
+      } else if (this.grappleRide) {
+        this.grappleRide.dispose()
+        this.grappleRide = null
+      }
+      return
+    }
     this.sampleTime += dt; this.thinkTime += dt
     if (this.sampleTime < SAMPLE) {
-      if (this.grappleRide && host) {
+      if (this.grappleRide) {
         for (const person of this.net.players.values()) {
           if (person.bot) continue
           const cord = this.net.bungee?.cordOf(person.id)
@@ -254,7 +288,6 @@ export class HostBanter implements System {
     const elapsed = this.sampleTime
     this.sampleTime = 0
     const net = this.net
-    if (!host) return
     if (this.Director && !this.director) {
       this.director = new this.Director(this.world(), this.hooks(), { seed: `${this.net.id}:${Date.now()}`, onLine: this.onLine })
       this.bots.setCreatureEncounterSpeaker((vehicle, event) => this.speakCreatureEncounter(vehicle, event))
@@ -282,24 +315,7 @@ export class HostBanter implements System {
     this.structures.update(this.game.time, this.terrain, this.bots.brainList,
       humans, net.mode === MODE_EXPLORE,
       (brain, words) => this.director?.announce(BOT_ID_BASE + this.bots.brainList.indexOf(brain), words))
-    this.grappleRide ??= new GrappleRideDirector({
-      now: () => this.game.time,
-      racing: () => this.bots.brainList.some((b) => b.raceGoal),
-      people: () => {
-        const list: { id: number; name: string }[] = []
-        for (const p of net.players.values()) if (!p.bot) list.push({ id: p.id, name: net.displayName(p.id) })
-        return list
-      },
-      playerCord: (id) => net.bungee?.cordOf(id) ?? null,
-      bot: (botId) => {
-        const brain = this.bots.brainList[botId - BOT_ID_BASE]
-        return brain ? { id: botId, brain, vehicle: brain.vehicle } : null
-      },
-      terrain: this.terrain,
-      rescuing: (botId) => this.rescue?.active().some((r) => r.stuck === botId || r.rescuers.includes(botId)) ?? false,
-      sayEvent: (botId, key, ctx) => this.director?.sayEvent(botId, key, ctx) ?? false,
-    })
-    this.grappleRide.update()
+    this.updateRides()
     this.skyTow ??= new SkyTowDirector({
       now: () => this.game.time,
       explore: () => net.mode === MODE_EXPLORE && !this.bots.brainList.some((b) => b.raceGoal),

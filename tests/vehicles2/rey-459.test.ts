@@ -30,7 +30,7 @@ import { ReyRig, type ReyPoseInput } from '../../src/vehicles/rey/ReyRig'
 import { ReyMotion } from '../../src/vehicles/rey/motion'
 import { REY_DEFAULT_ENERGY, REY_REST_HEIGHT, pickReyEnergyHex, reyGlideSink, reyHoverHeight } from '../../src/vehicles/rey/params'
 import { evaluateShieldIntercept, shieldReachForSpeed } from '../../src/vehicles/rey/shield'
-import { computeMaglevLandingCushion, sampleCraftWake } from '../../src/vehicles/rey/wakeboarding'
+import { computeMaglevLandingCushion, sampleCraftWake, WakeEdge } from '../../src/vehicles/rey/wakeboarding'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { waterSortOf } from '../../src/world/water/acrossSurface'
 import { isWaterHalfMaterial } from '../../src/world/water/sideOfSurface'
@@ -179,6 +179,57 @@ describe('Rey (#459) on-foot, hoverboard, colours & Hovercraft wakeboarding', ()
       camera.rotation.y += 1
       h.step(rey, 30)
       expect(still.angleTo(new THREE.Quaternion().copy(rey.body.rotation()))).toBeLessThan(.01)
+    } finally { done() }
+  })
+
+  it('resists both cuts and pops only on the crossing, never on touchdown or a parallel glide', () => {
+    const edge = new WakeEdge()
+    for (const side of [-1, 1]) {
+      const pass = (x: number, speed: number, supported = true) => {
+        edge.step(sampleCraftWake(side * x, 12, side * speed, -20, 0, 0, 0, -20), supported, 1, 10)
+      }
+      pass(5, 8, false)
+      pass(5, 8)
+      expect(edge.dragX * side).toBeLessThan(0)
+      expect(edge.pop).toBe(0)
+      pass(6, 8)
+      expect(edge.pop).toBeGreaterThan(0)
+      pass(6, 8)
+      expect(edge.pop).toBe(0)
+      pass(5, 0)
+      expect(edge.pop).toBe(0)
+      pass(6, 8, false)
+      pass(5, -8)
+      expect(edge.pop).toBe(0)
+    }
+  })
+
+  it('launches without a jump press, accepts spin and pitch in tow and settles back onto water', () => {
+    const { h, rey, done } = spawnRey(2.5)
+    try {
+      h.terrain.liquidKindAt = () => 'water'
+      h.terrain.liquidHeightAt = () => 1
+      rey.input.special = true
+      h.step(rey, 90)
+      const start = rey.body.translation().y
+      rey.body.setLinvel({ x: 10, y: 0, z: -20 }, true)
+      let peak = start, pitch = 0, spin = 0
+      for (let i = 0; i < 330; ++i) {
+        const p = rey.body.translation()
+        rey.onWakeboardTow(-4.9, 2, p.z - 12, 0, 0, -20, 200, true)
+        rey.input.y = rey.input.x = i >= 13 && i < 17 ? .6 : 0
+        h.step(rey, 1)
+        peak = Math.max(peak, p.y)
+        if (i >= 13 && i < 20) {
+          pitch = Math.max(pitch, Math.abs(rey.body.angvel().x))
+          spin = Math.max(spin, Math.abs(rey.body.angvel().y))
+        }
+      }
+      expect(peak - start).toBeGreaterThan(2)
+      expect(pitch).toBeGreaterThan(.1)
+      expect(spin).toBeGreaterThan(.1)
+      expect(rey.wheelsGrounded).toBeGreaterThan(0)
+      expect(Math.abs(rey.body.linvel().y)).toBeLessThan(1)
     } finally { done() }
   })
 
