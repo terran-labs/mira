@@ -12,7 +12,7 @@ import type { RAPIER } from '../../../core/physics'
 import { AstraFloraPhysics, cachedAstraChainShape } from '../astraFloraPhysics'
 import { clearLandChainPatch, landChainPatch, showStemBend } from '../chainSlots'
 import { bloomGeometry, bloomStem } from './bloomGeometry'
-import { MIRE_PHONE_REACH, MIRE_DESKTOP_REACH } from '../mireFlora/reach'
+import { resolvedMireReach } from '../mireFlora/reach'
 import { bloomSurface, paintVeins } from './bloomSurface'
 import type { Site } from './bloomSites'
 import { mireBlooms } from '../mireFlora/planting'
@@ -161,7 +161,9 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
       if (!Number.isFinite(eye.x + eye.y + eye.z)) return
       const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
       const small = resolvedQualityProfile() === 'mobile' || qualityLevel.value <= 2
-      const far = small ? MIRE_PHONE_REACH : MIRE_DESKTOP_REACH
+      const far = resolvedMireReach()
+      surface.farReach.value = far
+      skin.edge.farReach.value = far
       view.small = small
       view.detail = qualityBudget(resolvedQualityProfile()).detail
       const reaches = STAR_BLOOM_LOD.reaches(), zoom = lodViewFactor(fov)

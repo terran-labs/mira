@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import {
-  Fn, attribute, float, mix, modelWorldMatrix, normalViewGeometry, positionLocal, positionPrevious, positionWorld, positionViewDirection,
+  Fn, attribute, float, length, mix, modelWorldMatrix, normalViewGeometry, positionLocal, positionPrevious, positionView, positionWorld, positionViewDirection,
   sin, smoothstep, texture, uniform, varying, vec3, vec4,
 } from 'three/tsl'
 import { applyCurve } from '../../curve'
@@ -11,6 +11,7 @@ import { MIRE_LOOK } from '../../water/mireGlow'
 import { drawnWaterLift } from '../../water/drawnWaterLift'
 import { BarkMaterial } from '../barkGround'
 import { rng } from '../noise'
+import { FLORA_OUTER_FADE_FRACTION, MIRE_DESKTOP_REACH } from './reach'
 
 export const atlasSize = 512
 
@@ -83,9 +84,9 @@ export function paintVeins(seed: number): T.Texture {
 // (lodTransitions.solidMask) hands a plant over from one shape to the next pixel by pixel.
 // `land` is given for the pads and lotuses: a material of their own, on the land plants' clock and daylight, that rides
 // the water. Only they pay for reading it.
-type Clock = { seconds: T.UniformNode<'float', number>; daylight: T.UniformNode<'float', number> }
+type Clock = { seconds: T.UniformNode<'float', number>; daylight: T.UniformNode<'float', number>; farReach: T.UniformNode<'float', number> }
 export function surface(atlas: T.Texture, masked: boolean, land?: Clock, clock: Clock | undefined = land) {
-  const seconds = clock?.seconds ?? uniform(0), daylight = clock?.daylight ?? uniform(1)
+  const seconds = clock?.seconds ?? uniform(0), daylight = clock?.daylight ?? uniform(1), farReach = clock?.farReach ?? uniform(MIRE_DESKTOP_REACH)
   const material = new BarkMaterial({ side: T.DoubleSide })
   material.name = land ? 'Mire floating foliage' : 'Mire foliage'
   material.userData.foliage = true
@@ -126,7 +127,9 @@ export function surface(atlas: T.Texture, masked: boolean, land?: Clock, clock: 
   // A vein shines in its petal's own colour. The lit margin and the cells are the day's.
   const glow = lamp.xyz.mul(core.mul(2.6).add(lamp.w)).add(vec3(1, .77, .42).mul(core.pow(2).mul(daylight.mul(-.6).add(1))))
     .add(vein.mul(pearl.mul(daylight.mul(.25)).add(petal.xyz.mul(petal.w)))).add(vec3(.37, 1, .84).mul(edge.mul(daylight.mul(.69))))
-  material.emissiveNode = glow.mul(pulse).add(scatter)
+  // Smooth emissive falloff over the outer ~22% of far reach so glowing flora emerge gently over hilltops (#2108).
+  const farGlow = smoothstep(farReach.mul(1 - FLORA_OUTER_FADE_FRACTION), farReach, length(positionView)).oneMinus()
+  material.emissiveNode = glow.mul(pulse).mul(farGlow).add(scatter)
   if (land) {
     // A pad or lotus rides the water drawn under each point of it, wakes and chop included (#1011).
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -144,5 +147,5 @@ export function surface(atlas: T.Texture, masked: boolean, land?: Clock, clock: 
     rootInGround(material, { layers: { shore: true }, wood })
   }
   applyCurve(material, 'instance')
-  return { material, seconds, daylight }
+  return { material, seconds, daylight, farReach }
 }

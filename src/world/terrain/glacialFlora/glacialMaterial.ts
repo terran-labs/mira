@@ -5,6 +5,7 @@ import {
   float,
   fract,
   instanceColor,
+  length,
   mix,
   normalViewGeometry,
   positionGeometry,
@@ -24,6 +25,7 @@ import { resolvedQualityProfile } from '../../../core/quality'
 import { NightBarkLighting, barkGroundShare } from '../barkGround'
 import { PlantShadowReach, plantShadowMask } from '../plantShadows'
 import type { FootOptions } from '../vegBlend'
+import { FLORA_OUTER_FADE_FRACTION } from '../mireFlora/reach'
 import { CLUSTERS, CORE_BASE, CORE_SPAN, species } from './glacialSpecies'
 
 /*
@@ -342,7 +344,8 @@ function plantLook(s: Surface, far: N, own: N, seconds: N, dusk: N, tune: N) {
 /** One material for every Glacial plant. Keeping depth writes avoids sorting overlapping transparent instances. */
 export function createGlacialFloraMaterial(atlas: T.Texture) {
   const seconds = uniform(0),
-    dusk = uniform(0)
+    dusk = uniform(0),
+    farReach = uniform(360)
   /** x: the small lights' brightness. y: how far the body is drawn to the ice's tone at night. z: how far it takes its ground's colour. w: how much of their own colour petals keep. */
   const tune = uniform(new T.Vector4(1, 1, 0.85, 0.4))
   const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide })
@@ -363,14 +366,15 @@ export function createGlacialFloraMaterial(atlas: T.Texture) {
   // The tint a plant was planted with, spread to a number that is its alone.
   const own = fract(instanceColor.x.mul(37.7))
   const look = plantLook(s, far, own, seconds, dusk, tune)
+  const farGlow = smoothstep(farReach.mul(1 - FLORA_OUTER_FADE_FRACTION), farReach, length(positionView)).oneMinus()
   material.colorNode = look.color
-  material.emissiveNode = look.emissive
+  material.emissiveNode = look.emissive.mul(farGlow)
   // Keep the wrap on broad petals while the driver can still see their form.
   const flower = smoothstep(42, 72, positionView.z.negate()).oneMinus().mul(FLOWER_SHADE)
   const shade = mix(mix(flower, close.mul(CROWN_SHADE), s.needle), close, s.bark)
   material.setupLightingModel = () => new NightBarkLighting(shade.mul(dusk), s.bark, look.ribs)
   material.maskShadowNode = plantShadowMask(GLACIAL_SHADOWS)
-  return { material, seconds, dusk, tune }
+  return { material, seconds, dusk, tune, farReach }
 }
 
 /**

@@ -1177,6 +1177,26 @@ export function glowcaps(): THREE.BufferGeometry {
   return b.build()
 }
 
+/** Cheaper far-LOD glowcap cluster (3 tallest stalks, 1/3 the triangles) for extended desktop reaches (#2108). */
+export function farGlowcaps(): THREE.BufferGeometry {
+  const b = new Builder(0.06)
+  const soil = C(0x2a2418), cap = C(0xffffff), rim = C(0xb0b0b0)
+  for (const i of [1, 2, 4]) {
+    const a = i * 2.4 + 0.3, r = 0.04 + 0.12 * r01(i, 29)
+    const x = Math.cos(a) * r, z = Math.sin(a) * r
+    const h = 0.07 + 0.16 * r01(i, 41)
+    b.blade(x + 0.01, z)
+    ribbon(b, [x, 0, z], [x + 0.01, h, z], 0.009, 0.007, soil, soil, 0, 0.3, { earth: 0.6 })
+    const R = (0.03 + 0.03 * r01(i, 7)) * 1.15
+    for (let k = 0; k < 4; k++) {
+      const a0 = (k / 4) * Math.PI * 2, a1 = ((k + 1) / 4) * Math.PI * 2
+      b.tri([x + 0.01, h + 0.012, z], [x + 0.01 + Math.cos(a0) * R, h - 0.006, z + Math.sin(a0) * R],
+        [x + 0.01 + Math.cos(a1) * R, h - 0.006, z + Math.sin(a1) * R], [cap, rim, rim], [0.3, 0.3, 0.3], 1, [1, 0.7, 0.7])
+    }
+  }
+  return b.build()
+}
+
 // ---------------------------------------------------------------------------------------
 // What grows where
 // ---------------------------------------------------------------------------------------
@@ -1974,7 +1994,7 @@ function swampLayers(): LayerSpec[] {
     },
     {
       // Glowcaps in the damp hollows: teal, now and then a sickly green.
-      n: 80, spacing: 1.6, geometry: glowcaps(), clumps: false, region: false, stands: 'stalks',
+      n: 80, spacing: 1.6, geometry: glowcaps(), far: farGlowcaps(), clumps: false, region: false, stands: 'stalks',
       grow(c, h, out) {
         const roll = unit(h, 22)
         const damp = 0.5 * (0.5 + 0.5 * c.flow)

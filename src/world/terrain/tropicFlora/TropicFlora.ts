@@ -36,6 +36,7 @@ import {
 import { grow, growShadow, species } from './tropicSpecies'
 import { FloatingPads, newPad, type Pad, type PadMover } from '../floatingPads'
 import { padMovers } from '../padMovers'
+import { FLORA_OUTER_FADE_FRACTION, resolvedBiomeReach } from '../mireFlora/reach'
 import { structuralOccupancy, type SceneryOccupancy } from '../sceneryOccupancy'
 
 type Site = TropicFloraLayout['canopy' | 'lagoon'][number]
@@ -115,6 +116,7 @@ export class TropicFlora implements System {
   private layoutSea = 0
   private drawnSea = NaN
   private detail = 0
+  private biomeReach = 1
   private drawDistance = 1600
   private dirty = true
   private readonly frustum = new THREE.Frustum()
@@ -503,11 +505,12 @@ export class TropicFlora implements System {
   private draw() {
     const { camera, mobile } = this
     const detail = qualityBudget(mobile ? 'mobile' : 'desktop').detail
+    const biomeReach = mobile ? 1 : resolvedBiomeReach('desktop')
     const water = seaLevel()
     camera.updateMatrixWorld()
     this.shadows.update(camera, true, this.dirty)
     this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
-    if (!this.dirty && !this.fading && this.drawnSea === water && this.detail === detail && this.lastCamera.equals(this.projection)) {
+    if (!this.dirty && !this.fading && this.drawnSea === water && this.detail === detail && this.biomeReach === biomeReach && this.lastCamera.equals(this.projection)) {
       // Nothing is fading, so time spent standing still is not owed to the next fade.
       this.elapsed = 0
       return
@@ -515,15 +518,16 @@ export class TropicFlora implements System {
     this.lastCamera.copy(this.projection)
     this.drawnSea = water
     this.detail = detail
+    this.biomeReach = biomeReach
     this.dirty = false
     this.frustum.setFromProjectionMatrix(this.projection, camera.coordinateSystem, camera.reversedDepth)
-    const treeFar = Math.min(this.drawDistance, (mobile ? 340 : 720) * detail)
-    const waterFar = Math.min(this.drawDistance, (mobile ? 135 : 230) * detail)
+    const treeFar = Math.min(this.drawDistance, (mobile ? 340 : 720 * biomeReach) * detail)
+    const waterFar = Math.min(this.drawDistance, (mobile ? 135 : 230 * biomeReach) * detail)
     const u = TROPIC_UNIFORMS
-    u.near.value = treeFar * 0.85
-    u.band.value = treeFar * 0.15
+    u.near.value = treeFar * (1 - FLORA_OUTER_FADE_FRACTION)
+    u.band.value = treeFar * FLORA_OUTER_FADE_FRACTION
     u.lagoonFar.value = waterFar
-    u.lagoonBand.value = waterFar * 0.16
+    u.lagoonBand.value = waterFar * FLORA_OUTER_FADE_FRACTION
     const size = this.ground.data.size,
       half = size * 0.5,
       eye = camera.position

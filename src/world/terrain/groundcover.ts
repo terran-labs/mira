@@ -111,7 +111,7 @@ import { terrainBenchGround } from '../../../shared/previewParams'
 import { onCaptureClock } from '../../core/clock'
 import { floraAt, type FloraHere } from './scatter'
 import { GroundTiles, markPainted } from './groundTiles'
-import { GpuGrassCompute, GPU_GRASS_MIN_DENSITY, gpuGrassSupported, type ComputeRendererLike, type GpuGrassStats } from './gpuGrassCompute'
+import { GpuGrassCompute, GPU_GRASS_GRID_N, GPU_GRASS_MIN_DENSITY, gpuGrassSupported, type ComputeRendererLike, type GpuGrassStats } from './gpuGrassCompute'
 export const groundCover = terrainGroundCover
 
 export const groundCoverShade = defineParam({
@@ -459,10 +459,20 @@ export const COVER_LEVELS: readonly CoverBudget[] = [
   { density: 0, reach: 0, detailNear: 0, flowers: 0, bend: false, nightlife: 0 },
   { density: 0.3, reach: 0.45, detailNear: 12, flowers: 0.5, bend: false, nightlife: 0 },
   { density: 0.5, reach: 0.6, detailNear: 18, flowers: 1, bend: true, nightlife: 0.5 },
-  { density: 0.8, reach: 0.8, detailNear: 24, flowers: 1, bend: true, nightlife: 0.75 },
-  { density: 1, reach: 1, detailNear: 24, flowers: 1, bend: true, nightlife: 1 },
-  { density: 1, reach: 1, detailNear: 40, flowers: 1, bend: true, nightlife: 1 },
+  { density: 0.8, reach: 1.1, detailNear: 24, flowers: 1, bend: true, nightlife: 0.75 },
+  { density: 1, reach: 1.35, detailNear: 24, flowers: 1, bend: true, nightlife: 1 },
+  { density: 1, reach: 1.55, detailNear: 40, flowers: 1, bend: true, nightlife: 1 },
 ]
+
+/** Maximum desktop preset ground-cover reach multiplier (#2108). */
+export const DESKTOP_MAX_COVER_REACH = COVER_LEVELS[COVER_LEVELS.length - 1].reach
+
+/** Block-aligned treadmill grid size needed to cover `reachScaleMax` on desktop (#2108). */
+export function desktopCoverGridN(baseN: number, reachScaleMax: number, block = BLOCK): number {
+  if (!Number.isFinite(reachScaleMax) || !(reachScaleMax > 1) || !(baseN > 0)) return baseN
+  const step = block * 2
+  return Math.max(baseN, Math.ceil((baseN * reachScaleMax) / step) * step)
+}
 
 /**
  * A layer with a cheaper far shape (LayerSpec.far) draws the full one out to about this
@@ -489,7 +499,7 @@ const detailEnd = uniform(grassDetailEnd(LOD_NEAR)).setGroup(renderGroup)
  * them every frame; nothing else should.
  */
 export const coverDensity = defineParam({ id: 'cover.density', label: 'Grass density', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
-export const coverReach = defineParam({ id: 'cover.reach', label: 'Plant draw distance', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
+export const coverReach = defineParam({ id: 'cover.reach', label: 'Plant draw distance', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 export const coverDetail = defineParam({ id: 'cover.detail', label: 'Full plant shapes out to, metres', group: 'Graphics', scope: 'client', default: 24, min: 0, max: 60, step: 1 })
 /** Where plants stop at drawn rock and how gradually (#1035). The same on every level, device and channel. */
 export const coverRockThreshold = defineParam({
@@ -581,6 +591,9 @@ const reachScale = uniform(1).setGroup(renderGroup)
 const thinStart = uniform(0.5).setGroup(renderGroup)
 const thinSpan = uniform(0.45).setGroup(renderGroup)
 const invReachScale = uniform(1).setGroup(renderGroup)
+/** Clamped <= 1 so the fixed SHADE_N x SHADE_N coverTex darkening window never wraps onto distant terrain (#2108). */
+const shadeReachScale = uniform(1).setGroup(renderGroup)
+const invShadeReachScale = uniform(1).setGroup(renderGroup)
 const hermite = (x: GroundNode, e0: number | GroundNode, invSpan: number | GroundNode): THREE.Node<'float'> => {
   const t = (e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan)).clamp(0, 1).toVar()
   return t.mul(t).mul(float(3).sub(t.mul(2)))
@@ -1360,6 +1373,10 @@ class Layer {
     private readonly trails?: TrailMap,
     /** The same layer before a brush stroke (`holds`): this one goes on with what it had planted. */
     was?: Layer,
+    /** Unexpanded shader base reach in metres (for reachScale > 1 on extended desktop grids, #2108). */
+    private readonly baseReach: number = spec.n * spec.spacing * 0.5,
+    /** Unexpanded treadmill cell count per side (`baseN`), used for exact base-window parity at reach <= 1 (#2108). */
+    private readonly baseN: number = spec.n,
   ) {
     this.kind = cover ? 'grass' : spec.motes ? 'motes' : 'plants'
     const glacial = isFreshwaterWorld(sampler.data)
@@ -1579,6 +1596,9 @@ class Layer {
     }
     const remLowX = wrapIndex(lowX + this.slotOffX, n)
     const remLowZ = wrapIndex(lowZ + this.slotOffZ, n)
+    // Scale the minimum cell slice proportionally when desktop expands the treadmill grid so
+    // incremental replanting settles in the same frame budget (#2108).
+    const sliceCells = n > this.baseN ? Math.ceil(SLICE_CELLS * (n / this.baseN) * (n / this.baseN)) : SLICE_CELLS
     while (budgetLeft && this.fullLeft > 0) {
       const s = this.cursor
       this.cursor = s + 1 === count ? 0 : s + 1
@@ -1591,7 +1611,7 @@ class Layer {
       if (this.filled && this.cellX[s] === cx && this.cellZ[s] === cz) continue
       if (this.first && !this.first.has(cx * this.spec.spacing, cz * this.spec.spacing)) {
         // Left for the next lap. Passing one by takes a small part of the time planting it does.
-        if ((sinceClock += 1 / 64) < SLICE_CELLS) continue
+        if ((sinceClock += 1 / 64) < sliceCells) continue
         sinceClock = 0
         if (performance.now() >= deadline) break
         continue
@@ -1601,7 +1621,7 @@ class Layer {
       this.plantCell(s, cx, cz, amount, treeLine, sea, rivers)
       this.dirty = true
       if (this.filled && compactBudget) compactBudget.replantUsed = true
-      if (this.filled && ++sinceClock >= SLICE_CELLS) {
+      if (this.filled && ++sinceClock >= sliceCells) {
         sinceClock = 0
         if (performance.now() >= deadline) break
       }
@@ -1624,7 +1644,7 @@ class Layer {
         this.plantCell(s, cx, cz, amount, treeLine, sea, rivers)
         this.dirty = true
         if (compactBudget) compactBudget.replantUsed = true
-        if (++sinceClock >= SLICE_CELLS) {
+        if (++sinceClock >= sliceCells) {
           sinceClock = 0
           if (performance.now() >= deadline) break
         }
@@ -1838,8 +1858,18 @@ class Layer {
     // No plant is drawn past 0.95 of the reach (see coverMaterial), so those beyond it are
     // left out: the corners of the square treadmill on every device, and the outer ring
     // on the levels that draw a shorter distance.
-    const far = this.spec.n * this.spec.spacing * 0.5 * 0.95 * reachScale.value + this.margin
+    const maxGridReach = this.spec.n * this.spec.spacing * 0.5
+    const far = Math.min(maxGridReach, this.baseReach * 0.95 * reachScale.value) + this.margin
     const far2 = far * far
+    // When an expanded desktop treadmill steps down to reach <= 1, clip to the exact baseN window
+    // so the drawn plants match a fresh unexpanded layer cell-for-cell (#2108).
+    const clipBase = this.spec.n > this.baseN && reachScale.value <= 1
+    const baseHalf = this.baseN * 0.5
+    const bMinX = Math.floor(camX * this.invBlockSpacing) * BLOCK - baseHalf
+    const bMaxX = bMinX + this.baseN
+    const bMinZ = Math.floor(camZ * this.invBlockSpacing) * BLOCK - baseHalf
+    const bMaxZ = bMinZ + this.baseN
+    const cX = this.cellX, cZ = this.cellZ
     const sP = this.slotParam, sO = this.slotOrigin, sT = this.slotTint, sG = this.slotGround, sLod = this.slotLodMul
     const active = this.activeSlots
     // One compaction can move the eye 6.4 m. Avoid swapping hundreds
@@ -1861,6 +1891,7 @@ class Layer {
         for (let idx = 0; idx < activeCount; idx++) {
           const s = active[idx]
           if (skip?.has(s)) continue
+          if (clipBase && (cX[s] < bMinX || cX[s] >= bMaxX || cZ[s] < bMinZ || cZ[s] >= bMaxZ)) continue
           const s3 = s * 3
           const dx = sO[s3] - camX, dz = sO[s3 + 2] - camZ
           const d2 = dx * dx + dz * dz
@@ -1898,6 +1929,7 @@ class Layer {
         for (let idx = 0; idx < activeCount; idx++) {
           const s = active[idx]
           if (skip?.has(s)) continue
+          if (clipBase && (cX[s] < bMinX || cX[s] >= bMaxX || cZ[s] < bMinZ || cZ[s] >= bMaxZ)) continue
           const s3 = s * 3
           const dx = sO[s3] - camX, dz = sO[s3 + 2] - camZ
           if (dx * dx + dz * dz > far2) continue
@@ -1919,6 +1951,7 @@ class Layer {
     for (let idx = 0; idx < activeCount; idx++) {
       const s = active[idx]
       if (skip?.has(s)) continue
+      if (clipBase && (cX[s] < bMinX || cX[s] >= bMaxX || cZ[s] < bMinZ || cZ[s] >= bMaxZ)) continue
       const s3 = s * 3
       const dx = sO[s3] - camX, dz = sO[s3 + 2] - camZ
       const d2 = dx * dx + dz * dz
@@ -2868,7 +2901,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
   // Half-space and wide-cone vertex cull BEFORE distance sqrt/smoothstep: collapse grass tufts
   // behind, outside the horizontal cone, or past goneAt to zero size (>60% of the 360-degree treadmill).
   const { drawnReach, invBandReach, invFarReach } = inputs
-  const invShadeSpan = invReachScale.mul(1 / (0.45 * SHADE_REACH))
+  const invShadeSpan = invShadeReachScale.mul(1 / (0.45 * SHADE_REACH))
   // Its size and its distance, and for plants that stand how far in they have come (ARRIVE_WIDTH).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const sizeDist: any = Fn(() => {
@@ -3094,7 +3127,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
           // terrain shades itself with, faded with distance exactly as the terrain's shade is.
           const dense = float(0).toVar()
           if (coverMap) {
-            const shadeReach = reachScale.mul(SHADE_REACH).toVar()
+            const shadeReach = shadeReachScale.mul(SHADE_REACH).toVar()
             If(dist.lessThan(shadeReach.mul(0.95)), () => {
               const near = float(1).toVar()
               If(dist.greaterThan(shadeReach.mul(0.5)), () => { near.assign(invHermite(dist, shadeReach.mul(0.5), invShadeSpan)) })
@@ -3476,7 +3509,7 @@ export class GroundCover implements System {
         // Uniform guard skips distance checks on worlds/levels with cover shade off;
         // squared-distance pre-check skips sqrt() + smoothstep() on ~80% of terrain pixels past ~62 m.
         If(shadeStrength.greaterThan(0.001), () => {
-          const shadeReach = reachScale.mul(SHADE_REACH).toVar()
+          const shadeReach = shadeReachScale.mul(SHADE_REACH).toVar()
           const maxR = shadeReach.mul(0.95).toVar()
           const delta = vec2(at.x, at.z).sub(vec2(cameraPosition.x, cameraPosition.z)).toVar()
           const d2 = delta.dot(delta).toVar()
@@ -3488,7 +3521,7 @@ export class GroundCover implements System {
             If(d2.greaterThan(400).or(d2.greaterThan(halfReach.mul(halfReach))), () => {
               const dist = d2.sqrt().toVar()
               If(dist.greaterThan(halfReach), () => {
-                near.assign(invHermite(dist, halfReach, invReachScale.mul(1 / (0.45 * SHADE_REACH))))
+                near.assign(invHermite(dist, halfReach, invShadeReachScale.mul(1 / (0.45 * SHADE_REACH))))
               })
               If(dist.greaterThan(20), () => {
                 If(dist.lessThan(65), () => {
@@ -3556,6 +3589,8 @@ export class GroundCover implements System {
 
   /** Night life was left out when the layers were made, because this level grew none. */
   private withoutNightLife = false
+  /** Maximum reach multiplier the current treadmill allocation can hold without clipping (#2108). */
+  private gridReach = 1
 
   /**
    * Plant the layers there are again for the budget now, keeping their meshes, material and
@@ -3564,6 +3599,7 @@ export class GroundCover implements System {
    */
   private replant(): boolean {
     if ((this.gpuGrass !== null) !== this.wantsGpuGrass()) return false
+    if (resolvedQualityProfile() !== 'mobile' && this.budget.reach > this.gridReach) return false
     if (this.budget.density <= 0) {
       // Nothing is drawn; the layers are kept, for the way back.
       this.clearCover()
@@ -3606,7 +3642,7 @@ export class GroundCover implements System {
       this.rendererOf?.(),
       this.camera,
       this.amount * this.budget.density,
-      reachScale.value,
+      Math.min(reachScale.value, (GPU_GRASS_GRID_N * SHADE_SPACING * 0.5) / SHADE_REACH),
       thinStart.value,
       thinSpan.value,
       lodNear,
@@ -3662,11 +3698,14 @@ export class GroundCover implements System {
       && was.bend === bend && was.nightlife === nightlife
       && this.plantedUndergrowth === coverUndergrowth.value && this.plantedTundra === coverTundra.value) return
     // What is planted depends on these; the rest only changes how it is drawn.
+    const needBiggerGrid = resolvedQualityProfile() !== 'mobile' && reach > this.gridReach
     const replant = was.density !== density || was.flowers !== flowers || was.nightlife !== nightlife
-      || this.plantedUndergrowth !== coverUndergrowth.value || this.plantedTundra !== coverTundra.value
+      || this.plantedUndergrowth !== coverUndergrowth.value || this.plantedTundra !== coverTundra.value || needBiggerGrid
     this.budget = { density, reach, detailNear, flowers, bend, nightlife }
     reachScale.value = reach || 1
     invReachScale.value = 1 / reachScale.value
+    shadeReachScale.value = Math.min(1, reachScale.value)
+    invShadeReachScale.value = 1 / shadeReachScale.value
     lodNear = detailNear
     detailEnd.value = grassDetailEnd(detailNear)
     this.group.visible = density > 0
@@ -4055,10 +4094,20 @@ export class GroundCover implements System {
     // life the device or the room has turned off is not built either.
     const nightLife = this.budget.nightlife * terrainNightLife.value
     this.withoutNightLife = !(nightLife > 0)
+    const desktopExtend = resolvedQualityProfile() !== 'mobile' && this.budget.reach > 1
+    const targetGridReach = desktopExtend ? Math.max(DESKTOP_MAX_COVER_REACH, this.budget.reach) : 1
+    this.gridReach = targetGridReach
+    const specBaseReach = new Map<LayerSpec, number>()
+    const specBaseN = new Map<LayerSpec, number>()
     const specs = (this.budget.density > 0 ? flora.layers(this.treeLine, glacial).filter((spec) => !spec.motes || nightLife > 0) : []).map((spec) => {
       if (spec.motes) return spec
-      const expandedN = effectiveGroundCoverGridN(spec.n, spec.spacing, BLOCK)
-      return expandedN === spec.n ? spec : { ...spec, n: expandedN }
+      const captureN = effectiveGroundCoverGridN(spec.n, spec.spacing, BLOCK)
+      const desktopN = desktopCoverGridN(spec.n, targetGridReach, BLOCK)
+      const expandedN = Math.max(captureN, desktopN)
+      const outSpec = expandedN === spec.n ? spec : { ...spec, n: expandedN }
+      specBaseReach.set(outSpec, captureN * spec.spacing * 0.5)
+      specBaseN.set(outSpec, captureN)
+      return outSpec
     })
     const tracks = roadsAreTracks(data.settings.look)
     this.plantedMushrooms = this.mushroomFootprints?.()
@@ -4381,7 +4430,7 @@ export class GroundCover implements System {
     }
     this.layers = cpuSpecs.map((spec, i) => {
       // Layers on the same grid share a material: it depends only on the treadmill's reach and on how its plants leave.
-      const reach = spec.n * spec.spacing * 0.5
+      const reach = specBaseReach.get(spec) ?? spec.n * spec.spacing * 0.5
       let m: THREE.Material | undefined = spec.motes
         ? (this.flyLook ??= data.settings.look === MIRE_LOOK ? mireFlyMaterial() : fireflyMaterial(reach, reachScale))
         : this.material.find((x) => x.userData.reach === reach && x.userData.stands === spec.stands)
@@ -4785,7 +4834,8 @@ export class GroundCover implements System {
           spec.grow(ground, hash, plant)
         },
       }
-      const layer = new Layer(plantedSpec, this.sampler, cpuSeedOf(i), m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff, spec.motes || spec.growsOnRock ? undefined : spec.ownRockRule ? cliffAt : rockAt, () => this.clearedFeet, this.plantedTrails, goesOn ? was[i] : undefined)
+      const baseN = specBaseN.get(spec) ?? spec.n
+      const layer = new Layer(plantedSpec, this.sampler, cpuSeedOf(i), m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff, spec.motes || spec.growsOnRock ? undefined : spec.ownRockRule ? cliffAt : rockAt, () => this.clearedFeet, this.plantedTrails, goesOn ? was[i] : undefined, reach, baseN)
       if (this.mouths.length) layer.setBurrows(this.mouths)
       // Lights are transparent: drawn after the ground and the plants, and sorted against the
       // water like every other transparent thing in the world. They fly over dry ground only.
@@ -4797,7 +4847,7 @@ export class GroundCover implements System {
       const entries: CoverEntry[] = []
       this.layers.forEach((layer, i) => {
         if (layer.kind === 'motes') return
-        const spec = cpuSpecs[i], reach = spec.n * spec.spacing * 0.5
+        const spec = cpuSpecs[i], reach = specBaseReach.get(spec) ?? spec.n * spec.spacing * 0.5
         for (const batch of layer.allBatches) entries.push({ batch, shape: batch.shape, reach, stands: spec.stands })
       })
       if (kept?.adopt(entries)) { this.merged = kept; kept = null }

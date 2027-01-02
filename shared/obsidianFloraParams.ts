@@ -21,11 +21,11 @@ export const obsidianFloraDensity = defineParam<number>({
 /** Metres to which a plant of ordinary height is drawn. Low ones stop sooner, the flowering spires later. */
 export const obsidianFloraReach = defineParam<number>({
   id: 'flora.obsidianReach', label: 'Obsidian country plants: draw distance (m)', group: 'Graphics', scope: 'client',
-  default: 140, min: 0, max: 260, step: 5,
+  default: 140, min: 0, max: 500, step: 5,
 })
 
 /** The most triangles those plants may draw in one frame. */
 export const obsidianFloraBudget = defineParam<number>({
   id: 'flora.obsidianBudget', label: 'Obsidian country plants: triangles a frame', group: 'Graphics', scope: 'client',
-  default: 90000, min: 0, max: 200000, step: 1000,
+  default: 90000, min: 0, max: 320000, step: 1000,
 })

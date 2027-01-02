@@ -1,7 +1,7 @@
 import { landChainPosition } from '../chainSlots'
 import * as T from 'three/webgpu'
 import {
-  attribute, cos, float, mix, normalGeometry, normalize, positionGeometry, positionLocal, positionViewDirection,
+  attribute, cos, float, length, mix, normalGeometry, normalize, positionGeometry, positionLocal, positionView, positionViewDirection,
   sin, smoothstep, texture, transformNormalToView, uniform, varying, vec3, vec4,
 } from 'three/tsl'
 import { MIRE_LOOK } from '../../water/mireGlow'
@@ -11,6 +11,7 @@ import { applyCurve } from '../../curve'
 import { rootInGround } from '../vegBlend'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { lodDitherKeep } from '../../lod/lodFadeNode'
+import { FLORA_OUTER_FADE_FRACTION, MIRE_DESKTOP_REACH } from '../mireFlora/reach'
 
 export const atlasSize = 512
 
@@ -78,7 +79,7 @@ export function paintVeins(seed: number): T.Texture {
 }
 
 export function bloomSurface(atlas: T.Texture, masked = false) {
-  const seconds = uniform(0), daylight = uniform(1)
+  const seconds = uniform(0), daylight = uniform(1), farReach = uniform(MIRE_DESKTOP_REACH)
   const plant = attribute('bloomPose', 'vec4')
   const phase = plant.z
   const cycle = sin(seconds.mul(.39).add(phase)).mul(.5).add(.5)
@@ -134,9 +135,10 @@ export function bloomSurface(atlas: T.Texture, masked = false) {
     .add(own.mul(HEART).mul(keep.x.mul(dusk))), daylight.mul(.3135)).mul(intensity))
   // A vein shines in its petal's own colour. The lit margin and the cells are the day's.
   const glow = lamp.xyz.add(vein.mul(pearl.mul(lamp.w).add(petal.xyz.mul(petal.w)))).add(vec3(.62, 1, .81).mul(edge.mul(lamp.w.mul(2.3684))))
-  material.emissiveNode = glow.mul(pulse).add(scatter)
+  const farGlow = smoothstep(farReach.mul(1 - FLORA_OUTER_FADE_FRACTION), farReach, length(positionView)).oneMinus()
+  material.emissiveNode = glow.mul(pulse).mul(farGlow).add(scatter)
   rootInGround(material, { layers: { shore: true }, wood: bark })
   if (masked) material.maskNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
   applyCurve(material, 'instance')
-  return { material, seconds, daylight }
+  return { material, seconds, daylight, farReach }
 }

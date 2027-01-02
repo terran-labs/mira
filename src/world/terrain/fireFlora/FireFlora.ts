@@ -24,6 +24,7 @@ import { bakeFireImpostors, fireImpostorMaterial } from './fireImpostor'
 import type { BankSources } from '../lavaBanks'
 import type { HeightSampler } from '../sampler'
 import { rootInGround, usePlantIrradiance } from '../vegBlend'
+import { resolvedBiomeReach } from '../mireFlora/reach'
 import { firePlantAboveSea, fireSites } from './layout'
 import { grow, seatFireTree, species, type Level } from './plants'
 import { atlas, bakedLights, FIRE_FLORA_NIGHT_BOUNCE, fireSurface } from './surface'
@@ -42,10 +43,11 @@ export function fireFloraReachesFor(small: boolean, detail: number): readonly [n
   return [(small ? 1.5 : 45) * detail, (small ? 17 : 105) * detail]
 }
 
-export function fireFloraCutoffs(small: boolean, far: number) {
+export function fireFloraCutoffs(small: boolean, far: number, scale = small ? 1 : resolvedBiomeReach()) {
+  const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1
   return {
     far,
-    rosettes: small ? 40 : 155,
+    rosettes: small ? 40 : Math.round(155 * safeScale),
     cycadMax: small ? 50 : far,
     cycadThin: small ? 26 : far,
   }
@@ -405,6 +407,7 @@ export function createFireFlora(
     lastY = Infinity,
     lastZ = Infinity,
     lastSmall = false,
+    lastScale = -1,
     lastSea = NaN,
     elapsed = 0
   return {
@@ -477,12 +480,14 @@ export function createFireFlora(
         surface.dusk.value = 1 - T.MathUtils.smoothstep(sun.y, -0.06, 0.24)
       }
       const small = mobile || qualityLevel.value <= 2
+      const scale = small ? 1 : resolvedBiomeReach('desktop')
       elapsed += Math.max(0, Math.min(0.1, dt))
       if (
         !tiltDirty &&
         // A change of level runs on the clock, so it is drawn to its end with a still camera too.
         !field.fading &&
         small === lastSmall &&
+        scale === lastScale &&
         lastSea === sea &&
         Math.abs(lastRotation.dot(camera.quaternion)) > 0.99999 &&
         lastProjection.equals(camera.projectionMatrix) &&
@@ -497,12 +502,13 @@ export function createFireFlora(
       lastY = eye.y
       lastZ = eye.z
       lastSmall = small
+      lastScale = scale
       lastSea = sea
       lastRotation.copy(camera.quaternion)
       lastProjection.copy(camera.projectionMatrix)
       camera.updateMatrixWorld()
       frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
-      far.value = small ? 420 : 900
+      far.value = small ? 420 : Math.round(900 * scale)
       nearby.length = 0
       distant.length = 0
       view.small = small
@@ -511,7 +517,7 @@ export function createFireFlora(
         zoom = lodViewFactor(camera.fov)
       // Every tree past this is an impostor. Add 10 m past 1.2x hysteresis so a tree receding at
       // 15 to 25 m/s always completes its 0.4 s LodField crossfade inside `nearby` (#1700).
-      const cutoffs = fireFloraCutoffs(small, far.value)
+      const cutoffs = fireFloraCutoffs(small, far.value, scale)
       const meshes = (1.2 * (1 + lodHysteresis.value) * reaches[1] * largest + 10) / zoom
       const nearLimitSq = Math.max(cutoffs.rosettes, meshes) ** 2
       const visit = (list: typeof records) => {

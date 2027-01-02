@@ -22,6 +22,7 @@ import { glacialGroundColour, type RGB } from '../glacialGround'
 import { PlantShadows } from '../plantShadows'
 import type { HeightSampler } from '../sampler'
 import { rootInGround, usePlantIrradiance } from '../vegBlend'
+import { outerDistanceFade, resolvedBiomeReach } from '../mireFlora/reach'
 import { createGlacialFloraAtlas, type GlacialAtlasResult } from './glacialAtlas'
 import { applyGlacialLight, createGlacialFloraMaterial, glacialFoot, GLACIAL_SHADOWS } from './glacialMaterial'
 import { glacialFloraPlanSteps, isGlacialWorld, planGlacialFlora, type PlacedGlacialPlant } from './glacialPlacement'
@@ -45,13 +46,14 @@ function makeGlacialWarmGeometry(): THREE.BufferGeometry {
   return geo
 }
 
-export function glacialFloraViewFor(mobile: boolean, drawDistance: number) {
+export function glacialFloraViewFor(mobile: boolean, drawDistance: number, scale = mobile ? 1 : resolvedBiomeReach()) {
+  const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1
   return {
     heroReach: mobile ? 21 : 36,
     heroCount: mobile ? 2 : 12,
     midReach: mobile ? 60 : 105,
     midCount: mobile ? 6 : 48,
-    far: Math.min(drawDistance, mobile ? 184 : 360),
+    far: Math.min(drawDistance, mobile ? 184 : Math.round(360 * safeScale)),
     triangleBudget: mobile ? 68000 : 440000,
   }
 }
@@ -163,6 +165,7 @@ export class GlacialFlora implements System {
   private readonly sphere = new THREE.Sphere()
 
   private lastMobile: boolean | null = null
+  private lastBiomeReach = -1
   private dirty = true
 
   readonly stats = {
@@ -624,11 +627,13 @@ export class GlacialFlora implements System {
     applyGlacialLight(this.skin)
     const cam = this.camera.position
     const mobile = resolvedQualityProfile() === 'mobile'
+    const biomeReach = mobile ? 1 : resolvedBiomeReach('desktop')
     this.camera.updateMatrixWorld()
     this.shadows.update(this.camera, true, this.dirty)
     if (
       !this.dirty &&
       mobile === this.lastMobile &&
+      biomeReach === this.lastBiomeReach &&
       this.lastPose.equals(this.camera.matrixWorld) &&
       this.lastProjection.equals(this.camera.projectionMatrix)
     )
@@ -637,10 +642,12 @@ export class GlacialFlora implements System {
     this.lastPose.copy(this.camera.matrixWorld)
     this.lastProjection.copy(this.camera.projectionMatrix)
     this.lastMobile = mobile
-    const view = glacialFloraViewFor(mobile, this.drawDistance)
+    this.lastBiomeReach = biomeReach
+    const view = glacialFloraViewFor(mobile, this.drawDistance, biomeReach)
     const size = this.worldSize,
       half = size / 2,
       reach = view.far
+    this.skin.farReach.value = reach
     const proj0 = this.camera.projectionMatrix.elements[0]
     const hasFrustum =
       (this.camera as THREE.PerspectiveCamera).isPerspectiveCamera === true && Math.abs(proj0) > 1e-6
@@ -725,7 +732,9 @@ export class GlacialFlora implements System {
         x -= size * Math.round((x - cam.x) / size)
         z -= size * Math.round((z - cam.z) / size)
       }
-      composeTiltedMatrix(this.m, x, d[o + 1], z, d[o + 3], d[o + 4], d[o + 5], d[o + 4], this.tilts[i])
+      // Smooth outer scale fade over the outer ~22% of far reach so distant plants emerge naturally (#2108).
+      const fade = Math.max(0.02, outerDistanceFade(this.dist[i], reach))
+      composeTiltedMatrix(this.m, x, d[o + 1], z, d[o + 3], d[o + 4] * fade, d[o + 5] * fade, d[o + 4] * fade, this.tilts[i])
       mesh.setMatrixAt(slot, this.m)
     }
     for (const row of this.batches)

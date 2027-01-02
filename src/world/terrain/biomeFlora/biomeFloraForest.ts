@@ -8,6 +8,7 @@ import { lodEdge, LodField, lodViewFactor, registerLodKind } from '../../lod/lod
 import { composeTiltedMatrix } from '../astraFloraPhysics'
 import { PlantShadows } from '../plantShadows'
 import { DESERT_SHADOWS } from './biomeFloraMaterial'
+import { resolvedBiomeReach } from '../mireFlora/reach'
 import type { DesertFloraSite } from './desertLayout'
 import { grow, species } from './desertSpecies'
 
@@ -17,8 +18,9 @@ export function desertBatchSize(count: number): number {
   return Math.ceil(count * 1.25) + 8
 }
 
-export function desertPlantReach(range:number,mobile:boolean) {
-  return Math.min(range,mobile ? 320 : 760)
+export function desertPlantReach(range: number, mobile: boolean, scale = mobile ? 1 : resolvedBiomeReach()) {
+  const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1
+  return Math.min(range, mobile ? 320 : 760 * safeScale)
 }
 
 export interface DesertVariant {
