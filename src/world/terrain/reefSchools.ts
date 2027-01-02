@@ -14,6 +14,9 @@ export class ReefSchools {
     const size = schools.reduce((sum, s) => sum + s.geometry.instanceCount, 0)
     const body = reefFish(kind)
     const geometry = new THREE.InstancedBufferGeometry()
+    // Three starts at an endless count, and the warmup draws this before the first sync. The one fish
+    // drawn until then has no size: its streams are still zero (#1942).
+    geometry.instanceCount = 1
     geometry.setAttribute('position', new THREE.BufferAttribute(body.pos, 3))
     geometry.setAttribute('normal', new THREE.BufferAttribute(body.nor, 3))
     geometry.setAttribute('color', new THREE.BufferAttribute(body.col, 3))

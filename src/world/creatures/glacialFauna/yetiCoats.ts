@@ -1,75 +1,62 @@
 import * as THREE from 'three/webgpu'
 import type { LevelBudget, QualityProfile } from '../../../core/quality'
+import { HERO_NEAR } from '../nearFloor'
 
-export function coatSlots(profile: QualityProfile, budget: LevelBudget) {
-  return profile === 'desktop' && budget.shading >= 2 ? 4 : 2
+/** Both fires use distance alone on desktop. The optional hero sculpt is
+ * heavier than the usual coat, even when the family takes off its wool. */
+export function coatSlots(profile: QualityProfile, budget: LevelBudget, detail = 1) {
+  if (profile === 'mobile') return budget.shading === 0 ? 0 : detail > 1 ? 1 : 2
+  return detail > 1 ? 5 : Infinity
+}
+
+/** Limited profiles choose their full coats once all the poses are ready. */
+export function yetiLevel(distance2: number, near2: number, mid2: number, slots: number) {
+  if (distance2 > Math.max(mid2, HERO_NEAR ** 2)) return 2
+  return slots === Infinity && distance2 <= near2 ? 0 : 1
 }
 
 interface Walker {
-  pose: { x: number; y: number; z: number }
-  member: { spec: { scale: number } }
+  root: Pick<THREE.Object3D, 'position' | 'scale' | 'visible'>
 }
 
-const margin = THREE.MathUtils.degToRad(25)
-const preference = .85
+/** Fraction of a projected interval within the picture. */
+function coverage(centre: number, half: number, frame: number) {
+  return Math.max(0, Math.min(frame, centre + half) - Math.max(-frame, centre - half)) / (2 * half)
+}
 
-/** Keep full coats on the walkers the camera can see. A turn can prepare
- * the next walker in the margin but must not swap two visible bodies.
- * Walking closer, moving the camera or changing quality can re-rank them. */
-export function yetiCoats<T extends Walker>(family: T[], carrier?: T) {
+/** Score the posed bodies on the same world copy as the eye, including
+ * the child in the sling. An incumbent keeps its place until the newcomer
+ * covers a quarter more of the picture. Reuse both lists on each update. */
+export function yetiCoats<T extends Walker>(family: T[]) {
   const local = new THREE.Vector3(), inverse = new THREE.Quaternion()
   const selected: T[] = []
-  const candidates = family.map(body => ({
-    body, cost: body === carrier ? 2 : 1, distance: 0, previous: 0, score: 0,
-    visible: false, held: false, eligible: false, centre: 0,
-  }))
-  let lastSlots = 0, lastRange = 0
-
-  return (camera: THREE.PerspectiveCamera, offset: { x: number; z: number }, near2: number, slots: number) => {
-    const halfY = THREE.MathUtils.degToRad(camera.getEffectiveFOV() / 2)
-    const halfX = Math.atan(Math.tan(halfY) * camera.aspect)
+  const candidates = family.map(body => ({ body, score: 0 }))
+  return (camera: THREE.PerspectiveCamera, near2: number, slots: number) => {
+    const halfY = Math.tan(THREE.MathUtils.degToRad(camera.getEffectiveFOV() / 2))
+    const halfX = halfY * camera.aspect
     inverse.copy(camera.quaternion).invert()
-    let rank = slots !== lastSlots || near2 !== lastRange
-    lastSlots = slots
-    lastRange = near2
     for (const c of candidates) {
-      const { pose, member } = c.body
-      local.set(pose.x + offset.x, pose.y, pose.z + offset.z).sub(camera.position)
-      c.distance = local.lengthSq()
-      local.y += 1.15 * member.spec.scale
+      const { position, visible, scale } = c.body.root
+      c.score = 0
+      if (!visible || position.distanceToSquared(camera.position) > near2) continue
+      local.copy(position).sub(camera.position)
+      local.y += 1.15 * scale.y
       local.applyQuaternion(inverse)
-      const x = Math.atan2(Math.abs(local.x), -local.z), y = Math.atan2(Math.abs(local.y), -local.z)
-      const visible = x <= halfX && y <= halfY
-      c.centre = Math.max(x / halfX, y / halfY)
-      c.held = visible && c.visible
-      c.visible = visible
-      const eligible = near2 > 0 && c.distance <= near2 && local.z < 0 && x <= halfX + margin && y <= halfY + margin
-      // Compare with the distance at the last choice. A slow approach is
-      // just as important as crossing the same distance in a single frame.
-      if (c.held && (eligible !== c.eligible || (eligible &&
-        (c.distance < c.previous * preference || c.previous < c.distance * preference)))) rank = true
-      c.eligible = eligible
+      if (local.z >= 0) continue
+      // At arm's length the face can fill the view with the chest below it.
+      // Count the part still in frame instead of rejecting the whole body.
+      const w = -local.z * halfX, h = -local.z * halfY
+      const across = coverage(local.x, .78 * scale.x, w)
+      const tall = coverage(local.y, 1.4 * scale.y, h)
+      const edge = Math.min(1, Math.max(Math.abs(local.x) / w, Math.abs(local.y) / h))
+      c.score = across * tall * scale.x * scale.y / (local.lengthSq() * (1 + .25 * edge * edge))
+      if (selected.includes(c.body)) c.score *= 1.25
     }
-    for (const c of candidates) {
-      const full = selected.includes(c.body)
-      if (!c.eligible) c.score = Infinity
-      else if (!rank && c.held) c.score = full ? -1 : Infinity
-      else {
-        c.previous = c.distance
-        // Prefer the centre for similarly distant walkers. Any visible
-        // candidate beats one waiting beyond the edge of the frame.
-        const edge = Math.min(1, c.centre)
-        c.score = c.distance * (1 + edge * edge) * (full ? preference : 1)
-        if (!c.visible) c.score += 2 * near2
-      }
-    }
-    candidates.sort((a, b) => a.score === b.score ? 0 : a.score - b.score)
+    candidates.sort((a, b) => b.score - a.score)
     selected.length = 0
     for (const c of candidates) {
-      if (c.score === Infinity || !slots) break
-      if (c.cost > slots) continue
+      if (!c.score || selected.length >= slots) break
       selected.push(c.body)
-      slots -= c.cost
     }
     return selected
   }

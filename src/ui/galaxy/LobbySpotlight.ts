@@ -28,8 +28,6 @@ interface SpotlightOptions {
   actions?(): readonly SearchAction[]
   settings(): readonly SpotlightResult[]
   controlsMounted?(): void
-  /** What the field invites a search for (the lobby searches worlds and players too; a world, settings only). */
-  placeholder?(): string
   savedWorlds(): readonly SpotlightResult[]
   /** In a world: its animals and places that answer to the query, already in order (#1155). */
   places?(query: string): readonly SpotlightResult[]
@@ -74,6 +72,9 @@ export class LobbySpotlight {
   readonly element = document.createElement('dialog')
   private readonly input: HTMLInputElement
   private readonly list: HTMLElement
+  private readonly breadcrumb: HTMLButtonElement
+  private readonly scroller: HTMLElement
+  private overviewScroll = 0
   private readonly worldSection: HTMLElement | null
   private readonly status: HTMLElement
   private readonly refresh: HTMLButtonElement
@@ -99,15 +100,20 @@ export class LobbySpotlight {
     dialog.className = 'modal-card lobby-spotlight'
     dialog.setAttribute('aria-labelledby', 'lobby-spotlight-title')
     dialog.innerHTML = `<header data-scroll-header-rule>
-      <h2 id="lobby-spotlight-title">Find</h2>
-      <button type="button" class="spotlight-back"><span aria-hidden="true">‹</span>Find</button>
-      <button type="button" class="card-close" aria-label="Close find">${CARD_CLOSE}</button>
       <div class="world-inspector spotlight-inspector"><div class="rail-command">
         <input class="wi-search wi-glass" type="search" role="combobox" aria-label="Find" aria-autocomplete="list"
-          aria-controls="lobby-spotlight-results" aria-haspopup="grid" aria-expanded="false" placeholder="Settings, worlds, players"
+          aria-controls="lobby-spotlight-results" aria-haspopup="grid" aria-expanded="false" placeholder="Find friends, places, settings"
           autocomplete="off" spellcheck="false" maxlength="${PUBLIC_SEARCH_QUERY_MAX}" autofocus>
         ${SEARCH_TOOLS}
       </div></div>
+      <nav class="spotlight-path" aria-label="Breadcrumb">
+        <button type="button" class="finder-back">Find</button>
+        <span aria-hidden="true">/</span>
+        <span class="spotlight-category" aria-current="page"></span>
+      </nav>
+      <h2 id="lobby-spotlight-title" hidden>Find</h2>
+      <button type="button" class="spotlight-back"><span aria-hidden="true">‹</span>Find</button>
+      <button type="button" class="card-close" hidden>${CARD_CLOSE}</button>
     </header>
     <div class="lobby-spotlight-scroll" data-scroll-header-body>
       <div class="spotlight-guide" role="region" aria-label="Playing Mira"></div>
@@ -120,6 +126,13 @@ export class LobbySpotlight {
     this.input = dialog.querySelector('input')!
     bindSearchClear(dialog, this.input, signal)
     this.list = dialog.querySelector('[role=grid]')!
+    this.scroller = dialog.querySelector('.lobby-spotlight-scroll')!
+    this.breadcrumb = dialog.querySelector('.finder-back')!
+    this.breadcrumb.addEventListener('click', () => this.worldBrowser?.exitCategory(true), { signal })
+    this.breadcrumb.addEventListener('keydown', event => {
+      if (event.key === 'ArrowDown') { event.preventDefault(); this.worldBrowser?.focusFirstRow() }
+      if (event.key === 'ArrowLeft') { event.preventDefault(); this.worldBrowser?.exitCategory(true) }
+    }, { signal })
     this.worldSection = dialog.querySelector('.spotlight-world-finder')
     this.status = dialog.querySelector('[role=status]')!
     this.refresh = dialog.querySelector('.lobby-spotlight-refresh')!
@@ -127,7 +140,13 @@ export class LobbySpotlight {
     dialog.querySelector('.card-close')!.addEventListener('click', () => this.close(), { signal })
     // Capture before the result button opens Help, so its opening tap cannot also close it.
     dialog.addEventListener('click', event => {
-      if (dialog.dataset.guide && !(event.target as Element).closest('button')) this.close()
+      if (dialog.dataset.guide) {
+        if (!(event.target as Element).closest('button')) this.close()
+      } else if (event.target === dialog) {
+        // Backdrop clicks target the dialog itself, as do clicks on its inner padding.
+        const { left, right, top, bottom } = dialog.getBoundingClientRect()
+        if (event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom) this.close()
+      }
     }, { signal, capture: true })
     dialog.addEventListener('wheel', event => {
       if (event.ctrlKey) event.preventDefault()
@@ -142,7 +161,6 @@ export class LobbySpotlight {
       if (event.key !== 'Escape' || event.defaultPrevented || this.isComposing(event)) return
       // A search input with text consumes native Escape to clear itself before dialog cancel.
       event.preventDefault()
-      if (this.worldBrowser?.exitCategory(true)) return
       this.close()
     }, { signal })
     this.input.addEventListener('input', event => {
@@ -178,7 +196,7 @@ export class LobbySpotlight {
     // on every keystroke would also re-read controls temporarily lent to this dialog.
     this.settings = this.options.settings()
     this.input.value = ''
-    this.input.placeholder = this.options.placeholder?.() ?? 'Settings, worlds, players'
+    this.scroller.scrollTop = 0
     this.element.showModal()
     appearModal(this.element, { shell: this.element.closest?.<HTMLElement>('.mira-shell') ?? null, key: 'lobby-spotlight' })
     this.search()
@@ -193,10 +211,13 @@ export class LobbySpotlight {
       !!this.options.touch?.(), !!this.options.leftHanded?.(), this.options.guideVehicle?.(),
     )
     dialog.dataset.guide = source
-    dialog.querySelector('h2')!.textContent = 'Help & Controls'
+    const title = dialog.querySelector('h2')!
+    title.hidden = false
+    title.textContent = 'Help & Controls'
     const close = dialog.querySelector<HTMLButtonElement>('.card-close')!
+    close.hidden = false
     close.setAttribute('aria-label', 'Close help')
-    dialog.querySelector('.lobby-spotlight-scroll')!.scrollTop = 0
+    this.scroller.scrollTop = 0
     if (source !== 'search') {
       this.opener = opener
       dialog.showModal()
@@ -215,9 +236,11 @@ export class LobbySpotlight {
   private leaveGuide(): void {
     const dialog = this.element
     delete dialog.dataset.guide
-    dialog.querySelector('h2')!.textContent = 'Find'
-    dialog.querySelector('.card-close')!.setAttribute('aria-label', 'Close find')
-    dialog.querySelector('.lobby-spotlight-scroll')!.scrollTop = 0
+    const title = dialog.querySelector('h2')!
+    title.hidden = true
+    title.textContent = 'Find'
+    dialog.querySelector<HTMLButtonElement>('.card-close')!.hidden = true
+    this.scroller.scrollTop = 0
   }
 
   close(restoreFocus = true): void {
@@ -233,6 +256,7 @@ export class LobbySpotlight {
     if (this.element.dataset.guide) this.leaveGuide()
     this.restoreControls()
     this.worldBrowser?.clearCategory()
+    if (this.element.dataset.category) this.leaveCategory()
     if (this.worldSection) this.worldSection.hidden = true
     this.render([], '')
     this.options.closed?.()
@@ -287,6 +311,12 @@ export class LobbySpotlight {
     }, 160)
   }
 
+  private leaveCategory(): void {
+    delete this.element.dataset.category
+    this.element.style.removeProperty('height')
+    this.scroller.scrollTop = this.overviewScroll
+  }
+
   private syncWorldFinder(show: boolean): void {
     const worldSection = this.worldSection
     if (!worldSection) return
@@ -303,8 +333,22 @@ export class LobbySpotlight {
         source,
         {
           onPick: () => this.close(),
-          onFocusInput: () => this.input.focus(),
-          onStateChange: state => { heading.hidden = state.category !== null },
+          modal: true,
+          onFocusHeader: () => this.breadcrumb.focus(),
+          onEnterCategory: () => {
+            this.overviewScroll = this.scroller.scrollTop
+            // Keep the same card even when a category has only one destination.
+            this.element.style.height = `${this.element.offsetHeight}px`
+          },
+          onStateChange: ({ category }) => {
+            heading.hidden = !!category
+            if (category) {
+              this.element.dataset.category = category.id
+              this.element.querySelector('.spotlight-category')!.textContent = category.label
+              this.scroller.scrollTop = 0
+              this.breadcrumb.focus({ preventScroll: true })
+            } else if (this.element.dataset.category) this.leaveCategory()
+          },
         },
         this.signal,
       )
