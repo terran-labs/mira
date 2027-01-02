@@ -144,7 +144,7 @@ describe('Buggy high-speed roadway precision (#2091)', () => {
     fast.b.input.brakes = true
     fast.bed.run(0.25)
     expect(fast.b.handbraking).toBe(true)
-    expect(Math.abs(fast.b.steer[2])).toBeLessThan(0.01)
+    expect(fast.b.steer[2]).toBeGreaterThanOrEqual(-1e-3)
   })
 
   it('preserves Shift handbrake drifting and clean recovery at highway speed', async () => {

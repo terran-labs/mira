@@ -1242,10 +1242,11 @@ export class MiraBuggy extends Vehicle {
       // Next-gen: the rear wheels steer against the fronts when slow, then fade earlier (8 to
       // 18 m/s at default gripFade = 30) into buggy.rearSteerFast so highway speed transitions
       // cleanly into subtle in-phase 4WS instead of lingering counter-phase (#2091). During an
-      // active Shift handbrake drift, release in-phase rear stabilization so the tail steps out cleanly.
+      // active Shift handbrake drift, keep the stock 15 to 30 m/s counter-phase fade and release
+      // in-phase rear stabilization so the tail steps out effortlessly.
       if (nextGen) {
-        const rsFrom = gripFade * (8 / 30)
-        const rsTo = gripFade * (18 / 30)
+        const rsFrom = this.handbrake ? gripFade * 0.5 : gripFade * (8 / 30)
+        const rsTo = this.handbrake ? gripFade : gripFade * (18 / 30)
         let rsFade = 0
         if (myVelocity >= rsTo) rsFade = 1
         else if (myVelocity > rsFrom) { const u = (myVelocity - rsFrom) / (rsTo - rsFrom); rsFade = u * u * (3 - 2 * u) }
@@ -1287,7 +1288,7 @@ export class MiraBuggy extends Vehicle {
         // active Shift handbrake pull, relax the cap so deliberate drifts still kick the tail out.
         const grip = nextGenGrip
         const loose = THREE.MathUtils.clamp(fast * 2 - 1, 0, 1)
-        const highLimit = this.handbrake ? Math.max(buggySteerLimit.value, 2.5) : buggySteerLimit.value
+        const highLimit = this.handbrake ? Math.max(buggySteerLimit.value, 4) : buggySteerLimit.value
         const limit = lerp(Math.min(STEER_LIMIT_SLOW, highLimit), highLimit, loose)
         const cap = (this.hubZ * 2 * grip * buggyTraction.value * 9.81 * limit) / v2
         // Front minus rear: they add when opposed and cancel when the rear steers with the front.
