@@ -61,7 +61,7 @@ import { VISUAL_DETAIL_MAX, buildBedTexture, buildRiverSurface, buildStillSurfac
 import { LENS_BAND, updateDrawnSea } from '../water/drawnSurface'
 import { setSeaShield } from '../water/seaShield'
 import { WaterfallMist, cascadeSpraySources, fallsFromRivers } from '../water/mist'
-import { type ConfluencePoint, type ContainedHalfWidth, waterRibbon, clipRiverAboveLevel, computeContainedHalfWidths, confluenceLine, createFallMaterial, IN_STILL, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
+import { type ConfluencePoint, type ContainedHalfWidth, type StillOutletTrim, waterRibbon, clipRiverAboveLevel, computeContainedHalfWidths, confluenceLine, createFallMaterial, IN_STILL, receivingWater, riverCrossing, riverPieces, seatLevel, stillOutletTrim, suppressFallRibbonSpans, waterRiverLines } from '../water/falls'
 import { joinLava } from './lavaJunctions'
 import { fallImpacts, lavaFallLine } from './obsidianBlades/falls'
 import { paletteFor } from './palettes'
@@ -475,6 +475,7 @@ interface PendingStillBody {
   useLip: boolean
   calm: boolean
   minY: number
+  outletTrim?: StillOutletTrim
 }
 
 interface PendingWaterRiver {
@@ -1157,7 +1158,7 @@ export class Volcanics implements System {
   private layPendingStill(p: PendingInland, body: PendingStillBody): void {
     const geom = buildStillSurface(
       p.ground, body.x, body.y, body.z, body.radius, body.spacing,
-      body.useLip ? p.lip : undefined, body.calm, body.minY,
+      body.useLip ? p.lip : undefined, body.calm, body.minY, body.outletTrim,
     )
     this.addMesh(geom, p.hot ? this.lavaStill.material : this.newStill.material, true, body.spacing, 0, p.hot)
     this.hasStillMesh = true
@@ -1580,17 +1581,23 @@ export class Volcanics implements System {
       // Receiving water for a river's mouth: the lake, a pool or the sea, never a river.
       const seaLevel = data.settings.dry ? -Infinity : this.builtSea
       const aboveSea = (surface: number) => data.settings.dry > 0 || surface > seaLevel + 0.02
+      // The drape physics floats on (ProceduralTerrain.waterRivers): computed before still discs
+      // so every liquid lake, shelf pool, and spring outlet trims cleanly behind its spill crest (#2094).
+      const lines = waterRiverLines(data, this.sampler, seaLevel)!
       const pendingStills: PendingStillBody[] = []
       // Water: still surfaces with the bed under them, rivers at their true surface.
       // Skip inland pool or lake discs submerged at/below ocean sea level (#518).
       const still = this.newStill.material
       const queueStill = function* (x: number, y: number, z: number, radius: number, useLip: boolean, calm: boolean, material: THREE.Material = still, spring?: 'hall' | 'stream'): Generator<SliceStep, void> {
         const name = bodies.nameBody('still', { x, z }, radius)
+        const outletTrim = (seated || v2) && y < iceLine && spring !== 'hall'
+          ? stillOutletTrim(lava, lines, { x, y, z, radius })
+          : undefined
         if (defer && material === still) {
-          pendingStills.push({ name, x, y, z, radius, spacing: stillSpacing, useLip, calm, minY: seaLevel })
+          pendingStills.push({ name, x, y, z, radius, spacing: stillSpacing, useLip, calm, minY: seaLevel, outletTrim })
         } else {
           yield* bodies.lay(name, poolTouched(x, z, radius), () => {
-            const disc = buildStillSurface(ground, x, y, z, radius, stillSpacing, useLip ? lip : undefined, calm, seaLevel)
+            const disc = buildStillSurface(ground, x, y, z, radius, stillSpacing, useLip ? lip : undefined, calm, seaLevel, outletTrim)
             if (spring === 'hall') disc.userData.hallIce = true
             return add(disc, material, true, stillSpacing, 0, spring === 'stream')
           })
@@ -1679,8 +1686,6 @@ export class Volcanics implements System {
       const drawn: { points: { x: number; y: number; z: number }[]; width: number; drops: RiverDrop[] }[] = []
       const pendingRivers: PendingWaterRiver[] = []
       const beds: Parameters<typeof setRiverBed>[1][number][] = []
-      // The drape physics floats on (ProceduralTerrain.waterRivers): one line for both.
-      const lines = waterRiverLines(data, this.sampler, seaLevel)!
       yield
       for (const [ri, r] of lava.rivers.entries()) {
         if (r.points.length < 2) continue
@@ -1690,11 +1695,26 @@ export class Volcanics implements System {
         const spacing = pieces.drops.length ? Math.min(riverStep, 1) : riverStep
         const { riverLine, riverBlendAt, halfWidths } = waterRibbon(lines[ri])
         if (riverLine.length < 2) continue
+        // Suppress the draped river ribbon across every liquid waterfall drop span covered by
+        // `pieces.sheets` so strictly one water surface renders across every fall (#2094).
+        // Physical `lines[ri]` and river-bed gravel `beds` stay completely untouched.
+        const suppressed = pieces.spans.length && iceLine !== -Infinity
+          ? suppressFallRibbonSpans(riverLine, halfWidths, pieces.spans, iceLine)
+          : { riverLine, halfWidths }
         // A cleft's sides are real cliff banks. Raising the water vertices to their height
         // makes spikes above the waterline at its throat (#572, #705).
         const carvedHead = r.headwater?.kind === 'cleft'
         const name = this.nameBody('stream', r.points[0], r.width), touched = !moved || streamOn(moved, r)
-        const item = { name, river: r, strip: lines[ri], riverLine, riverBlendAt, spacing, carvedHead, halfWidths }
+        const item = {
+          name,
+          river: r,
+          strip: lines[ri],
+          riverLine: suppressed.riverLine,
+          riverBlendAt,
+          spacing,
+          carvedHead,
+          halfWidths: suppressed.halfWidths,
+        }
         if (defer) {
           pendingRivers.push(item)
         } else {

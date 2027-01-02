@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, clamp, float, materialColor, max, mix, positionView, select, sin, smoothstep, time, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, abs, attribute, clamp, float, materialColor, max, mix, normalView, positionView, positionViewDirection, renderGroup, select, sin, smoothstep, time, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { waterFallLook } from '../../../shared/params'
 import { fastNoise3 } from '../../core/shaderF16'
 import { feederSurface, lavaFallLine, spillRibbon } from '../terrain/obsidianBlades/falls'
 import { lavaFeeders, DROP_FALL, RIVER_DRAPE_DEPTH, findDrops, riverSpeed, waterStrips, type LavaFeatures, type RiverDrop } from '../terrain/lava'
@@ -350,15 +351,140 @@ export function blendCascadeShelves(points: ConfluencePoint[], lava: LavaFeature
   if (!shelves.length) return points
   for (const point of points) {
     for (const p of shelves) {
-      if (Math.abs(point.y - p.surface) > 0.38) continue
+      const dy = Math.abs(point.y - p.surface)
+      if (dy >= 0.55) continue
+      // Smooth vertical envelope prevents sudden fade snaps when a cascade lip drops inside a shelf rim (#2094).
+      const dyT = Math.min(1, Math.max(0, (dy - 0.22) / 0.33))
+      const dyW = 1 - dyT * dyT * (3 - 2 * dyT)
       const d = Math.hypot(point.x - p.x, point.z - p.z) / p.radius
-      const t = Math.min(1, Math.max(0, (d - 0.48) / 0.64))
-      const fade = t * t * (3 - 2 * t)
-      point.blend = Math.max(point.blend, 1 - fade)
-      point.fade *= fade
+      const t = Math.min(1, Math.max(0, (d - 0.46) / 0.48))
+      const radialFade = t * t * (3 - 2 * t)
+      const shelfWeight = (1 - radialFade) * dyW
+      point.blend = Math.max(point.blend, shelfWeight)
+      point.fade *= 1 - shelfWeight
     }
   }
   return points
+}
+
+export interface StillOutletSpec {
+  crestX: number
+  crestZ: number
+  dirX: number
+  dirZ: number
+  halfWidth: number
+  fadeBack: number
+}
+
+export interface StillOutletSample {
+  fade: number
+  beyond: boolean
+  clampX: number
+  clampZ: number
+}
+
+export interface StillOutletTrim {
+  outlets: readonly StillOutletSpec[]
+  evaluate(x: number, z: number): StillOutletSample
+}
+
+/**
+ * Identify every outgoing river spill crest leaving a still lake or shelf pool so `buildStillSurface`
+ * recesses and fades the disc cleanly behind each waterfall or spillway lip with zero flat polygonal
+ * overhang into open air (#2094).
+ */
+export function stillOutletTrim(
+  lava: LavaFeatures,
+  drapedLines: readonly (readonly Point[])[],
+  body: { x: number; y: number; z: number; radius: number },
+): StillOutletTrim | undefined {
+  const outlets: StillOutletSpec[] = []
+  const maxCheckR = body.radius + 5
+  const fadeBack = Math.min(Math.max(2.2, body.radius * 0.34), 4.0)
+  for (let ri = 0; ri < lava.rivers.length; ri++) {
+    const r = lava.rivers[ri]
+    const line = drapedLines[ri]
+    if (!line || line.length < 2) continue
+    // Find the transition where this river leaves the pool/lake's water surface heading downhill.
+    for (let i = 1; i < line.length; i++) {
+      const prev = line[i - 1], cur = line[i]
+      if (prev.y < body.y - 0.12 || prev.y > body.y + 0.38) continue
+      if (cur.y >= body.y - 0.12) continue
+      const dPrev = Math.hypot(prev.x - body.x, prev.z - body.z)
+      if (dPrev > maxCheckR) continue
+      // Interpolate the exact crest point where the draped surface crosses `body.y - 0.06`.
+      const targetY = body.y - 0.06
+      const denom = prev.y - cur.y
+      const frac = denom > 1e-6 ? Math.min(1, Math.max(0, (prev.y - targetY) / denom)) : 0
+      let crestX = prev.x + (cur.x - prev.x) * frac
+      let crestZ = prev.z + (cur.z - prev.z) * frac
+      const dCrest = Math.hypot(crestX - body.x, crestZ - body.z)
+      if (dCrest > maxCheckR) continue
+      // Compute downstream spill direction over the next few metres so local grid jitter stays smooth.
+      let look = i
+      while (look + 1 < line.length && Math.hypot(line[look].x - crestX, line[look].z - crestZ) < 3.0) look++
+      const dx = line[look].x - crestX, dz = line[look].z - crestZ
+      const len = Math.hypot(dx, dz)
+      if (len < 1e-4) continue
+      const dirX = dx / len, dirZ = dz / len
+      // Confirm the outlet is genuinely directed outward from the pool interior.
+      const outDot = (crestX - body.x) * dirX + (crestZ - body.z) * dirZ
+      if (dPrev > body.radius * 0.2 && outDot < -body.radius * 0.25) continue
+      // If the river leaves gently and crosses `body.y - 0.06` slightly outside `body.radius`,
+      // pull the fade crest back onto the disc's rim so the circular outer edge still feathers
+      // seamlessly into the outgoing river instead of ending as a hard curved rim.
+      if (dCrest > body.radius) {
+        const pull = dCrest - body.radius
+        crestX -= dirX * pull
+        crestZ -= dirZ * pull
+      }
+      outlets.push({
+        crestX,
+        crestZ,
+        dirX,
+        dirZ,
+        halfWidth: r.width * 0.5,
+        fadeBack,
+      })
+      break
+    }
+  }
+  if (!outlets.length) return undefined
+  const smooth = (a: number, b: number, v: number) => {
+    const t = Math.min(1, Math.max(0, (v - a) / Math.max(1e-6, b - a)))
+    return t * t * (3 - 2 * t)
+  }
+  return {
+    outlets,
+    evaluate(x: number, z: number): StillOutletSample {
+      let fade = 1
+      let beyond = false
+      let clampX = x
+      let clampZ = z
+      let worstS = 0
+      for (let i = 0; i < outlets.length; i++) {
+        const o = outlets[i]
+        const rx = x - o.crestX, rz = z - o.crestZ
+        const s = rx * o.dirX + rz * o.dirZ
+        const lat = Math.abs(-rx * o.dirZ + rz * o.dirX)
+        const corridor = o.halfWidth + 4.0
+        if (lat > corridor || s <= -o.fadeBack) continue
+        const latW = 1 - smooth(o.halfWidth + 1.0, corridor, lat)
+        const alongCut = smooth(-o.fadeBack, 0, s)
+        const localFade = 1 - alongCut * latW
+        if (localFade < fade) fade = localFade
+        if (s > 0 && lat <= o.halfWidth + 2.8) {
+          beyond = true
+          if (s > worstS) {
+            worstS = s
+            clampX = x - o.dirX * s
+            clampZ = z - o.dirZ * s
+          }
+        }
+      }
+      return { fade, beyond, clampX, clampZ }
+    },
+  }
 }
 
 /**
@@ -578,6 +704,24 @@ export function computeContainedHalfWidths(
   return out
 }
 
+export interface FallSpan {
+  /** Crest lip point where the plunging sheet launches. */
+  lip: Point
+  /** Impact foot point where the plunging sheet enters the receiving water. */
+  foot: Point
+  /** Upstream horizontal unit direction entering the lip. */
+  inDirX: number
+  inDirZ: number
+  /** Upstream water slope (drop / run >= 0) entering the lip. */
+  inSlope: number
+  /** Launch sheet width (m). */
+  width: number
+  /** Index in `points` (draped centre line) where the drop begins. */
+  startIndex: number
+  /** Index in `points` (draped centre line) where the drop meets the foot. */
+  endIndex: number
+}
+
 export interface RiverPieces {
   /** The draped centre line for the ribbon. */
   points: Point[]
@@ -585,6 +729,8 @@ export interface RiverPieces {
   drops: RiverDrop[]
   /** Free-falling sheets, at most one per drop. */
   sheets: THREE.BufferGeometry[]
+  /** Exact drop spans covered by `sheets` (1-to-1 with `sheets`) for draped-ribbon suppression (#2094). */
+  spans: FallSpan[]
 }
 
 /**
@@ -605,6 +751,7 @@ export function riverPieces(
   const draped = ready ? [...ready] : drapeRiver(ground, points, waterAt)
   const drops = findDrops(draped)
   const sheets: THREE.BufferGeometry[] = []
+  const spans: FallSpan[] = []
   const covered: number[] = []
   const fallWidth = cascade
     ? width
@@ -612,13 +759,39 @@ export function riverPieces(
       ? Math.min(width * 0.72, Math.max(2.0, width - 1.5))
       : width
   const sheetTapered = tapered && !cascade
-  const sheetAt = (lip: Point, foot: Point) => {
-    const broad = buildFallSheet(ground, lip, foot, fallWidth, gravity, maxSpeed, sheetTapered)
-    if (broad || !cascade) return broad
-    return (
-      buildFallSheet(ground, lip, foot, width * 0.85, gravity, maxSpeed, false) ??
-      buildFallSheet(ground, lip, foot, width * 0.72, gravity, maxSpeed, true)
-    )
+  const approachAt = (lipIdx: number, foot: Point) => {
+    const lip = draped[lipIdx]
+    const prev = lipIdx > 0 ? draped[lipIdx - 1] : null
+    let inDirX = foot.x - lip.x, inDirZ = foot.z - lip.z
+    let inSlope = 0
+    if (prev) {
+      const pdx = lip.x - prev.x, pdz = lip.z - prev.z
+      const prun = Math.hypot(pdx, pdz)
+      if (prun > 1e-4) {
+        inDirX = pdx / prun
+        inDirZ = pdz / prun
+        inSlope = Math.min(0.32, Math.max(0, (prev.y - lip.y) / prun))
+      }
+    } else {
+      const flen = Math.hypot(inDirX, inDirZ) || 1
+      inDirX /= flen; inDirZ /= flen
+    }
+    return { inDirX, inDirZ, inSlope }
+  }
+  const sheetAt = (lipIdx: number, foot: Point, endIndex: number) => {
+    const lip = draped[lipIdx]
+    const { inDirX, inDirZ, inSlope } = approachAt(lipIdx, foot)
+    const sheetOpts: FallSheetOptions = { roundedCrest: true, inDirX, inDirZ, inSlope, plungeTuck: 0.45 }
+    const tryWidth = (w: number, tap: boolean) => {
+      const geo = buildFallSheet(ground, lip, foot, w, gravity, maxSpeed, tap, 1, Math.sin, sheetOpts)
+      return geo ? { geo, width: w } : null
+    }
+    const chosen = tryWidth(fallWidth, sheetTapered)
+      ?? (cascade ? tryWidth(width * 0.85, false) ?? tryWidth(width * 0.72, true) : null)
+    if (!chosen) return false
+    sheets.push(chosen.geo)
+    spans.push({ lip, foot, inDirX, inDirZ, inSlope, width: chosen.width, startIndex: lipIdx, endIndex })
+    return true
   }
   // Sheer edges: one step falls further than a drop does over its whole run. The water
   // leaves the lip at the speed of the stretch above it and lands that far out.
@@ -636,8 +809,11 @@ export function riverPieces(
     const fx = lip.x + adx * invAlong, fz = lip.z + adz * invAlong
     // It lands on the receiving water where there is some, else at the level below the edge.
     const foot = { x: fx, y: Math.min(lip.y, Math.max(below.y, waterAt(fx, fz))), z: fz }
-    const sheet = sheetAt(lip, foot)
-    if (sheet) { sheets.push(sheet); covered.push(i) }
+    let endIdx = i + 1
+    while (endIdx + 1 < draped.length && draped[endIdx].y > foot.y + 0.25 && Math.hypot(draped[endIdx].x - lip.x, draped[endIdx].z - lip.z) < throw_ + 4) {
+      endIdx++
+    }
+    if (sheetAt(i, foot, endIdx)) covered.push(i)
   }
   // Steep runs: the full arc first, then its individual ledges, tallest first.
   for (const drop of drops) {
@@ -646,11 +822,147 @@ export function riverPieces(
     const ledges = Array.from({ length: s.end - s.start }, (_, i) => [s.start + i, s.start + i + 1] as const)
       .sort(([a, b], [c, d]) => (draped[c].y - draped[d].y) - (draped[a].y - draped[b].y))
     for (const [a, b] of [[s.start, s.end], ...ledges]) {
-      const sheet = sheetAt(draped[a], draped[b])
-      if (sheet) { sheets.push(sheet); break }
+      if (sheetAt(a, draped[b], b)) break
     }
   }
-  return { points: draped, drops, sheets }
+  return { points: draped, drops, sheets, spans }
+}
+
+/**
+ * Suppress the draped river ribbon across every plunging waterfall span covered by a liquid
+ * `waterfall-sheet` so strictly ONE water surface renders across every drop on every world (#2094).
+ * Returns fresh cloned arrays without mutating the cached physical `waterRiverLines` / `waterStrips`.
+ */
+export function suppressFallRibbonSpans(
+  riverLine: readonly (ConfluencePoint | Point)[],
+  halfWidths: readonly ContainedHalfWidth[] | undefined,
+  spans: readonly FallSpan[],
+  iceLine = Infinity,
+): { riverLine: ConfluencePoint[]; halfWidths?: ContainedHalfWidth[] } {
+  const pts: ConfluencePoint[] = riverLine.map(p => ({
+    x: p.x,
+    y: p.y,
+    z: p.z,
+    blend: 'blend' in p && typeof p.blend === 'number' ? p.blend : 0,
+    fade: 'fade' in p && typeof p.fade === 'number' ? p.fade : 1,
+  }))
+  const hws: ContainedHalfWidth[] | undefined = halfWidths && halfWidths.length === pts.length
+    ? halfWidths.map(h => ({ left: h.left, right: h.right }))
+    : undefined
+  if (pts.length < 2 || !spans.length || iceLine === -Infinity) {
+    return { riverLine: pts, halfWidths: hws }
+  }
+  const active = spans.filter(s => s.foot.y < iceLine)
+  if (!active.length) return { riverLine: pts, halfWidths: hws }
+
+  // Compute 3D surface arc-length along the polyline so even sheer vertical drops have full
+  // surface distance for clean handoff splits.
+  const buildArc3 = (arr: readonly ConfluencePoint[]) => {
+    const d = new Float64Array(arr.length)
+    for (let i = 1; i < arr.length; i++) {
+      d[i] = d[i - 1] + Math.hypot(arr[i].x - arr[i - 1].x, arr[i].y - arr[i - 1].y, arr[i].z - arr[i - 1].z)
+    }
+    return d
+  }
+
+  // Locate each span's surface arc interval [sStart, sEnd] on the initial polyline, plus exact
+  // split boundaries to insert so boundary triangles never span across a drop interior.
+  const intervals: { lipS: number; footS: number; fadeInStart: number; zeroStart: number; zeroEnd: number; fadeOutEnd: number }[] = []
+  const baseArc = buildArc3(pts)
+  const splitTargets: number[] = []
+
+  for (const span of active) {
+    // Match lip point on riverLine.
+    const lipY = Math.min(span.lip.y, iceLine)
+    let lipIdx = 0, bestLip = Infinity
+    for (let i = 0; i < pts.length; i++) {
+      const dist = Math.hypot(pts[i].x - span.lip.x, (pts[i].y - lipY) * 1.5, pts[i].z - span.lip.z)
+      if (dist < bestLip) { bestLip = dist; lipIdx = i }
+    }
+    // Match foot point downstream of lipIdx.
+    const run = Math.hypot(span.foot.x - span.lip.x, span.foot.z - span.lip.z)
+    let footIdx = Math.min(pts.length - 1, lipIdx + 1)
+    let bestFoot = Infinity
+    for (let i = lipIdx + 1; i < pts.length; i++) {
+      const horiz = Math.hypot(pts[i].x - span.lip.x, pts[i].z - span.lip.z)
+      if (pts[i].y <= span.foot.y + 0.25) {
+        const dist = Math.hypot(pts[i].x - span.foot.x, (pts[i].y - span.foot.y) * 1.5, pts[i].z - span.foot.z)
+        if (dist < bestFoot) { bestFoot = dist; footIdx = i }
+        if (horiz > run + 3.0) break
+      } else {
+        footIdx = i
+      }
+    }
+    if (footIdx <= lipIdx) continue
+    const lipS = baseArc[lipIdx]
+    const footS = baseArc[footIdx]
+    const dropLen = footS - lipS
+    if (dropLen < 0.8) continue
+    const margin = Math.min(0.45, dropLen * 0.22)
+    const fadeInStart = Math.max(0, lipS - 1.35)
+    const zeroStart = lipS + margin
+    const zeroEnd = footS - margin
+    const fadeOutEnd = Math.min(baseArc[baseArc.length - 1], footS + 1.35)
+    intervals.push({ lipS, footS, fadeInStart, zeroStart, zeroEnd, fadeOutEnd })
+    splitTargets.push(fadeInStart, zeroStart, zeroEnd, fadeOutEnd)
+  }
+  if (!intervals.length) return { riverLine: pts, halfWidths: hws }
+
+  // Insert exact boundary vertices so zero-fade drop interiors are cleanly decoupled from handoff quads.
+  splitTargets.sort((a, b) => a - b)
+  const outPts: ConfluencePoint[] = [pts[0]]
+  const outHws: ContainedHalfWidth[] | undefined = hws ? [hws[0]] : undefined
+  let ti = 0
+  for (let i = 1; i < pts.length; i++) {
+    const s0 = baseArc[i - 1], s1 = baseArc[i], seg = s1 - s0
+    const a = pts[i - 1], b = pts[i]
+    while (ti < splitTargets.length && splitTargets[ti] <= s0 + 0.08) ti++
+    while (ti < splitTargets.length && splitTargets[ti] < s1 - 0.08 && seg > 1e-5) {
+      const f = (splitTargets[ti] - s0) / seg
+      outPts.push({
+        x: a.x + (b.x - a.x) * f,
+        y: a.y + (b.y - a.y) * f,
+        z: a.z + (b.z - a.z) * f,
+        blend: a.blend + (b.blend - a.blend) * f,
+        fade: a.fade + (b.fade - a.fade) * f,
+      })
+      if (outHws && hws) {
+        outHws.push({
+          left: hws[i - 1].left + (hws[i].left - hws[i - 1].left) * f,
+          right: hws[i - 1].right + (hws[i].right - hws[i - 1].right) * f,
+        })
+      }
+      ti++
+    }
+    outPts.push(b)
+    if (outHws && hws) outHws.push(hws[i])
+  }
+
+  // Apply smooth Hermite handoffs and strict 0 fade across every plunging drop interior.
+  const arc = buildArc3(outPts)
+  const ease = (lo: number, hi: number, v: number) => {
+    const t = Math.min(1, Math.max(0, (v - lo) / Math.max(1e-6, hi - lo)))
+    return t * t * (3 - 2 * t)
+  }
+  for (let i = 0; i < outPts.length; i++) {
+    const s = arc[i]
+    let keep = 1
+    for (let k = 0; k < intervals.length; k++) {
+      const iv = intervals[k]
+      if (s <= iv.fadeInStart || s >= iv.fadeOutEnd) continue
+      if (s >= iv.zeroStart - 1e-4 && s <= iv.zeroEnd + 1e-4) {
+        keep = 0
+        break
+      }
+      if (s < iv.zeroStart) {
+        keep = Math.min(keep, 1 - ease(iv.fadeInStart, iv.zeroStart, s))
+      } else {
+        keep = Math.min(keep, ease(iv.zeroEnd, iv.fadeOutEnd, s))
+      }
+    }
+    outPts[i].fade *= keep
+  }
+  return { riverLine: outPts, halfWidths: outHws }
 }
 
 /**
@@ -716,9 +1028,21 @@ export function ballisticWidthFactor(v0: number, gravity: number, age: number, d
   return Math.max(0.58, Math.min(1, 1 - waist * (0.4 + 0.6 * (1 - thin)) * arch))
 }
 
-/** A horizontal launch under gravity, joining the lip to the receiving stream.
+export interface FallSheetOptions {
+  /** Smooth tangent-matched crest lead-in + submerged plunge tuck (default true for water sheets, false for glass collider sampling). */
+  roundedCrest?: boolean
+  /** Upstream horizontal unit direction entering the lip. */
+  inDirX?: number
+  inDirZ?: number
+  /** Upstream river surface slope (drop / run >= 0) for C1 tangent matching at the crest. */
+  inSlope?: number
+  /** Depth (m) to tuck the bottom of the falling sheet below `foot.y` into receiving water. */
+  plungeTuck?: number
+}
+
+/** A horizontal or tangent-matched launch under gravity, joining the lip to the receiving stream.
  * Reject shallow runs, impossible launch speeds and arcs that cut through a bank.
- * Terrain and liquid queries remain unchanged: this is a thin visual sheet above a cascade.
+ * Terrain and liquid queries remain unchanged: this is a visual sheet replacing the ribbon across plunging drops.
  */
 export function buildFallSheet(
   ground: { heightAt(x: number, z: number): number },
@@ -728,50 +1052,141 @@ export function buildFallSheet(
   // Glass takes its collider edge from this curve and supplies a
   // reproducible wave. Water sheets are purely visual.
   wave = Math.sin,
+  options?: FallSheetOptions,
 ): THREE.BufferGeometry | null {
   const dx = foot.x - lip.x, dz = foot.z - lip.z
   const run = Math.sqrt(dx * dx + dz * dz), drop = lip.y - foot.y
   if (!Number.isFinite(run) || !Number.isFinite(drop) || !Number.isFinite(width) || !Number.isFinite(gravity) || !Number.isFinite(maxSpeed) ||
       run < .1 || drop < 2 || drop / run < .8 || width <= 0 || gravity <= 0) return null
-  const duration = Math.sqrt(2 * drop / gravity)
+  const rounded = options?.roundedCrest ?? (samplesPerMetre === 1)
+  const inSlope = rounded ? Math.min(0.32, Math.max(0, options?.inSlope ?? 0)) : 0
+  const effectiveDrop = drop - run * inSlope
+  if (effectiveDrop <= 0.25) return null
+  const duration = Math.sqrt(2 * effectiveDrop / gravity)
   const launchSpeed = run / duration
   if (launchSpeed > maxSpeed) return null
+  const vDown = launchSpeed * inSlope
   const invRun = 1 / run
-  const sx = -dz * invRun, sz = dx * invRun
-  const segments = Math.min(96, Math.max(12, Math.ceil(Math.sqrt(run * run + drop * drop) * 2)))
-  const positions = new Float32Array((segments + 1) * 6)
-  const uvs = new Float32Array((segments + 1) * 4)
-  const flight = new Float32Array((segments + 1) * 2)
-  const ballistics = new Float32Array((segments + 1) * 8)
-  const indices = new Uint16Array(segments * 6)
-  const invSegments = 1 / segments
-  let pOff = 0, uOff = 0, bOff = 0, iOff = 0
-  for (let i = 0; i <= segments; i++) {
-    const t = i * invSegments
+  const outDirX = dx * invRun, outDirZ = dz * invRun
+  const sx = -outDirZ, sz = outDirX
+  const arcSegments = Math.min(96, Math.max(12, Math.ceil(Math.sqrt(run * run + drop * drop) * 2)))
+  const invArc = 1 / arcSegments
+
+  // Validate terrain clearance along the entire airborne ballistic drop before emitting geometry.
+  for (let i = 0; i <= arcSegments; i++) {
+    const t = i * invArc
     const vCoord = t * duration
-    const x = lip.x + dx * t, z = lip.z + dz * t, y = ballisticSheetHeight(lip.y, gravity, vCoord)
-    // Volume-conserving narrowing along the accelerating ballistic drop, strictly within the bank envelope.
+    const x = lip.x + dx * t, z = lip.z + dz * t, y = ballisticSheetHeight(lip.y, gravity, vCoord, vDown)
     const half = width * .5 * ballisticWidthFactor(launchSpeed, gravity, vCoord, duration, tapered, wave)
-    // A ridge inside the channel can clear both banks and still pierce the sheet.
     const intervals = Math.max(2, 2 * Math.ceil(half * samplesPerMetre))
     const invIntervals = 2 / intervals
     for (let j = 0; j <= intervals; j++) {
       const offset = half * (j * invIntervals - 1)
       if (ground.heightAt(x + sx * offset, z + sz * offset) > y - .05) return null
     }
-    flight[i * 2] = flight[i * 2 + 1] = t
-    const yOut = y + .04
-    const sxh = sx * half, szh = sz * half
-    positions[pOff++] = x - sxh; positions[pOff++] = yOut; positions[pOff++] = z - szh
-    positions[pOff++] = x + sxh; positions[pOff++] = yOut; positions[pOff++] = z + szh
-    uvs[uOff++] = 0; uvs[uOff++] = vCoord
-    uvs[uOff++] = 1; uvs[uOff++] = vCoord
+  }
+
+  // Build row descriptors: optional C1 tangent-matched crest lead-in + gravity parabola + submerged plunge tuck.
+  const rows: { x: number; y: number; z: number; sx: number; sz: number; half: number; vCoord: number }[] = []
+  if (rounded) {
+    let uDirX = options?.inDirX ?? outDirX, uDirZ = options?.inDirZ ?? outDirZ
+    const uLen = Math.hypot(uDirX, uDirZ)
+    if (uLen > 1e-4) { uDirX /= uLen; uDirZ /= uLen }
+    else { uDirX = outDirX; uDirZ = outDirZ }
+    // Avoid sharp backward hooks when a river bends violently right at a lip.
+    if (uDirX * outDirX + uDirZ * outDirZ < 0.35) { uDirX = outDirX; uDirZ = outDirZ }
+    const desiredLead = Math.min(1.4, Math.max(0.5, run * 0.26))
+    let leadIn = desiredLead
+    for (let step = 1; step <= 6; step++) {
+      const d = (desiredLead * step) / 6
+      const lx = lip.x - uDirX * d, lz = lip.z - uDirZ * d
+      const ly = lip.y + inSlope * d
+      if (ground.heightAt(lx, lz) > ly - 0.04) {
+        leadIn = (desiredLead * (step - 1)) / 6
+        break
+      }
+    }
+    const leadRows = leadIn > 0.18 ? Math.max(3, Math.ceil(leadIn * 3)) : 0
+    if (leadRows > 0) {
+      const half0 = width * 0.5
+      // Quadratic Bezier in XZ from (lip - leadIn * uDir) through a tangent-aligned control point to lip.
+      const p0x = lip.x - uDirX * leadIn, p0z = lip.z - uDirZ * leadIn
+      const p1x = lip.x - outDirX * (leadIn * 0.45), p1z = lip.z - outDirZ * (leadIn * 0.45)
+      const invSpeed = 1 / Math.max(launchSpeed, 0.5)
+      for (let k = 0; k < leadRows; k++) {
+        const u = k / leadRows
+        const om = 1 - u
+        const bx = om * om * p0x + 2 * om * u * p1x + u * u * lip.x
+        const bz = om * om * p0z + 2 * om * u * p1z + u * u * lip.z
+        const tx = 2 * om * (p1x - p0x) + 2 * u * (lip.x - p1x)
+        const tz = 2 * om * (p1z - p0z) + 2 * u * (lip.z - p1z)
+        const tLen = Math.hypot(tx, tz) || 1
+        const rSx = -tz / tLen, rSz = tx / tLen
+        // Smooth flush approach ending tangent to -inSlope at u = 1 (zero vertical pop at lip).
+        const by = lip.y + inSlope * leadIn * om
+        rows.push({ x: bx, y: by, z: bz, sx: rSx, sz: rSz, half: half0, vCoord: -leadIn * om * invSpeed })
+      }
+    }
+  }
+
+  const yBias = rounded ? 0 : 0.04
+  for (let i = 0; i <= arcSegments; i++) {
+    const t = i * invArc
+    const vCoord = t * duration
+    const x = lip.x + dx * t, z = lip.z + dz * t
+    const y = ballisticSheetHeight(lip.y, gravity, vCoord, vDown) + yBias
+    const half = width * .5 * ballisticWidthFactor(launchSpeed, gravity, vCoord, duration, tapered, wave)
+    rows.push({ x, y, z, sx, sz, half, vCoord })
+  }
+
+  if (rounded) {
+    const plungeTuck = Math.max(0, options?.plungeTuck ?? 0.45)
+    if (plungeTuck > 0.05) {
+      const vyFoot = Math.max(2.0, vDown + gravity * duration)
+      const dtTotal = plungeTuck / vyFoot
+      const footHalf = rows[rows.length - 1].half
+      const tuckRows = 3
+      for (let k = 1; k <= tuckRows; k++) {
+        const f = k / tuckRows
+        const dt = dtTotal * f
+        // Decelerate horizontal advance gently as the plunging sheet enters the pool below foot.y.
+        const hx = foot.x + outDirX * launchSpeed * dt * 0.35
+        const hz = foot.z + outDirZ * launchSpeed * dt * 0.35
+        const hy = foot.y - plungeTuck * f
+        rows.push({ x: hx, y: hy, z: hz, sx, sz, half: footHalf * (1 + 0.04 * f), vCoord: duration + dt })
+      }
+    }
+  }
+
+  const segments = rows.length - 1
+  const positions = new Float32Array(rows.length * 6)
+  const uvs = new Float32Array(rows.length * 4)
+  const flight = new Float32Array(rows.length * 2)
+  const ballistics = new Float32Array(rows.length * 8)
+  const indices = new Uint16Array(segments * 6)
+  const invSeg = 1 / segments
+  let pOff = 0, uOff = 0, bOff = 0, iOff = 0
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i]
+    const f = i * invSeg
+    flight[i * 2] = flight[i * 2 + 1] = f
+    const sxh = r.sx * r.half, szh = r.sz * r.half
+    positions[pOff++] = r.x - sxh; positions[pOff++] = r.y; positions[pOff++] = r.z - szh
+    positions[pOff++] = r.x + sxh; positions[pOff++] = r.y; positions[pOff++] = r.z + szh
+    uvs[uOff++] = 0; uvs[uOff++] = r.vCoord
+    uvs[uOff++] = 1; uvs[uOff++] = r.vCoord
     ballistics[bOff++] = launchSpeed; ballistics[bOff++] = gravity; ballistics[bOff++] = duration; ballistics[bOff++] = width
     ballistics[bOff++] = launchSpeed; ballistics[bOff++] = gravity; ballistics[bOff++] = duration; ballistics[bOff++] = width
     if (i < segments) {
       const a = i * 2
-      indices[iOff++] = a; indices[iOff++] = a + 2; indices[iOff++] = a + 1
-      indices[iOff++] = a + 1; indices[iOff++] = a + 2; indices[iOff++] = a + 3
+      if (rounded) {
+        // Outward & upward-facing winding so vertex normals align with horizontal water on the crest roll.
+        indices[iOff++] = a; indices[iOff++] = a + 1; indices[iOff++] = a + 2
+        indices[iOff++] = a + 1; indices[iOff++] = a + 3; indices[iOff++] = a + 2
+      } else {
+        indices[iOff++] = a; indices[iOff++] = a + 2; indices[iOff++] = a + 1
+        indices[iOff++] = a + 1; indices[iOff++] = a + 2; indices[iOff++] = a + 3
+      }
     }
   }
   const geometry = new THREE.BufferGeometry()
@@ -786,14 +1201,18 @@ export function buildFallSheet(
 }
 
 /**
- * Analytical ballistic waterfall sheet material (#1657 Stage A, zero added samplers).
- * Models free-fall acceleration (`v(t) = sqrt(v0^2 + (g*t)^2)`), volume-conserving sheet thinning
- * (`h(t)/h0 = v0 / v(t)`), carved weir lip notches, chevron sheet folding, and depth-sheared
- * aerated breakup while preserving shared `leanFog = 'fx'` atmosphere parity.
+ * Analytical ballistic waterfall sheet material (#1657, #2094; zero added samplers).
+ * Uniform-branching `water.fallLook` switches live between:
+ *  - 0: Legacy baseline (#1657)
+ *  - 1: Variant A (Crystal Glass Roll & Silky Foam Veils)
+ *  - 2: Variant B (Lush Multi-Filament Ribbon Cascade)
+ *  - 3: Variant C (Bold Whitewater Plunge)
+ * Switching compiles zero new shaders and preserves shared `leanFog = 'fx'` atmosphere parity.
  */
 export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
-  const material = new THREE.MeshStandardNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, roughness: .3 })
+  const material = new THREE.MeshStandardNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, roughness: .22 })
   material.userData.leanFog = 'fx'
+  const fallLookU = uniform(waterFallLook.value).setGroup(renderGroup).onRenderUpdate(() => waterFallLook.value)
   const flight = attribute<'float'>('flight', 'float').toVarying('vFlight')
   const rawBall = attribute<'vec4'>('fallBallistics', 'vec4').toVarying('vFallBallistics')
   const p = uv()
@@ -801,6 +1220,13 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
   const invHermite = (x: THREE.Node<'float'>, e1: number, invSpan: number): THREE.Node<'float'> =>
     float(1).sub(hermite(x, e1, invSpan))
   const rope = (n: THREE.Node<'float'>) => smoothstep(-0.18, 0.58, n)
+  // Uniform variant weights (zero shader rebuilds on switch):
+  // w0 = legacy (0), wA = crystal veil (1), wB = filament cascade (2), wC = bold whitewater (3).
+  const w0 = float(1).sub(smoothstep(0.0, 0.5, fallLookU)).toConst()
+  const wA = smoothstep(0.5, 1.0, fallLookU).mul(float(1).sub(smoothstep(1.0, 1.5, fallLookU))).toConst()
+  const wB = smoothstep(1.5, 2.0, fallLookU).mul(float(1).sub(smoothstep(2.0, 2.5, fallLookU))).toConst()
+  const wC = smoothstep(2.5, 3.0, fallLookU).toConst()
+  const modern = float(1).sub(w0).toConst()
   // Pack flight-time advection coordinate and distance fade for the fine lace octave into one varying.
   const vFall = Fn(() => {
     const d2 = positionView.dot(positionView).toVar()
@@ -820,65 +1246,109 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
   const speed = v0.mul(v0).add(vy.mul(vy)).sqrt().toVar()
   const thin = clamp(v0.div(max(speed, float(0.25))), 0.12, 1.0).toVar()
   const speedRatio = clamp(speed.div(max(v0, float(0.25))), 1.0, 8.0).toVar()
-  // Strictly monotonic outer bank envelope prevents detached vertical strands on either flank
-  // while gently tucking the top crest corners inside the curved river lip so zero horizontal
-  // quad seam or protruding flap appears at flight -> 0.
   const side = p.x.min(float(1).sub(p.x))
-  const lipJoin = invHermite(flight, 0.0, 1 / 0.26).toVar()
-  const bankStart = mix(float(0.03), float(0.11), lipJoin)
-  const bankEnd = mix(float(0.24), float(0.36), lipJoin)
+  const lipJoin = invHermite(flight, 0.0, 1 / 0.24).toVar()
+  const bankStart = mix(float(0.025), float(0.09), lipJoin)
+  const bankEnd = mix(float(0.22), float(0.32), lipJoin)
   const outerBank = smoothstep(bankStart, bankEnd, side).toVar()
-  const interior = smoothstep(0.18, 0.34, side).toVar()
-  const notchFreq = clamp(sheetW.mul(0.95), 3.0, 9.5)
+  const interior = smoothstep(0.16, 0.32, side).toVar()
+  const notchFreq = clamp(sheetW.mul(mix(float(0.95), float(1.35), wB)), 3.0, 11.5)
   const notchPhase = p.x.mul(notchFreq)
   const n1 = sin(notchPhase.mul(Math.PI).add(0.45)).mul(0.5).add(0.5)
   const n2 = sin(notchPhase.mul(Math.PI * 2.13).add(1.7)).mul(0.5).add(0.5)
-  const rawNotch = n1.mul(0.65).add(n2.mul(0.35)).pow(1.3)
+  const notchPow = w0.mul(1.3).add(wA.mul(1.05)).add(wB.mul(2.15)).add(wC.mul(0.85))
+  const rawNotch = n1.mul(0.65).add(n2.mul(0.35)).max(1e-4).pow(notchPow)
   const notch = mix(float(1), rawNotch, interior).mul(outerBank).toVar()
-  // Volume-conserving local sheet thickness and depth-sheared eddy breakup: thin inter-notch sheets
-  // shear into lacy spray early, while thick notch jets advance ahead in curved ballistic chevron folds.
+  // Volume-conserving local sheet thickness and gravity-stretched eddy breakup.
   const localThin = clamp(thin.mul(float(0.42).add(notch.mul(0.68))), 0.08, 1.0).toVar()
   const shear = float(1).sub(localThin).mul(smoothstep(0.03, 0.68, flight)).toVar()
   const travel = vFall.x
-  const foldedTravel = travel.sub(notch.mul(0.38).mul(smoothstep(0.04, 0.65, flight)))
-  const drift = fastNoise3(vec3(p.x.mul(5.8).add(notch.mul(0.35)), foldedTravel.mul(2.35), time.mul(0.42))).toVar()
-  const air = smoothstep(0.04, 0.80, flight).toVar()
-  const across = p.x.add(drift.mul(0.06).mul(shear.add(0.16)).mul(interior))
-  const coarseFreq = clamp(sheetW.mul(1.45), 7.5, 18.0)
-  const coarse = rope(fastNoise3(vec3(across.mul(coarseFreq), foldedTravel.mul(1.65).add(speedRatio.mul(0.18)), time.mul(0.68))))
+  const chevronLag = w0.mul(0.38).add(wA.mul(0.28)).add(wB.mul(0.58)).add(wC.mul(0.44))
+  const foldedTravel = travel.sub(notch.mul(chevronLag).mul(smoothstep(0.04, 0.65, flight)))
+  const driftFreqX = mix(float(5.8), float(7.6), wB)
+  const drift = fastNoise3(vec3(p.x.mul(driftFreqX).add(notch.mul(0.35)), foldedTravel.mul(2.35), time.mul(0.42))).toVar()
+  const airStart = w0.mul(0.04).add(wA.mul(0.14)).add(wB.mul(0.08)).add(wC.mul(0.01))
+  const airEnd = w0.mul(0.80).add(wA.mul(0.76)).add(wB.mul(0.70)).add(wC.mul(0.48))
+  const air = smoothstep(airStart, airEnd, flight).toVar()
+  const warpAmp = w0.mul(0.06).add(wA.mul(0.045)).add(wB.mul(0.115)).add(wC.mul(0.075))
+  const across = p.x.add(drift.mul(warpAmp).mul(shear.add(0.16)).mul(interior))
+  const coarseScale = w0.mul(1.45).add(wA.mul(1.85)).add(wB.mul(2.35)).add(wC.mul(1.15))
+  const coarseFreq = clamp(sheetW.mul(coarseScale), 6.5, 22.0)
+  const coarse = rope(fastNoise3(vec3(across.mul(coarseFreq), foldedTravel.mul(1.65).add(speedRatio.mul(0.18)), time.mul(0.68)))).toVar()
   const fine = Fn(() => {
     const out = float(0).toVar()
     If(vFall.y.greaterThan(0.001), () => {
-      const fineFreq = clamp(sheetW.mul(4.8), 24.0, 48.0)
+      const fineScale = w0.mul(4.8).add(wA.mul(6.2)).add(wB.mul(5.8)).add(wC.mul(4.0))
+      const fineFreq = clamp(sheetW.mul(fineScale), 22.0, 56.0)
       out.assign(rope(fastNoise3(vec3(across.mul(fineFreq), p.y.sub(time.mul(1.08)).mul(9.4), time.mul(0.55)))).mul(vFall.y))
     })
     return out
   })().toVar()
-  // Seamless lip join: strictly 0 opacity at flight === 0 (eliminating any horizontal quad seam),
-  // rising organically along the notch jets into bright glacier-blue river water.
-  const lipGlassy = smoothstep(0.0, 0.09, flight).mul(lipJoin).mul(localThin)
-  const plungeSurge = smoothstep(0.66, 0.97, flight)
-  const jetWeight = mix(float(1), notch.mul(0.54).add(0.46), interior)
-  const topFeather = smoothstep(0.0, 0.14, flight.mul(float(1).add(notch.mul(0.36)).add(drift.mul(0.16)))).toVar()
-  const taper = topFeather.mul(invHermite(flight, 0.84, 1 / 0.16))
-  const edge = outerBank.mul(smoothstep(0.02, 0.22, side.add(drift.mul(0.026).mul(outerBank)))).mul(taper)
+  // Smooth crest roll entry & submerged plunge boil exit (zero hard edges top or bottom).
+  const lipGlassy = smoothstep(0.0, 0.08, flight).mul(lipJoin).mul(localThin)
+  const plungeSurge = smoothstep(0.68, 0.94, flight)
+  const plungeRing = smoothstep(0.76, 0.90, flight).mul(invHermite(flight, 0.92, 1 / 0.08))
+  const jetWeight = mix(float(1), notch.mul(mix(float(0.54), float(0.84), wB)).add(mix(float(0.46), float(0.16), wB)), interior)
+  const topFeatherSpan = mix(float(0.14), float(0.11), modern)
+  const topFeather = smoothstep(float(0.0), topFeatherSpan, flight.mul(float(1).add(notch.mul(0.32)).add(drift.mul(0.14)))).toVar()
+  const bottomFade = invHermite(flight, 0.86, 1 / 0.14)
+  const taper = topFeather.mul(bottomFade)
+  const edge = outerBank.mul(smoothstep(0.015, 0.20, side.add(drift.mul(mix(float(0.026), float(0.048), wB)).mul(outerBank)))).mul(taper)
+
+  // Variant-specific aeration & foam signatures:
+  // A: Crystal glassy bend over lip -> silky fine vertical aerated veils + soft plunge collar.
+  // B: Braided lacy ribbons separating over carved notches with delicate sunlit filigree & misty skirt.
+  // C: Energetic frothy lip crest -> rich turbulent billowing whitewater + vivid plunge boil.
+  const coarseW = w0.mul(0.62).add(wA.mul(0.44)).add(wB.mul(0.56)).add(wC.mul(0.82))
+  const fineW = w0.mul(0.52).add(wA.mul(0.68)).add(wB.mul(0.62)).add(wC.mul(0.54))
+  const shearW = w0.mul(0.32).add(wA.mul(0.28)).add(wB.mul(0.36)).add(wC.mul(0.48))
+  const plungeW = w0.mul(0.42).add(wA.mul(0.48)).add(wB.mul(0.36)).add(wC.mul(0.68))
+  const crestFoam = w0.mul(0.22).add(wA.mul(0.07)).add(wB.mul(0.14)).add(wC.mul(0.42))
   const foam = clamp(
-    coarse.mul(0.62).add(fine.mul(0.52)).add(shear.mul(0.32)).add(plungeSurge.mul(0.42))
+    coarse.mul(coarseW).add(fine.mul(fineW)).add(shear.mul(shearW)).add(plungeSurge.mul(plungeW))
       .mul(air.mul(0.78).add(0.22)).mul(jetWeight)
-      .add(lipJoin.mul(0.22).mul(coarse.mul(0.5).add(0.5))),
+      .add(lipJoin.mul(crestFoam).mul(coarse.mul(0.5).add(0.5)))
+      .add(plungeRing.mul(wA.mul(0.28).add(wB.mul(0.22)).add(wC.mul(0.45)))),
     0, 1,
   ).toVar()
+
+  // Subtle view-space normal ripples on modern variants so the curved glassy lip & filament ribs catch sky/sun glints.
+  const rippleSlope = vec3(
+    drift.mul(0.11).add(coarse.sub(0.5).mul(0.09)),
+    fine.sub(0.5).mul(0.06),
+    float(0),
+  ).mul(float(1).sub(foam.mul(0.72))).mul(modern)
+  material.normalNode = normalView.add(rippleSlope).normalize()
+
+  const facing = abs(normalView.dot(positionViewDirection)).clamp(0, 1)
+  const fr1 = float(1).sub(facing).toVar()
+  const fr2 = fr1.mul(fr1).toVar()
+  const fresnel = fr2.mul(fr2).toVar()
   const foldShade = clamp(notch.mul(0.40).add(coarse.mul(0.24)).add(lipGlassy.mul(0.34)), 0, 1)
-  const deepAqua = materialColor.rgb.mul(vec3(.14, .44, .52))
-  const crestAqua = materialColor.rgb.mul(vec3(.32, .68, .76))
-  const lipCrestCol = mix(crestAqua, vec3(.76, .90, .97), float(0.56))
-  const bodyCol = mix(mix(deepAqua, crestAqua, foldShade), lipCrestCol, lipJoin.mul(0.78))
-  material.colorNode = mix(bodyCol, vec3(.95, .99, 1), foam)
-  material.roughnessNode = mix(float(0.14), float(0.68), foam)
-  // Inter-notch wet-rock veil windows apply only inside the interior core, never pinching off outer flanks.
-  const veilGap = mix(float(1), clamp(notch.mul(0.56).add(foam.mul(0.64)).add(lipJoin.mul(0.48)).add(0.18), 0, 1), interior)
-  const baseDensity = clamp(localThin.mul(0.34).add(foam.mul(0.66)).add(lipGlassy.mul(0.24)), 0, 0.97).mul(veilGap)
-  const sheetDensity = mix(baseDensity, float(0.88), lipJoin.mul(topFeather).mul(0.55))
+  const deepAqua = materialColor.rgb.mul(vec3(.13, .42, .50))
+  const crestAqua = materialColor.rgb.mul(vec3(.30, .66, .74))
+  const glacialAqua = materialColor.rgb.mul(vec3(.24, .74, .82))
+  const variantAqua = mix(crestAqua, glacialAqua, wC.mul(0.85).add(wA.mul(0.25)))
+  const lipCrestCol = mix(variantAqua, vec3(.78, .90, .96), w0.mul(0.56).add(wA.mul(0.22)).add(wB.mul(0.30)).add(wC.mul(0.58)))
+  const bodyCol = mix(mix(deepAqua, variantAqua, foldShade), lipCrestCol, lipJoin.mul(0.74))
+  const foamTint = mix(vec3(.92, .96, .99), vec3(.96, .99, 1.0), w0.add(wC.mul(0.6)))
+  // Subtle backlit rim sparkle along filament edges in Variant B and glassy crest Fresnel in Variant A.
+  const rimLift = fresnel.mul(wA.mul(0.18).add(wB.mul(0.24)).add(wC.mul(0.12))).mul(float(1).sub(foam.mul(0.6)))
+  material.colorNode = mix(bodyCol, foamTint, foam).add(vec3(.22, .32, .36).mul(rimLift))
+
+  const glassRough = w0.mul(0.14).add(wA.mul(0.06)).add(wB.mul(0.12)).add(wC.mul(0.20))
+  const foamRough = w0.mul(0.68).add(wA.mul(0.56)).add(wB.mul(0.62)).add(wC.mul(0.78))
+  material.roughnessNode = mix(glassRough, foamRough, foam)
+
+  // Inter-filament lacy windows: crisp glass continuity in A, pronounced delicate gaps in B, dense full torrent in C.
+  const gapFloor = w0.mul(0.18).add(wA.mul(0.36)).add(wB.mul(0.04)).add(wC.mul(0.52))
+  const notchGapW = w0.mul(0.56).add(wA.mul(0.42)).add(wB.mul(0.92)).add(wC.mul(0.34))
+  const veilGap = mix(float(1), clamp(notch.mul(notchGapW).add(foam.mul(0.64)).add(lipJoin.mul(0.52)).add(gapFloor), 0, 1), interior)
+  const thinW = w0.mul(0.34).add(wA.mul(0.42)).add(wB.mul(0.24)).add(wC.mul(0.46))
+  const foamOpW = w0.mul(0.66).add(wA.mul(0.64)).add(wB.mul(0.74)).add(wC.mul(0.76))
+  const baseDensity = clamp(localThin.mul(thinW).add(foam.mul(foamOpW)).add(lipGlassy.mul(0.28)).add(fresnel.mul(modern).mul(0.16)), 0, 0.96).mul(veilGap)
+  const lipHold = w0.mul(0.55).add(wA.mul(0.45)).add(wB.mul(0.38)).add(wC.mul(0.62))
+  const sheetDensity = mix(baseDensity, float(0.88), lipJoin.mul(topFeather).mul(lipHold))
   material.opacityNode = edge.mul(sheetDensity)
   return material
 }

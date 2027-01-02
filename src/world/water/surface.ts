@@ -26,6 +26,7 @@ import {
   Fn, If, normalize, positionGeometry, positionView, positionLocal, positionWorld, property, sin, smoothstep, step, texture, time, uniform, uniformArray, uv, vec2, vec3, vec4, renderGroup, wgslFn,
 } from 'three/tsl'
 import { connectFallRows, type FallSection } from '../terrain/obsidianBlades/falls'
+import type { StillOutletTrim } from './falls'
 import { SEA_COMPONENTS as WAVE_COUNT, waterTime, waveScale } from './seaWaves'
 import { rippleField } from './ripples'
 import { waterMeniscus, worldGravity } from '../../../shared/params'
@@ -3135,7 +3136,24 @@ export function* riverSurfaceSteps(
       }
     }
   }
-  if (banks?.strip) yield* indexRiverSurface(banks.strip, positions, index)
+  const fullIndex = index.subarray(0, ii)
+  // Physics keeps the full untrimmed ribbon surface for buoyancy and water FX.
+  if (banks?.strip) yield* indexRiverSurface(banks.strip, positions, fullIndex)
+  // For rendered water ribbons, omit triangles wholly faded out (`fade <= 1e-4`) across covered
+  // waterfall plunge spans and shelf-pool cores so strictly one water surface draws (#2094).
+  let drawnIndex: Uint16Array | Uint32Array = fullIndex
+  if (banks) {
+    const kept = vertCount > 65535 ? new Uint32Array(ii) : new Uint16Array(ii)
+    let ki = 0
+    for (let t = 0; t < ii; t += 3) {
+      const a = fullIndex[t], b = fullIndex[t + 1], c = fullIndex[t + 2]
+      if (confluence[a * 2 + 1] <= 1e-4 && confluence[b * 2 + 1] <= 1e-4 && confluence[c * 2 + 1] <= 1e-4) continue
+      kept[ki++] = a
+      kept[ki++] = b
+      kept[ki++] = c
+    }
+    drawnIndex = kept.subarray(0, ki)
+  }
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
@@ -3145,7 +3163,7 @@ export function* riverSurfaceSteps(
   geometry.setAttribute('churn', new THREE.BufferAttribute(churn, 1))
   geometry.setAttribute('edge', new THREE.BufferAttribute(edge, 1))
   geometry.setAttribute('confluence', new THREE.BufferAttribute(confluence, 2))
-  geometry.setIndex(new THREE.BufferAttribute(index.subarray(0, ii), 1))
+  geometry.setIndex(new THREE.BufferAttribute(drawnIndex, 1))
   geometry.computeBoundingSphere()
   return geometry
 }
@@ -3162,13 +3180,17 @@ export function* riverSurfaceSteps(
  * where on the rim: everywhere but where a river crosses it (falls.ts riverCrossing), whose bed
  * is under the surface by design and whose ribbon meets the disc there at its level.
  */
-export function buildStillSurface(ground: { heightAt(x: number, z: number): number }, x: number, y: number, z: number, radius: number, spacing = 3, lip?: (x: number, z: number) => boolean, calm = false, minY = -Infinity): THREE.BufferGeometry {
+export function buildStillSurface(ground: { heightAt(x: number, z: number): number }, x: number, y: number, z: number, radius: number, spacing = 3, lip?: (x: number, z: number) => boolean, calm = false, minY = -Infinity, outletTrim?: StillOutletTrim): THREE.BufferGeometry {
   // Vertex count is about pi r^2 / s^2.
   const s = Math.max(spacing, Math.sqrt((Math.PI * radius * radius) / MAX_STILL_VERTICES))
   const rings = Math.max(2, Math.ceil(radius / s))
   const positions: number[] = [x, y, z]
   const uvs: number[] = [x, z]
   const bed: number[] = [ground.heightAt(x, z)]
+  const fades: number[] = [outletTrim ? outletTrim.evaluate(x, z).fade : 1]
+  const beyond: boolean[] = [false]
+  const clampXs: number[] = [x]
+  const clampZs: number[] = [z]
   const index: number[] = []
   let previous = [0]
   let vertCount = 1
@@ -3182,10 +3204,26 @@ export function buildStillSurface(ground: { heightAt(x: number, z: number): numb
       const a = i * stepA
       const px = x + Math.cos(a) * rr, pz = z + Math.sin(a) * rr
       const g = ground.heightAt(px, pz)
+      const lowered = isOuter && lip!(px, pz)
+      const vy = lowered ? Math.max(minY, Math.min(y, g + RIVER_EDGE_CLEARANCE)) : y
       ring[i] = vertCount++
-      positions.push(px, isOuter && lip!(px, pz) ? Math.max(minY, Math.min(y, g + RIVER_EDGE_CLEARANCE)) : y, pz)
+      positions.push(px, vy, pz)
       uvs.push(px, pz)
       bed.push(g)
+      if (outletTrim) {
+        const res = outletTrim.evaluate(px, pz)
+        let f = res.fade
+        if (lowered && g < y - 0.15) f *= Math.max(0, 1 - (y - 0.15 - g) / 0.6)
+        fades.push(f)
+        beyond.push(res.beyond)
+        clampXs.push(res.clampX)
+        clampZs.push(res.clampZ)
+      } else {
+        fades.push(1)
+        beyond.push(false)
+        clampXs.push(px)
+        clampZs.push(pz)
+      }
     }
     // Stitch to the ring inside by walking both round together.
     let i = 0, j = 0
@@ -3199,13 +3237,42 @@ export function buildStillSurface(ground: { heightAt(x: number, z: number): numb
     }
     previous = ring
   }
+  let finalIndex = index
+  if (outletTrim) {
+    const kept: number[] = []
+    const used = new Uint8Array(vertCount)
+    for (let t = 0; t < index.length; t += 3) {
+      const a = index[t], b = index[t + 1], c = index[t + 2]
+      if (fades[a] <= 1e-4 && fades[b] <= 1e-4 && fades[c] <= 1e-4) continue
+      if (beyond[a] && beyond[b] && beyond[c]) continue
+      kept.push(a, b, c)
+      used[a] = used[b] = used[c] = 1
+    }
+    // Pull any surviving straddling boundary vertex cleanly back onto the spill crest (s = 0)
+    // so zero rendered still-disc geometry protrudes into mid-air over an outgoing drop (#2094).
+    for (let vi = 0; vi < vertCount; vi++) {
+      if (!beyond[vi] || !used[vi]) continue
+      const cx = clampXs[vi], cz = clampZs[vi]
+      positions[vi * 3] = cx
+      positions[vi * 3 + 1] = y
+      positions[vi * 3 + 2] = cz
+      uvs[vi * 2] = cx
+      uvs[vi * 2 + 1] = cz
+      bed[vi] = ground.heightAt(cx, cz)
+      fades[vi] = 0
+    }
+    finalIndex = kept
+  }
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
   geometry.setAttribute('groundHeight', new THREE.Float32BufferAttribute(bed, 1))
   // Settled inland attributes so still lakes and pools share the river water and lava pipelines.
   const confluence = new Float32Array(vertCount * 2)
-  confluence.fill(1)
+  for (let i = 0; i < vertCount; i++) {
+    confluence[i * 2] = 1
+    confluence[i * 2 + 1] = fades[i]
+  }
   const edge = new Float32Array(vertCount)
   edge.fill(1e4)
   geometry.setAttribute('confluence', new THREE.BufferAttribute(confluence, 2))
@@ -3222,7 +3289,7 @@ export function buildStillSurface(ground: { heightAt(x: number, z: number): numb
   }
   geometry.setAttribute('churn', new THREE.BufferAttribute(churn, 1))
   geometry.setAttribute('edge', new THREE.BufferAttribute(edge, 1))
-  geometry.setIndex(index)
+  geometry.setIndex(finalIndex)
   geometry.computeBoundingSphere()
   return geometry
 }

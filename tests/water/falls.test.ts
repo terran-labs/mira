@@ -13,16 +13,23 @@ const lip = { x: 0, y: 10, z: 0 }, foot = { x: 8, y: 0, z: 0 }
 const empty = { heightAt: () => -10 }
 
 describe('falling sheets', () => {
-  it('joins the lip and pool with an accelerating arc', () => {
+  it('joins the lip and pool with a flush rounded crest, accelerating arc, and submerged plunge tuck', () => {
     const g = buildFallSheet(empty, lip, foot, 2, 9.81, 6)!
     expect(g).not.toBeNull()
-    const p = g.getAttribute('position'), uv = g.getAttribute('uv')
-    expect(p.getY(0)).toBeCloseTo(10.04)
-    expect(p.getX(p.count - 1)).toBeCloseTo(8)
-    expect(p.getY(p.count - 1)).toBeCloseTo(.04)
+    const p = g.getAttribute('position'), uv = g.getAttribute('uv'), n = g.getAttribute('normal')
+    const duration = Math.sqrt(2 * 10 / 9.81)
+    // Flush rounded lead-in at lip height with upward water normal (zero +0.04 m vertical step).
+    expect(p.getY(0)).toBeCloseTo(10, 4)
+    expect(n.getY(0)).toBeGreaterThan(0.95)
+    // Bottom tucks cleanly into the receiving pool below foot.y (zero floating bottom edge).
+    expect(p.getX(p.count - 1)).toBeGreaterThanOrEqual(8)
+    expect(p.getY(p.count - 1)).toBeLessThan(0)
+    expect(p.getY(p.count - 1)).toBeCloseTo(-0.45, 2)
     for (let i = 0; i < p.count; i++) {
       const t = uv.getY(i)
-      expect(p.getY(i)).toBeCloseTo(10.04 - .5 * 9.81 * t * t, 4)
+      if (t >= 0 && t <= duration + 1e-5) {
+        expect(p.getY(i)).toBeCloseTo(10 - .5 * 9.81 * t * t, 4)
+      }
     }
     g.dispose()
   })
@@ -64,9 +71,10 @@ describe('rivers off a drop', () => {
     const pieces = riverPieces(cliff, planned, 9, pool, 9.81, 6)
     expect(pieces.sheets.length).toBe(1)
     const p = pieces.sheets[0].getAttribute('position')
-    // From the planned surface at the edge to the pool, landing out from the cliff foot.
-    expect(p.getY(0)).toBeCloseTo(21.2 - 5 * .05 + .04, 1)
-    expect(p.getY(p.count - 1)).toBeCloseTo(2.04, 3)
+    // From the planned surface at the edge to the pool, landing out from the cliff foot and tucking in.
+    expect(p.getY(0)).toBeCloseTo(21.2 - 5 * .05, 1)
+    expect(p.getY(p.count - 1)).toBeLessThan(2)
+    expect(p.getY(p.count - 1)).toBeCloseTo(1.55, 2)
     expect(p.getX(p.count - 1)).toBeGreaterThan(30)
     const falls = fallsFromRivers([pieces])
     expect(falls).toHaveLength(1)

@@ -388,6 +388,23 @@ export const waterWakeCaustics = defineParam<number>({
   default: 0, min: 0, max: 1, step: 1,
 })
 
+/**
+ * Procedural waterfall visual style (#2094):
+ * 0 legacy baseline, 1 Crystal Glass Roll & Silky Foam Veils (Variant A),
+ * 2 Lush Multi-Filament Ribbon Cascade (Variant B), 3 Bold Whitewater Plunge (Variant C).
+ * Uniform-only shader selection: switching compiles zero new shaders.
+ */
+export const waterFallLook = defineParam<number>({
+  id: 'water.fallLook',
+  label: 'Waterfall style (0 legacy, 1 crystal veil, 2 filament cascade, 3 bold whitewater)',
+  group: 'Water',
+  scope: 'client',
+  default: 1,
+  min: 0,
+  max: 3,
+  step: 1,
+})
+
 /** Strength of the vehicle contact patch when both real shadow paths are off. */
 export const vehicleGroundShade = defineParam({
   id: 'vehicle.groundShade', label: 'Vehicle ground shade', group: 'Graphics', scope: 'client',
