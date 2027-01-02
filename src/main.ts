@@ -1246,6 +1246,7 @@ async function main(): Promise<void> {
       refitCard: (id) => shell.refitCard(id),
       drive: () => shell.returnToDriving(),
       panelsOpen: () => shell.panelsOpen,
+      muteNotice: (id, message) => shell.chatMuteNotice(id, message),
     }, {
       channel: connection.chat,
       input: game.input,

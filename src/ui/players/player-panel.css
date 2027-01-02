@@ -7,7 +7,7 @@
 .mira-shell .rail-player-body .score-row.is-rich > .score-name { order: 0; flex: 0 1 auto; min-width: 0; }
 .mira-shell .rail-player-body .score-row.is-rich > .score-meta { order: 1; flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-align: right; color: var(--s3-dim, #a9b0bd); font-size: 11.5px; }
 .mira-shell .rail-player-body .score-row.is-rich > small { order: 2; flex: none; }
-.mira-shell .rail-player-body .score-row.is-rich > .score-muted { order: 3; flex: none; display: flex; }
+.mira-shell .rail-player-body .score-row.is-rich > .score-muted { order: 3; flex: none; display: flex; align-items: center; gap: 4px; overflow: visible; }
 .mira-shell .rail-player-body .score-row.is-rich > strong { order: 4; flex: none; min-width: 2ch; }
 .mira-shell .rail-player-body .score-row.is-rich > .score-vehicle { order: 5; flex: none; display: flex; width: 20px; justify-content: flex-end; color: #fff; }
 /* Every name starts at the same x: one fixed slot for the mark, wide enough for the creator's
@@ -21,8 +21,14 @@
 .mira-shell .score-row.is-rich .mark-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mira-shell .score-vehicle .vehicle-mark { width: 20px; height: 12px; }
 .mira-shell .score-muted .muted-mark { width: 14px; height: 14px; color: #fff; }
-/* Muted for me: the same speaker, dimmed; only the muter sees it. */
-.mira-shell .score-muted[data-state="me"] .muted-mark { opacity: .45; }
+/* Keep the same row height when a personal mute adds the shortcut. */
+html .mira-shell.exploration-ui .rail-player-body .score-row button.score-unmute {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 24px; margin: -4px 0; padding: 0 8px;
+  border-radius: 12px; border: 1px solid rgb(255 255 255 / .28); background: rgb(255 255 255 / .12);
+  color: #fff; font: 600 11.5px/1.2 system-ui, sans-serif; letter-spacing: normal; box-shadow: none;
+}
+html .mira-shell.exploration-ui .rail-player-body .score-row button.score-unmute:hover { background: rgb(255 255 255 / .24); }
+.mira-shell .rail-player-body .score-row button.score-unmute:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 .mira-shell .rail-player-body .score-row.is-rich:has(> .score-name[aria-expanded="true"]) { background: rgb(255 255 255 / .08); border-radius: 7px; }
 /* No lines between rows (the owner's Players card); theme-halo.css draws one on every score row. */
 .mira-shell.exploration-ui .rail-player-body .score-row.is-rich { margin: 0 -6px; padding-left: 6px; padding-right: 6px; border-bottom: 0; border-image: none; }

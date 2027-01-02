@@ -43,6 +43,8 @@ export interface SessionPlayer extends RosterPlayer {
  * HUD's boards share this class without it.
  */
 export interface RowPanel {
+  /** Restore this player's chat on this screen only. */
+  unmute(id: number): void
   /** A row was clicked, tapped or pressed: open, pin or close that player's panel. */
   pick(id: number, button: HTMLButtonElement, keyboard: boolean): void
   /** The mouse rests on a row (the desktop tooltip). */
@@ -96,6 +98,11 @@ export class Scoreboard {
         // Anywhere on a player's row opens their panel; the name is the row's real button.
         const row = (event.target as Element).closest<HTMLElement>('.score-row.is-rich')
         const button = row?.querySelector<HTMLButtonElement>('button.score-name')
+        if (button && (event.target as Element).closest('.score-unmute')) {
+          panel.unmute(Number(button.dataset.id))
+          button.focus({ preventScroll: true })
+          return
+        }
         // detail 0: Enter or Space on the focused name, not a pointer.
         if (button) panel.pick(Number(button.dataset.id), button, (event as MouseEvent).detail === 0)
         return
@@ -275,13 +282,22 @@ export class Scoreboard {
     const labels = player.bot ? [] : rowLabels(player)
     const key = labels.join('\n')
     if (meta.dataset.labels !== key) { meta.dataset.labels = key; meta.dataset.level = ''; this.queueFit() }
-    // Muted for everyone: the bright speaker, seen by all. Muted for me: the same speaker dimmed,
-    // on my screen only. Both: bright.
-    const state = row.mutedForAll ? 'all' : row.muted ? 'me' : ''
+    // Local and room mutes can coexist. Only the local one offers a shortcut.
+    const local = row.muted && !row.self
+    const state = row.mutedForAll ? (local ? 'both' : 'all') : local ? 'me' : ''
     const muted = entry.mutedEl!
     if (muted.dataset.state !== state) {
       muted.dataset.state = state
-      muted.replaceChildren(...state ? [mutedIcon(state === 'all' ? 'Muted for everyone' : 'Muted for you')] : [])
+      muted.replaceChildren()
+      if (row.mutedForAll) muted.append(mutedIcon('Muted for everyone'))
+      if (local) {
+        const button = document.createElement('button')
+        button.type = 'button'; button.className = 'score-unmute'
+        button.setAttribute('aria-label', `Unmute ${player.name} for me`)
+        if (!row.mutedForAll) button.append(mutedIcon('Muted for you'))
+        button.append('Unmute')
+        muted.append(button)
+      }
     }
   }
 
