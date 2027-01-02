@@ -20,7 +20,7 @@
  * Under reduced motion the lens does not follow. It stands still, a little further off, and letting go is a cut (ChaseCamera
  * `holdPose`). One that turns with its animal goes with it there too, and does not turn: the animal would leave a lens that stands. It never stands lower than `LINK_POSE_CLEAR` over the ground or the water.
  */
-import type { MeetPose } from '../world/Terrain'
+import type { MeetPose, Terrain } from '../world/Terrain'
 
 /** How far along the ground from its start a vehicle goes before the link's picture is let go, metres. */
 export const LINK_HOLD_MOVE = 1.5
@@ -34,6 +34,10 @@ export const LINK_POSE_CLEAR = .12, LINK_POSE_GIRTH = .4
 export const LINK_POSE_STILL = 1.8
 /** How near the vehicle's middle such a lens may follow an animal, metres: any nearer and it is let go, or it would show the hull's inside. */
 export const LINK_POSE_HULL = 2.2
+// Clear of Alpine's 38 m flight canopy and a young redwood (62 m at up to .75 scale).
+// For a giant, the grid gives the core radius in metres. Even the slimmest has
+// 2 m of radius times .85 per 62 m of height, so 40 radii leave room over its tip.
+const LINK_CANOPY_CLEAR = 50, REDWOOD_HEIGHT_PER_RADIUS = 40
 /** A vehicle put further than this from such a lens, metres, was not put at the link's start: the lens is let go, and the visit is an ordinary one. */
 export const LINK_POSE_FAR = 45
 /** How fast a lens that turns with its animal turns, and how fast it makes up what it fell behind, per second (exponential eases). */
@@ -70,14 +74,18 @@ export interface LinkPicture {
   position?: { x: number; z: number }
 }
 /** Where the animal of a lens is now, and the way it faces, for a lens that turns with it. */
-export interface LinkSubject { x: number; y: number; z: number; hx?: number; hz?: number }
+export interface LinkSubject { x: number; y: number; z: number; hx?: number; hz?: number; span?: number }
 
 /** What the hold asks of the world for a lens that follows an animal: the ground's height, and whether a place is free of trunks and rocks. */
 export interface LinkLensWorld {
+  /** Time between frames in seconds, before the game limits its update step. */
+  frameSeconds?(): number
   ground?(x: number, z: number): number
   /** Upper bound on lens height (e.g. below the water surface for a traveling underwater lens, #1259). */
   ceiling?(x: number, z: number): number
   clear?(x: number, z: number, r: number): boolean
+  /** The exceptional trees and cliffs above the ordinary canopy. */
+  solids?: Pick<Terrain, 'forEachSolidObstacleNear' | 'staticObstacles'>
   /** True where motion is to be reduced: the lens stands still, further off. */
   still?(): boolean
 }
@@ -89,7 +97,7 @@ export interface LinkCameraHold {
    * Each frame: the vehicle's placement count and where it is. Lets the picture go once it is driven off. For a lens of
    * its own: whether the controls are touched, which lets it go, and where its animal is now, which it goes with.
    */
-  step(dt: number, seq: number, x: number, z: number, touched?: boolean, subject?: LinkSubject): void
+  step(dt: number, seq: number, x: number, z: number, touched?: boolean, subject?: LinkSubject, carY?: number): void
   /** True while a link's picture is held. */
   readonly held: boolean
   /** True while that picture is from a lens of its own beside the animal. */
@@ -108,9 +116,28 @@ export function linkCameraHold(camera: LinkCameraRig, wrap: () => number = () =>
     placed?: number; spot?: { x: number; z: number }
     /** Turning with its animal: how far round it has gone, radians, how far the lens is off its place, and where the animal was a frame ago. */
     round?: number; gap?: { x: number; y: number; z: number }; last?: LinkSubject
+    frame?: number; meanFrame?: number
     /** The side on which it goes round what is in its way, kept until it is past it. */
     aside?: 1 | -1; since?: number
   } | undefined
+  // The map omits height. Only reconsider a blocked position in open air (#1955).
+  const blocked = (x: number, y: number, z: number, near: (d: number) => number, car?: { x: number; z: number; y?: number }) => {
+    const hull = car && Math.hypot(near(x - car.x), near(z - car.z)) < LINK_POSE_HULL
+    const solid = world.clear?.(x, z, LINK_POSE_GIRTH) === false
+    if (!solid && !hull) return false
+    const floor = world.ground?.(x, z)
+    if (world.ceiling || floor === undefined || !(y > floor + LINK_CANOPY_CLEAR)) return true
+    if (hull && !(car?.y !== undefined && y > car.y + LINK_CANOPY_CLEAR)) return true
+    if (!solid) return false
+    let tree = false
+    world.solids?.forEachSolidObstacleNear?.(x, z, LINK_POSE_GIRTH, (ox, oz, _radius, core) => {
+      if (core && y <= (world.ground?.(ox, oz) ?? floor) + Math.max(LINK_CANOPY_CLEAR, core * REDWOOD_HEIGHT_PER_RADIUS)) tree = true
+    })
+    if (tree) return true
+    // A granite wall can rise much further above its downhill side. Use its actual summit.
+    return world.solids?.staticObstacles?.().some(o => !o.airOnly && y <= o.topY + LINK_POSE_GIRTH &&
+      Math.hypot(near(x - o.x), near(z - o.z)) < o.radius + LINK_POSE_GIRTH) ?? false
+  }
   /** The lens as it is to stand: where motion is reduced, further off along the line from the animal's feet, which stay where they were in the picture. */
   const stand = (planned: MeetPose, still: boolean, a?: { x: number; y: number; z: number }): MeetPose => {
     const pose = { ...planned }
@@ -120,11 +147,30 @@ export function linkCameraHold(camera: LinkCameraRig, wrap: () => number = () =>
     }
     return pose
   }
+  // The camera takes the previous lens before the terrain moves the bird. That costs
+  // two frames. Only birds on open wings report a span.
+  const flightLead = (held: NonNullable<typeof hold>, at: LinkSubject, dt: number) => {
+    if (!at.span || held.still || dt <= 0) {
+      held.frame = held.meanFrame = undefined
+      return 0
+    }
+    const previous = held.frame, frame = Math.max(dt, world.frameSeconds?.() ?? dt)
+    held.frame = frame
+    if (!previous) return 0
+    // Smooth the shorter of each pair so a single stalled frame adds no turn.
+    const pair = Math.min(frame, previous)
+    held.meanFrame = (held.meanFrame ?? pair) * .75 + pair * .25
+    const lead = Math.min(.3, 2 * Math.max(0, held.meanFrame - 1 / 30))
+    if (!lead) return 0
+    // The displacement belongs to the preceding frame. Ease out on landing.
+    const height = at.y - (world.ground?.(at.x, at.z) ?? at.y)
+    return lead / previous * Math.min(1, Math.max(0, height / at.span - 1))
+  }
   /**
    * Where a lens that turns with its animal stands this frame: at its place beside it as it is turned now, with whatever it is off that
    * place made up slowly. It looks at the animal the way it was planned to, from wherever it stands. Undefined where it is lost.
    */
-  const alongside = (held: NonNullable<typeof hold>, pose: MeetPose, from: { x: number; y: number; z: number }, dt: number, at: LinkSubject, car?: { x: number; z: number }): MeetPose | undefined => {
+  const alongside = (held: NonNullable<typeof hold>, pose: MeetPose, from: { x: number; y: number; z: number }, dt: number, at: LinkSubject, car?: { x: number; z: number; y?: number }): MeetPose | undefined => {
     const size = wrap(), near = (d: number) => size > 0 ? d - Math.round(d / size) * size : d
     const planned = Math.atan2(pose.turn!.hx, pose.turn!.hz), faces = Math.atan2(at.hx ?? pose.turn!.hx, at.hz ?? pose.turn!.hz)
     const by = held.still || pose.turn!.level ? 0 : Math.atan2(Math.sin(faces - planned), Math.cos(faces - planned)), was = held.round ?? by
@@ -134,17 +180,22 @@ export function linkCameraHold(camera: LinkCameraRig, wrap: () => number = () =>
     held.last = { x: at.x, y: at.y, z: at.z }
     // How far it may go in this frame while something is, or has been, in its way.
     let reach = LINK_TURN_ROUND * dt
+    const lead = flightLead(held, at, dt)
+    let aimX = at.x, aimY = at.y, aimZ = at.z
     // The room's clock settled: what is drawn goes there smoothly, and so does the lens.
     if (last && lens) {
       const mx = near(at.x - last.x), my = at.y - last.y, mz = near(at.z - last.z), far = Math.hypot(mx, my, mz)
       if (far > LINK_TURN_CUT) { gap.x = gap.y = gap.z = 0; held.aside = undefined }
       else if (far > LINK_TURN_FASTEST * dt + .1) { gap.x -= mx; gap.y -= my; gap.z -= mz }
-      else reach += far * 1.5
+      else {
+        reach += far * 1.5
+        if (lead) { aimX += mx * lead; aimY += my * lead; aimZ += mz * lead }
+      }
     }
     const kept = Math.exp(-dt * LINK_TURN_CATCH)
     gap.x *= kept; gap.y *= kept; gap.z *= kept
     let x = at.x + ox * c + oz * s + gap.x, y = at.y + oy + gap.y, z = at.z + oz * c - ox * s + gap.z
-    const solid = (x: number, z: number) => world.clear?.(x, z, LINK_POSE_GIRTH) === false || car !== undefined && Math.hypot(near(x - car.x), near(z - car.z)) < LINK_POSE_HULL
+    const solid = (x: number, z: number) => blocked(x, y, z, near, car)
     const put = (tx: number, tz: number) => { gap.x += near(tx - x); gap.z += near(tz - z); x = tx; z = tz }
     const mx = lens ? near(x - lens.x) : 0, mz = lens ? near(z - lens.z) : 0, far = Math.hypot(mx, mz)
     // Held up a moment ago, it goes back to its place at that pace too, and never flies there.
@@ -173,7 +224,8 @@ export function linkCameraHold(camera: LinkCameraRig, wrap: () => number = () =>
     if (off > back * LINK_TURN_LOST + 6) return undefined
     // As it was planned to look past the animal, so it does from here: the same way beside it, and the same height in the picture.
     const beside = pose.yaw - Math.atan2(ox, oz), over = pose.pitch - Math.atan2(-oy, back)
-    return { ...pose, x, y, z, yaw: Math.atan2(dx, dz) + beside, pitch: Math.max(-1.3, Math.min(1.3, Math.atan2(at.y - y, Math.max(off, .5)) + over)) }
+    const ax = near(x - aimX), az = near(z - aimZ)
+    return { ...pose, x, y, z, yaw: Math.atan2(ax, az) + beside, pitch: Math.max(-1.3, Math.min(1.3, Math.atan2(aimY - y, Math.max(Math.hypot(ax, az), .5)) + over)) }
   }
   return {
     take(start, seq) {
@@ -183,7 +235,7 @@ export function linkCameraHold(camera: LinkCameraRig, wrap: () => number = () =>
       camera.holdPose?.(pose)
       hold = { seq, waited: 0, ...(pose ? { pose, still, ...(a ? { from: { x: a.x, y: a.y, z: a.z } } : {}), ...(start.position ? { spot: { x: start.position.x, z: start.position.z } } : {}) } : {}) }
     },
-    step(dt, seq, x, z, touched = false, subject) {
+    step(dt, seq, x, z, touched = false, subject, carY) {
       if (!hold || !Number.isFinite(dt)) return
       // The player looked or zoomed: the camera let go, and the link has done all it does.
       if (!camera.armHeld) { hold = undefined; return }
@@ -193,7 +245,7 @@ export function linkCameraHold(camera: LinkCameraRig, wrap: () => number = () =>
         if (touched && hold.x !== undefined) { hold = undefined; camera.releaseArm(); return }
         const size = wrap(), near = (d: number) => size > 0 ? d - Math.round(d / size) * size : d
         if (pose.turn && hold.from) {
-          const lens = subject ? alongside(hold, pose, hold.from, Math.max(0, dt), subject, pose.turn.car && hold.x !== undefined ? { x, z } : undefined) : hold.lens ?? pose
+          const lens = subject ? alongside(hold, pose, hold.from, Math.max(0, dt), subject, pose.turn.car && hold.x !== undefined ? { x, y: carY, z } : undefined) : hold.lens ?? pose
           if (!lens) { hold = undefined; camera.releaseArm(); return }
           hold.lens = lens
           camera.holdPose?.(lens, true)
@@ -215,8 +267,7 @@ export function linkCameraHold(camera: LinkCameraRig, wrap: () => number = () =>
           }
           const now = hold.lens!
           // A trunk, a rock or the vehicle itself where it has to follow: it never stands in one.
-          const placed = hold.x !== undefined, inside = placed && Math.hypot(near(now.x - x), near(now.z - z)) < LINK_POSE_HULL
-          if (inside || world.clear?.(now.x, now.z, LINK_POSE_GIRTH) === false) { hold = undefined; camera.releaseArm(); return }
+          if (blocked(now.x, now.y, now.z, near, hold.x !== undefined ? { x, y: carY, z } : undefined)) { hold = undefined; camera.releaseArm(); return }
           camera.holdPose?.(now)
         }
       }

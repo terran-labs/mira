@@ -19,6 +19,9 @@ export const chaseSeconds=11, tagRound=22, outings=4, roundSeconds=144, period=2
 export const runStart=roundSeconds+26, courtStart=roundSeconds+52, gridStart=courtStart, restStart=gridStart+gridSeconds
 export const rideEnd=outings*tagRound, leaveEarly=36, backHome=rideEnd+26
 export const circuitStart=82
+// The circuit starts with a quarter turn across the ramp. Give the
+// first runner time to swing its tail clear before the next one turns.
+const circuitGap=2.4
 const waking=22
 export const within=(t:number,from:number,to:number,soft:number)=>ease(Math.min(t-from,to-t)/soft)
 type Find='leaf'|'stone'|'stick'
@@ -176,8 +179,8 @@ function bask(seat:Move,t:number,i:number,alert=1):Move {
   if (seat.speed) return seat
   const still=t*.41+i*2.1
   const scan=within((t+5.75*i)%23,1,5,1.45)*.78*alert
-  return {...seat,rest:1-scan,scan,welcome:alert,stage:'lie',tilt:.048*Math.sin(still),look:(.16+.53*scan)*Math.sin(still*.6),
-    nod:.06*Math.sin(still*.77)}
+  return {...seat,rest:1-scan,scan,welcome:alert,stage:'lie',tilt:.048*Math.sin(still)*alert,
+    look:(.16*alert+.53*scan)*Math.sin(still*.6),nod:.06*Math.sin(still*.77)*alert}
 }
 
 // One wide run, with a softer far turn. Keep both ends clear of the
@@ -262,12 +265,16 @@ function ramp(s:Schedule,seat:Move,finish:Move,t:number,duration:number,back=fal
   return {...m,stage:'walk' as const}
 }
 
-function cool(seat:Move,t:number,i:number) {
-  const m=bask(seat,t,i)
+function cool(seat:Move,t:number,i:number,seconds:number) {
+  // The turn to look back is local to the run. Settle into the very
+  // same breathing and head scan that continue in the sun afterwards.
+  const settle=ease((t-2)/2)
+  const m=bask(seat,seconds,i,settle)
   const look=within(t,0,4,1.1)
-  m.rest=ease((t-2)/2)
-  m.look=m.look*m.rest+.87*look*(i%2 ? -1 : 1)
-  m.tilt=.19*look
+  m.rest=(m.rest??0)*settle
+  m.look+=.87*look*(i%2 ? -1 : 1)
+  m.tilt+=.19*look
+  m.welcome=1
   m.stage='cool'
   return m
 }
@@ -290,7 +297,7 @@ function outingMove(s:Schedule,i:number,rank:number,start:number,time:number,rev
   if (time<0) return ramp(s,seat,at(0),time+12,12)
   if (time<chaseSeconds) return at(time)
   const home=s.rest(start+chaseSeconds+17,i), t=time-chaseSeconds
-  const m=t<13 ? ramp(s,home,at(chaseSeconds),t,13,true) : cool(home,t-13,i)
+  const m=t<13 ? ramp(s,home,at(chaseSeconds),t,13,true) : cool(home,t-13,i,start+time)
   if (!around && t>10 && t<12.9) {
     m.flick=within(t,10,12.9,.7)
     m.stage='shake'
@@ -311,7 +318,7 @@ function rideWalk(s:Schedule,i:number,at:number,local:number) {
   const duration=16+(3-s.queue[i])*1.85
   const home=s.rest(at+rideEnd+duration+4,i)
   return t<duration ? ramp(s,home,s.waiting[i],t,duration,true)
-    : t<duration+4 ? cool(home,t-duration,i) : undefined
+    : t<duration+4 ? cool(home,t-duration,i,at+local) : undefined
 }
 
 type FindPlace={kind:Find;u:number;v:number;h:number}
@@ -330,7 +337,7 @@ function bringHome(s:Schedule,i:number,kind:Find,time:number,start:number,
   const a=mend ? Math.PI : -2.16
   const set=sit(target.u-.34*size*Math.cos(a),target.v-.34*size*Math.sin(a),a)
   const home=s.rest(start+32,i)
-  if (time>=28) return cool(home,time-28,i)
+  if (time>=28) return cool(home,time-28,i,start+time)
   if (time>=21) {
     // Step along the wall before crossing the court. The direct line
     // from the lower sling runs through the waiting bowler.
@@ -435,7 +442,7 @@ function tableMove(s:Schedule,i:number,rank:number,cycle:number,time:number,help
     const wait=game==='grid' && rank===0 ? 2.4 : 0
     return walk(at(gridSeconds),home,time-gridSeconds-wait,7-wait)
   }
-  return cool(home,time-gridSeconds-7,i)
+  return cool(home,time-gridSeconds-7,i,start+time)
 }
 
 /** Use the inside holds rather than passing through the lower sling.
@@ -526,13 +533,13 @@ export function play(s:Schedule,seconds:number,surfing:readonly number[]=[]) {
     const bed=hammock(s,i,seconds,light,beds)
     if (bed) return bed
     const rank=runners.indexOf(i), player=players.indexOf(i), clock=leg-rank*1.7
-    const lapRank=lapTeam.indexOf(i), lapTime=t-circuitStart-lapRank*1.7
+    const lapRank=lapTeam.indexOf(i), lapDelay=lapRank*circuitGap, lapTime=t-circuitStart-lapDelay
     const trip=t>=period-leaveEarly ? t-period : t
     const ride=surfing.includes(i) ? rideWalk(s,i,seconds-trip,trip) : undefined
     let m:Move
     if (ride) m=ride
     else if (circuit && lapRank>=0 && lapTime>=-26 && lapTime<chaseSeconds+17)
-      m=outingMove(s,i,lapRank,at+circuitStart+lapRank*1.7,lapTime,!reverse,true)
+      m=outingMove(s,i,lapRank,at+circuitStart+lapDelay,lapTime,!reverse,true)
     else if (runs && gather && rank===1 && clock>=chaseSeconds && clock<chaseSeconds+32) {
       const anchor=race(chaseSeconds,rank,s.pack[i].creativity,reverse)
       m=bringHome(s,i,kind,clock-chaseSeconds,at+pickup,anchor,fetch)
@@ -547,7 +554,8 @@ export function play(s:Schedule,seconds:number,surfing:readonly number[]=[]) {
         runs && rank>=0 && clock<0 ? -clock-26 : Infinity,
         circuit && lapRank>=0 && lapTime<0 ? -lapTime-26 : Infinity,
         table && player>=0 && t<courtStart ? courtStart-25-player-t : Infinity)
-      m=bask(s.rest(seconds,i),seconds,i,ease((until-2)/6))
+      const awake=ease((Math.min(light.up,light.left)-waking)/2)
+      m=bask(s.rest(seconds,i),seconds,i,awake*ease((until-2)/6))
     }
     const result={...m}
     if (cheer && cast.includes(i)) {

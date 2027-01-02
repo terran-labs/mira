@@ -191,6 +191,8 @@ export interface MeetSeat {
   places: readonly { x: number; z: number }[]
   /** Where its face shows, and in how many seconds. */
   aim: Place
+  /** At night the raised head turns about this point between the two cheeks. */
+  rise?: { x: number; z: number }
   up: number
   /** How much of it stands out of the water then, metres: how large it is in the picture. */
   shows: number
@@ -1915,6 +1917,12 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     const best = (mine && seatAfloat(mine, seat.aim, ground, shape, others)) ?? (own && seatAfloat(own, seat.aim, ground, shape, others))
       ?? seat.places.slice(SEATS).concat(number === undefined ? seat.places : []).map(place => seatAfloat(place, seat.aim, ground, shape, others)).find(Boolean)
     if (!best) return { animal: { x: here.x, y: here.y, z: here.z }, home, hour }
+    // On a wide screen the usual sideways framing puts her near eye under
+    // the steering control. Keep the hull and lens on the forecast line,
+    // but look over the centre of the rise as she turns to either cheek.
+    if (seat.rise && best.pose && shape >= 1) {
+      best.pose.yaw = Math.atan2(near(best.pose.x - seat.rise.x), near(best.pose.z - seat.rise.z))
+    }
     const beside = seat.places.filter(p => off(p, best) >= APART && others.every(other => off(p, other) >= APART)).slice(0, 6).map(({ x, z }) => ({ x: near(x), z: near(z) }))
     return reply(seat.aim, best, `afloat, ${best.distance.toFixed(0)} m from number ${seat.who + 1}, ${seat.up > 0 ? `up in ${seat.up.toFixed(0)} s` : 'who is up'}, ${seat.shows.toFixed(1)} m of it out of the water`, undefined, about, beside)
   }

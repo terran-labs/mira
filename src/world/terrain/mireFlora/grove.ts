@@ -120,7 +120,12 @@ function groveSkin(masked: boolean, plan: readonly Plant[]): GroveSkin {
     const shape = tiers[0].mesh.geometry
     shape.computeBoundingSphere()
     batches.set(kind, { levels: tiers, bounds: shape.boundingSphere! })
-    for (const b of tiers) ring.add(b, floats ? waterEdge : landEdge, masked)
+    for (const b of tiers) {
+      const edge = ring.add(b, floats ? waterEdge : landEdge, masked)
+      // A shrimp visit can open under a pad. Discover its masked shader under
+      // cover even if the main batch has already answered (#1944, #1130).
+      if (floats) edge.mesh.userData.coveredGraphGroup = afloat.material.uuid
+    }
   }
   return {
     atlas, masked, skin, afloat, batches, ring, edges, warmMeshes: [],

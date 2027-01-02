@@ -211,7 +211,7 @@ export function campContact(car: WorldPerson, pose: { x: number; y: number; z: n
   return chassisGap(car.chassis, probe) < radius + TYRES
 }
 
-const RISE = 1.6
+export const SEAT_RISE = 1.6
 
 export function campPassage(site: YetiGathering, family: readonly Resident[], size: number) {
   const paths = family.map(one => step(site, one.member, one.index))
@@ -289,11 +289,11 @@ export function campPassage(site: YetiGathering, family: readonly Resident[], si
       // Both use the slower walker's clock. Otherwise one could still
       // step back inside when the other has to leave from the outside.
       const duration = Math.max(p.duration, partner?.duration ?? 0)
-      const total = RISE + duration
+      const total = SEAT_RISE + duration
       if (!frozen) {
         // A stopped evening (including joining the room) starts at the
         // destination. Never start the sidestep inside a parked chassis.
-        if (p.detour && !p.arrived) p.time = total + RISE
+        if (p.detour && !p.arrived) p.time = total + SEAT_RISE
         // The tenth of a second between the walk and the turn is not a
         // stop. Hold the first arrival on its chosen side until both turn.
         p.until = pose.until
@@ -303,17 +303,18 @@ export function campPassage(site: YetiGathering, family: readonly Resident[], si
         const late = Math.max(0, (partner ? p.deadline : pose.until) - .2)
         const stay = p.rear && p.time >= total && (occupied || open || p.time > late || p.detour < 1)
         const outside = stay || (occupied && p.rear)
-        const target = open && late > 0 ? total : outside ? total + RISE : 0
+        const target = open && late > 0 ? total : outside ? total + SEAT_RISE : 0
         p.time = Math.min(stay ? Infinity : late, p.time + Math.max(-dt, Math.min(dt, target - p.time)))
         if (p.time < total) p.detour = 0
         else if (!p.detour) p.detour = 1
       }
       if (!p.time) return open
-      if (p.time < RISE) {
-        pose[one.activity] *= 1 - p.time / RISE
-        pose.until = Math.min(pose.until, RISE - p.time)
+      if (p.time < SEAT_RISE) {
+        pose[one.activity] *= 1 - p.time / SEAT_RISE
+        one.seatUntil = pose.until
+        pose.until = Math.min(pose.until, SEAT_RISE - p.time)
       } else if (p.time >= total) {
-        const sit = Math.min(1, (p.time - total) / RISE)
+        const sit = Math.min(1, (p.time - total) / SEAT_RISE)
         pose.look = pose.graze = pose.drink = 0
         pose.rest = Math.min(sit, pose.rest)
         // Preserve the actual heading in the pause either side of a turn.
@@ -326,7 +327,7 @@ export function campPassage(site: YetiGathering, family: readonly Resident[], si
         }
       } else {
         pose.look = pose.graze = pose.drink = pose.rest = 0
-        walkPose(member, p.leg, (p.time - RISE) * p.duration / duration, p.seat, ground, pose)
+        walkPose(member, p.leg, (p.time - SEAT_RISE) * p.duration / duration, p.seat, ground, pose)
         settlePose(member, ground, pose)
       }
       return true
