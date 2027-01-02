@@ -70,7 +70,7 @@ async function readTelemetry(page) {
       boot: document.documentElement.dataset.boot ?? null,
       playing: Boolean(m?.shell?.playing),
       transitioning: Boolean(m?.shell?.transitioning),
-      lobbyOpen: Boolean(document.querySelector('.mira-shell:not(.playing)')),
+      lobbyVisible: Boolean(m?.shell && !m.shell.playing),
       planet: p?.id ?? null,
       seed: m?.params?.get?.('world.seed')?.value ?? null,
       vehicle: vehicle?.kind ?? null,
@@ -145,7 +145,7 @@ await writeFile(`${out}/report.json`, JSON.stringify(report, null, 2))
 const bad = []
 for (const row of report) {
   if (row.errors.length > 0) bad.push(`${row.view}/${row.phase}: errors=${row.errors.join('; ')}`)
-  if (!row.playing || row.lobbyOpen) bad.push(`${row.view}/${row.phase}: expected direct play without lobby`)
+  if (!row.playing || row.lobbyVisible) bad.push(`${row.view}/${row.phase}: expected direct play without lobby`)
   if (row.planet !== 'ares') bad.push(`${row.view}/${row.phase}: expected planet ares, got ${row.planet}`)
   if (row.vehicle !== 'cyber' || row.config !== 1) {
     bad.push(`${row.view}/${row.phase}: expected Cyber Behemoth (cyber config 1), got ${row.vehicle} config ${row.config}`)

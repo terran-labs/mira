@@ -11,6 +11,7 @@ import {
   setSpaceportClockOffset,
   SPACEPORT_JUMP_COUNTDOWN_S,
   spaceportClockOffset,
+  timeToNextLaunch,
   type SitePoint,
   type Tower,
 } from './schedule'
@@ -236,7 +237,11 @@ export function spaceportJumpStart(
 ): SpaceportJumpResult | undefined {
   const { site, groundedY } = spaceportSiteFromPlan(plan, ground)
   const clock = effectivePortTime(options.now, ground.seed)
-  const { tower, secondsToLaunch } = nearestLaunchTower(clock)
+  const live = nearestLaunchTower(clock)
+  // Stay locked to the cued solo launch tower through cover warm-up so a slow shader compile
+  // never rotates the Behemoth onto the inactive tower before `reanchorSpaceportJump` fires.
+  const tower: Tower = pendingRevealTower ?? live.tower
+  const secondsToLaunch = tower === live.tower ? live.secondsToLaunch : timeToNextLaunch(clock, tower)
   const activeMount = canonical(site, site.mounts[tower])
   const others = options.others ?? []
 

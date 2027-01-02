@@ -186,7 +186,8 @@ describe('/spaceport server routing & Open Graph metadata (#2154)', () => {
     expect(conflict.status).toBe(404)
 
     expect(hasUnsafePath('/spaceport/..')).toBe(true)
-    for (const unsafe of ['//spaceport', '/%2fspaceport', '/spaceport/%2e%2e', '/spaceport/%00']) {
+    expect(hasUnsafePath('/spaceport/%2e%2e')).toBe(true)
+    for (const unsafe of ['//spaceport', '/%2fspaceport', '/spaceport/..%2fspaceport', '/spaceport/%00']) {
       expect(hasUnsafePath(unsafe), unsafe).toBe(true)
       const res = await worker.fetch(new Request(`https://mira.cc${unsafe}`), env)
       expect(res.status, unsafe).toBe(400)
@@ -265,12 +266,16 @@ describe('/spaceport launch timing & safe viewing-apron spawn (#2154)', () => {
     expect(atLiftoff.y).toBeGreaterThan(STAND + 10)
     expect(atLiftoff.thrust).toBeGreaterThan(0.8)
 
-    // Re-anchoring at cover lift keeps the exact same tower at T-13 s even after a 12 s shader warm-up.
-    const afterCover = reanchorSpaceportJump(seed, roomNow + 12)
+    // Re-anchoring at cover lift keeps the exact same tower at T-13 s even after a 22 s shader warm-up.
+    const plan = { port: { x: 0, y: 12, z: 0 }, solar: { x: 0, z: -200 }, townPad: { x: 30, y: 12, z: 420 } }
+    const flatGround = { size: 2048, seed, heightAt: () => 12, liquidHeightAt: () => -50, clear: () => true }
+    const lateCoverStart = spaceportJumpStart(plan, flatGround, { now: roomNow + 22 })
+    expect(lateCoverStart?.tower).toBe(solo.tower)
+    const afterCover = reanchorSpaceportJump(seed, roomNow + 22)
     expect(afterCover).toBeDefined()
     expect(afterCover!.tower).toBe(solo.tower)
     expect(afterCover!.secondsToLaunch).toBeCloseTo(SPACEPORT_JUMP_COUNTDOWN_S, 4)
-    expect(reanchorSpaceportJump(seed, roomNow + 20)).toBeUndefined()
+    expect(reanchorSpaceportJump(seed, roomNow + 30)).toBeUndefined()
 
     // Joining an occupied multiplayer room clears any local cue and picks whichever pad is nearest liftoff.
     const guest = cueSpaceportJump(seed, roomNow, false)
