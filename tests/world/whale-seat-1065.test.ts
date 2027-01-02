@@ -5,6 +5,7 @@
 import { afterEach, beforeAll, beforeEach, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { meetReply, meetThrough, MEET_LATER, MEET_LENS, type MeetGround } from '../../src/world/creatures/meet'
+import { eye as cheek } from '../../src/world/creatures/seaFauna/models/tropicWhaleSkin'
 import { whaleSeat, whaleSwell } from '../../src/world/creatures/seaFauna/whaleSeat'
 import { WHALE_DEPTH, type WhaleSite } from '../../src/world/creatures/seaFauna/whaleSite'
 import { WHALE_NOTICE, WhaleSky, WhaleWatch, watchClock } from '../../src/world/creatures/seaFauna/whaleWatch'
@@ -84,6 +85,41 @@ it.each([20.1, 23])('has a great whale up before its visitor in seconds at %s o\
         // Two metres of her on either side of it: a phone cut her off at its right edge.
         const side = aspect < 1 ? .2 : .15
         expect(shown.ahead > 5 && shown.at > side && shown.at < 1 - side && shown.up > .335 && shown.up < .7, `${say}: she is out of the picture`).toBe(true)
+      }
+    }
+  })
+})
+
+it('places the lens in front of a visible cheek while she watches the sky, wherever the orbit takes her', () => {
+  const home = site(1)
+  at(23, home, () => {
+    for (let c = 0; c < 380; c += 19) {
+      const now = T + c, { who } = whaleSeat(home, SIZE, 0, now)
+      const phase = watchClock(now + home.bearing * 13 + 43 * who)
+      if (phase < 26 || phase > 60) continue // On station, away from the dive and rise.
+      const sky = new WhaleSky().at(home, SIZE, now), whale = new WhaleWatch(who)
+      whale.update(home, SIZE, 0, now, 0, sky, undefined, [])
+      for (const aspect of SCREENS) {
+        const start = linkTo(home, now, aspect)
+        if (!start?.position || !start.pose) throw new Error('no lens')
+        const { pose } = start
+        const lens = new THREE.Vector3(wrapCoord(pose.x - whale.position.x, SIZE), pose.y - whale.position.y,
+          wrapCoord(pose.z - whale.position.z, SIZE)).applyQuaternion(whale.turn.clone().invert())
+        // Reflect the lens onto the side with the nearer eye, in the whale's frame.
+        if (aspect >= 1) {
+          // The near eye must clear both thumb controls. A centred skull
+          // alone missed this when the raised cheek rolled towards us.
+          const tip = new THREE.Vector3(14, 0, 0)
+          const eye = new THREE.Vector3(cheek.x, cheek.y, Math.sign(lens.z) * cheek.z)
+          for (const point of [eye, tip]) {
+            point.multiplyScalar(home.scale).applyQuaternion(whale.turn).add(whale.position)
+            const shown = meetThrough(pose, point.x, point.y, point.z, aspect, SIZE)
+            const margin = point === eye ? .3 : .05
+            expect(shown.at > margin && shown.at < 1 - margin && shown.up > 0 && shown.up < 1).toBe(true)
+          }
+        }
+        lens.z = Math.abs(lens.z)
+        expect(lens.sub(new THREE.Vector3(cheek.x, cheek.y, cheek.z)).dot(cheek.outward), `both eyes face away at ${c} s`).toBeGreaterThan(0)
       }
     }
   })

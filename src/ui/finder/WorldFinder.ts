@@ -78,12 +78,13 @@ export interface BrowserState {
 export interface BrowserOptions {
   /** Called whenever a place row is picked (rail blurs; Find modal closes). */
   onPick?(find: WorldFind): void
-  /** Called on ArrowUp from the first row so focus can return to the Find input. */
-  onFocusInput?(): void
+  /** The host owns the fixed header above the scrolling list. */
+  onFocusHeader?(): void
+  onEnterCategory?(): void
   /** Called when the active category changes or total counts refresh. */
   onStateChange?(state: BrowserState): void
-  /** True when the host supplies its own pinned back-bar header (right-rail WorldFinder). */
-  externalHeader?: boolean
+  /** In a modal, Escape dismisses the whole dialog. */
+  modal?: boolean
 }
 
 /**
@@ -97,10 +98,6 @@ export class WorldFinderBrowser {
   private readonly pinnedWrap = document.createElement('div')
   private readonly categories = document.createElement('div')
   private readonly drillView = document.createElement('div')
-  private readonly drillBar: HTMLElement | null = null
-  private readonly drillBack: HTMLButtonElement | null = null
-  private readonly drillTitle: HTMLElement | null = null
-  private readonly drillCount: HTMLElement | null = null
   private readonly drillList = document.createElement('div')
   private readonly drillNote = document.createElement('p')
   private readonly list = document.createElement('div')
@@ -163,25 +160,6 @@ export class WorldFinderBrowser {
 
     this.drillView.className = 'finder-drill'
     this.drillView.hidden = true
-    if (!options.externalHeader) {
-      const bar = document.createElement('div')
-      bar.className = 'finder-drill-bar'
-      const back = document.createElement('button')
-      back.type = 'button'
-      back.className = 'finder-back'
-      back.setAttribute('aria-label', 'Back to In this world')
-      back.innerHTML = `${BACK_ARROW}<span class="finder-back-dot" aria-hidden="true"></span><span class="finder-back-title"></span>`
-      back.addEventListener('click', () => this.exitCategory(true), { signal })
-      const count = document.createElement('span')
-      count.className = 'finder-cat-count'
-      bar.append(back, count)
-      this.drillBar = bar
-      this.drillBack = back
-      this.drillTitle = back.querySelector<HTMLElement>('.finder-back-title')!
-      this.drillCount = count
-      this.drillView.append(bar)
-    }
-
     this.drillList.className = 'finder-list finder-drill-list'
     this.drillNote.className = 'finder-note'
     this.drillNote.setAttribute('role', 'status')
@@ -197,7 +175,7 @@ export class WorldFinderBrowser {
     this.element.append(this.pinnedWrap, this.categories, this.drillView, this.list, this.note)
 
     this.element.addEventListener('keydown', event => {
-      if (this.chip && (event.key === 'Escape' || event.key === 'ArrowLeft')) {
+      if (this.chip && (event.key === 'ArrowLeft' || (!options.modal && event.key === 'Escape'))) {
         event.preventDefault()
         event.stopPropagation()
         this.exitCategory(true)
@@ -208,8 +186,7 @@ export class WorldFinderBrowser {
       event.preventDefault()
       event.stopPropagation()
       if (event.key === 'ArrowUp' && at === 0) {
-        if (this.drillBack && !this.drillView.hidden) this.drillBack.focus()
-        else this.options.onFocusInput?.()
+        this.options.onFocusHeader?.()
       } else {
         this.rows[Math.min(this.rows.length - 1, at + (event.key === 'ArrowDown' ? 1 : -1))].button.focus()
       }
@@ -224,6 +201,7 @@ export class WorldFinderBrowser {
   clearCategory(): void { this.chip = '' }
 
   enterCategory(id: string): void {
+    this.options.onEnterCategory?.()
     this.chip = id
     this.refresh(this.query)
   }
@@ -297,7 +275,7 @@ export class WorldFinderBrowser {
           : slot.id === 'creatures' ? creatures
           : slot.id === 'exit' ? exitFinds
           : nearestFirst(this.source.find('', slot.groups), from, size)
-        const hidden = slot.id === 'exit' && !this.wayOutShown
+        const hidden = (slot.id === 'exit' || slot.id === 'gatherings') && !finds.length
         slot.item.hidden = hidden
         if (hidden && this.chip === slot.id) this.chip = ''
         slot.item.classList.toggle('is-empty', finds.length === 0)
@@ -332,10 +310,6 @@ export class WorldFinderBrowser {
         this.drillView.hidden = false
         this.drillView.dataset.category = activeSlot.id
         this.drillView.style.setProperty('--cat-accent', activeSlot.accent)
-        if (this.drillTitle) setLiveText(this.drillTitle, activeSlot.label)
-        if (this.drillCount) setLiveText(this.drillCount, String(activeFinds.length))
-        if (this.drillBar) this.drillBar.hidden = false
-
         this.rows = activeFinds.map(find => this.makeRow(find, false))
         this.drillList.replaceChildren(...this.rows.map(row => row.button))
         this.drillList.hidden = this.rows.length === 0
@@ -512,8 +486,7 @@ export class WorldFinder {
     this.browser = new WorldFinderBrowser(
       source,
       {
-        externalHeader: true,
-        onFocusInput: () => input.focus(),
+        onFocusHeader: () => input.focus(),
         onStateChange: state => this.applyHeaderState(state),
       },
       signal,

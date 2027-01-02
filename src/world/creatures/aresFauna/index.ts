@@ -41,10 +41,10 @@ import type { WorldFaunaContext } from '../worldFauna'
 import { joint, materials, randomStream } from '../worldFauna/sculpt'
 import { rustTumbler } from './models/rustTumbler'
 import type { TumblerModel, TumblerPose } from './models/types'
-import { ARES, planAresSteps, TUMBLERS, type AresPlan } from './plan'
-import { joinRoll, parking, reach as vehicleReach, roundWay, type Driver, type Park } from './traffic'
+import { planAresSteps, TUMBLERS, type AresPlan } from './plan'
+import { parking, reach as vehicleReach, roundWay, type Driver, type Park } from './traffic'
 import { piecesStanding, roundThePieces, type Way } from '../ways'
-import { newTumblerState, tumblerPose, tumblerSlope, turnAtMost, type TumblerState } from './pose'
+import { followRoll, newTumblerState, tumblerPose, type TumblerState } from './pose'
 import { newScoutState, SCOUT, ScoutCompany, worthATrip, type Parked, type ScoutWorld } from './scoutCompany'
 import { activeCompany, showCompany } from '../iceFauna/activeCompany'
 import { madeWorld } from '../../terrain/madeGround'
@@ -488,11 +488,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
         const together = !i && company.sample(shown, abroad, standing)
         if (together) Object.assign(state, abroad)
         else tumblerPose(plan, i, shown, land, state, gazing ? gaze : undefined, parks)
-        if (!snapped) {
-          joinRoll(state, root.position, together ? NO_PARKS : parks, dt, land, together ? 1.3 * SCOUT.fastest : undefined)
-          const yaw = turnAtMost(root.rotation.y, state.yaw, dt * ARES.tumbleTurn)
-          if (yaw !== state.yaw) { state.yaw = yaw; state.slope = tumblerSlope(state, land) }
-        }
+        if (!snapped) followRoll(state, root.position, root.rotation.y, together ? NO_PARKS : parks, dt, land, together ? 1.3 * SCOUT.fastest : undefined)
       }
       const distance = dist2W(eye.x, eye.z, state.x, state.z) + (eye.y - state.y) ** 2
       root.visible = distance < (range * reach) ** 2

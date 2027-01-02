@@ -82,7 +82,10 @@ export function inspect(plan:Plan,match:Match,h:Guest,i:number,dry:(u:number,v:n
   const beat=match.t%60-rank*1.15
   const answer=interest*within(beat,0,23,2.6)
   if (!answer) return false
-  m.look+=answer*(Math.max(-.85,Math.min(.85,glance))-m.look)
+  // When the car passes directly behind, let the gaze return through
+  // centre instead of switching from one shoulder to the other.
+  const turn=Math.max(-.85,Math.min(.85,glance))*ease(Math.PI-Math.abs(glance))
+  m.look+=answer*(turn-m.look)
   m.tilt+=.21*answer
   if (!warm(match) || pickup || m.stage!=='lie') {
     m.nod+=.46*answer

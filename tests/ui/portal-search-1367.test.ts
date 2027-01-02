@@ -93,12 +93,17 @@ class FakeElement extends EventTarget {
       const header = new FakeElement('HEADER')
       const input = new FakeElement('INPUT'); input.className = 'wi-search wi-glass'; input.type = 'search'
       const clear = new FakeElement('BUTTON'); clear.className = 'rail-search-clear'
-      const close = new FakeElement('BUTTON'); close.className = 'card-close'
-      header.append(close, input, clear)
+      const path = new FakeElement('NAV'); path.className = 'spotlight-path'
+      const back = new FakeElement('BUTTON'); back.className = 'finder-back'; back.type = 'button'; back.textContent = 'Find'
+      path.append(back)
+      const close = new FakeElement('BUTTON'); close.className = 'card-close'; close.hidden = true
+      header.append(input, clear, path, close)
+      const scroll = new FakeElement('DIV'); scroll.className = 'lobby-spotlight-scroll'
       const list = new FakeElement('DIV'); list.id = 'lobby-spotlight-results'; list.setAttribute('role', 'grid'); list.hidden = true
       const status = new FakeElement('P'); status.className = 'lobby-spotlight-status'; status.setAttribute('role', 'status')
       const refresh = new FakeElement('BUTTON'); refresh.className = 'lobby-spotlight-refresh'; refresh.hidden = true
-      this.append(header, list, status, refresh)
+      scroll.append(list, status, refresh)
+      this.append(header, scroll)
     } else if (value.includes('wi-cards')) {
       const top = new FakeElement('DIV'); top.className = 'wi-top wi-glass'
       const search = new FakeElement('INPUT'); search.className = 'wi-search'; search.type = 'search'

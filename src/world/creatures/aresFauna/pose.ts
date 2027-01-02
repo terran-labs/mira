@@ -14,7 +14,7 @@
  */
 import { ESCORT_SECONDS } from '../../../../shared/creatureEvents'
 import { Activity, ARES, type AresPlan, type Leg, type Routine } from './plan'
-import { alongside, passParked, type Driver, type Escort, type Park } from './traffic'
+import { alongside, joinRoll, passParked, type Driver, type Escort, type Park } from './traffic'
 
 const { PI, sin, cos, atan2, atan, sqrt, abs, min, max, floor } = Math
 const TAU = PI * 2
@@ -87,6 +87,16 @@ function place(s: Leg, u: number, parked?: readonly Park[]) {
 export function tumblerSlope({ x, z, yaw, curl }: TumblerState, ground: Ground): number {
   const fx = cos(yaw), fz = -sin(yaw)
   return atan((ground(x + fx * .4, z + fz * .4) - ground(x - fx * .4, z - fz * .4)) / .8) * (1 - curl)
+}
+
+/** A parked car can leave the body several metres from the scheduled
+ * point, even when the heading already matches. Tilt at the actual feet. */
+export function followRoll(state: TumblerState, from: { x: number; y: number; z: number }, heading: number,
+  parks: readonly Park[], dt: number, ground: Ground, limit?: number) {
+  const { x, z, yaw } = state
+  joinRoll(state, from, parks, dt, ground, limit)
+  state.yaw = turnAtMost(heading, state.yaw, dt * ARES.tumbleTurn)
+  if (x !== state.x || z !== state.z || yaw !== state.yaw) state.slope = tumblerSlope(state, ground)
 }
 
 /**

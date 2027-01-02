@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdentity'
 import { wrapDistance } from '../../shared/wrap'
+import { flashSwitches } from '../../src/core/flashSwitches'
 import type { Game, System } from '../../src/core/Game'
 import { drain, LateJob } from '../../src/core/sliced'
 import { GroundShade } from '../../src/world/creatures/groundShade'
@@ -23,7 +24,7 @@ import { TROPIC_SHORE_BIRDS } from '../../src/world/creatures/tropicBirds'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
-import { floeStartSteps, mountFloes, planWorldFloes } from '../../src/world/terrain/floes/mount'
+import { floeStartSteps, floesUnderWay, mountFloes, planWorldFloes } from '../../src/world/terrain/floes/mount'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import type { LeadPlan } from '../../src/world/terrain/seaLeads'
@@ -143,6 +144,22 @@ describe('animals sculpted while the shaders compile', () => {
       expect(circle.visible).toBe(true)
     } finally { family.dispose() }
     if (start !== 'circle') expect(cancel).toHaveBeenCalledOnce()
+  })
+
+  it('prepares a whale visit before the vehicle leaves a distant landing pad', async () => {
+    const s = stage(), family = whalesOf(s)
+    const previous = flashSwitches.meet
+    try {
+      const site = family.whereabouts('great-whale', 5000)!
+      const pad = s.game.camera.position.set(site.x + s.data.size / 2, 4, site.z)
+      const whales = [...s.systems].flatMap(x => [...x.farGroups?.() ?? []]).find(g => g.name === 'Great whales')!
+      flashSwitches.meet = undefined
+      expect(whales.unseenFrom([pad])).toBe(true)
+      flashSwitches.meet = 'great-whale'
+      expect(whales.unseenFrom([pad])).toBe(false)
+      await s.prepare()
+      expect(skins(s.game.scene).animals.length).toBeGreaterThan(0)
+    } finally { flashSwitches.meet = previous; family.dispose() }
   })
 
   it('knows where the whales are before they have bodies, and says the same afterwards', async () => {
@@ -278,10 +295,16 @@ describe('floating ice', () => {
     system.dispose!()
   })
 
-  it('waits for the settings veil when the sea freezes in play', () => {
+  it('waits for the settings veil when the sea freezes in play', async () => {
     const { system, veils, freeze, drawn } = mounted()
     system.precompileMeshes!()
     freeze()
+    // In play the slabs are planned a little a frame first.
+    while (floesUnderWay()) {
+      system.renderUpdate!(0, 0)
+      expect(drawn()).toBe(0)
+      await new Promise(done => setTimeout(done, 1))
+    }
     for (let i = 0; i < 3; i++) system.renderUpdate!(0, 0)
     expect(drawn()).toBe(0)
     expect(veils).toHaveLength(1)

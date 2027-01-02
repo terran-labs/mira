@@ -27,7 +27,8 @@ export interface VoiceState {
   readonly ended?: VoiceEndReason
   readonly muted: boolean
   readonly speaking: boolean
-  /** Live here, but the room has not taken this player's speech yet: nobody hears them (#977). */
+  /** Live here, but the room has not taken this player's speech yet (#977), or this browser has not
+   *  reached the voice server (#1946): nobody hears them. */
   readonly waiting?: boolean
 }
 
@@ -109,6 +110,8 @@ export class VoiceSession {
   private readonly playing = new Set<number>()
   private refresh?: ReturnType<typeof setTimeout>
   private answerDue?: ReturnType<typeof setTimeout>
+  /** The room has answered for the connection of now. */
+  private roomAnswered = false
   private releaseAudioSession?: () => void
   private stopMeter?: () => void
   /** The publication's sender, kept so the microphone can be swapped without renegotiating (#855). */
@@ -470,6 +473,7 @@ export class VoiceSession {
       ...(this.options.relayOnly ? { iceTransportPolicy: 'relay' as const } : {}),
     })
     this.connection = connection
+    this.roomAnswered = false
     connection.ontrack = ({ track, transceiver }) => {
       if (!this.isCurrent(connection) || track.kind !== 'audio') return
       const id = transceiver.mid === null ? undefined : this.mids.get(transceiver.mid)
@@ -482,7 +486,7 @@ export class VoiceSession {
       if (connection.connectionState === 'failed' || connection.iceConnectionState === 'failed') {
         this.counts.failures++
         this.leaveWithError('Connection failed')
-      }
+      } else this.settle()
     }
     connection.onconnectionstatechange = check
     connection.oniceconnectionstatechange = check
@@ -554,11 +558,21 @@ export class VoiceSession {
     }, VOICE_JOIN_ANSWER_MS)
   }
 
-  /** The room takes this player's speech, or needs none from a listener: voice is on. */
+  /** The room takes this player's speech, or needs none from a listener. */
   private answered(): void {
     clearTimeout(this.answerDue)
     this.answerDue = undefined
-    this.update({ waiting: false })
+    this.roomAnswered = true
+    this.settle()
+  }
+
+  /**
+   * Voice is on once the room has answered and this browser has reached the voice server. On a slow
+   * network the second can take many seconds more, and until then nobody hears this player (#1946).
+   * A listener has nothing to send, and no connection until somebody else speaks.
+   */
+  private settle(): void {
+    if (this.roomAnswered && (this.options.listenOnly || this.hasConnectedPeer)) this.update({ waiting: false })
   }
 
   private fail(failure: CaptureFailure): false {

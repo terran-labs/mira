@@ -313,6 +313,8 @@ export interface Resident extends CreatureTripState {
   /** Where this walker is seated while a vehicle occupies the usual place. */
   spareSeat?: YetiPoint
   yielding?: boolean
+  /** Time left at the fire on the original round while rising to let a car past. */
+  seatUntil?: number
   /** Put down beside its place after the hour was set, since a vehicle stood there. It stops for vehicles until it is back on its round. */
   beside?: boolean
 }
@@ -450,6 +452,7 @@ export class Residents {
     one.activity = creaturePose(plan, group, index, shown, ground, pose)
     one.spareSeat = undefined
     one.yielding = false
+    one.seatUntil = undefined
     const wait = one.kind === 'yeti' && this.waiting?.get(index)
     if (wait) {
       if (wait(one, shown)) return

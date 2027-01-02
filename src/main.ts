@@ -57,7 +57,8 @@ import { needsVehicleModel, resolveInitialVehicleKind } from './vehicles/availab
 import { botCount, botsKeepCount } from './bots/params'
 import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
 import { linkCameraHold, type LinkCameraHold } from './core/linkCamera'
-import { readLinkStart, settleGeckoView, settleVisitLight } from './world/linkStart'
+import { prepareLinkVisit, readLinkStart, settleGeckoView, settleVisitLight } from './world/linkStart'
+import { activeTropicWhales } from './world/creatures/seaFauna/activeWhales'
 import { LandingHour } from './world/landingHour'
 import { canEditWorld, hostControls } from './ui/worldPermissions'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
@@ -209,9 +210,11 @@ async function main(): Promise<void> {
     const submerged = Boolean(lens && terrain.liquidKindAt?.(lens.x, lens.z) !== 'lava' &&
       (lens.under || lens.y < (terrain.liquidHeightAt?.(lens.x, lens.z) ?? -Infinity) && lens.y > terrain.heightAt(lens.x, lens.z)))
     linkHold = linkCameraHold(camera, () => terrain.wrapSize ?? 0, {
+      frameSeconds: () => game.lastFrameMs / 1000,
       ground: (x, z) => submerged ? terrain.heightAt(x, z) : Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity),
       ...(submerged ? { ceiling: (x: number, z: number) => (terrain.liquidHeightAt?.(x, z) ?? Infinity) - 0.3 } : {}),
       clear: (x, z, r) => terrain.meetClear?.(x, z, r) ?? true,
+      solids: terrain,
       still: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
     })
     linkHold.take(start, slot.current.teleportSeq)
@@ -223,7 +226,7 @@ async function main(): Promise<void> {
     if (!linkHold?.held) return
     const p = slot.current.body.translation(), pad = game.input.state
     const touched = pad.x !== 0 || pad.y !== 0 || pad.z !== 0 || pad.w !== 0
-    linkHold.step(dt, slot.current.teleportSeq, p.x, p.z, touched, linkFollows ? terrain.meetWhere?.(linkFollows) : undefined)
+    linkHold.step(dt, slot.current.teleportSeq, p.x, p.z, touched, linkFollows ? terrain.meetWhere?.(linkFollows) : undefined, p.y)
   }
   // UFO Studies' "See on a world" (#630): a one-shot ?ufo= switch, taken out of this query and the
   // address now, before anything captures the URL, so no reload, saved session or shared link
@@ -1315,8 +1318,7 @@ async function main(): Promise<void> {
     const p = !preparedArrival && !linkHold && saved && sessionResume?.canRestore() ? saved.p : undefined
     const hall = terrain.settleHalls?.(p ? { x: p[0], z: p[2] } : undefined)
     const placed = link && hall ? Promise.all([link, hall]).then(() => {}) : link ?? hall
-    if (preparedArrival || !linkStart.geckoVisit) return placed
-    return Promise.resolve(placed).then(() => terrain.prepareGeckoVisit?.())
+    return preparedArrival ? placed : prepareLinkVisit(linkStart, terrain, placed)
   }
   shell.onSettleLandingHour = () => {
     if (landingHour.lift()) settleVisitLight(camera, environment)
@@ -1332,6 +1334,9 @@ async function main(): Promise<void> {
     }
     // A warm-up without a pipeline batch, or one that timed out, can still settle here. lift() runs once.
     shell.onSettleLandingHour?.()
+    const portrait = game.camera.aspect < 1 && deviceClassSync() === 'phone' && !flashSwitches.riftView0
+      && normalizeCameraMode(camMode.value) === CAMERA_MODE.orbit && useCanyonStart()
+    if (first && linkHold?.posed && linkStart.afloat) activeTropicWhales()?.showVisit(game.camera.position)
     preparedArrival = true
     preparedRoom = sessionNetwork?.room
     const restored = first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)
@@ -1342,6 +1347,7 @@ async function main(): Promise<void> {
       return
     }
     sessionResume?.retire()
+    if (portrait) camera.arrivalYaw = terrain.canyonPortraitYaw?.(arrival.x, arrival.z)
     void materialize.begin(slot.current, worldEntryMaterializeOptions())
   }
   shell.onWorldArrival = (lead?: number) => materialize.revealArrival(slot.current, lead)
@@ -1650,6 +1656,7 @@ async function main(): Promise<void> {
   game.add(iceFloes, 'Ice floes')
   // The Murmur, Mars's flock people (issue 1094): drawn in a Mars world only, the same for every player.
   game.add(mountMurmur(game, {
+    light: environment,
     data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
     heightAt: (x, z) => terrain.heightAt(x, z),
     self: () => ({ id: net?.id ?? 0, vehicle: slot.current }),

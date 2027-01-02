@@ -111,17 +111,20 @@ export function sampleBirds(bank: GlassBank, pack: CreaturePlan, size:number, t:
       // An ongoing walk or a lookout hop already supplies its footfalls.
       const steps = 2*Math.ceil(length/(walk.stride*scale))
       const phase = (steps+1)*u
+      // Give the feet back to their regular stride before it starts,
+      // and pick up a sidestep from where the last stride planted them.
+      const aside = body.moving ? 0 : ease(Math.min(body.since,body.until)/.35)*(1-frame.hop)
       for (let j=0;j<body.feet.length;j++) {
         const foot = body.feet[j]
         let travel = distance, lift = 0
-        if (!body.moving && !frame.hop) {
+        if (aside) {
           const beat = 2*Math.floor((phase-j)/2)+j
           const from = Math.max(0,beat-1), to = Math.min(steps,beat+1)
           const swing = Math.min(1,(phase-beat)/(2*(1-walk.duty)))
-          travel = side*length*(from+(to-from)*ease(swing))/steps
+          travel += aside*(side*length*(from+(to-from)*ease(swing))/steps-distance)
           if (from!==to && swing>0 && swing<1) {
-            lift = walk.lift*scale*Math.sin(Math.PI*swing)
-            foot.stance = 0; foot.swing = swing; foot.lift = lift
+            lift = aside*walk.lift*scale*Math.sin(Math.PI*swing)
+            foot.stance = 0; foot.swing = swing; foot.lift += lift
           }
         }
         const fx = bank.hx*travel, fz = bank.hz*travel

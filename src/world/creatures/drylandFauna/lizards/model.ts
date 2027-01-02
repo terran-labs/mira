@@ -4,7 +4,7 @@ import { animalOutput } from '../../../../fx/post/animalHistory'
 import { lampsAsPainted } from '../../../../vehicles/effects/lampDarkGround'
 import { nightVisNode } from '../../../terrain/bioGlow'
 import { useAnimalLight } from '../../worldFauna/coatLight'
-import { color, joint, mix, scenery, Sculpt, sides, smooth, type Coat } from '../../worldFauna/sculpt'
+import { color, joint, mix, scenery, Sculpt, sides, smooth, type Coat, type Ground } from '../../worldFauna/sculpt'
 import { fixed, strand } from '../../worldFauna/skin'
 import { dark, eyes, leg, milk, onSand, paw, skeleton, socket, V } from '../models/skeleton'
 import type { Pose } from './motion'
@@ -136,8 +136,46 @@ export function basilisk(root: T.Group, rider=false) {
   }
   const fade=new PoseFade([hip,ribs,neck,head,...tail],[hip.position])
   const contact=rider ? boardPose(root,frame,head) : undefined
-  const shoulder=V()
-  function pose(p: Pose, handling?:Handling, t?:number) {
+  const shoulder=V(), palm=V()
+  function beneath(floor:NonNullable<Pose['palmGround']>,cm:number,x:number,y:number,z:number) {
+    palm.set(x,y,z).multiplyScalar(cm).applyQuaternion(frame.quaternion)
+    return floor(palm.x,palm.z)-palm.y
+  }
+  const base=V(), link=V(), offset=V(), axis=V()
+  const fromHip=new T.Quaternion(), chain=new T.Quaternion()
+  // When the chest follows the ramp, the thin end of the tail may
+  // still be over level sand. Bend at its root, retaining the sideways
+  // swing and the spacing of the joints. Work in the level heading frame.
+  function clearSand(p:Pose,ground:Ground) {
+    const cm=frame.scale.x*root.scale.x, c=Math.cos(p.yaw), s=Math.sin(p.yaw)
+    fromHip.multiplyQuaternions(frame.quaternion,hip.quaternion)
+    base.copy(hip.position).applyQuaternion(frame.quaternion)
+      .add(link.copy(tail[0].position).applyQuaternion(fromHip)).multiplyScalar(cm)
+    chain.copy(fromHip)
+    offset.set(0,0,0)
+    let lift=0
+    for (let i=0;i<tail.length;i++) {
+      chain.multiply(tail[i].quaternion)
+      // Include the taper beyond the last joint, down to the tip.
+      offset.add(link.set(i+1<tail.length ? tail[i+1].position.x : -8.4,0,0).applyQuaternion(chain).multiplyScalar(cm))
+      const back=-offset.x, height=offset.y
+      if (back<=0) continue
+      const reach=Math.hypot(back,height), angle=Math.atan2(height,back)
+      const z=base.z+offset.z
+      for (let pass=0;pass<3;pass++) {
+        const x=base.x-reach*Math.cos(angle+lift)
+        const sand=ground(p.x+c*x+s*z,p.z-s*x+c*z)
+        const need=sand-root.position.y-base.y+cm*(.24+.4*(tail.length-1-i))
+        if (need<=reach*Math.sin(angle+lift)) break
+        lift=Math.asin(Math.min(1,need/reach))-angle
+      }
+    }
+    if (lift>0) {
+      axis.set(0,0,1).applyQuaternion(fromHip.invert())
+      tail[0].quaternion.premultiply(chain.setFromAxisAngle(axis,-lift))
+    }
+  }
+  function pose(p: Pose, handling?:Handling, t?:number, ground?:Ground) {
     onSand(frame,p)
     const {hold=0,ride=0,turn=0,grip=0,seated=0}=handling??{}
     // Construction and covered poses never become the previous visible pose.
@@ -188,45 +226,67 @@ export function basilisk(root: T.Group, rider=false) {
     }
     if (t!==undefined) fade.carry()
     if (contact && handling?.board) contact.fit(p,handling,handling.board)
+    if (ground && (!p.onStone || p.palmGround) && !curl && !p.climb && ride<1) clearSand(p,ground)
     if (contact && ride) contact.balance(hip,tail,ride,lean)
     for (const l of legs) {
       const legPhase = l.side*(l.fore ? -1 : 1)
       const lift = (1-legPhase*Math.cos(phase))*.5*run
       const step = -legPhase*swing
+      const reach=!l.fore && l.side>0 ? p.stretch : 0
+      let x=l.fore ? (l.foot.x+step*5+8.1*p.stretch-3.1*rest-1.7*p.scan)*(1-rise)+(16+step*3)*rise
+        : l.foot.x+step*10-11.7*reach
+      let y=l.fore ? lift*5+26*rise : lift*(5+8*rise)
+      let z=l.fore ? (l.foot.z+l.side*(5.5*rest-2.8*p.scan))*(1-rise)+8*l.side*rise
+        : l.foot.z+l.side*(6.1*rest-3*reach)
+      let wrist=l.fore ? -lift*.51*(1-rise)-.84*rise+.11*rest : .073*rest-lift*.51
+      let yaw=-l.side*(l.fore ? .87*rest : .96*rest+2.16*reach)
+      let pole=l.fore ? .92+.08*rise : .92, under=(l.fore ? .27 : .24)*rest
       if (curl) {
-        // On the outside, let one long hind foot drape over the rope.
-        // The sole crosses the high strand before the toes turn down.
+        // Fold from the splayed resting feet, including the knees and
+        // soles. The outside hind foot drapes over the high strand.
         const out=l.side===-side
         const hang=out && !l.fore
         const size=root.scale.x
         const px=l.fore ? (out ? 13 : 11) : (hang ? -1 : -2)
         const pz=l.side*(hang ? 23.6/size : l.fore ? out ? 11 : 4.2 : 2.4)
         const py=hang ? 5.3/size : 1.1+.62*Number(l.fore)
-        l.plant(l.foot.x+(px-l.foot.x)*curl,py*curl,l.foot.z+(pz-l.foot.z)*curl,
-          hang ? -.89*curl : 0,l.side*(hang ? -1.53 : .47)*curl,.86,hang ? -.84*curl : -.16*curl)
+        l.plant(x+(px-x)*curl,y+(py-y)*curl,z+(pz-z)*curl,
+          wrist+((hang ? -.89 : 0)-wrist)*curl,yaw+(l.side*(hang ? -1.53 : .47)-yaw)*curl,
+          pole+(.86-pole)*curl,under+((hang ? -.84 : -.16)-under)*curl)
       } else if (l.fore) {
-        const x=(l.foot.x+step*5+8.1*p.stretch-3.1*rest-1.7*p.scan)*(1-rise)+(16+step*3)*rise
-        const y=lift*5+26*rise
-        const z=(l.foot.z+l.side*(5.5*rest-2.8*p.scan))*(1-rise)+8*l.side*rise
-        const wrist=-lift*.51*(1-rise)-.84*rise
-        if (grip && contact && handling?.board) {
-          contact.grasp(l,x,y,z,wrist,grip)
-        } else if (ride) {
-          // From the posed shoulder, so the lower arm still reaches
-          // out over the rail while the upper arm lifts into the turn.
+        // A running palm can land beyond the plane fitted to the feet.
+        // Lift it vertically in world space before solving the elbow.
+        const floor=p.palmGround
+        if (floor && !ride && !hold) {
+          const cm=frame.scale.x*root.scale.x, c=Math.cos(wrist), s=Math.sin(wrist)
+          // The middle finger reaches 5 cm. The two outer fingers
+          // straddle a ridge even when the palm itself is clear.
+          const gap=Math.max(beneath(floor,cm,x,y,z),beneath(floor,cm,x+5*c,y+5*s,z),
+            beneath(floor,cm,x+2.72*c,y+2.72*s,z-3.08),beneath(floor,cm,x+2.72*c,y+2.72*s,z+3.08))-p.y
+          if (gap>0) {
+            const dy=gap/(cm*Math.hypot(1,p.slopeX,p.slopeZ))
+            x+=dy*p.slopeX
+            y+=dy
+            z+=dy*p.slopeZ
+          }
+        }
+        // The grip starts while the arms are still balancing. Reach
+        // from that pose, not from the feet of a walking lizard.
+        if (ride) {
           placeOf(l.arm,frame,shoulder)
-          const reach=l.side*(10.9-5*seated), lift=lean*l.side
-          l.plant(x+(shoulder.x+1.2-l.side*2+5*seated-x)*ride,
-            y+(shoulder.y+.6+4.4*lift-7*seated-y)*ride,z+(shoulder.z+reach-z)*ride,
-            wrist+(.25*lift-wrist)*ride,-1.44*l.side*ride,.52,1)
-        } else l.plant(x,y,z,wrist+.11*rest,-l.side*.87*rest,.92+.08*rise,.27*rest)
-      } else {
-        const reach=l.side>0 ? p.stretch : 0
-        const x=l.foot.x+step*10-11.7*reach
-        const z=l.foot.z+l.side*(6.1*rest-3*reach)
-        if (ride && contact) contact.stand(l,x,l.foot.z,ride,seated)
-        else l.plant(x,lift*(5+8*rise),z,.073*rest-lift*.51,-l.side*(.96*rest+2.16*reach),.92,.24*rest)
-      }
+          const lift=lean*l.side
+          x+=(shoulder.x+1.2-l.side*2+5*seated-x)*ride
+          y+=(shoulder.y+.6+4.4*lift-7*seated-y)*ride
+          z+=(shoulder.z+l.side*(10.9-5*seated)-z)*ride
+          wrist+=(.25*lift-wrist)*ride
+          yaw+=(-1.44*l.side-yaw)*ride
+          pole+=(.52-pole)*ride
+          under+=(1-under)*ride
+        }
+        if (grip && contact && handling?.board) contact.grasp(l,x,y,z,wrist,yaw,pole,under,grip)
+        else l.plant(x,y,z,wrist,yaw,pole,under)
+      } else if (ride && contact) contact.stand(l,x,l.foot.z,ride,seated)
+      else l.plant(x,y,z,wrist,yaw,pole,under)
     }
   }
   return { pose,jaw,frame,sculpt,tailTip:tail[tail.length-1] }
