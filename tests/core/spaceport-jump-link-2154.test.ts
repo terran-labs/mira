@@ -130,6 +130,9 @@ describe('/spaceport server routing & Open Graph metadata (#2154)', () => {
       expect(resolved!.direct).toBe(true)
       expect(resolved!.vehicle).toBe('cyber')
       expect(resolved!.vehicleConfig).toBe(CYBER_CONFIG.knobby)
+      for (const field of [resolved!.title, resolved!.description, resolved!.guestLine, resolved!.ctaLabel ?? '', resolved!.ogTitle, resolved!.ogDescription]) {
+        expect(field, field).not.toMatch(/\b(?:starship|spacex|mars)\b/i)
+      }
     }
     expect(stripVanityPath('/spaceport')).toBe('/')
     expect(stripVanityPath('/Spaceport/')).toBe('/')
@@ -161,11 +164,11 @@ describe('/spaceport server routing & Open Graph metadata (#2154)', () => {
     )
     expect(botProd.status).toBe(200)
     const prodHtml = await botProd.text()
-    expect(prodHtml).toContain('<title>Mira Spaceport: Drive a Cyber Behemoth beside launching Mars Starships</title>')
-    expect(prodHtml).toContain('property="og:title" content="Mira Spaceport: Drive a Cyber Behemoth beside launching Mars Starships"')
+    expect(prodHtml).toContain('<title>Mira Spaceport: Drive a Cyber Behemoth beside a launching rocket on Rift</title>')
+    expect(prodHtml).toContain('property="og:title" content="Mira Spaceport: Drive a Cyber Behemoth beside a launching rocket on Rift"')
     expect(prodHtml).toContain('property="og:url" content="https://mira.cc/spaceport"')
-    expect(prodHtml).toContain('property="og:description" content="Drop straight into a Cyber Behemoth right next to a launching Mars Starship on Rift in Mira."')
-    expect(prodHtml).toContain('name="twitter:title" content="Mira Spaceport: Drive a Cyber Behemoth beside launching Mars Starships"')
+    expect(prodHtml).toContain('property="og:description" content="Drop straight into a Cyber Behemoth beside a rocket on its launch pad on Rift."')
+    expect(prodHtml).toContain('name="twitter:title" content="Mira Spaceport: Drive a Cyber Behemoth beside a launching rocket on Rift"')
     expect(prodHtml).toContain('rel="canonical" href="https://mira.cc/spaceport"')
 
     const botBeta = await worker.fetch(
@@ -176,7 +179,7 @@ describe('/spaceport server routing & Open Graph metadata (#2154)', () => {
     expect(botBeta.headers.get('x-robots-tag')).toBe('noindex')
     const betaHtml = await botBeta.text()
     expect(betaHtml).toContain('property="og:url" content="https://beta.mira.cc/spaceport"')
-    expect(betaHtml).toContain('property="og:title" content="Mira Spaceport: Drive a Cyber Behemoth beside launching Mars Starships"')
+    expect(betaHtml).toContain('property="og:title" content="Mira Spaceport: Drive a Cyber Behemoth beside a launching rocket on Rift"')
 
     const versioned = await worker.fetch(new Request('https://mira.cc/v/27.1.105/spaceport'), env)
     expect(versioned.status).toBe(200)

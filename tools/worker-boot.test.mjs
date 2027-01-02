@@ -600,7 +600,7 @@ test('workerd serves /spaceport short jump link cleanly with Open Graph metadata
     assert.equal(botProd.status, 200)
     const prodHtml = await botProd.text()
     assert.match(prodHtml, /property="og:url" content="https:\/\/mira\.cc\/spaceport"/)
-    assert.match(prodHtml, /property="og:title" content="Mira Spaceport: Drive a Cyber Behemoth beside launching Mars Starships"/)
+    assert.match(prodHtml, /property="og:title" content="Mira Spaceport: Drive a Cyber Behemoth beside a launching rocket on Rift"/)
     assert.match(prodHtml, /rel="canonical" href="https:\/\/mira\.cc\/spaceport"/)
 
     const botBeta = await mf.dispatchFetch('https://beta.mira.cc/Spaceport/', { headers: { 'user-agent': 'Twitterbot/1.0' } })
@@ -608,7 +608,7 @@ test('workerd serves /spaceport short jump link cleanly with Open Graph metadata
     assert.equal(botBeta.headers.get('x-robots-tag'), 'noindex')
     const betaHtml = await botBeta.text()
     assert.match(betaHtml, /property="og:url" content="https:\/\/beta\.mira\.cc\/spaceport"/)
-    assert.match(betaHtml, /property="og:title" content="Mira Spaceport: Drive a Cyber Behemoth beside launching Mars Starships"/)
+    assert.match(betaHtml, /property="og:title" content="Mira Spaceport: Drive a Cyber Behemoth beside a launching rocket on Rift"/)
 
     const unsafe = await mf.dispatchFetch('https://mira.cc/%2fspaceport', { redirect: 'manual' })
     assert.equal(unsafe.status, 400)

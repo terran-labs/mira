@@ -12,7 +12,7 @@ interface Gem {
 
 const visits = {
   cyber: ['Cybertruck on Mars', 'Fire the cold-gas thrusters on a Martian plain.'],
-  spaceport: ['Mars Spaceport', 'Drop straight into a Cyber Behemoth beside a launching Mars Starship.'],
+  spaceport: ['Rift Spaceport', 'Drop straight into a Cyber Behemoth beside a rocket on its launch pad on Rift.'],
   'rust-tumbler': ['Rust Tumblers', 'Follow five tumblers as they curl up and roll across Mars.'],
   'desert-lizard': ['Desert Lizards', 'Watch the lizards race, bowl and sunbathe on Desert.'],
   'lizard-surf': ['Leaf Surfers', 'Watch Desert lizards ride fallen leaves down the sand.'],

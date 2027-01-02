@@ -403,12 +403,12 @@ export const VANITY_ALIASES: readonly VanityAliasEntry[] = [
     direct: true,
     vehicle: 'cyber',
     vehicleConfig: 1,
-    title: 'Mars Spaceport',
-    description: 'Drop straight into a Cyber Behemoth beside launching Mars Starships on Rift.',
-    guestLine: 'Starships launch and land at the Rift Spaceport here.',
+    title: 'Rift Spaceport',
+    description: 'Drop straight into a Cyber Behemoth beside a rocket on its launch pad on Rift.',
+    guestLine: 'Rockets launch and land at the Rift Spaceport here.',
     ctaLabel: 'Launch at Spaceport',
-    ogTitle: 'Mira Spaceport: Drive a Cyber Behemoth beside launching Mars Starships',
-    ogDescription: 'Drop straight into a Cyber Behemoth right next to a launching Mars Starship on Rift in Mira.',
+    ogTitle: 'Mira Spaceport: Drive a Cyber Behemoth beside a launching rocket on Rift',
+    ogDescription: 'Drop straight into a Cyber Behemoth beside a rocket on its launch pad on Rift.',
   },
 ] as const
 
