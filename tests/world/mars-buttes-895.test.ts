@@ -14,6 +14,7 @@ import { updateCurve } from '../../src/world/curve'
 import { applyPlanet } from '../../src/world/planets'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
 import { generateTerrain, SPAWN_BLEND_RADIUS } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { MARS_OUTCROP_RECIPE as mars, plantMarsButtes, refreshMarsGround } from '../../src/world/terrain/marsButtes'
 import { buildMarsScreeBoulderGeometry } from '../../src/world/terrain/marsBeds'
 import { DEFAULT_OUTCROP_RECIPES } from '../../src/world/terrain/outcropRecipes'
@@ -46,13 +47,13 @@ function underLedge(mesh: THREE.Mesh, sampler: HeightSampler): [number, number, 
 it('isolates Mars buttes and yardangs strictly to Mars (zero bleed onto other biomes)', () => {
   for (const id of ['volcanic', 'desert', 'alpine', 'glacial', 'moon'] as const) {
     applyPlanet(id, 4, { nameSeed: 1, fresh: true })
-    const data = generateTerrain(4, { ...currentTerrainSettings(), marsButtes: 1 })
+    const data = sharedTerrain(4, { ...currentTerrainSettings(), marsButtes: 1 })
     expect(mars.matches(data), id).toBe(false)
     expect(plantMarsButtes(data, new HeightSampler(data)), id).toHaveLength(0)
   }
   // Explicitly check every non-Mars look index 0..8 and 10.
   applyPlanet('ares', 4, { nameSeed: 1, fresh: true })
-  const base = generateTerrain(4, { ...currentTerrainSettings(), marsButtes: 1 })
+  const base = sharedTerrain(4, { ...currentTerrainSettings(), marsButtes: 1 })
   for (const look of [0, 1, 2, 3, 4, 5, 6, 7, 8, 10]) {
     expect(mars.matches({ ...base, settings: { ...base.settings, look } }), `look ${look}`).toBe(false)
   }
@@ -76,7 +77,7 @@ it('sculpts fallen Mars scree boulders without flat-faceted polygonal faces', ()
 
 it.each(['buried', 'sheltered'])('handles a %s saved buggy on Ares 4 via clearOfRocks without trapping it', state => {
   applyPlanet('ares', 4, { fresh: true })
-  const data = generateTerrain(4, { ...currentTerrainSettings(), marsButtes: 1 })
+  const data = sharedTerrain(4, { ...currentTerrainSettings(), marsButtes: 1 })
   const sampler = new HeightSampler(data), h = harness(3.71, false)
   const camera = new THREE.PerspectiveCamera()
   camera.position.set(457.662, 25, -233.391)
@@ -157,7 +158,7 @@ it('keeps all four fitted Mars meshes aligned when the arch removes a prepared b
 
 it('stops a driven buggy solidly against a Mars butte wall without tunnelling through', () => {
   applyPlanet('ares', 4, { fresh: true })
-  const data = generateTerrain(4, { ...currentTerrainSettings(), marsButtes: 1 })
+  const data = sharedTerrain(4, { ...currentTerrainSettings(), marsButtes: 1 })
   const sampler = new HeightSampler(data), h = harness(3.71, false)
   const camera = new THREE.PerspectiveCamera()
   const outcroppings = new TerrainOutcroppings(h.game.scene, h.world, sampler, camera, DEFAULT_OUTCROP_RECIPES, true)
@@ -195,7 +196,7 @@ it('keeps each rock closed, grounded and inside the avoidance footprint at all f
   let worstMs = 0, slowest = 0
   for (const seed of [4, 373048, 894493]) {
     applyPlanet('ares', seed, { nameSeed: 1, fresh: true })
-    const data = generateTerrain(seed, { ...currentTerrainSettings(), marsButtes: 1 })
+    const data = sharedTerrain(seed, { ...currentTerrainSettings(), marsButtes: 1 })
     const sampler = new HeightSampler(data)
     const start = performance.now()
     const sites = plantMarsButtes(data, sampler)
@@ -311,8 +312,8 @@ it('preserves ground heights and lets a rover touch the visible wall at the phon
     applyPlanet('ares', 4, { nameSeed: 1, fresh: true })
     params.set(qualityProfile.def.id, 1)
     const settings = currentTerrainSettings()
-    const off = generateTerrain(4, { ...settings, marsButtes: 0 })
-    const data = generateTerrain(4, { ...settings, marsButtes: 1 })
+    const off = sharedTerrain(4, { ...settings, marsButtes: 0 })
+    const data = sharedTerrain(4, { ...settings, marsButtes: 1 })
     expect(mars.matches(off)).toBe(false)
     expect(mars.matches({ ...data, settings: { ...data.settings, look: 2 } })).toBe(false)
     const sampler = new HeightSampler(data)
@@ -400,7 +401,11 @@ it('preserves ground heights and lets a rover touch the visible wall at the phon
       expect(offset).toBe(p.count)
       console.log('Mars collider vertices and maximum gap in mm', offset, maxGap * 1000)
       expect(maxGap).toBeLessThan(0.0002)
-      expect(Buffer.from(data.heights.buffer).equals(Buffer.from(off.heights.buffer))).toBe(true)
+      expect(
+        Buffer.from(data.heights.buffer, data.heights.byteOffset, data.heights.byteLength).equals(
+          Buffer.from(off.heights.buffer, off.heights.byteOffset, off.heights.byteLength),
+        ),
+      ).toBe(true)
     } finally { system.dispose() }
   } finally {
     world.free()

@@ -3,7 +3,34 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { defaultOf, differs, worldRecipeDefault } from '../../src/ui/inspector/defaults'
 import { defaultTint } from '../../src/ui/glassMaterial'
-import { glassStyle, params } from '../../shared/params'
+import { glassStyle, params, terrainLodRadius } from '../../shared/params'
+import { Inspector } from '../../src/ui/inspector/Inspector'
+
+it('prepares resets on the parked rail and keeps them current across Auto changes (#1826)', async () => {
+  const row = { isConnected: false, classList: { toggle: vi.fn() } }
+  const set = vi.fn()
+  const control = { changed: false, set(state: { changed: boolean }) { this.changed = state.changed; set(state) } }
+  let target: number | undefined
+  const entry = { def: terrainLodRadius.def, target: { value: () => target }, control, format: String, seen: false }
+  const inspector = Object.assign(Object.create(Inspector.prototype), {
+    element: { contains: (node: unknown) => node === row },
+    resets: new Map([[row, entry]]), refreshGroupResets: vi.fn(),
+  })
+  inspector.refreshResets()
+  expect(set).toHaveBeenCalledWith(expect.objectContaining({ changed: false }))
+  row.isConnected = true
+  inspector.queueResets(terrainLodRadius.def.id)
+  await Promise.resolve()
+  expect(set).toHaveBeenCalledTimes(1)
+  expect(inspector.refreshGroupResets).toHaveBeenCalledTimes(1)
+
+  // A player override makes the level default available, even on the same row.
+  target = terrainLodRadius.value + 1
+  inspector.queueResets(terrainLodRadius.def.id)
+  await Promise.resolve()
+  expect(set).toHaveBeenLastCalledWith(expect.objectContaining({ changed: true, defaultText: String(target) }))
+  expect(inspector.refreshGroupResets).toHaveBeenCalledTimes(2)
+})
 
 describe('a reset restores the true default', () => {
   afterEach(() => { vi.unstubAllGlobals(); params.set(glassStyle.def.id, glassStyle.def.default) })

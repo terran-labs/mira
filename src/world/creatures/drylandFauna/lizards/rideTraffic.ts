@@ -1,4 +1,5 @@
 import { CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, creatureKey, toQuarters } from '../../../../../shared/creatureEvents'
+import { isBotId } from '../../../../../shared/protocol'
 import type { WorldPerson } from '../../../people'
 import { creatureRoom, creatureRoomEpoch, currentCreatureEvent } from '../../events'
 import { period } from './games'
@@ -36,10 +37,12 @@ function across(run:Run,car:WorldPerson,h:Hull,t:number) {
   return false
 }
 
-/** The two records serve different purposes. A clear start is proposed
- * once by the lowest numbered driver. A vehicle blocking the lane can
- * veto it independently, even after launch. Only its driver (the host
- * for a bot) speaks for it. A missed start always leaves the leaf up. */
+/** The two records serve different purposes. Every driver whose game sees
+ * a clear lane proposes the start once, and the room keeps the first. To
+ * leave it to one of them would end all rides while that one's tab is
+ * hidden (#2131). A vehicle blocking the lane can veto it independently,
+ * even after launch. Only its driver (the host for a bot) speaks for it.
+ * A missed start always leaves the leaf up. */
 export function rideTraffic(site:Site,run:Run,size:number,height:(m:Move)=>number,together:readonly Run[]=[run]) {
   const firstDown=together.reduce((a,b)=>a.lay<=b.lay ? a : b)
   // Keep the existing decisions until their last marks have faded.
@@ -111,9 +114,8 @@ export function rideTraffic(site:Site,run:Run,size:number,height:(m:Move)=>numbe
         }
       }
       if (room && run===firstDown && !blocked && !permission && !clear && (t<=lay-CREATURE_EVENT_LEAD || opening)) {
-        let driver:WorldPerson|undefined
-        for (const c of cars) if (c.id>0 && (!driver || c.id<driver.id)) driver=c
-        if (driver && room.speaksFor(driver.id)) {
+        const driver=cars.find(c=>c.id>0 && !isBotId(c.id) && room.speaksFor(c.id))
+        if (driver) {
           for (const other of together) {
             if (other!==run && lane.some(h=>across(other,cars.find(c=>c.id===h.id)!,h,t))) return lay
           }

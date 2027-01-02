@@ -1,7 +1,7 @@
 import { CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, creatureKey, toQuarters } from '../../../../shared/creatureEvents'
 import { wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
-import { creatureKept, creatureRoom, currentCreatureEvent } from '../events'
+import { creatureKept, creatureRoom, currentCreatureEvent, type CreatureRoom } from '../events'
 import { legDistance, type CreatureGroup } from '../plan'
 import { roundStep, seatOnPath, type CreatureGround } from '../pose'
 import { crosses, parked } from './passage'
@@ -30,12 +30,14 @@ export function grovePassage(group: CreatureGroup, ground: CreatureGround, size:
 
   // During a climb both the mother's back and the landing prints are
   // inside the den. Reserve that space before a cub steps off to climb.
-  function blocker(from: number, to: number) {
+  // With a room given, look only at the cars this game speaks for.
+  function blocker(from: number, to: number, room?: CreatureRoom) {
     if (!cars.length) return
     for (let i = 0; i < members.length; i++) {
       seat(i, from, here)
       seat(i, to, there)
       for (const car of cars) {
+        if (room && !room.speaksFor(car.id)) continue
         if (crosses(car, size, reach[i] + .12, here.x, here.z, there.x, there.z)) return car
       }
     }
@@ -106,7 +108,8 @@ export function grovePassage(group: CreatureGroup, ground: CreatureGround, size:
       }
     }
     if (cars.length) {
-      const car = !stop && time === t && blocker(time, time + 1.5)
+      // Ask through our own car: another one in the way can belong to a hidden tab (#2056).
+      const car = room && !stop && time === t && blocker(time, time + 1.5, room)
       if (car) agree(0, car.id, toQuarters(car.x), toQuarters(car.z))
       // Also cover an unannounced stop between room messages. Test the
       // actual swept step and keep the last safe set of prints.

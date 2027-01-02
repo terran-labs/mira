@@ -195,11 +195,10 @@ it.each(['camera', 'saved car'])('finishes nearby manatees before the first fram
   const sea = worldSeaKind.value
   params.set(worldSeaKind.def.id, 1)
   const family = drain(manateeSteps(ctx, { route: waft, update() {}, dispose() {}, round: () => undefined }))
-  const clients = vi.spyOn(people, 'worldPeople')
   try {
     const { x, z, water } = family.home!
     const car = { id: 1, x: x + ctx.data.size, y: water, z }
-    clients.mockReturnValue(start === 'saved car' ? [car] : [])
+    people.setWorldPeople(() => start === 'saved car' ? [car] : [])
     camera.position.set(start === 'camera' ? x : x + ctx.data.size / 3, water, z)
     const immediate = vi.spyOn(family.bodies, 'now')
     expect(family.bodies.done).toBe(false)
@@ -212,7 +211,7 @@ it.each(['camera', 'saved car'])('finishes nearby manatees before the first fram
     expect(family.roots[0].parent!.visible).toBe(true)
   } finally {
     family.dispose()
-    clients.mockRestore()
+    people.setWorldPeople(() => [])
     params.set(worldSeaKind.def.id, sea)
   }
 })
