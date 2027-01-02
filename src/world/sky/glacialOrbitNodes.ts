@@ -205,7 +205,7 @@ export function glacialSurface(output: N, waterGate?: N, relief?: { normal: N; h
           const n = relief.normal.normalize().toVar()
           const toHearth = iceHearth.xy.sub(positionWorld.xz)
           const toDir = toHearth.div(length(toHearth).max(1)).toVar()
-          const loft = mix(float(0.52), float(0.20), smoothstep(0.08, 0.78, r))
+          const loft = float(0.52).sub(smoothstep(0.08, 0.78, r).mul(0.32))
           const lightDir = vec3(toDir.x, loft, toDir.y).normalize()
           const ndotl = dot(n, lightDir)
           const slopeFacing = smoothstep(-0.24, 0.58, ndotl)
