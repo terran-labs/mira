@@ -671,7 +671,7 @@ export interface TerrainMaterial {
   setSea(level: number): void
   setSun(dir: THREE.Vector3, daylight: number): void
   /** Ascent comes from the adopted terrain's Alpine kind and ascent setting. */
-  setLook(look: number, lavaSea: boolean, lavaLake: boolean, snowHeight: number, valleyPilot?: boolean, ascent?: boolean, relief?: number): void
+  setLook(look: number, lavaSea: boolean, moltenInland: boolean, snowHeight: number, valleyPilot?: boolean, ascent?: boolean, relief?: number): void
   setGlacialField(phases: GlacialFieldPhases): void
   setLake(x: number, z: number, radius: number, surface: number): void
   /**
@@ -1032,6 +1032,10 @@ const LIP_SNOW = 0.13
 export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapField').ClipmapField['nodes']>, sharedRoadField?: RoadField): TerrainMaterial {
   const summit = uniform(200)
   const sea = uniform(0)
+  // The lakebed palette follows freshwater. Only a real lava sea can
+  // heat an entire height contour. Inland heat comes from the bank field.
+  let seaIsLava = false
+  const moltenSea = uniform(-10000).setGroup(renderGroup).onRenderUpdate(() => seaIsLava ? sea.value : -10000)
   const lake = uniform(new THREE.Vector4(0, 0, 0, -1000))
   const p = positionWorld
   // Where the shading patterns are read: the world position plus the tiles the camera has been
@@ -1679,6 +1683,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const mid = terrainMid
   const big = terrainMidSlow.x
   const aboveSea = aboveWaterAt(p)
+  const aboveLavaSea = p.y.sub(moltenSea)
   // Wet shores (issue 429, #524, surfaceLook.ts): gradual, multi-scale noise-broken feathering
   // from saturated shore into dry land (0 away from a water sea's edge or on lava/frozen seas).
   const wetOn = uniform(0).setGroup(renderGroup).onRenderUpdate(() => (wetShoresActive(wetShoresSetting(), glow.value > 0.5, waterSeaFrozen.value === true) ? 1 : 0))
@@ -3628,7 +3633,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    */
   const makeShoreGlow = (contact: GroundNode | null) => Fn(() => {
     const out = float(0).toVar()
-    const h = aboveSea.toVar()
+    const h = aboveLavaSea.toVar()
     const hl = contact ? contact.x.toVar() : null
     const local = contact ? contact.y.greaterThan(0.001).and(hl!.lessThan(3.0)).toVar() : null
     If(glow.greaterThan(0.001).and(local ? h.lessThan(3.0).or(local) : h.lessThan(3.0)), () => {
@@ -3849,7 +3854,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const basePlain = withKalraith ? plain.sub(gloss).sub(glassPolish.mul(KALRAITH_OBSIDIAN_GLOSS * 0.75)).max(0.14) : plain.sub(gloss)
       return steadyHighlight(withGlacial(wetted(withAscentIce(withGlass(basePlain)))), shadedNormal)
     }
-    const shoreGloss = withLava ? invHermite(aboveSea, 1, 1 / 11).mul(glow).mul(0.12) : float(0)
+    const shoreGloss = withLava ? invHermite(aboveLavaSea, 1, 1 / 11).mul(glow).mul(0.12) : float(0)
     const roughPair = (Fn((_: unknown[], builder: GroundNode) => {
       if (useShaderF16(builder)) {
         enableF16(builder)
@@ -4291,7 +4296,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // level instead, only by what it exceeds the sea's, and only where the sea's applies (rich tiers
     // of a lava world). 0 to 0.12; bankGround never takes roughness below CONTACT_GLOSS_FLOOR with it.
     const contactGloss = biomeLava && rich
-      ? (h: GroundNode, weight: GroundNode) => max(invHermite(h, 1, 1 / 11).mul(weight).sub(invHermite(aboveSea, 1, 1 / 11)), 0).mul(glow).mul(0.12)
+      ? (h: GroundNode, weight: GroundNode) => max(invHermite(h, 1, 1 / 11).mul(weight).sub(invHermite(aboveLavaSea, 1, 1 / 11)), 0).mul(glow).mul(0.12)
       : undefined
     const bank = bankGround(p, surfaceNormal, camDist, material.colorNode, material.roughnessNode, time, contactGloss, biomeFire, bankReturn)
     // Cooling ash can dull a polished cut. Do not replace black glass
@@ -4827,7 +4832,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     setGlacialField(phases) {
       uGlacialPhases.value.set(...phases)
     },
-    setLook(look, lavaSea, lavaLake, snowHeight, pilot = false, ascent = false, relief = 0) {
+    setLook(look, lavaSea, moltenInland, snowHeight, pilot = false, ascent = false, relief = 0) {
       valleyPilot.value = pilot ? 1 : 0
       currentLook = look
       syncVolcanicAccent()
@@ -4857,8 +4862,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       geologyDust.value = rock.silt * 0.5
       const prof = ROAD_PROFILES[look] ?? ROAD_PROFILES[0]
       roadProfile.value.set(prof[0], prof[1], prof[2], prof[3])
+      seaIsLava = lavaSea
       if (lavaSea) pal.shore.value.setHex(0x140a08)
-      glow.value = lavaSea || lavaLake ? 1 : 0
+      glow.value = lavaSea || moltenInland ? 1 : 0
       snowLine.value = nextGlacial ? 1e6 : snowHeight
       applyBlendAndSnow()
       alpine.value = look === LOOK_ALPINE ? 1 : 0
@@ -4886,7 +4892,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       routeParams.value.set(rPal.vergeGrowthStrength, rPal.passStrength)
       const before = surfaceKey()
       applyRoadLook(false)
-      const nextLava = lavaSea || lavaLake
+      const nextLava = lavaSea || moltenInland
       const nextSeam = Boolean(c.seam)
       const nextSnow = snowLine.value < 10000
       const nextAlpine = look === LOOK_ALPINE
