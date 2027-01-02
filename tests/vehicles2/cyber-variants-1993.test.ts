@@ -270,6 +270,11 @@ it.each([knobby, tracks, leviathan])('keeps the cabin, lights and gear aligned o
     // across the finished truck catches accidental widening by the 6x6 carry.
     const carry = config === leviathan ? LEVIATHAN_CARRY : new T.Matrix4()
     checkSideWindows(near, carry, spec.shape.ground)
+    // A cave clears the collision peak only if the mounted lamp fits it too.
+    const ridge = spec.shape.stations[spec.shape.cab[1]]
+    const above = new T.Vector3(0, 4, ridge.z)
+    const [cap] = new T.Raycaster(above, new T.Vector3(0, -1, 0)).intersectObject(near, true)
+    expect(cap.point.y + spec.shape.ground).toBeCloseTo(ridge.top[1], 5)
     // The light ends in a steel return at each wing. Cast from ahead
     // to catch a missing end cap or an exposed strip of backing.
     for (const side of [-1, 1]) {

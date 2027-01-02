@@ -1,6 +1,6 @@
 import { StockParts, type Point } from '../omega/stockGeometry'
 import { cowl, dark, outer, peak, roof, satin, steel, tail, trim, type Pair } from './variantPanels'
-import { offroadNoseAt as noseAt, OFFROAD_PROJECTOR, ROOF_BAR_HEIGHT, TRACK_LAMP_RISE } from './shape'
+import { offroadNoseAt as noseAt, OFFROAD_PROJECTOR, roofBarHeight, TRACK_LAMP_RISE } from './shape'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
 
 const head = 'CyberHeadLamp',
@@ -12,11 +12,14 @@ export const OFFROAD_HITCH_INSET = 0.09
 
 /** A flat cap and a single raked rear face. The base follows both
  * pitches of the roof and the ends tuck inside the steel cantrails. */
-function roofBar(kit: StockParts, near: boolean) {
+function roofBar(kit: StockParts, near: boolean, six: boolean) {
   const h = roof(peak)
   const lip = (x: number) => peak + 0.045 - Math.max(0, Math.abs(x) - 0.57) * 0.14
   const back = peak - 0.084
-  const top = h + ROOF_BAR_HEIGHT
+  const rise = roofBarHeight(six)
+  const top = h + rise
+  const lensScale = rise / roofBarHeight(false)
+  const lower = h + 0.008 * lensScale, upper = h + 0.035 * lensScale
   const xs = near ? [-0.749, -0.702, -0.57, 0.57, 0.702, 0.749] : [-0.72, 0.72]
   kit.rings(
     trim,
@@ -36,10 +39,10 @@ function roofBar(kit: StockParts, near: boolean) {
   )
   const lens = (a: number, b: number) =>
     kit.rings(head, [a, b].map(x => [
-      [x, lip(x) - 0.004, h + 0.008],
-      [x, lip(x) + 0.003, h + 0.008],
-      [x, lip(x) + 0.002, h + 0.035],
-      [x, lip(x) - 0.004, h + 0.035],
+      [x, lip(x) - 0.004, lower],
+      [x, lip(x) + 0.003, lower],
+      [x, lip(x) + 0.002, upper],
+      [x, lip(x) - 0.004, upper],
     ]), 0)
   if (!near) {
     lens(-0.57, 0.57)
@@ -82,7 +85,7 @@ export function fascia(
   tracks: boolean,
   six: boolean
 ) {
-  roofBar(kit, near)
+  roofBar(kit, near, six)
   // Keep the central winch at the same height. Pull the sides of the
   // bumper above the idler at simultaneous full rock, bump and lock.
   const rise = tracks ? TRACK_LAMP_RISE : 0

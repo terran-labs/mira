@@ -47,7 +47,9 @@ export const CYBER_HEIGHT = 1.7938
 // swept corners of the light bar. Both the lens and the beam read this.
 export const OFFROAD_NOSE = 2.80
 export const OFFROAD_TAIL = 2.84
-export const ROOF_BAR_HEIGHT = 0.048
+// The 6x6 stretches the cabin vertically. Recess its bar in the drawing
+// so the installed cap and the collision peak both clear the cave lane.
+export const roofBarHeight = (six: boolean) => six ? 0.028 : 0.048
 export const CANTRAIL_WIDTH = 0.036
 export const CANTRAIL_SEAL = 0.026
 export const OFFROAD_PEAK = 0.50
@@ -103,7 +105,7 @@ export const OFFROAD_SHAPE: CyberShape = {
     { z: -OFFROAD_NOSE, belt: [0.67, 0.90], top: [0.67, 1.026], sill: 0.88 },
     { z: -2.56, belt: [1.00, 1.10], top: [1.00, 1.11], sill: 0.76 },
     { z: -2.18, belt: [1.06, 0.99], top: [0.954, 1.243] },
-    { z: -OFFROAD_PEAK, belt: [1.00, 1.03], top: [deckEdge(OFFROAD_PEAK), CYBER_HEIGHT + ROOF_BAR_HEIGHT] },
+    { z: -OFFROAD_PEAK, belt: [1.00, 1.03], top: [deckEdge(OFFROAD_PEAK), CYBER_HEIGHT + roofBarHeight(false)] },
     { z: -OFFROAD_GLASS_END, belt: [1.00, 1.05], top: [deckEdge(OFFROAD_GLASS_END), deckHeight(OFFROAD_GLASS_END)] },
     { z: 2.38, belt: [1.05, 1.06], top: [0.976, 1.42] },
     { z: OFFROAD_TAIL, belt: [0.99, 1.06], top: [1, 1.358], sill: 0.74 },
@@ -117,7 +119,7 @@ export const OFFROAD_SHAPE: CyberShape = {
 
 /**
  * Leviathan 6x6 mega-chassis (config 3), carried from the common cabin frame:
- * 7.02 m long (z = -3.02 to +4.00), 2.51 m belt width, 2.05 m roof peak, stretched rear
+ * 7.02 m long (z = -3.02 to +4.00), 2.50 m belt width, 2.05 m roof plus light bar, stretched rear
  * vault enclosing twin tandem rear axles cleanly inside a shared trapezoidal wheel well.
  */
 export const LEVIATHAN_SHAPE: CyberShape = {
@@ -125,11 +127,12 @@ export const LEVIATHAN_SHAPE: CyberShape = {
   stations: [
     ...OFFROAD_SHAPE.stations.map(({ z, top, belt }, i): Station => {
       const m = LEVIATHAN_CARRY.elements
+      const height = i === OFFROAD_SHAPE.cab[1] ? CYBER_HEIGHT + roofBarHeight(true) : top[1]
       const sill = i === 0 ? 0.88 : i === 1 ? 0.68 : i === 6 ? 0.80 : undefined
       return {
         z: z * m[10] + m[14],
         belt: [Math.min(1.25, belt[0] * m[0]), belt[1] * m[5]],
-        top: [top[0] * m[0], top[1] * m[5]], sill,
+        top: [top[0] * m[0], height * m[5]], sill,
       }
     }),
   ],
