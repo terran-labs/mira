@@ -127,7 +127,7 @@ describe("Fire's fissures", () => {
       expect(sample.heat).toBeGreaterThan(0)
       expect(sample.distance).toBeLessThan(fissureHalfWidth(sample.heat))
     }
-  }, 30000)
+  })
 
   it('are traced with the world, the same every time, and move nothing', () => {
     for (const seed of SEEDS) {

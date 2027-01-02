@@ -7,7 +7,7 @@
  * an 8.5 KiB base / 12.3 KiB SIMD WebAssembly kernel inline inside its 28.6 KiB raw / 7.6 KiB
  * gzip JS module, so zero separate `.wasm` file or network request ships.
  */
-import { FileLoader, LoaderUtils } from 'three/webgpu'
+import { BufferAttribute, BufferGeometry, FileLoader, LoaderUtils, type Mesh } from 'three/webgpu'
 import type { GLTF, GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { breathe } from '../../core/sliced'
 
@@ -78,6 +78,38 @@ export function loadMeshoptGlb(url: string): Promise<GLTF> {
     glbCache.set(url, pending)
   }
   return pending
+}
+
+/** Prepare a plain source geometry for the stock mount and its static draw packing. */
+export function bakeMeshoptGeometry(source: Mesh) {
+  const geometry = new BufferGeometry()
+  for (const name of ['position', 'normal', 'uv', 'color']) {
+    const attr = source.geometry.getAttribute(name)
+    if (!attr && (name === 'uv' || name === 'color')) continue
+    if (!attr) throw new Error(`Vehicle mesh ${source.name} has no ${name}`)
+    // Read normalized quantized attributes before applying the glTF node's decode transform.
+    const values = new Float32Array(attr.count * attr.itemSize)
+    for (let i = 0; i < attr.count; i++) {
+      for (let component = 0; component < attr.itemSize; component++) {
+        values[i * attr.itemSize + component] = attr.getComponent(i, component)
+      }
+    }
+    geometry.setAttribute(name, new BufferAttribute(values, attr.itemSize))
+  }
+  const index = source.geometry.getIndex()
+  if (source.matrixWorld.determinant() < 0) {
+    const indices = Array.from({ length: index?.count ?? geometry.attributes.position.count },
+      (_, i) => index ? index.getX(i) : i)
+    for (let i = 0; i < indices.length; i += 3) {
+      const b = indices[i + 1]
+      indices[i + 1] = indices[i + 2]
+      indices[i + 2] = b
+    }
+    geometry.setIndex(indices)
+  } else {
+    geometry.setIndex(index?.clone() ?? null)
+  }
+  return geometry.applyMatrix4(source.matrixWorld)
 }
 
 /** Decode an in-memory meshopt-compressed GLB buffer (for tests and offline verification). */

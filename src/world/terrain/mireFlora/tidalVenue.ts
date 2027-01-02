@@ -1,3 +1,7 @@
+import { caveFalls } from './tidalFalls'
+import type { Cascade } from './tidalSpring'
+import type { Resident } from './geckoWildlife'
+import { placeShield, walkableFloor } from './tidalClearance'
 import { InstancedMesh, Matrix4, Mesh, Vector3, Vector4 } from 'three/webgpu'
 import type { Game } from '../../../core/Game'
 import { resolvedQualityProfile } from '../../../core/quality'
@@ -9,7 +13,7 @@ import { lodFadeValue } from '../../lod/lodFadeNode'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { worldPeople } from '../../people'
 import { headlightsEnabled } from '../../../vehicles/effects/headlights'
-import { attachments, bounce, shoreFrame, type Contacts } from './tidalRock'
+import { attachments, bounce, wallLight, shoreFrame, type Contacts } from './tidalRock'
 import { clubCast, raveSkin } from './tidalCrowd'
 import type { GeckoActor } from './geckoSocialRig'
 import { canopy } from './tidalCanopy'
@@ -53,11 +57,13 @@ export class Invitation {
   }
 }
 
-export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: number, steps: SocialArgs['steps']) {
+export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: number, steps: SocialArgs['steps'], seats: Resident[] = [], size = 0) {
   const { yaw, ground } = shoreFrame(site)
   const frame = new Matrix4().makeRotationY(yaw), placed = new Matrix4()
   const skin = raveSkin(), actors: GeckoActor[] = []
   const updates = new WeakMap<Mesh, (beat: number, actors: GeckoActor[], frame: Matrix4, player?: { x: number; z: number }) => void>()
+  const floor = walkableFloor(site)
+  const pose = new Matrix4()
   const lights = tidalLight(), lod = new LodField(detail, 1)
   const invitation = new Invitation(), wake = new Vector4()
   const player = new Vector3(), previous = new Vector3()
@@ -68,6 +74,7 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
   let live: Mesh[] = [], warming: Mesh[] = [], cancel: (() => void) | undefined
   let work: LateJob | undefined, rockId = -1, arrival = 0
 
+  let falls: ReturnType<typeof caveFalls>, pending: ReturnType<typeof caveFalls>
   function retire(meshes: Mesh[]) {
     for (const m of meshes) {
       if (m.material === lights.glass) unregisterAcrossWater(m)
@@ -81,18 +88,22 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
     work?.drop()
     cancel?.()
     cancel = undefined
+    pending?.dispose()
+    pending=undefined
     retire(warming)
   }
   function* prepare(rock: Mesh) {
     const contacts = yield* attachments(site, rock)
     const light = yield* bounce(site, rock, contacts)
+    const drops: Cascade[]=[]
     for (const near of [true, false]) {
       const lodLevel = near ? 0 : 1
       const mobile = resolvedQualityProfile() === 'mobile'
       const solid = new Tissue(near, mobile), glass = new Tissue(near, mobile)
-      yield* canopy(solid, glass, contacts.roof, contacts.mouthRoof, ground, sea)
+      yield* canopy(solid, glass, contacts.roof, contacts.mouthRoof, ground, sea, lights.count)
+      yield* wallLight(site,rock,glass)
       yield* pulpit(solid, ground)
-      yield* spring(solid, glass, ground, sea, contacts.source, contacts.waterfall)
+      yield* spring(solid, glass, ground, sea, contacts.source, contacts.waterfall, near ? drops : undefined)
       yield* garden(solid, glass, contacts, ground, sea, seed)
       yield* totemsAndSigns(solid, glass, ground, sea)
       for (const tissue of [solid, glass]) {
@@ -108,7 +119,7 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
         warming.push(mesh)
         yield
       }
-      const cast = yield* clubCast(near, mobile, contacts.roof, sea, skin, seed)
+      const cast = yield* clubCast(near, mobile, contacts.roof, sea, skin, seed, floor.constrain)
       updates.set(cast.bodies, cast.update)
       for (const mesh of [cast.bodies, ...cast.wardrobe.meshes]) {
         mesh.visible = false
@@ -121,13 +132,18 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
     }
     // Scene membership alone is insufficient. No draw until the renderer
     // has prepared the actual buffers, including the translucent variant.
-    cancel = game.warmHiddenMeshes(warming, () => {
+    if (!falls) pending=caveFalls(game.scene,site,drops,yaw,size)
+    cancel = game.warmHiddenMeshes([...warming,...(pending?.meshes ?? [])], () => {
+      if (falls) falls.refit(drops)
+      else falls=pending
+      pending=undefined
       retire(live)
       live = warming
       warming = []
       reflect?.(false)
       reflect = light
       reflect?.(true)
+      lights.focus(contacts.roof,sea)
       perches = contacts.perches
       cancel = undefined
     })
@@ -142,16 +158,18 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
   return {
     get ready() { return live.length > 0 },
     colour: lights.colour,
-    warm() { return warming.length ? warming : live },
+    warm() { return warming.length ? [...warming,...(pending?.meshes ?? [])] : [...live,...(falls?.meshes ?? [])] },
     async cover(yieldFrame: (label: string) => Promise<void>, visit = false) {
       while (work && !work.done) await work.covered(yieldFrame, 'Tidal cave', 3)
       if (visit) {
-        await game.warmArrivalMeshes(warming)
+        await game.warmArrivalMeshes([...warming,...(pending?.meshes ?? [])])
         if (live.length) arrival = 1
       }
     },
     beforeFrame() {
       if (work && !work.done) void work.sliced(1.25)
+      falls?.hide()
+      for (const r of seats) r.gone=true
       for (const m of live) m.visible = false
       lod.begin()
     },
@@ -179,6 +197,7 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
         m.position.copy(centre)
         m.visible = true
       }
+      falls?.show(dt,centre,game.camera?.position ?? centre)
       frame.setPosition(centre)
       player.copy(target).sub(centre).applyAxisAngle(up, -yaw)
       const own = game.scene.userData.playerVehicleCache?.active
@@ -222,13 +241,23 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
         ground,
         player: response,
         draw(i, local, airborne) {
+          if (i>=7 && !airborne) floor.constrain(local)
           const actor = draw(i, placed.multiplyMatrices(frame, local), airborne)
           if (actor) actors.push(actor)
           return actor
         },
       })
+      let written=0
       for (const m of live) {
-        if (m.visible) updates.get(m)?.(clock.beat, actors, frame, response)
+        if (!m.visible) continue
+        const sync=updates.get(m)
+        if (!sync || !(m instanceof InstancedMesh)) continue
+        sync(clock.beat, actors, frame, response)
+        // Near and far draw the same prefix during handover. Shield each seat once.
+        for (;written<m.count && written<seats.length;written++) {
+          m.getMatrixAt(written,pose)
+          placeShield(seats[written],pose,frame)
+        }
       }
       // Hide empty instanced accessory meshes so unused slots cost zero draw calls.
       for (const m of live) {
@@ -236,6 +265,7 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
       }
     },
     dispose() {
+      falls?.dispose()
       stop()
       reflect?.(false)
       withdraw()

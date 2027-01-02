@@ -40,7 +40,7 @@ export function pickReyEnergyHex(preferred: string, fallbacks: readonly (string 
 }
 
 // --- On-foot movement ---
-export const reyWalkSpeed = defineParam({ id: 'rey.walkSpeed', label: 'Walk speed (m/s)', group: 'Rey', scope: 'world', default: 7.5, min: 2, max: 20, step: 0.5 })
+export const reyWalkSpeed = defineParam({ id: 'rey.walkSpeed', label: 'Walk speed (m/s)', group: 'Rey', scope: 'world', default: 3.2, min: 2, max: 20, step: 0.1 })
 export const reyRunSpeed = defineParam({ id: 'rey.runSpeed', label: 'Run speed (m/s)', group: 'Rey', scope: 'world', default: 14, min: 4, max: 35, step: 0.5 })
 export const reyStrafeSpeed = defineParam({ id: 'rey.strafeSpeed', label: 'Strafe speed (m/s)', group: 'Rey', scope: 'world', default: 7, min: 2, max: 20, step: 0.5 })
 export const reyJumpSpeed = defineParam({ id: 'rey.jumpSpeed', label: 'Jump velocity (m/s)', group: 'Rey', scope: 'world', default: 9.5, min: 3, max: 22, step: 0.5 })
@@ -58,7 +58,7 @@ export const reyHoverCarve = defineParam({ id: 'rey.hoverCarve', label: 'Hoverbo
 export const reyHoverDrag = defineParam({ id: 'rey.hoverDrag', label: 'Hoverboard glide drag', group: 'Rey', scope: 'world', default: 0.055, min: 0.01, max: 0.4, step: 0.005 })
 export const reyHoverSideGrip = defineParam({ id: 'rey.hoverSideGrip', label: 'Hoverboard edge carving grip', group: 'Rey', scope: 'world', default: 18, min: 4, max: 45, step: 1 })
 export const reyHoverOllie = defineParam({ id: 'rey.hoverOllie', label: 'Hoverboard ollie pop (m/s)', group: 'Rey', scope: 'world', default: 10.8, min: 4, max: 22, step: 0.4 })
-export const reyHoverAirSpin = defineParam({ id: 'rey.hoverAirSpin', label: 'Air spin & flip rate (deg/s)', group: 'Rey', scope: 'world', default: 270, min: 60, max: 540, step: 10 })
+export const reyHoverAirSpin = defineParam({ id: 'rey.hoverAirSpin', label: 'Air spin & flip rate (deg/s)', group: 'Rey', scope: 'world', default: 400, min: 60, max: 540, step: 10 })
 export const reyRailGrind = defineParam({ id: 'rey.railGrind', label: 'Hoverboard rail grinding', group: 'Rey', scope: 'world', default: 1, min: 0, max: 1, step: 1 })
 export const reyMaglevFeel = defineParam({ id: 'rey.maglevFeel', label: 'Hoverboard maglev body roll', group: 'Rey', scope: 'world', default: 1, min: 0, max: 2, step: 0.05 })
 
@@ -73,12 +73,16 @@ export const reyLandingScrub = defineParam({ id: 'rey.landingScrub', label: 'Cro
 export const reyRailBalance = defineParam({ id: 'rey.railBalance', label: 'Rail grind balance difficulty', group: 'Rey', scope: 'world', default: 1, min: 0, max: 2.5, step: 0.05 })
 
 // --- Overhead hoverboard glider (#1753) ---
-export const reyGliderRatio = defineParam({ id: 'rey.gliderRatio', label: 'Board glider glide ratio', group: 'Rey', scope: 'world', default: 5, min: 2, max: 9, step: 0.25 })
-export const reyGliderSpeed = defineParam({ id: 'rey.gliderSpeed', label: 'Board glider cruise speed (m/s)', group: 'Rey', scope: 'world', default: 15, min: 8, max: 24, step: 0.5 })
-export const reyGliderBank = defineParam({ id: 'rey.gliderBank', label: 'Board glider maximum bank (deg)', group: 'Rey', scope: 'world', default: 28, min: 10, max: 45, step: 1 })
+// A board held overhead is a brake he can steer, not a sailplane: it comes down about as steeply as
+// it goes forward (the owner, 31 December 2026: "He shouldn't be able to glide nearly as far with
+// the hoverboard. He should be able to steer his descents, but right now it feels like an actual
+// glider, which is wildly unrealistic.").
+export const reyGliderRatio = defineParam({ id: 'rey.gliderRatio', label: 'Board glider glide ratio', group: 'Rey', scope: 'world', default: 1.25, min: 0.75, max: 9, step: 0.25 })
+export const reyGliderSpeed = defineParam({ id: 'rey.gliderSpeed', label: 'Board glider cruise speed (m/s)', group: 'Rey', scope: 'world', default: 7.5, min: 4, max: 24, step: 0.5 })
+export const reyGliderBank = defineParam({ id: 'rey.gliderBank', label: 'Board glider maximum bank (deg)', group: 'Rey', scope: 'world', default: 34, min: 10, max: 45, step: 1 })
 
 // --- Energy grapple (#1753): how much faster Rey reels in than a vehicle does ---
-export const reyGrappleReelMult = defineParam({ id: 'rey.grappleReelMult', label: 'Grapple reel speed multiple', group: 'Rey', scope: 'world', default: 2.4, min: 2, max: 4, step: 0.1 })
+export const reyGrappleReelMult = defineParam({ id: 'rey.grappleReelMult', label: 'Grapple reel speed multiple', group: 'Rey', scope: 'world', default: 3, min: 2, max: 4, step: 0.1 })
 
 // --- Hovercraft Wakeboarding ---
 export const reyWakeCarve = defineParam({ id: 'rey.wakeCarve', label: 'Wakeboard carving response', group: 'Rey', scope: 'world', default: 1.4, min: 0.4, max: 3, step: 0.05 })
@@ -87,7 +91,7 @@ export const reyWakeDamping = defineParam({ id: 'rey.wakeDamping', label: 'Wakeb
 
 // --- Precipice Gliding & Automatic Maglev Landing Cushion ---
 export const reyGlideLift = defineParam({ id: 'rey.glideLift', label: 'Board glider lift (0 turns it off)', group: 'Rey', scope: 'world', default: 0.9, min: 0, max: 2.5, step: 0.05 })
-export const reyGlideSink = defineParam({ id: 'rey.glideSink', label: 'Board glider sink in a dive (m/s)', group: 'Rey', scope: 'world', default: 4.2, min: 1.5, max: 12, step: 0.2 })
+export const reyGlideSink = defineParam({ id: 'rey.glideSink', label: 'Board glider sink in a dive (m/s)', group: 'Rey', scope: 'world', default: 6, min: 1.5, max: 12, step: 0.2 })
 export const reyMaglevCushion = defineParam({ id: 'rey.maglevCushion', label: 'Automatic maglev landing cushion', group: 'Rey', scope: 'world', default: 1.45, min: 0.4, max: 3, step: 0.05 })
 
 // --- Velocity-Scaled Dune Personal Energy Shield ---

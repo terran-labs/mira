@@ -105,7 +105,7 @@ describe('biome banner directory', () => {
         options: { name: (room: RankedPublicRoom) => room.room },
         landscapeRail: { matches: false }, availableUntil: new Map(), controls: new Map(),
         visibleRooms: new Set(),
-        list: { insertBefore: vi.fn() }, worldsTitle: {}, more: { setAttribute: vi.fn() }, status: {},
+        list: { insertBefore: vi.fn() }, worldsTitle: {}, more: { setAttribute: vi.fn() }, retry: {}, status: {},
         roomObserver: { observe: vi.fn() }, scheduleRefresh: vi.fn(),
         makeControl: () => ({
           item: {}, button: { setAttribute: vi.fn() }, name: {}, occupancy: {}, seats: {},

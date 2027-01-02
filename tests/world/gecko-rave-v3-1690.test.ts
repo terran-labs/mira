@@ -1,3 +1,5 @@
+import { caveSheet } from '../../src/world/terrain/mireFlora/tidalFalls'
+import type { Cascade } from '../../src/world/terrain/mireFlora/tidalSpring'
 /**
  * Comprehensive Wave 1 + Wave 2 + Wave 3 regression invariants for #1690 (Gecko Rave v3):
  * - Wave 1: True open-ocean coastal beach placement, wide dry coastal entrance corridor alongside
@@ -141,7 +143,9 @@ describe('#1690 Wave 2: Organic asymmetric alcoves, interior waterfall & smooth 
     }
 
     const solid = new Tissue(true), glass = new Tissue(true)
-    drain(spring(solid, glass, ground, sea))
+    const drops: Cascade[]=[]
+    drain(spring(solid, glass, ground, sea,undefined,undefined,drops))
+    expect(drops).toHaveLength(3)
     const glassGeo = drain(glass.geometry())
     const pos = glassGeo.attributes.position
     let minY = Infinity, maxY = -Infinity
@@ -149,6 +153,16 @@ describe('#1690 Wave 2: Organic asymmetric alcoves, interior waterfall & smooth 
       const y = pos.getY(i)
       if (y < minY) minY = y
       if (y > maxY) maxY = y
+    }
+    for (const drop of drops) {
+      const geo=caveSheet(drop)!
+      const p=geo.attributes.position
+      expect(geo.attributes.fallBallistics.count).toBe(p.count)
+      for(let j=0;j<p.count;j++){
+        minY=Math.min(minY,p.getY(j))
+        maxY=Math.max(maxY,p.getY(j))
+      }
+      geo.dispose()
     }
     // Real tall waterfall (> 5 m vertical span) with every transparent vertex cleanly >= sea!
     expect(maxY - minY).toBeGreaterThan(5.0)
@@ -341,7 +355,7 @@ describe('#1690 Cyber Leviathan turnaround clearance in Mire coastal grotto (#70
     for (const seed of [7, 1, 15, 18, 19, 517214]) {
       expect(leviathanTurnsInCoastalGrotto(seed), `Mire seed ${seed} turnaround blocked`).toBe(true)
     }
-  }, 30_000)
+  })
 
   it.runIf(LONG_SWEEPS)(sweepName(true, 'clears the Cyber Leviathan turning circle across 25 Mire seeds'), () => {
     const seeds = [517214, ...Array.from({ length: 24 }, (_, i) => i + 1)]

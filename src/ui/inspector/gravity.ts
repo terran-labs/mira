@@ -2,7 +2,7 @@ import { MARS_ATMOSPHERE, MARS_GRAVITY, params, worldAtmosphere, worldGravity, t
 import { EARTH_GRAVITY } from '../../world/planetFacts'
 import { canEditWorld } from '../worldPermissions'
 
-// The Moon preset is the physical Moon. Alpine's moon starts at Mars gravity for play.
+// The Moon button selects lunar gravity. Every world starts at Earth gravity.
 const lunarGravity = 1.62
 const gravity = {
   earth: { label: 'Earth (1 g)', value: worldGravity.def.default },

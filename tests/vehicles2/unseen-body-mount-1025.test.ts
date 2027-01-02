@@ -9,6 +9,8 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { initPhysics } from '../../src/core/physics'
 import { RemoteArrivals, type ParkableVehicle } from '../../src/net/arrivals'
+import { Cyber, CYBER_WHEELS } from '../../src/vehicles/cyber/Cyber'
+import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
 import { settled, trackUnseenBody, unseenBodiesPending, unseenBodiesSettled } from '../../src/vehicles/unseenBody'
@@ -29,6 +31,23 @@ function inPlay(config = BEHEMOTH) {
 }
 
 describe('a sculpted body mounts only while it cannot be seen', () => {
+  it('keeps a late Cyber hidden until the next covered frame', async () => {
+    const h = harness()
+    const view = h.game as unknown as { worldInView: boolean }
+    view.worldInView = true
+    const truck = new Cyber(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0, () => new CyberSkin(CYBER_WHEELS))
+    try {
+      await truck.currentSkin!.ready
+      expect(truck.seen).toBe(true)
+      expect(truck.currentSkin!.object.visible).toBe(false)
+      expect(truck.bodyReady).toBe(false)
+      view.worldInView = false
+      truck.update(1 / 60, 1)
+      expect(await truck.waitForCoveredBody()).toBe(true)
+      expect(truck.currentSkin!.object.visible).toBe(true)
+    } finally { truck.dispose() }
+  })
+
   it('holds the stand-in while the truck is in view, and mounts the moment it is culled', async () => {
     const [base, delta] = await loadOmegaShape(BEHEMOTH)
     const { truck } = inPlay()

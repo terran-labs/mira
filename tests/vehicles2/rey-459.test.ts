@@ -287,6 +287,30 @@ describe('Rey (#459) velocity-scaled Dune personal shield & precipice glide + ma
     expect(fastResp.deflectSpeed).toBeGreaterThan(10)
   })
 
+  it('clears old flares and deflects hits without a shimmer through a Yeti hug and hearth visit', () => {
+    const { h, rey, done } = spawnRey(2)
+    try {
+      h.step(rey, 60)
+      const hit = () => rey.interceptProjectile(new THREE.Vector3(0, 1.1, -1.2), new THREE.Vector3(0, 0, 90), false)
+      expect(hit().deflected).toBe(true)
+      rey.update(.02, 1)
+      expect(rey.shieldVisual.mesh.visible).toBe(true)
+      for (const cue of [() => rey.greetYeti(), () => rey.greetYeti({ skipHighFive: true }), () => rey.joinHearth()]) {
+        cue()
+        expect(rey.inYetiReunion).toBe(true)
+        rey.update(.02, 1)
+        expect(rey.shieldVisual.mesh.visible).toBe(false)
+        expect(hit().deflected).toBe(true)
+        expect(rey.shieldIntensity).toBe(0)
+      }
+      rey.leaveSocial()
+      expect(hit().deflected).toBe(true)
+      expect(rey.shieldIntensity).toBeGreaterThan(.5)
+    } finally {
+      done()
+    }
+  })
+
   it('deflects speeding vehicles, reflects fast plasma/laser bolts, and cushions high-speed cliff wall impacts', () => {
     const { h, rey, done } = spawnRey(2)
     try {

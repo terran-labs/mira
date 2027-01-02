@@ -3,6 +3,8 @@ import { params } from '../../shared/params'
 import { WIND_LOUD, windVoice } from '../../src/audio/weatherWind'
 import { lobbyLook } from '../../src/world/lobbyLook'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
+import { starRadiance } from '../../src/world/sky/airlessLighting'
+import { currentSkyParams, skyExposure, skyStars } from '../../src/world/sky/skyParams'
 import { EARTH_RAYLEIGH, betaM, betaR, type SkyParams } from '../../src/world/sky/skyMath'
 import { worldAtmosphere } from '../../src/world/terrain/settings'
 import { aerialDensityNow, hazeNow } from '../../src/world/weather/fog'
@@ -58,15 +60,28 @@ describe('dense atmosphere', () => {
     }
   })
 
-  it('keeps the Moon sky clear at Mars flight density and starts every other planet at Earth density', () => {
+  it('keeps the Moon sky clear and the other skies visible at Earth flight density', () => {
     for (const p of PLANETS) {
       applyPlanet(p.id, 1, { source: 'preset' })
-      const air = params.get('world.atmosphere')?.value
-      expect(air, p.id).toBe(p.id === 'moon' ? 0.32 : 1)
+      expect(worldAtmosphere.value, p.id).toBe(worldAtmosphere.def.default)
       if (p.id === 'moon') expect(atmosphereValue()).toBe(0)
       else expect(atmosphereValue(), p.id).toBeGreaterThan(0)
     }
     expect(lobbyLook('moon').airDepth).toBe(0)
+  })
+
+  it('keeps daytime stars and a haze-free lunar horizon as flight density changes', () => {
+    applyPlanet('moon', 1, { source: 'preset' })
+    for (const density of [worldAtmosphere.def.default, 0, 0.32, MAX_ATMOSPHERE]) {
+      params.set('world.atmosphere', density)
+      const sky = currentSkyParams()
+      expect(sky.atmosphere).toBe(0)
+      expect(starRadiance(skyStars.value, 0, sky.atmosphere!, skyExposure.value)).toBeGreaterThan(0)
+      expect(betaR(sky)).toEqual([0, 0, 0])
+      expect(betaM(sky)).toEqual([0, 0, 0])
+      expect(hazeNow().density).toBe(0)
+      expect(aerialDensityNow()).toBe(0)
+    }
   })
 
   it('deepens wind rumble without clipping loudness in dense atmospheres', () => {

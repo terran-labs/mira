@@ -19,6 +19,7 @@
  * cone of 48.6 degrees round straight up (the critical angle for water, asin(1 / 1.333)),
  * and dark total internal reflection outside it.
  */
+import { glacialShoreDetail, glacialSurface } from '../sky/glacialOrbitNodes'
 import * as THREE from 'three/webgpu'
 import {
   abs, array, attribute, Break, cameraNear, cameraPosition, select, cameraViewMatrix, cameraWorldMatrix, color, cos, dFdx, dFdy, dot, exp, faceDirection, float, floor, pow, inverseSqrt, Loop, mat3, max, min, mix, modelWorldMatrix,
@@ -1867,7 +1868,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     return vec3(outClear, outFoam, outRiverFade)
   })().toVar()
   const shoreClear = shoreFoamState.x
-  const foam: Sum = shoreFoamState.y
+  const foam: Sum = shoreFoamState.y.mul(glacialShoreDetail())
   const riverFade: THREE.Node<'float'> = shoreFoamState.z
   // A running stream, 0 at sea, in a lake and where a river has settled into one.
   const running: THREE.Node<'float'> = waterModeU.y.mul(settle.oneMinus())
@@ -2418,7 +2419,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   const matOut = material as unknown as { setupOutput: OutputSetup }
   const prevOutput = matOut.setupOutput ?? Object.getPrototypeOf(material).setupOutput
   matOut.setupOutput = function probeOutput(builder, output) {
-    const colour = prevOutput.call(this, builder, output) as THREE.Node<'vec4'>
+    const colour = prevOutput.call(this, builder, glacialSurface(output, faceDirection.greaterThan(0))) as THREE.Node<'vec4'>
     const out = variant === 'singing-sea' || variant === 'singing-river' ? songLight(colour, uIsSea) : colour
     // Last of all, the dry inside of the player's cockpit: those fragments are not drawn (vehicleCutout.ts).
     return cutCockpit(select(probeCut, vec4(0, 2.2, 0, 1), out), positionWorld)
@@ -2852,7 +2853,10 @@ export function* riverSurfaceSteps(
     const p = path[i]
     if (i) {
       const prev = path[i - 1], pdx = p.x - prev.x, pdy = options.alongSurface ? p.y - prev.y : 0, pdz = p.z - prev.z
-      distances[i] = distances[i - 1] + Math.sqrt(pdx * pdx + pdy * pdy + pdz * pdz)
+      // Compress the distance coordinate, never the clock. A crest of
+      // molten glass speeds up through the throat without a phase jump.
+      const squeeze = ((p.fall?.spill?.squeeze ?? 0) + (prev.fall?.spill?.squeeze ?? 0)) * .5
+      distances[i] = distances[i - 1] + Math.sqrt(pdx * pdx + pdy * pdy + pdz * pdz) * (1 - .2 * squeeze)
     }
     // Smooth the slope over neighbours so white water does not flicker segment to segment.
     const slope = (path[i > 0 ? i - 1 : 0].slope + p.slope * 2 + path[i + 1 < pathLen ? i + 1 : pathLen - 1].slope) * 0.25
@@ -2928,7 +2932,7 @@ export function* riverSurfaceSteps(
     // most of a steep hillside. Cool the shoulders before the split so
     // the molten centre narrows into the lip without moving the banks.
     let upstream = 0, inset = 0
-    if (section && section.t < 0) {
+    if (section && !section.spill && section.t < 0) {
       if (i > lip) {
         lip = i
         while (lip < pathLen - 1 && (path[lip].fall?.t ?? 0) < 0) lip++
@@ -2968,7 +2972,8 @@ export function* riverSurfaceSteps(
       let edgeVal: number
       if (fall && fitted) {
         vy = fitted.xyz[3 * ci + 1]
-        edgeVal = fall.t < 0 && vy <= g ? 0 : Math.max(0, fall.half - absOff)
+        const bank = fall.spill ? (offset < 0 ? fall.spill.left : fall.spill.right) : fall.half
+        edgeVal = fall.t < 0 && vy <= g ? 0 : Math.max(0, bank - absOff)
       } else if (bankTucked) {
         if (!isSkirt) {
           // Flat hydraulic water plane across the recessed channel (matching physics).
@@ -3078,7 +3083,8 @@ export function* riverSurfaceSteps(
       // Negative blend marks the fitted lava strip. Its second component
       // carries negative metres upstream, then flight time from 0 to 1.
       confluence[v2] = fall ? -Math.min(1, 2 * (1 + fall.t)) : row >= flowingFrom ? 0 : p.blend
-      confluence[v2 + 1] = upstream ? -upstream : fall ? fall.t : p.fade
+      // Above one, the same narrowing warms the molten surface.
+      confluence[v2 + 1] = fall?.spill ? 1 + .12 * fall.spill.squeeze : upstream ? -upstream : fall ? fall.t : p.fade
       vi++
     }
     if (i) {

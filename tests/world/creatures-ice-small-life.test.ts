@@ -100,7 +100,7 @@ it('keeps the same lamp visit as a late joiner when the beluga lane replans', ()
   const {data,leads,sampler,pod} = glacial(526290)
   const h = planNursery(data,leads,undefined,pod)!
   let family: {x:number; z:number} | null = null
-  const client = () => smallLife({data,sampler,game:{} as Game},new Group(),()=>leads,()=>pod,()=>family)
+  const client = () => smallLife({data,sampler,game:{} as Game},new Group(),()=>leads,()=>pod,()=>family,()=>undefined)
   const first = client(), late = client()
   const record: CreatureEvent = { plan:CREATURE_PLANS.seaAngels,kind:CREATURE_VISIT,group:0,member:0,
     who:3,start:now,end:now+32,x:toQuarters(h.x),z:toQuarters(h.z) }

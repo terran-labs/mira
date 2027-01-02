@@ -163,6 +163,15 @@ describe('selectable cold-entry warming (#151)', () => {
     const cacheSystem = w.systems.find(s => typeof s.warmEntryFleet === 'function')!
     const built = () => factory.mock.calls.map(call => call[2]).filter(kind => kind === 'cyber' || kind === 'omega').sort()
     try {
+      const lobby = { lobby: true, yieldFrame: async () => {}, draw: () => {} }
+      const bots = new BotRenderWarm(w.game, w.terrain)
+      try {
+        await cacheSystem.warmCovered!(lobby)
+        await bots.warm(lobby)
+        expect(built()).toEqual([])
+      } finally {
+        bots.dispose()
+      }
       // The player taps a planet, turns back in the dive and taps another.
       cacheSystem.shapeEntryFleet!()
       cacheSystem.shapeEntryFleet!()

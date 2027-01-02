@@ -1169,6 +1169,7 @@ export function bankGround(
   /** #685 trial: how much glossier the ground is at (height over the local level, weight); 0 when not given. */
   contactGloss?: (h: N, weight: N) => N,
   fireGround = false,
+  facetReturn?: N,
 ): { colour: N; roughness: N; light: N; contact: N } {
   // The crust's noise and plates are read where the seam shift puts them (seamShift.ts, #784).
   const pN = shadeAt(p)
@@ -1281,15 +1282,16 @@ export function bankGround(
       // Strengthen the facing bank through ten metres. The outer reach stays at 26 m.
       const bounce = fireGround ? groundLookB.x.mul(invHermite(away, 10, .1).mul(2.9).add(1.7)) : groundLookB.x
       If(t.lessThan(2).and(groundLookB.x.greaterThan(0.001)), () => {
+        const strength = facetReturn ? bounce.mul(facetReturn) : bounce
         if (useF16) {
-          out.assign(bankSlopeGlowF16({ scorched, normal, bankHit: vec4(bankHit.xyz, above), tIn: t, strength: bounce, fade }))
+          out.assign(bankSlopeGlowF16({ scorched, normal, bankHit: vec4(bankHit.xyz, above), tIn: t, strength, fade }))
         } else {
           const toward = vec3(bankHit.y, float(-0.35).sub(above.mul(0.08)).max(-0.9), bankHit.z).normalize()
           const facing = max(normal.dot(toward), 0).mul(0.75).add(0.25)
           const glow = float(1).div(t.mul(t).mul(4).add(1)).toVar()
           If(t.greaterThan(1.2), () => { glow.mulAssign(invHermite(t, 1.2, 1.25)) })
           // Even black crust returns some of so strong a light, so the contact glows too.
-          out.assign(BANK_GLOW.mul(scorched.add(0.045)).mul(glow.mul(facing).mul(bounce).mul(fade).mul(0.7)))
+          out.assign(BANK_GLOW.mul(scorched.add(0.045)).mul(glow.mul(facing).mul(strength).mul(fade).mul(0.7)))
         }
       })
       // Hairline cooling fissures in the sintered contact, pulsing slowly: only close, where a pixel can hold one.

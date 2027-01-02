@@ -7,8 +7,14 @@
  * vehicle, so its speed is the vehicle's speed. It works the same muted or before sound has
  * started; the voice only reads it.
  *
+ * The chorus (#939, `world.landmarkChorus`): each extra person gathered at the landmark adds a
+ * part to its tune (landmarkTune.ts) and a step of light. Every client counts the same people from positions it already
+ * holds (src/world/people.ts), so the room agrees with no message. `gathered` and `chorus` live
+ * here beside the swell so the light and the voice read one number.
+ *
  * Pure: no Three.js, no DOM, nothing allocated per step.
  */
+import { nearestImage } from '../../../shared/wrap'
 import { smoothstep } from './noise'
 
 export interface LandmarkResonance {
@@ -33,6 +39,10 @@ export interface LandmarkResonance {
   clock: number
   /** `world.monumentEffect`, 0..2. 0 silences the voice and stills the answer. */
   effect: number
+  /** People gathered here right now; one near the ring's outer edge counts in part. 0 with `world.landmarkChorus` off. */
+  gathered: number
+  /** The chorus, 1..4, smoothed: 1 is today's solo chord, each whole step above it one more part of the tune. */
+  chorus: number
 }
 
 /** Radians per second of the inlay's slow breath (MonumentSystem's emissive `breath`). */
@@ -49,7 +59,7 @@ const SPEED_FULL = 28
 
 export const landmarkResonance: LandmarkResonance = {
   active: false, x: 0, y: 0, z: 0, kind: 0, seed: 0, radius: 15,
-  distance: Infinity, speed: 0, swell: 0, clock: 0, effect: 1,
+  distance: Infinity, speed: 0, swell: 0, clock: 0, effect: 1, gathered: 0, chorus: 1,
 }
 
 const finite = (v: number, fallback = 0) => (Number.isFinite(v) ? v : fallback)
@@ -70,6 +80,73 @@ export function resonanceDrive(distance: number, speed: number, radius: number):
   const sp = finite(speed)
   const pace = smoothstep(SPEED_QUIET, SPEED_FULL, sp < 0 ? -sp : sp)
   return near * near * (0.25 + 0.75 * pace)
+}
+
+/** The gather ring, in clearing radii: the edge `resonanceDrive` already answers from. Inside it a person counts whole. */
+export const GATHER_FULL = 2.6
+/** Beyond the ring a person's share eases away, to nothing here, so somebody on the edge is never a step in the sound. */
+export const GATHER_NONE = 3
+/** Parts the chorus can reach, with the landmark's own. A fifth to twelfth person adds nothing louder. */
+export const CHORUS_MAX = 4
+/** Seconds (time constants) the chorus takes to rise to a new arrival and to let one go. */
+const CHORUS_RISE = 0.25
+const CHORUS_FALL = 1.7
+/** Inlay brightening per added person, as a share of the accent colour. */
+const CHORUS_LIGHT_STEP = 0.2
+
+/** Somebody with a place in the world: `WorldPerson` without importing the game. */
+export interface GatherPerson { id: number; x: number; y: number; z: number }
+
+/**
+ * How many of `people` are gathered at the landmark: each counts 1 inside the ring and less across
+ * its edge. It depends on where they are now and on nothing before, so somebody who has just joined
+ * the room hears what everybody else hears. `worldSize` wraps a landmark near the map seam (0 for a
+ * world that does not wrap).
+ */
+export function countGathered(s: LandmarkResonance, people: readonly GatherPerson[], worldSize: number): number {
+  if (!s.active || !Number.isFinite(s.x) || !Number.isFinite(s.y) || !Number.isFinite(s.z)) return 0
+  const rRaw = finite(s.radius, 15)
+  const r = rRaw > 4 ? rRaw : 4
+  const full = r * GATHER_FULL, none = r * GATHER_NONE
+  let count = 0
+  for (let i = 0; i < people.length; i++) {
+    const p = people[i]
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) continue
+    const dx = (worldSize > 0 ? nearestImage(p.x, s.x, worldSize) : p.x) - s.x
+    const dz = (worldSize > 0 ? nearestImage(p.z, s.z, worldSize) : p.z) - s.z
+    const dy = p.y - s.y
+    // Written from the far edge in, so a distance that is not a number is nobody.
+    count += smoothstep(none, full, Math.sqrt(dx * dx + dy * dy + dz * dz))
+  }
+  return count
+}
+
+/**
+ * Ease the chorus towards `gathered` people: quick to welcome, slow to let go. With nobody or one
+ * person, a silenced landmark or a bad number, it settles on 1, which is today's chord.
+ */
+export function stepChorus(s: LandmarkResonance, dt: number, gathered: number): void {
+  const rawStep = finite(dt)
+  const step = rawStep < 0 ? 0 : rawStep > 0.25 ? 0.25 : rawStep
+  const n = finite(gathered)
+  s.gathered = n > 0 ? n : 0
+  const want = s.active && s.effect > 0 ? Math.max(1, Math.min(CHORUS_MAX, s.gathered)) : 1
+  const now = finite(s.chorus, 1)
+  const tau = want <= now ? CHORUS_FALL : CHORUS_RISE
+  let next = now + (want - now) * (1 - Math.exp(-step / tau))
+  if (Math.abs(want - next) < 1e-3) next = want
+  s.chorus = next < 1 ? 1 : next > CHORUS_MAX ? CHORUS_MAX : finite(next, 1)
+}
+
+/** How present part `k` (2, 3 or 4) is, 0..1, so a part comes and goes without a step. */
+export function chorusVoice(chorus: number, k: number): number {
+  return smoothstep(0, 1, finite(chorus, 1) - (k - 1))
+}
+
+/** What the chorus adds to the inlay's brightness, as a share of its accent: 0 for one person. */
+export function chorusLight(chorus: number): number {
+  const c = finite(chorus, 1)
+  return (c < 1 ? 0 : c > CHORUS_MAX ? CHORUS_MAX - 1 : c - 1) * CHORUS_LIGHT_STEP
 }
 
 /** Advance the shared state by `dt` seconds with the camera at (cx, cy, cz). */

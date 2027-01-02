@@ -55,6 +55,8 @@ export class InstanceSkin {
     const x = blend(0), y = blend(1), z = blend(2)
     return {
       position: vec3(dot(x, point), dot(y, point), dot(z, point)),
+      // First column of the same blended bone transform for flank UVs.
+      along: vec3(x.x, y.x, z.x),
       normal: normalize(vec3(dot(x.xyz, normal), dot(y.xyz, normal), dot(z.xyz, normal))),
     }
   }

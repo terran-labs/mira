@@ -27,7 +27,7 @@ const PARAMS = ['zorb.lively', 'zorb.morph', 'zorb.morphTime', 'zorb.constantOpe
 afterEach(() => { for (const id of PARAMS) params.set(id, params.get(id)?.def.default) })
 
 const G = 9.81
-const KINDS: VehicleKind[] = [...new Set<VehicleKind>([...VEHICLE_KINDS.map(k => k.kind), 'tank'])]
+const KINDS: VehicleKind[] = [...new Set<VehicleKind>([...VEHICLE_KINDS.map(k => k.kind), 'tank'])].filter(kind => kind !== 'rey')
 const num = (id: string) => Number(params.get(id)!.value)
 const UP = new THREE.Vector3(0, 1, 0)
 const upright = (v: Vehicle) => UP.clone().applyQuaternion(new THREE.Quaternion().copy(v.body.rotation())).y

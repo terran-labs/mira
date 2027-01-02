@@ -12,7 +12,7 @@
  * setting here: a level or a slider builds nothing. */
 import { Break, Fn, If, Loop, abs, dot, exp, float, length, max, min, mix, sin, smoothstep, time, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
-import type { VolcanicSky } from '../weather/volcanicSky'
+import { FIRE_COSMIC_VAULT, type VolcanicSky } from '../weather/volcanicSky'
 
 // TSL arithmetic over scalar and vector nodes.
 type N = any
@@ -166,7 +166,9 @@ function crepuscularRays(rgb: N, d: N, storm: N, noise: Noise, L: Light, lights:
     const rays = smoothstep(-0.1, 0.81, gap).mul(near).mul(near).mul(smoothstep(0.035, 0.18, spread)).mul(smoothstep(-0.1, 0.05, L.dir.y))
       .mul(fade(0.28, 0.94, d.y)).mul(smoothstep(-0.2, 0.03, d.y))
     const rayTint = lights.cosmic
-      ? mix(vec3(0.45, 0.39, 0.33), vec3(0.96, 0.54, 0.26), lights.cosmic.x)
+      // Thin clear air carries hardly a ray at midday; dusk and storms keep their ember beams (#1813).
+      ? mix(vec3(0.45, 0.39, 0.33), mix(vec3(...FIRE_COSMIC_VAULT.rayClear), vec3(0.96, 0.54, 0.26),
+        max(lights.cosmic.y, smoothstep(0.35, 0.85, lights.cosmic.z))), lights.cosmic.x)
       : vec3(0.45, 0.39, 0.33)
     rgb.addAssign(L.key.mul(rayTint).mul(rays).mul(lights.look.z))
   })
@@ -275,7 +277,8 @@ function strata(rgb: N, d: N, vent: N, storm: N, noise: Noise, L: Light, lights:
     .mul(duskOnly.mul(0.38).add(stormAmt.mul(0.55)))
   const magmaGlow = vec3(0.82, 0.20, 0.05).mul(underbelly).mul(L.glow)
   const ash = lit(L, ashAlbedo, float(0.22), float(0.45))
-    .add(L.key.mul(rimTint).mul(near.mul(1.5).add(raking.mul(1.25))))
+    .add(L.key.mul(rimTint).mul(near.mul(1.5).add(raking.mul(1.25)))
+      .mul(mix(float(1), mix(float(FIRE_COSMIC_VAULT.ashSun), float(1), max(duskOnly, stormAmt)), cosmicX)))
     .add(magmaGlow)
   // In clear midday on Fire keep ash wisps subtle (no horizontal band); thicken storm ash ceiling to hide stars.
   const stormCeiling = smoothstep(0.08, 0.42, d.y).mul(stormAmt).mul(cosmicX).mul(0.72)

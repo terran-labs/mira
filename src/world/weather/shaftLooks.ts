@@ -13,7 +13,8 @@
  *   0  The sliders alone, unscaled.
  */
 import { params } from '../../../shared/params'
-import { volcanicSky } from './volcanicSky'
+import { fireAshAir, volcanicSky } from './volcanicSky'
+import { storminess } from './params'
 import { postVolumetricFogLook } from '../../fx/post/params'
 
 export interface ShaftLook {
@@ -48,22 +49,40 @@ export const SHAFT_LOOKS: readonly ShaftLook[] = [
 ]
 
 /**
- * Dedicated Fire cosmic shaft look (#1695): keeps open cloudless cosmic violet sky crisp and free of
- * grey-olive volumetric mist (low open-air share and fill) while carving strong dramatic volcano/ridge
- * shafts where terrain casts shadow. Strictly scoped to Fire (look === 0); Obsidian stays untouched.
+ * Dedicated Fire cosmic shaft look (#1695): keeps the open dark sky crisp and free of lit mist.
+ * `open` only reaches the older march (volumetricFog.ts). The lit volume of Cinematic and Ultra
+ * (froxelSun.ts) has no such share, so a glow above 1 there painted brown haze over half the midday
+ * sky (#1813): Fire's air is thin in `glow` and `mist` themselves, and cool.
+ * Strictly scoped to Fire (look === 0); Obsidian stays untouched.
  */
 export const FIRE_COSMIC_SHAFT_LOOK: ShaftLook = {
-  glow: 1.15,
+  glow: 0.12,
   forward: 0.08,
   phaseCap: 1.0,
   open: 0.04,
   rays: 0.95,
-  mist: 0.55,
+  mist: 0.1,
   trough: 2.2,
   troughMost: 0.88,
-  tint: [1.08, 0.76, 0.92],
+  tint: [0.62, 0.82, 1.2],
   fill: 0.12,
   land: 1.1,
+}
+
+/** What a full Fire storm thickens the air to: ash in the wind takes the sun's warm light, as #1695 set it. */
+export const FIRE_STORM_SHAFT_LOOK: ShaftLook = { ...FIRE_COSMIC_SHAFT_LOOK, glow: 1.15, mist: 0.55, tint: [1.08, 0.76, 0.92] }
+
+/** Fire's look for a storm built to `storm`, 0 to 1: one reused object between the two, so nothing is allocated per frame. */
+const fireTint: [number, number, number] = [1, 1, 1]
+const fireLook = { ...FIRE_COSMIC_SHAFT_LOOK, tint: fireTint }
+function fireShaftLook(storm: number): ShaftLook {
+  const a = FIRE_COSMIC_SHAFT_LOOK, b = FIRE_STORM_SHAFT_LOOK
+  if (!(storm > 0)) return a
+  if (storm >= 1) return b
+  fireLook.glow = a.glow + (b.glow - a.glow) * storm
+  fireLook.mist = a.mist + (b.mist - a.mist) * storm
+  for (let i = 0; i < 3; i++) fireTint[i] = a.tint[i] + (b.tint[i] - a.tint[i]) * storm
+  return fireLook
 }
 
 /** The look in force. A value off the list reads as the nearest one on it. */
@@ -73,7 +92,7 @@ export function shaftLook(value?: number): ShaftLook {
     if (value === postVolumetricFogLook.def.default) {
       const lookIdx = Math.round(Number(params.get('terrain.look')?.value ?? 2))
       const regime = volcanicSky(lookIdx)
-      if (lookIdx === 0 && regime >= 3) return FIRE_COSMIC_SHAFT_LOOK
+      if (lookIdx === 0 && regime >= 3) return fireShaftLook(fireAshAir(storminess.value))
       if (regime === 4) value = 3
     }
   }

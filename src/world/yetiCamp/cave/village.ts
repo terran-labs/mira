@@ -9,10 +9,10 @@ import { keepsake, shapeSteps } from '../../creatures/keepsakes'
 import { randomStream, scenery, type Ground } from '../../creatures/worldFauna/sculpt'
 import { rockField, FLOOR_LIFT, type CavernPlacement } from '../../terrain/caves/cavernShape'
 import { approachLightSteps } from './approachLights'
-import { caveAlone, planInteriorVillage, type InteriorHutPlan, type InteriorPostPlan, type InteriorVillagePlan } from './layout'
+import { caveAlone, entry, lodge, planInteriorVillage, type InteriorHutPlan, type InteriorPostPlan, type InteriorVillagePlan } from './layout'
 import { VISITOR_SIGN } from '../../visitorSign'
 import { yetiGlyph } from '../language'
-import { ash, bark, Camp, cord, cos, fleece, path, PI, sin as mSin, V } from '../objects/surface'
+import { bark, Camp, cord, cos, fleece, path, PI, sin as mSin, V } from '../objects/surface'
 
 export { planInteriorVillage, cavernOffsetToHearthLocal } from './layout'
 
@@ -42,16 +42,6 @@ class GlowSurface {
         this.indices.push(a, d, b, b, d, e)
       }
     }
-  }
-
-  addQuad(p0: THREE.Vector3, p1: THREE.Vector3, p2: THREE.Vector3, p3: THREE.Vector3, color: THREE.Color, phase: number) {
-    const s = this.positions.length / 3
-    for (const p of [p0, p1, p2, p3]) {
-      this.positions.push(p.x, p.y, p.z)
-      this.colors.push(color.r, color.g, color.b)
-      this.phases.push(phase)
-    }
-    this.indices.push(s, s + 1, s + 2, s, s + 2, s + 3)
   }
 
   geometry() {
@@ -88,107 +78,55 @@ function hutLocal(hut: InteriorHutPlan, ground: Ground) {
   }
 }
 
-/** Cute handcrafted round timber-and-wool Yeti dome hut with stone ring, lashed ribs, doorway curtain, glowing windows & firewood. */
+/** The same open timber frame fits a roundhouse or a weaving shed.
+ * Fold the curtains outside the posts. Light comes from inside the room. */
+function porch(c: Camp, glow: GlowSurface, hut: InteriorHutPlan, z: number, phase: number) {
+  const pt = hutLocal(hut, c.ground)
+  const { half, height, beam } = entry
+  const top = height + beam, jamb = half + beam
+  for (const s of [-1, 1]) {
+    c.rod([pt(s * jamb, -.12, z), pt(s * jamb, top, z)], beam, bark)
+    c.wool.panel(c.steps(3, 4, 5, 6), 5, (u, v) => {
+      const gather = Math.abs(v - .4)
+      return pt(s * (jamb + .09 + u * (.1 + .55 * gather)), .05 + v * height, z + .06 * cos(6 * PI * u))
+    })
+    c.rod([pt(s * jamb, 1.4, z + .09), pt(s * (jamb + .28), 1.4, z + .09)], .035, ochre)
+    const at = pt(s * (half + .46), 2.52, z + .18)
+    c.rod([pt(s * (half + .46), top, z), at], .021, cord)
+    addIceLantern(c, glow, at, .22, phase + s)
+  }
+  c.rod([pt(-2, top, z), pt(2, top, z)], beam, pineWarm)
+  const lamp = pt(0, 2.14, -1.25)
+  c.rod([pt(0, 3.76, -1.25), lamp], .021, cord)
+  addIceLantern(c, glow, lamp, .31, phase)
+}
+
 function buildDomeHut(c: Camp, glow: GlowSurface, hut: InteriorHutPlan, phase: number) {
   const pt = hutLocal(hut, c.ground)
-  const R = 2.15, H = 2.65
-  const segs = c.steps(10, 14, 16, 22), rows = c.steps(4, 6, 7, 10)
-
-  // 1. Sculpted Glacial river-stone foundation ring grounding the hut cleanly to the cavern floor.
-  const stones = c.steps(8, 10, 12, 14)
-  for (let i = 0; i < stones; i++) {
-    const a = (i / stones) * 2 * PI
-    // Leave open doorway step facing +Z (around angle = PI/2 in sin/cos where z = cos(a), x = sin(a))
-    const doorGap = Math.abs(Math.atan2(mSin(a), cos(a)))
-    if (doorGap < 0.42) continue
-    const sx = mSin(a) * (R + 0.04), sz = cos(a) * (R + 0.04)
-    const sr = 0.28 + 0.06 * mSin(i * 3.1 + phase), sh = 0.34 + 0.08 * cos(i * 2.3 + phase)
-    c.frame.panel(c.steps(5, 6, 6, 8), c.steps(3, 4, 4, 5), (u, v) => {
-      const th = u * 2 * PI, ph = (v - 0.5) * PI
-      const rx = cos(ph) * sr * (1.1 + 0.15 * mSin(3 * th + i))
-      return pt(sx + cos(th) * rx, sh * 0.42 + mSin(ph) * sh * 0.55 - 0.08, sz + mSin(th) * rx)
-    }, (_u, v) => stoneDark.clone().lerp(stoneFrost, 0.2 + 0.55 * v), true)
+  const { half: R, wall, peak } = lodge.dome
+  const segs = c.steps(12, 16, 20, 24)
+  const gap = Math.asin((entry.half + entry.beam) / R)
+  const front = R * cos(gap)
+  const angle = (u: number) => gap + u * (2 * PI - 2 * gap)
+  const ring = (a: number, r: number, y: number) => pt(mSin(a) * r, y, cos(a) * r)
+  // Straight sides keep the opening shoulder-wide all the way up to the eaves.
+  c.wool.panel(segs, 4, (u, v) => ring(angle(u), R + .055 * mSin(PI * v), -.12 + (wall + .12) * v))
+  c.frame.panel(segs, 2, (u, v) => ring(angle(u), R + .07, -.16 + v * .62), () => stoneDark)
+  for (const y of [.5, 1.25, wall - .16]) c.rod(path(segs, u => ring(angle(u), R + .08, y)), .048, cord)
+  const roof = (a: number, v: number) => ring(a, (R + .12) * cos(v * PI / 2), wall + (peak - wall) * mSin(v * PI / 2))
+  c.wool.panel(segs, c.steps(3, 4, 5, 7), (u, v) => roof(2 * PI * u, v))
+  c.frame.panel(6, 2, (u, v) => ring((2 * u - 1) * gap, R, entry.height + v * (wall - entry.height)), () => pineWarm)
+  for (let i = 0; i <= 6; i++) {
+    const a = angle(i / 6)
+    c.rod([ring(a, R + .04, 0), ...path(6, v => roof(a, v))], .065, bark)
   }
+  c.rod(path(12, u => ring(u * 2 * PI, .42, peak)), .095, ochre)
+  porch(c, glow, hut, front, phase)
 
-  // 2. Cozy woven-wool dome shell (with doorway arch cut cleanly in front +Z!).
-  const domePt = (u: number, v: number) => {
-    // Wrap from right doorway jamb (+0.34 rad) all the way around back to left jamb (2*PI - 0.34 rad)
-    const a = 0.34 + u * (2 * PI - 0.68)
-    const elev = v * (PI * 0.48)
-    const bell = R * cos(elev) * (1 + 0.04 * mSin(6 * a + phase) * (1 - v))
-    const y = 0.22 + H * mSin(elev)
-    return pt(mSin(a) * bell, y, cos(a) * bell)
-  }
-  c.wool.panel(segs, rows, domePt)
-
-  // Lower dark wool/hide skirt band protecting the base from cave frost.
-  c.frame.panel(segs, c.steps(1, 2, 2, 3), (u, v) => {
-    const a = 0.34 + u * (2 * PI - 0.68)
-    const r = (R + 0.03) * (1 - 0.04 * v)
-    return pt(mSin(a) * r, -0.06 + v * 0.46, cos(a) * r)
-  }, (u, v) => ash.clone().multiplyScalar(0.55 + 0.35 * v + 0.08 * mSin(8 * PI * u + phase)))
-
-  // Warm timber smoke-ring crown cap at apex of dome.
-  c.rod(path(c.steps(8, 10, 12, 14), t => {
-    const a = t * 2 * PI
-    return pt(mSin(a) * 0.42, H + 0.12, cos(a) * 0.42)
-  }), 0.075, bark)
-  // Cute peaked wool cap perched over the crown ring.
-  c.frame.panel(c.steps(6, 8, 10, 12), 2, (u, v) => {
-    const a = u * 2 * PI
-    const r = 0.52 * (1 - v * 0.92)
-    return pt(mSin(a) * r, H + 0.10 + v * 0.42, cos(a) * r)
-  }, (_u, v) => bark.clone().lerp(ochre, 0.35 * v))
-
-  // 3. Curved bent-timber structural rib cage & braided cord bindings.
-  const ribCount = c.detail === 0 ? 4 : 6
-  for (let r = 0; r < ribCount; r++) {
-    const a = 0.34 + (r / (ribCount - 1)) * (2 * PI - 0.68)
-    c.rod(path(c.steps(4, 6, 7, 9), t => {
-      const elev = t * (PI * 0.48)
-      const rad = (R + 0.04) * cos(elev)
-      return pt(mSin(a) * rad, 0.05 + H * mSin(elev), cos(a) * rad)
-    }), 0.062, bark)
-  }
-  // Horizontal braided cord hoop wrapping the middle waist of the dome.
-  c.rod(path(segs, u => {
-    const a = 0.34 + u * (2 * PI - 0.68)
-    return pt(mSin(a) * (R * 0.89 + 0.04), 1.38, cos(a) * (R * 0.89 + 0.04))
-  }), 0.038, cord)
-
-  // 4. Arched timber entrance porch, gathered wool doorway curtain & cozy glowing doorway interior!
-  const archPts = path(c.steps(6, 8, 10, 12), u => {
-    const a = PI * u
-    return pt(-0.74 * cos(a), -0.05 + 1.82 * mSin(a), R + 0.24)
-  })
-  c.rod(archPts, 0.088, pineWarm)
-  // Short porch roof awning linking the front arch back into the dome.
-  c.wool.panel(c.steps(4, 6, 8, 10), 2, (u, v) => {
-    const a = PI * (0.12 + 0.76 * u)
-    return pt(-0.78 * cos(a), 0.1 + 1.88 * mSin(a) + 0.18 * (1 - v), R - 0.32 + 0.58 * v)
-  })
-  // Gathered doorway curtain tied to one side.
-  c.wool.panel(c.steps(3, 4, 5, 6), c.steps(3, 4, 5, 6), (u, v) => {
-    const topX = 0.15 + 0.54 * u
-    const gather = Math.abs(v - 0.38) / 0.62
-    const x = 0.66 + (topX - 0.66) * (0.45 + 0.55 * gather)
-    const y = 0.06 + v * 1.62
-    return pt(x, y, R + 0.14 + 0.06 * mSin(PI * v))
-  })
-  // Warm amber firelight spilling gently from inside the cozy hut doorway!
-  glow.addQuad(
-    pt(-0.56, 0.08, R - 0.22),
-    pt(0.46, 0.08, R - 0.22),
-    pt(0.42, 1.48, R - 0.22),
-    pt(-0.52, 1.48, R - 0.22),
-    windowGold,
-    phase + 0.4,
-  )
-
-  // 5. Two cute round glowing ice-parchment windows on the hut flanks framed in timber!
+  // Two round glowing ice-parchment windows on the hut flanks framed in timber!
   for (const wSide of [-1, 1]) {
     const wa = wSide * 1.38
-    const wx = mSin(wa) * (R * 0.92), wz = cos(wa) * (R * 0.92), wy = 1.16
+    const wx = mSin(wa) * (R + .06), wz = cos(wa) * (R + .06), wy = 1.88
     const nx = mSin(wa), nz = cos(wa)
     const tx = cos(wa), tz = -mSin(wa)
     const winR = 0.29
@@ -217,9 +155,9 @@ function buildDomeHut(c: Camp, glow: GlowSurface, hut: InteriorHutPlan, phase: n
     for (let row = 0; row < 2; row++) {
       const count = 3 - row
       for (let k = 0; k < count; k++) {
-        const bx = -1.55 + (k - (count - 1) * 0.5) * 0.19
+        const bx = -2.04 + (k - (count - 1) * 0.5) * 0.19
         const by = 0.10 + row * 0.16
-        c.rod([pt(bx, by, R - 0.45), pt(bx + 0.03, by, R + 0.25)], 0.085, k % 2 ? bark : pineWarm)
+        c.rod([pt(bx, by, 2.03), pt(bx + 0.03, by, 2.64)], 0.085, k % 2 ? bark : pineWarm)
       }
     }
   }
@@ -228,13 +166,13 @@ function buildDomeHut(c: Camp, glow: GlowSurface, hut: InteriorHutPlan, phase: n
 /** Cute handcrafted timber A-frame craft hut with stone plinth, woven tapestry gable, glowing doorway & baskets. */
 function buildAFrameHut(c: Camp, glow: GlowSurface, hut: InteriorHutPlan, phase: number, glyphLines: ReturnType<typeof yetiGlyph>) {
   const pt = hutLocal(hut, c.ground)
-  const hw = 1.65, hd = 1.45, ridgeH = 2.85, wallH = 0.72
+  const { half: hw, depth: hd, peak: ridgeH, wall: wallH } = lodge.aframe
 
   // 1. Stone foundation plinth along left, right, and back walls.
   for (const side of [-1, 1]) {
     c.frame.panel(c.steps(3, 5, 6, 8), 2, (u, v) => {
       const z = -hd + u * (2 * hd)
-      return pt(side * (hw + 0.08 - 0.06 * v), -0.08 + v * wallH, z)
+      return pt(side * (hw + 0.08 - 0.06 * v), -.16 + v * (wallH + .16), z)
     }, (u, v) => stoneDark.clone().lerp(stoneFrost, 0.15 + 0.5 * v + 0.1 * mSin(9 * u + phase)))
   }
 
@@ -259,38 +197,16 @@ function buildAFrameHut(c: Camp, glow: GlowSurface, hut: InteriorHutPlan, phase:
   }
   c.rod([pt(0, ridgeH, -hd - 0.34), pt(0, ridgeH, hd + 0.34)], 0.092, pineWarm)
 
-  // Back wall enclosed in weathered timber + wool insulation.
-  c.frame.panel(c.steps(4, 6, 8, 10), c.steps(3, 4, 5, 6), (u, v) => {
-    const x = (u - 0.5) * 2 * hw * (1 - v * 0.95)
-    const y = -0.06 + v * ridgeH
-    return pt(x, y, -hd)
-  }, (u, v) => pineWarm.clone().multiplyScalar(0.55 + 0.35 * v + 0.08 * mSin(12 * u + phase)))
-
-  // Front gable banner bearing stitched Yeti glyph above the open glowing doorway!
-  c.wool.panel(c.steps(4, 6, 7, 8), 3, (u, v) => {
-    const y = 1.65 + v * (ridgeH - 1.72)
-    const halfSpan = hw * Math.max(0.08, 1 - (y - wallH + 0.18) / (ridgeH - wallH + 0.2))
-    return pt((u - 0.5) * 2 * halfSpan, y, hd - 0.02)
-  })
+  c.wool.panel(6, 4, (u, v) => pt((2 * u - 1) * hw, -.16 + v * (wallH + .16), -hd))
+  for (const side of [-1, 1]) {
+    c.wool.panel(3, 4, (u, v) => pt(side * (entry.half + u * (hw - entry.half)), -.16 + v * (wallH + .16), hd))
+    c.wool.panel(6, 3, (u, v) => pt((2 * u - 1) * hw * (1 - v), wallH + v * (ridgeH - wallH), side * hd))
+  }
+  porch(c, glow, hut, hd, phase)
   for (const line of glyphLines) {
     if (line.length < 2) continue
-    const pts = line.map(([gx, gy]) => pt((gx - 0.5) * 0.95, 1.78 + gy * 0.72, hd + 0.03))
-    c.rod(pts, 0.026, berry)
+    c.rod(line.map(([gx, gy]) => pt((gx - .5) * 1.1, wallH + gy * .8, hd + .03)), .032, berry)
   }
-
-  // Front doorway timber posts + warm glowing cozy hearth interior + hanging entrance lantern!
-  for (const side of [-1, 1]) {
-    c.rod([pt(side * 0.68, -0.06, hd), pt(side * 0.68, 1.68, hd)], 0.075, bark)
-  }
-  c.rod([pt(-0.82, 1.66, hd + 0.03), pt(0.82, 1.66, hd + 0.03)], 0.072, pineWarm)
-  glow.addQuad(
-    pt(-0.62, 0.04, hd - 0.18),
-    pt(0.62, 0.04, hd - 0.18),
-    pt(0.62, 1.58, hd - 0.18),
-    pt(-0.62, 1.58, hd - 0.18),
-    windowGold,
-    phase + 1.1,
-  )
 
   // Hanging carved-ice doorway lantern suspended beneath the protruding front ridge beam!
   const lPos = pt(0, ridgeH - 0.42, hd + 0.26)
@@ -299,7 +215,7 @@ function buildAFrameHut(c: Camp, glow: GlowSurface, hut: InteriorHutPlan, phase:
 
   // Cozy woven storage basket & blanket roll sitting beside the doorway.
   if (c.detail > 0) {
-    const bx = 1.25, bz = hd + 0.28
+    const bx = 1.99, bz = hd + .22
     c.frame.panel(c.steps(6, 8, 10, 12), 3, (u, v) => {
       const a = u * 2 * PI, r = 0.26 + 0.08 * mSin(PI * v)
       return pt(bx + cos(a) * r, -0.04 + v * 0.52, bz + mSin(a) * r)
@@ -388,7 +304,7 @@ function buildTotemPost(c: Camp, glow: GlowSurface, post: InteriorPostPlan, phas
 }
 
 /** Cozy hearth plaza furniture: woven wool rugs, curved carved log benches, stacked firewood & bowls. */
-function buildHearthPlaza(c: Camp, plan: InteriorVillagePlan, phase: number, side: 1 | -1) {
+function buildHearthPlaza(c: Camp, plan: InteriorVillagePlan, phase: number, side: number, center = 0) {
   // Local +X = -t, so the deep village flank (away from the main drive lane at t = baseT) is at -side * X!
   const backX = -side
 
@@ -405,7 +321,7 @@ function buildHearthPlaza(c: Camp, plan: InteriorVillagePlan, phase: number, sid
     c.wool.panel(c.steps(4, 6, 8, 10), c.steps(2, 3, 4, 5), (u, v) => {
       const a = baseA + (u - 0.5) * span
       const r = r0 + v * (r1 - r0)
-      const x = cos(a) * r, z = mSin(a) * r
+      const x = center + cos(a) * r, z = mSin(a) * r
       return new V(x, c.ground(x, z) + 0.032 + 0.012 * mSin(6 * PI * u + ri), z)
     })
   }
@@ -415,21 +331,21 @@ function buildHearthPlaza(c: Camp, plan: InteriorVillagePlan, phase: number, sid
     const baseA = rugAngles[bi]
     const benchPts = path(c.steps(4, 6, 8, 10), t => {
       const a = baseA + (t - 0.5) * 0.52
-      const x = cos(a) * 4.45, z = mSin(a) * 4.45
+      const x = center + cos(a) * 4.45, z = mSin(a) * 4.45
       return new V(x, c.ground(x, z) + 0.54, z)
     })
     c.rod(benchPts, 0.21, pineWarm)
     // Two sturdy log legs per bench
     for (const end of [0.18, 0.82]) {
       const a = baseA + (end - 0.5) * 0.52
-      const lx = cos(a) * 4.45, lz = mSin(a) * 4.45
+      const lx = center + cos(a) * 4.45, lz = mSin(a) * 4.45
       c.rod([new V(lx, c.ground(lx, lz) - 0.06, lz), new V(lx, c.ground(lx, lz) + 0.52, lz)], 0.14, bark)
     }
     // Folded woven fleece throw draped across the middle of the bench
     c.wool.panel(c.steps(3, 5, 6, 8), 3, (u, v) => {
       const a = baseA + (u - 0.5) * 0.18
       const rad = 4.45 + (v - 0.5) * 0.56
-      const x = cos(a) * rad, z = mSin(a) * rad
+      const x = center + cos(a) * rad, z = mSin(a) * rad
       const drop = Math.abs(v - 0.5) > 0.3 ? -0.22 : 0.22
       return new V(x, c.ground(x, z) + 0.56 + drop, z)
     })
@@ -437,15 +353,17 @@ function buildHearthPlaza(c: Camp, plan: InteriorVillagePlan, phase: number, sid
 
   // 3. Hand-woven cultural tapestry frames standing gracefully between the 3 hearth-flank huts!
   const glyph = yetiGlyph('visitor', 1272)
-  const hearthHuts = plan.huts.filter(h => h.index <= 2)
+  const hearthHuts = plan.huts.filter(h => center ? h.index === 5 || h.index === 6 : h.index <= 2)
+    .sort((a, b) => a.lz - b.lz)
   for (let i = 0; i < hearthHuts.length; i++) {
     const a = hearthHuts[i], b = hearthHuts[(i + 1) % hearthHuts.length]
     if (i === hearthHuts.length - 1) continue
     const mx = (a.lx + b.lx) * 0.5, mz = (a.lz + b.lz) * 0.5
-    if (Math.hypot(mx, mz) < 6.5) continue
-    const len = Math.hypot(mx, mz) || 1
+    if (Math.hypot(mx - center, mz) < 6.5 ||
+      plan.huts.some(h => Math.hypot(h.lx - mx, h.lz - mz) < h.radius + 1.2)) continue
+    const len = Math.hypot(mx - center, mz) || 1
     // Face inward toward the hearth
-    const nx = -mx / len, nz = -mz / len
+    const nx = (center - mx) / len, nz = -mz / len
     const tx = -nz, tz = nx
     const baseY = c.ground(mx, mz)
     const halfW = 1.15, frameH = 2.95
@@ -492,18 +410,19 @@ function buildOverheadGarlands(c: Camp, glow: GlowSurface, plan: InteriorVillage
   if (anchors.length >= 2) {
     // Sort plaza posts around hearth angle for a clean enclosing canopy loop
     anchors.sort((a, b) => Math.atan2(a.z, a.x) - Math.atan2(b.z, b.x))
-    for (let i = 0; i < anchors.length; i++) {
+    for (let i = 0; i < (anchors.length === 2 ? 1 : anchors.length); i++) {
       const a = anchors[i], b = anchors[(i + 1) % anchors.length]
       if (a.distanceTo(b) < 28) pairs.push([a, b])
     }
   }
   // Also drape cozy garlands from each hut peak ONLY to a nearby post on the same side (never crossing the central hearth/driveway!).
   for (const hut of plan.huts) {
-    const peakH = hut.ledge + (hut.kind === 'dome' ? 3.0 : 3.05) * hut.scale
+    const peakH = hut.ledge + lodge[hut.kind].peak * hut.scale
     const peak = new V(hut.lx, c.ground(hut.lx, hut.lz) + peakH, hut.lz)
-    let best: THREE.Vector3 | null = null, bestD = 12
+    let best: THREE.Vector3 | null = null, bestD = 18
     for (const a of anchors) {
-      if (a.x * hut.lx <= 0) continue
+      const road = (plan.second.lx - Math.sign(plan.second.lx) * 5.65)
+      if ((a.x - road) * (hut.lx - road) <= 0) continue
       const d = a.distanceTo(peak)
       if (d < bestD) { bestD = d; best = a }
     }
@@ -514,7 +433,7 @@ function buildOverheadGarlands(c: Camp, glow: GlowSurface, plan: InteriorVillage
   for (let pi = 0; pi < pairs.length; pi++) {
     const [a, b] = pairs[pi]
     const span = a.distanceTo(b)
-    const sag = Math.min(1.15, span * 0.08)
+    const sag = Math.min(.74, span * .055)
     const steps = c.steps(6, 10, 12, 16)
     const ropeAt = (t: number) => {
       const p = a.clone().lerp(b, t)
@@ -525,7 +444,7 @@ function buildOverheadGarlands(c: Camp, glow: GlowSurface, plan: InteriorVillage
     c.rod(path(steps, ropeAt), 0.026, cord)
 
     // Hang glowing carved-ice lanterns and colorful woven triangular pennants along each festoon!
-    const items = Math.max(2, Math.min(5, Math.floor(span / 3.4)))
+    const items = Math.max(2, Math.min(9, Math.floor(span / 2.15)))
     for (let k = 1; k <= items; k++) {
       const t = k / (items + 1)
       const p = ropeAt(t)
@@ -594,7 +513,7 @@ export interface InteriorVillageObjects {
 }
 
 /** What the village is made of. None of it hangs on the ground, so a family made again after a brush stroke keeps it (keepsakes.ts). */
-function villagePaint(mobile: boolean) {
+function villagePaint(mobile: boolean, secondX: number) {
   // Material 1: Timber, carved totems, Glacial stone plinths, cords, pennants (warmed by interior fireLight).
   const timber = scenery(new THREE.MeshStandardNodeMaterial({
     name: 'Yeti cave village timber',
@@ -608,7 +527,9 @@ function villagePaint(mobile: boolean) {
 
   // The shared fire lights the close work. Add diffuse reflected warmth
   // on distant walls facing the fire, using the hearth's local coordinates.
-  const towardFire = vec3(0, 1.4, 0).sub(positionGeometry)
+  const near = vec3(0, 1.4, 0).sub(positionGeometry)
+  const far = vec3(secondX, 1.4, 0).sub(positionGeometry)
+  const towardFire = near.dot(near).lessThan(far.dot(far)).select(near, far)
   const bounce = normalGeometry.dot(towardFire.normalize()).abs().mul(.78).add(.22).clamp()
     .div(towardFire.dot(towardFire).mul(.005).add(1))
   wool.emissiveNode = vec3(.63, .29, .115).mul(bounce).mul(diffuseColor.rgb)
@@ -660,22 +581,14 @@ function* makeVillageShapes(cavern: CavernPlacement, seed: number, mobile: boole
     const c = new Camp(ground, detail, mobile, phase)
     const glow = new GlowSurface()
     for (const hut of plan.huts) {
-      if (hut.ledge) {
-        const y = ground(hut.lx, hut.lz)
-        c.frame.panel(12, 3, (u, v) => {
-          const a = 2 * PI * u
-          const r = hut.radius * (1.07 + .045 * cos(5 * a)) * (v === 1 ? 0 : 1 - .12 * v)
-          const x = hut.lx + r * cos(a), z = hut.lz + r * mSin(a)
-          return new V(x, v === 0 ? ground(x, z) - .15 : y + hut.ledge * Math.min(1, 1.5 * v), z)
-        }, (_u, v) => v < .5 ? ash : stoneFrost)
-      }
       if (hut.kind === 'aframe' && detail > 0) {
+        // Dry wool on a rack along the outside wall, clear of the entrance.
         const pt = hutLocal(hut, ground)
-        for (const x of [-1.85, -.65]) c.rod([pt(x, 0, 1.87), pt(x, 1.66, 1.87)], .046, bark)
-        c.rod([pt(-1.95, 1.56, 1.87), pt(-.55, 1.56, 1.87)], .055, pineWarm)
-        for (let i = 0; i < 3; i++) {
-          c.wool.panel(3, 4, (u, v) => pt(-1.78 + i * .36 + u * .31,
-            1.61 - v * (.8 + .14 * (i % 2)), 1.93 + .09 * mSin(PI * v) + .04 * cos(2 * PI * u)))
+        for (const z of [-1.38, 1.38]) c.rod([pt(-2.78, -.1, z), pt(-2.78, 2, z)], .062, bark)
+        c.rod([pt(-2.78, 1.89, -1.5), pt(-2.78, 1.89, 1.5)], .062, pineWarm)
+        for (let i = 0; i < 4; i++) {
+          c.wool.panel(3, 4, (u, v) => pt(-2.82 - .09 * mSin(PI * v) + .04 * cos(2 * PI * u),
+            1.94 - v * (1 + .21 * (i % 2)), -1.27 + i * .65 + u * .56))
         }
       }
       if (hut.kind === 'dome') buildDomeHut(c, glow, hut, phase + hut.index * 1.13)
@@ -687,6 +600,7 @@ function* makeVillageShapes(cavern: CavernPlacement, seed: number, mobile: boole
     }
     yield
     buildHearthPlaza(c, plan, phase, cavern.yetiSanctuary.side)
+    buildHearthPlaza(c, plan, phase + PI, -cavern.yetiSanctuary.side, plan.second.lx)
     yield
     buildOverheadGarlands(c, glow, plan, phase)
     yield
@@ -714,7 +628,7 @@ export function* interiorVillageSteps(
   const root = new THREE.Group()
   root.name = 'Yeti interior cave village'
 
-  const paint = keepsake('cave village', () => villagePaint(mobile)), { timber, wool, lanternMat, woolShade, glowClock } = paint
+  const paint = keepsake('cave village', () => villagePaint(mobile, plan.second.lx), plan.second.lx), { timber, wool, lanternMat, woolShade, glowClock } = paint
 
   // The lanterns on the bank must remain visible when the cave is hidden.
   const exterior = new THREE.Group()

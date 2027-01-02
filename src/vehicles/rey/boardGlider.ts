@@ -3,10 +3,11 @@
  *
  * Three parts:
  *   1. `stepGliderDeploy`: when the board goes overhead and when it comes back down.
- *   2. `gliderAero`: a small lifting wing scaled to the planet's gravity. It steers by banking,
- *      dives for speed, flares to brake, rides rising air and rounds out above the ground.
- *   3. `GliderPose`: swings the board from under the boots to over the head and puts both hands
- *      on its side rails.
+ *   2. `gliderAero`: a small wing scaled to the planet's gravity, set by default to come down
+ *      steeply: a fall he can brake and steer, not a long glide. It steers by banking, dives for
+ *      speed, flares to brake, rides rising air and rounds out above the ground.
+ *   3. `GliderPose`: swings the board from under the boots to over the head, turns it across
+ *      the direction of travel like a small wing and puts both hands on its trailing rail.
  *
  * The first two are pure numbers. All of it acts through accelerations and joint angles: the
  * body is never placed or turned by hand (root rule 3).
@@ -29,8 +30,15 @@ export const GLIDER_FOOT_HANDOFF = 0.25
 export const GLIDER_BOARD_HANDOFF = 1.5
 /** Turn rate at a bank of 90 degrees, rad/s. The real rate is this times the sine of the bank. */
 export const GLIDER_TURN_RATE = 1.6
-/** Where each hand holds the board: metres behind its centre along the rail. */
-export const GLIDER_GRIP_Z = 0.08
+/**
+ * The held board is turned a quarter about its own up axis, so its length lies across the
+ * direction of travel (the owner, 31 December 2026: "perpendicular to his direction of travel
+ * rather than parallel so it looks a little bit like a tiny parachute wing"). Its right rail
+ * leads and its left rail trails.
+ */
+export const GLIDER_WING_YAW = Math.PI / 2
+/** Each hand holds the trailing rail this far from the middle of the span: outside the shoulders (m). */
+export const GLIDER_GRIP_SPAN = 0.24
 
 const clamp = (v: number, lo: number, hi: number) => v < lo ? lo : v > hi ? hi : v
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
@@ -40,15 +48,13 @@ export interface GliderDeployState {
   open: boolean
   /** Opened by the fall itself, not by a held key. Stays open until landing or a tap. */
   auto: boolean
-  /** The board key was pressed in the air: stay open without holding jump. */
-  latch: boolean
   /** Let go on purpose in this fall: it stays down for the dive until a key asks again. */
   dropped: boolean
   /** The board toggle on the last step. Null before the first: a board already on is no press. */
   special: boolean | null
 }
 
-export const newGliderDeployState = (): GliderDeployState => ({ open: false, auto: false, latch: false, dropped: false, special: null })
+export const newGliderDeployState = (): GliderDeployState => ({ open: false, auto: false, dropped: false, special: null })
 
 export interface GliderDeployInput {
   /** False on the ground, on a rail, towed, climbing, in liquid, upside down or switched off. */
@@ -67,7 +73,7 @@ export interface GliderDeployInput {
  * Decide whether the board is overhead this step.
  *
  * Held jump opens it above `GLIDER_MIN_CLEARANCE` once falling, and letting go drops it for a
- * dive. Pressing the board key in the air latches it open without a held key. On foot it also
+ * dive. Switching the board in the air puts it at the feet. On foot it also
  * opens by itself on a long fall or a forward leap from height, as the old precipice glide did,
  * and then stays open until the ground unless jump is tapped. A board let go of stays down for
  * the rest of that fall unless a key asks again. It closes at the handoff height, lower on foot
@@ -78,12 +84,15 @@ export function stepGliderDeploy(state: GliderDeployState, q: GliderDeployInput)
   const lifted = !q.special && state.special === true
   state.special = q.special
   if (!q.eligible || !Number.isFinite(q.altitude + q.vy)) {
-    state.open = state.auto = state.latch = state.dropped = false
+    state.open = state.auto = state.dropped = false
     return false
   }
-  if (pressed && q.altitude > GLIDER_MIN_CLEARANCE) state.latch = true
-  if (lifted) state.latch = false
-  const hold = q.jumpHeld || state.latch
+  if (pressed || lifted) {
+    state.open = state.auto = false
+    state.dropped = true
+    return false
+  }
+  const hold = q.jumpHeld
   const handoff = q.special ? GLIDER_BOARD_HANDOFF : GLIDER_FOOT_HANDOFF
   if (state.open) {
     if (hold) state.auto = false
@@ -161,7 +170,7 @@ export function gliderAero(q: GliderAeroInput, out: GliderAeroOut): GliderAeroOu
   const u = clamp(q.pitch, -1, 1)
   const cruise = q.cruise * scale
   const cruiseSink = cruise / q.ratio
-  let forward = u >= 0 ? mix(cruise, cruise * 1.6, u) : mix(cruise, Math.max(4 * scale, cruise * 0.27), -u)
+  let forward = u >= 0 ? mix(cruise, cruise * 1.6, u) : mix(cruise, Math.max(Math.min(4, q.cruise * 0.33) * scale, cruise * 0.27), -u)
   let sink = u >= 0 ? mix(cruiseSink, Math.max(cruiseSink, q.diveSink * scale), u) : mix(cruiseSink, cruiseSink * 0.47, -u)
   const maxBank = Math.max(0.05, q.maxBank)
   const bank = clamp(q.bank, -maxBank, maxBank)
@@ -177,7 +186,8 @@ export function gliderAero(q: GliderAeroInput, out: GliderAeroOut): GliderAeroOu
   const rx = -q.fz, rz = q.fx
   const vf = q.vx * q.fx + q.vz * q.fz
   const vl = q.vx * rx + q.vz * rz
-  const air = clamp(Math.hypot(vf, vl) / (3.4 * scale), 0.35, 1)
+  // Flying speed is well under the cruise, however slow the cruise is set.
+  const air = clamp(Math.hypot(vf, vl) / (Math.min(3.4, q.cruise * 0.3) * scale), 0.35, 1)
   const along = clamp((forward - vf) * (1.4 + 2.6 * flare), -0.9 * g, 0.9 * g)
   const across = -vl * 3.2
   const lift = clamp(g + (q.updraft - sink - q.vy) * (2.6 + 4.4 * flare), 0, (2.2 + 0.8 * flare) * g) * mix(air, 1, flare)
@@ -217,11 +227,15 @@ export interface GliderRig {
   readonly rightArm: GliderArm
 }
 
-/** Where a hand's cuff sits to hold the rail on `side`, in the board's own space. */
+/**
+ * Where the cuff of the hand on `side` sits, in the board's own space. With the wing turned
+ * (`GLIDER_WING_YAW`) the board's length runs from his left to his right and its left rail (-X)
+ * is the trailing edge, so both hands hold that one rail, one each side of the middle.
+ */
 export function gliderGrip(side: -1 | 1, out: T.Vector3): T.Vector3 {
-  const s = GLIDER_GRIP_Z / (REY_BOARD_LENGTH * 0.5)
-  // The palm closes on the rail from outside and below, a hand's length under the edge.
-  return out.set(side * (boardWidthAt(s, REY_BOARD_WIDTH) + 0.022), -0.082, GLIDER_GRIP_Z)
+  const z = side * GLIDER_GRIP_SPAN, s = z / (REY_BOARD_LENGTH * 0.5)
+  // The palm closes on the rail from behind and below, a hand's length under the edge.
+  return out.set(-(boardWidthAt(s, REY_BOARD_WIDTH) + 0.022), -0.082, z)
 }
 
 /** Height of the held rails above the shoulders: arms long, elbows just unlocked (m). */
@@ -233,8 +247,9 @@ const TRIM_PITCH = 8 * Math.PI / 180
  * Carries the board overhead and holds it there.
  *
  * Run after the rig's own pose each frame. The board leaves the boots, swings round the
- * rider's right side and settles above the head, nose up by the wing's pitch. Each hand is
- * then solved onto its side rail with the elbows out, fingers up the outside of the edge.
+ * rider's right side, turns across the travel and settles over and a little ahead of the head,
+ * leading edge up by the wing's pitch. Each hand is then solved onto the trailing rail with the
+ * elbows out, fingers up the outside of the edge.
  */
 export class GliderPose {
   private readonly ik = new ContactIK()
@@ -269,17 +284,19 @@ export class GliderPose {
     if (e <= 0) return
     const anchor = rig.boardAnchor
     const arc = Math.sin(Math.PI * e)
-    // Hold it where the arms can reach it however he leans: the rails a forearm and most of an
-    // upper arm above the shoulders, each grip straight over its own shoulder.
+    // Hold it where the arms can reach it however he leans: the trailing rail a forearm and most
+    // of an upper arm above the shoulders, the grips a little outside them.
     const frame = anchor.parent
     rig.leftArm.shoulder.getWorldPosition(this.overhead).add(rig.rightArm.shoulder.getWorldPosition(this.target)).multiplyScalar(0.5)
     if (frame) frame.worldToLocal(this.overhead)
     gliderGrip(1, this.target)
     this.overhead.y += GLIDER_REACH - this.target.y
-    this.overhead.z -= GLIDER_GRIP_Z
+    // The trailing rail over the shoulders: the wing's middle is that far ahead of them.
+    this.overhead.z += this.target.x
     // Round the right side of the body, never through it.
     anchor.position.set(this.overhead.x * e + 0.46 * arc, mix(REY_BOARD_Y, this.overhead.y, e), this.overhead.z * e - 0.12 * arc)
-    anchor.rotation.set((TRIM_PITCH + (Number.isFinite(pitchRad) ? pitchRad : 0)) * e, 0, anchor.rotation.z * (1 - e) - 0.9 * arc)
+    // Euler XYZ: the quarter turn is taken first, then the pitch about the rider's own side axis.
+    anchor.rotation.set((TRIM_PITCH + (Number.isFinite(pitchRad) ? pitchRad : 0)) * e, GLIDER_WING_YAW * e, anchor.rotation.z * (1 - e) - 0.9 * arc)
     const weight = smooth((this.blend - 0.35) / 0.55)
     if (weight <= 0) return
     anchor.updateWorldMatrix(true, false)
@@ -296,12 +313,13 @@ export class GliderPose {
     // Elbows out to the side and a little forward, in the torso's frame.
     this.pole.set(side, -0.2, -0.35)
     this.ik.solve(shoulder, elbow, this.target, this.pole, -wrist.position.y)
-    // Fingers run up the outside of the rail and the palm faces the board.
-    // The hand's fingers lie along its own -Y and close toward its own -Z.
+    // Fingers run up the outside of the trailing rail and the palm faces the board.
+    // The hand's fingers lie along its own -Y and close toward its own -Z, which for both hands
+    // is the board's +X: forward, into the wing.
     this.basis.set(
-      0, 0, side, 0,
+      0, 0, -1, 0,
       0, -1, 0, 0,
-      side, 0, 0, 0,
+      -1, 0, 0, 0,
       0, 0, 0, 1,
     )
     rig.boardAnchor.getWorldQuaternion(this.hand).multiply(this.frame.setFromRotationMatrix(this.basis))

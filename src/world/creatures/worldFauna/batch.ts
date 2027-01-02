@@ -409,31 +409,34 @@ export class FaunaBatch {
       const skeleton = new THREE.Skeleton(bones as unknown as THREE.Bone[], inverses)
       const animal: Animal = { root, parts, meshes: [] }
       const mould = parts[0].mould
-      for (const level of [0, 1, 2]) for (const glossy of [false, true]) {
-        const slot = animal.meshes.length
-        const geometry = mould && slot in mould.meshes ? mould.meshes[slot] : merge(parts, slots, glossy, level)
-        if (mould) mould.meshes[slot] = geometry
-        if (!geometry) { animal.meshes.push(undefined); continue }
-        this.triangles[level] += geometry.index!.count / 3
-        const mesh = new THREE.SkinnedMesh(geometry, glossy ? gloss : fur)
-        mesh.userData.articulatedFauna = articulated
-        mesh.name = `${root.name}, ${['near', 'middle', 'far'][level]} ${glossy ? 'eyes and nose' : 'coat'}`
-        mesh.bindMode = THREE.DetachedBindMode
-        mesh.bind(skeleton, IDENTITY)
-        mesh.castShadow = mesh.receiveShadow = shadows
-        // Bounds would have to follow the bones and the planet curve; the animal's own
-        // distance cull already decides whether it is drawn.
-        mesh.frustumCulled = false
-        mesh.matrixAutoUpdate = false
-        // The bones already put every vertex in the world, `top`'s move across the map edge
-        // included. The mesh's own world matrix is applied after them, so it stays the identity or
-        // that move counts twice and the coat is drawn a whole world away (#833).
-        mesh.matrixWorldAutoUpdate = false
-        // Hidden until `sync()` places the animal (or matches its root visibility and active LOD).
-        // Prevents un-culled 3-LOD SkinnedMesh draws during entry from allocating r188 bone textures (#1424).
-        mesh.visible = !staged && root.visible && level === (root.userData.level ?? 0)
-        top.add(mesh)
-        animal.meshes.push(mesh)
+      for (const level of [0, 1, 2]) {
+        for (const glossy of [false, true]) {
+          const slot = animal.meshes.length
+          const geometry = mould && slot in mould.meshes ? mould.meshes[slot] : merge(parts, slots, glossy, level)
+          if (mould) mould.meshes[slot] = geometry
+          if (!geometry) { animal.meshes.push(undefined); continue }
+          this.triangles[level] += geometry.index!.count / 3
+          const mesh = new THREE.SkinnedMesh(geometry, glossy ? gloss : fur)
+          mesh.userData.articulatedFauna = articulated
+          mesh.name = `${root.name}, ${['near', 'middle', 'far'][level]} ${glossy ? 'eyes and nose' : 'coat'}`
+          mesh.bindMode = THREE.DetachedBindMode
+          mesh.bind(skeleton, IDENTITY)
+          mesh.castShadow = mesh.receiveShadow = shadows
+          // Bounds would have to follow the bones and the planet curve; the animal's own
+          // distance cull already decides whether it is drawn.
+          mesh.frustumCulled = false
+          mesh.matrixAutoUpdate = false
+          // The bones already put every vertex in the world, `top`'s move across the map edge
+          // included. The mesh's own world matrix is applied after them, so it stays the identity or
+          // that move counts twice and the coat is drawn a whole world away (#833).
+          mesh.matrixWorldAutoUpdate = false
+          // Hidden until `sync()` places the animal (or matches its root visibility and active LOD).
+          // Prevents un-culled 3-LOD SkinnedMesh draws during entry from allocating r188 bone textures (#1424).
+          mesh.visible = !staged && root.visible && level === (root.userData.level ?? 0)
+          top.add(mesh)
+          animal.meshes.push(mesh)
+        }
+        if (level === 0) yield
       }
       this.animals.push(animal)
       yield
@@ -525,6 +528,10 @@ export class FaunaBatch {
    * outermost points: a few hundred of its tens of thousands (#1113, #1065).
    */
   fitEllipsoid(root: THREE.Object3D, poses?: readonly (() => void)[], margin?: number): ShieldEllipsoid | undefined {
+    return drain(this.fitEllipsoidSteps(root, poses, margin))
+  }
+
+  *fitEllipsoidSteps(root: THREE.Object3D, poses?: readonly (() => void)[], margin?: number): Generator<SliceStep, ShieldEllipsoid | undefined> {
     const animal = this.animals.find(a => a.root === root)
     if (!animal) return undefined
     const near = [animal.meshes[0], animal.meshes[1]].filter((m): m is THREE.SkinnedMesh => Boolean(m))
@@ -557,6 +564,7 @@ export class FaunaBatch {
           if (wz < minZ) minZ = wz; if (wz > maxZ) maxZ = wz
         }
       }
+      if (poseList.length > 1) yield
     }
     if (!samples.length || !Number.isFinite(minX + maxX + minY + maxY + minZ + maxZ)) return undefined
 
