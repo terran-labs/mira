@@ -780,7 +780,9 @@ export class Room {
       }
     }
     // Its day, for the picture of this world in an arch elsewhere (#993). Only a public room is listed.
-    const clock = searchNames && publicRoomClock([value('sun.timeOfDay'), value('sun.dayEpoch'), value('sun.dayLength')])
+    // A day that follows the orbit is never under this room's own floor, which a page elsewhere does not know.
+    const day = Number(value('sun.dayLength'))
+    const clock = searchNames && publicRoomClock([value('sun.timeOfDay'), value('sun.dayEpoch'), day < 0 ? -Number(value('sun.dayFloor')) : day])
     return { players: this.playerCount - this.heldCount, active, held: this.heldCount,
       recipeId: recipeIdForLook(value('terrain.look')), seed: value('world.seed') ?? null,
       ...(populationKeys ? { populationKeys: [...populationKeys].sort() } : {}),

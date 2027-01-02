@@ -63,7 +63,13 @@ export class PublicPreviews {
   /** The day of the planet `seed` as its room last told it, or undefined: nobody is there, or nobody said (#993). */
   clock(room: string, seed: number): PublicRoomClock | undefined {
     const key = exactPublicRoom(room) ?? room
-    return this.worlds.get(key)?.seed === seed ? this.clocks.get(key) : undefined
+    return this.worlds.get(key)?.seed === seed && (this.live.get(key) ?? 0) > Date.now() ? this.clocks.get(key) : undefined
+  }
+
+  /** The directory was asked for this room and has nobody there. A world just left keeps its day until it is given up. */
+  quiet(room: string): void {
+    const key = exactPublicRoom(room) ?? room
+    if (this.live.get(key) === Infinity) this.clocks.delete(key)
   }
 
   nextExpiry(): number {

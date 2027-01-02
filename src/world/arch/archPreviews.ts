@@ -1,12 +1,13 @@
 import type { RecipeId } from '../../../shared/recipes'
-import { publicRoomId, type PublicRoomSummary, type PublicRoomAvailability, type PublicRoomPage, type PublicRoomRow } from '../../../shared/publicRooms'
+import { exactPublicRoom, publicRoomId, PUBLIC_ROOM_TTL_MS, type PublicRoomSummary, type PublicRoomAvailability, type PublicRoomPage, type PublicRoomRow } from '../../../shared/publicRooms'
 import { publicRoomFor } from '../../core/publicWorlds'
 import { publicSeat, type ArchSeats } from './archSeats'
 import { fetchPublicDirectory, fetchPublicRoomAvailability } from '../../ui/galaxy/publicDirectory'
 import type { ArchDestination } from './contract'
 
 /** While a public ring is showing a planet, keep one copy of its pair for the picture and the drive.
- * Look once when the view opens, then on a fresh approach if the directory has expired. */
+ * Look once when the view opens, then on a fresh approach if the directory has expired, and now and
+ * then while the driver stays near: somebody there may set another hour. */
 export class ArchPreviews {
   private request?: AbortController
   private until = 0
@@ -16,6 +17,7 @@ export class ArchPreviews {
   private pending?: ArchDestination
   private preferred: string | null = null
   private returnUntil = 0
+  private again?: ReturnType<typeof setTimeout>
 
   constructor(
     private readonly seats: ArchSeats,
@@ -42,6 +44,7 @@ export class ArchPreviews {
   approach(near: boolean): void {
     if (this.near === near) return
     this.near = near
+    clearTimeout(this.again)
     if (near) {
       // A manually selected return seat can expire before the directory does.
       // If both rooms emptied in the same 15 seconds, an unknown first planet can still differ at welcome.
@@ -68,7 +71,8 @@ export class ArchPreviews {
   }
 
   private refresh(): void {
-    if (this.request || Date.now() < this.until) return
+    if (this.request) return
+    if (Date.now() < this.until) { this.lookAgain(); return }
     const request = this.request = new AbortController()
     const recipe = this.recipe, base = publicRoomFor(recipe), preferred = this.preferred
     void this.read(request.signal, recipe, preferred).then(async summary => {
@@ -89,6 +93,10 @@ export class ArchPreviews {
       this.until = summary.generatedAt + summary.ttlMs
       const { previews } = this.seats
       if ('byRecipe' in summary) previews.update(summary)
+      else if ('addresses' in summary) for (const address of summary.addresses) {
+        const asked = exactPublicRoom(address)
+        if (asked && !rows.some(r => r.room === asked)) previews.quiet(asked)
+      }
       const room = slot === null ? null : publicRoomId(base, slot)
       const row = rows.find(r => r.room === room)
       this.preferred = room === base && !preferred ? null : room
@@ -98,11 +106,21 @@ export class ArchPreviews {
       this.paint()
     }).catch(() => {
       // Offline or stale. The room still has the last word at welcome.
-    }).finally(() => { if (this.request === request) this.request = undefined })
+    }).finally(() => {
+      if (this.request !== request) return
+      this.request = undefined
+      this.lookAgain()
+    })
+  }
+
+  private lookAgain(): void {
+    clearTimeout(this.again)
+    if (this.near) this.again = setTimeout(() => this.select(this.recipe), Math.max(PUBLIC_ROOM_TTL_MS, this.until - Date.now()))
   }
 
   /** Before the hold starts, or when the arch goes away. */
   close(): void {
+    clearTimeout(this.again)
     this.request?.abort()
     this.request = undefined
   }

@@ -1,3 +1,4 @@
+import { params } from './params'
 import { MAX_ROOM_PLAYERS } from './protocol'
 import { cleanRecipeId, type RecipeId } from './recipes'
 
@@ -25,19 +26,25 @@ export interface PublicPlanetSeeds {
 }
 
 /**
- * A room's day, as its settings hold it: an hour, the moment it was that hour (room seconds, 0 in a world
- * that started over by itself) and the seconds in a day (0 stopped, below 0 the planet's own). From it anyone can work out the hour there now,
- * however old the copy is, until somebody in the room sets another.
+ * A room's day, as its settings hold it. An hour. The moment it was that hour, in room seconds, 0 in a world
+ * that started over by itself. And the seconds in a day: 0 stopped, below 0 the planet's own day, and at
+ * least that many seconds.
+ * From it anyone can work out the hour there now, however old the copy is, until somebody in the room sets another.
  */
 export type PublicRoomClock = readonly [hour: number, at: number, dayLength: number]
 
 /** A clock from outside, rounded to what an eye could tell, or undefined when it is missing or makes no sense. */
 export function publicRoomClock(raw: unknown): PublicRoomClock | undefined {
   if (!Array.isArray(raw)) return undefined
-  const [hour, at, day] = raw as unknown[]
+  const [hour, at, day] = raw as number[]
   if (!Number.isFinite(hour) || !Number.isFinite(at) || !Number.isFinite(day)) return undefined
-  if ((hour as number) < 0 || (hour as number) > 24 || (at as number) < 0) return undefined
-  return [Math.round((hour as number) * 1000) / 1000, Math.round((at as number) * 10) / 10, Math.max(-1, Math.round((day as number) * 10) / 10)]
+  // Kept inside the settings' own limits, as every page keeps them: an hour of 25 is midnight there, and so it is here.
+  const most = (id: string) => params.get(id)?.def.max ?? Infinity
+  return [
+    Math.round(Math.max(0, Math.min(24, hour)) * 1000) / 1000,
+    Math.round(Math.max(0, Math.min(most('sun.dayEpoch'), at)) * 10) / 10,
+    Math.round(Math.max(-most('sun.dayFloor'), Math.min(most('sun.dayLength'), day)) * 10) / 10,
+  ]
 }
 
 export interface PublicRoomRow extends Partial<PublicPlanetSeeds> {

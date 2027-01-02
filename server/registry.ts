@@ -39,9 +39,10 @@ export const REFRESH_MS = 2 * 60_000
 
 export const PRESENCE_REFRESH_MS = 30_000
 /**
- * A report that changed only a room's active count updates memory immediately.
- * The count is persisted on the next regular occupancy report, normally after 30 seconds
- * of traffic. After eviction, active counts may lag until a room reports again.
+ * A report that changed only a room's active count or its clock updates memory immediately.
+ * It is persisted with the next report that changes neither, normally after 30 seconds of
+ * traffic, and after REFRESH_MS at the latest while such changes keep coming. After
+ * eviction, both may lag until a room reports again.
  */
 /** What a report means for the stored counts: write now, defer to refresh, or nothing. */
 export type Durability = 'save' | 'later' | 'none'
@@ -122,6 +123,8 @@ export class RoomRegistry {
   private readonly entries = new Map<string, RegistryEntry>()
   private readonly publicEntries = new Map<RecipeId, Map<number, { room: string; entry: RegistryEntry }>>()
   private readonly returning = new Map<RecipeId, { seed: number; nameSeed: number; until: number; clock?: PublicRoomClock }>()
+  /** When each room's entry was last handed out to be stored (ms). */
+  private readonly savedAt = new Map<string, number>()
   private directory: PublicRoomSummary | null = null
   private directoryCapacity = -1
   private readonly rankings = new Map<RecipeId, RankedSnapshot[]>()
@@ -143,13 +146,17 @@ export class RoomRegistry {
           ...worldSeeds(e.seed, e.nameSeed),
           ...clockOf(e.clock),
         })
+        this.savedAt.set(room, e.at)
       }
     }
   }
 
   private setEntry(room: string, entry: RegistryEntry | null): void {
     if (entry) this.entries.set(room, entry)
-    else this.entries.delete(room)
+    else {
+      this.entries.delete(room)
+      this.savedAt.delete(room)
+    }
     const created = createdPublicRoom(room)
     const [base, suffix] = room.split('#', 2)
     if (!base.startsWith('public-')) return
@@ -284,11 +291,15 @@ export class RoomRegistry {
     }
     this.setEntry(room, next)
     this.seats?.reported(room, before ? before.players + (before.held ?? 0) : 0, next.players + h)
-    // Only the active count moved. Status and overflow seating depend on occupancy.
-    const activeOnly = before !== undefined && before.players === next.players && (before.held ?? 0) === h &&
+    const clockMoved = before !== undefined && String(before.clock) !== String(next.clock)
+    if (clockMoved) this.directory = null
+    // Only the active count or the clock moved. Status and overflow seating depend on occupancy.
+    const passing = before !== undefined && before.players === next.players && (before.held ?? 0) === h &&
       before.recipeId === next.recipeId && before.seed === next.seed && before.nameSeed === next.nameSeed
-      && String(before.clock) === String(next.clock) && before.active !== next.active && now - before.at < REFRESH_MS
-    return activeOnly ? 'later' : 'save'
+      && (clockMoved || before.active !== next.active) && now - (this.savedAt.get(room) ?? -Infinity) < REFRESH_MS
+    if (passing) return 'later'
+    this.savedAt.set(room, now)
+    return 'save'
   }
 
   /** Seat assignment for public rooms (see PublicSeats); created on first use. */

@@ -117,7 +117,7 @@ import { EntryWorld } from './core/entryWorld'
 import { FirstVisit } from './core/firstVisit'
 // World arch (#993): the crossing.
 import { archDestinationRoom, archGroupRecipe, archHomeWorld, archRoomName, exitingArch, inArchDoorway } from './world/arch/archCrossing'
-import { archHour } from './world/arch/archClock'
+import { archHour, BroughtHour } from './world/arch/archClock'
 import { archWorldSea, archWorldSettings } from './world/arch/archGround'
 import { ARCH_DRIVE_SLICE_MS, ARCH_HOLD_SLICE_MS, ArchTransit, keepPicks, withoutVeil } from './world/arch/archTransit'
 import type { ArchDestination, ArchSite, PortalPose } from './world/arch/contract'
@@ -1047,10 +1047,12 @@ async function main(): Promise<void> {
   let cameraBeforeBuild: number | null = null
   let sessionResume: ResumeSession | undefined
   // A new world's opening hour, by the sun at its landing (#1550). Only a visitor with nobody else there sets it.
-  const landingHour = new LandingHour(terrain, () => {
+  const aloneHere = () => {
     const room = hostControls()
     return (!room || room.connected === false || room.isHost) && canEditWorld() && roomHumans() === 0
-  }, useCanyonStart)
+  }
+  const landingHour = new LandingHour(terrain, aloneHere, useCanyonStart)
+  const broughtHour = new BroughtHour(aloneHere)
   terrain.onRegenerate?.(() => { landingHour.grounded() })
   const join = (request?: { automatic?: boolean }) => {
     // Launch analytics: how this page ran, measured from the first entry into a world.
@@ -1158,6 +1160,7 @@ async function main(): Promise<void> {
         archLink.welcome()
         archSlot.arch?.roomKnown()
         landingHour.welcomed()
+        broughtHour.welcomed()
         if (joinedRoom && (proposeAlpineCreation || createdPublicRoom(joinedRoom)?.recipeId === 'alpine')) {
           // Welcome carries the established room's version, even when an old invite omitted it.
           lobbyAddress.showPlay(joinedRoom, encodeWorld())
@@ -1511,8 +1514,7 @@ async function main(): Promise<void> {
       terrain.stagedBudgetMs = () => (archTransit?.arriving ? ARCH_HOLD_SLICE_MS : ARCH_DRIVE_SLICE_MS)
       sessionNetwork.switchRoom(room, () => {
         applyPlanet(destination.recipe, destination.seed, { nameSeed, source: 'preset', resetWorld: true, fresh: archFresh(destination), timeOfDay })
-        // Its people may all have left since it was pictured. The driver then brings the hour the picture had, in Alpine too.
-        if (roomHour !== null) params.set(sunTimeOfDay.def.id, roomHour, 'preset')
+        broughtHour.offer(roomHour)
         params.set(worldSpaceBases.def.id, settings.spaceBases, 'preset')
         // The far world has its arch too, so the way back exists. An occupied room's own world still wins on welcome.
         params.set(worldArch.def.id, true, 'preset')

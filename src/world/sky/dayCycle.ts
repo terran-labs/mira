@@ -236,8 +236,8 @@ export function planetDayLength(id: string): number {
   return Math.round(dayFloor.value + dayCompression.value * weight)
 }
 
-/** Seconds per day in effect for a setting on a planet: 0 when the clock is stopped. */
-export function effectiveDayLength(setting: number = sunDayLength.value, planetId: string = currentPlanet().id): number {
+/** Seconds per day in effect for a setting on a planet: 0 when the clock is stopped. `floor`: the least a day that follows the orbit may last. */
+export function effectiveDayLength(setting: number = sunDayLength.value, planetId: string = currentPlanet().id, floor: number = dayFloor.value): number {
   if (setting < 0) {
     let cached = orbitDayLengthCache.get(planetId)
     if (cached === undefined) {
@@ -246,7 +246,7 @@ export function effectiveDayLength(setting: number = sunDayLength.value, planetI
     }
     // Never under the floor (sun.dayFloor, "Minimum automatic day"): an inner world's orbit alone
     // gave 165 s, and the lobby turned a saved world on that clock faster than the floor allows.
-    return Math.max(cached, dayFloor.value)
+    return Math.max(cached, floor)
   }
   return setting > 0 ? setting : 0
 }
