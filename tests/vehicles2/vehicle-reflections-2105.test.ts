@@ -65,10 +65,10 @@ describe('fleet vehicle reflections prototype (#2105)', () => {
 
   it('tags Cyber 30X stainless steel panels for brushed-steel TSL treatment', () => {
     const layout = [
-      { side: -1, axle: 1 },
-      { side: 1, axle: 1 },
-      { side: -1, axle: -1 },
-      { side: 1, axle: -1 },
+      { side: -1, axle: 1, front: true, steerShare: 1 },
+      { side: 1, axle: 1, front: true, steerShare: 1 },
+      { side: -1, axle: -1, front: false, steerShare: 0 },
+      { side: 1, axle: -1, front: false, steerShare: 0 },
     ] as const
     const skin = new CyberSkin(layout, CYBER_SHAPE, 0)
     try {

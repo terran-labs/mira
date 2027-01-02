@@ -78,7 +78,6 @@ export function setRenderingVehicleProbe(on: boolean): void { renderingVehiclePr
 /** Player vehicle subject for local reflection probe centering and self-hide exclusion. */
 export interface VehicleProbeSubject {
   readonly object: T.Object3D
-  readonly position: T.Vector3
 }
 
 let subjectGetter: (() => VehicleProbeSubject | null | undefined) | null = null
@@ -112,7 +111,7 @@ const safeNorm3 = Fn(([v]: [N]) => v.mul(inverseSqrt(max(dot(v, v), float(1e-8))
  *   - Hood, roof, and rear tailgate brush laterally along X (`brushAlongX = 1`).
  */
 const cyberPanelInfo = Fn(([posLocal, nLocal]: [N, N]) => {
-  const an = abs(nLocal).toVar()
+  const an: N = abs(nLocal).toVar()
   const isSide = an.x.greaterThan(an.y.max(an.z).mul(0.85))
   const brushAlongX = select(isSide, float(0), float(1))
   // Realistic exoskeleton panel breaks along Cyber's wheelbase (~5.7 m length, centered near 0):
@@ -322,10 +321,10 @@ export function applyBrushedSteel30X(
       const fres = pow(clamp(float(1).sub(ndotv), 0, 1).max(1e-5), float(3.0))
       const edgeCatch = edgeMask.mul(fres.mul(0.75).add(0.25)).mul(0.26)
 
-      const steelTint = colIn.mul(0.55).add(0.45)
-      const directPart = sunColor.mul(anisoSun.add(edgeCatch.mul(sunlit).mul(0.8)))
-      const skyPart = skyRimColor.mul(anisoSky.mul(1.8).add(edgeCatch.mul(1.6)))
-      res.assign(min(steelTint.mul(directPart.add(skyPart)), vec3(1.8)).mul(w))
+      const steelTint: N = colIn.mul(0.55).add(0.45)
+      const directPart: N = sunColor.mul(anisoSun.add(edgeCatch.mul(sunlit).mul(0.8)))
+      const skyPart: N = skyRimColor.mul(anisoSky.mul(1.8).add(edgeCatch.mul(1.6)))
+      res.assign(steelTint.mul(directPart.add(skyPart)).min(1.8).mul(w))
     })
     return res
   })(colorOut, normalGrad, active, skyVis)

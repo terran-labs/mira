@@ -177,12 +177,24 @@ export class VehicleReflectionProbe {
     const subject = getVehicleProbeSubject()
     if (subject) {
       subject.object.getWorldPosition(this.centerScratch)
-      if (!Number.isFinite(this.centerScratch.x)) this.centerScratch.copy(subject.position)
+      if (!Number.isFinite(this.centerScratch.x)) this.centerScratch.copy(subject.object.position)
       this.centerScratch.y += PROBE_HEIGHT_OFFSET
       return this.centerScratch
     }
     this.centerScratch.copy(this.fallbackCamera.position)
     return this.centerScratch
+  }
+
+  private pauseSceneShadows(): Array<[THREE.LightShadow, boolean]> {
+    const paused: Array<[THREE.LightShadow, boolean]> = []
+    for (let i = 0; i < this.scene.children.length; i++) {
+      const shadow = (this.scene.children[i] as THREE.DirectionalLight).shadow
+      if (shadow && shadow.autoUpdate) {
+        paused.push([shadow, shadow.autoUpdate])
+        shadow.autoUpdate = false
+      }
+    }
+    return paused
   }
 
   private bindTexture(): void {
@@ -228,7 +240,7 @@ export class VehicleReflectionProbe {
     const xr = renderer.xr.enabled
     const autoClear = renderer.autoClear
     const autoClearColor = renderer.autoClearColor
-    const shadowAuto = renderer.shadowMap.autoUpdate
+    const pausedShadows = this.pauseSceneShadows()
     const sourceMips = this.source.texture.mipmapsAutoUpdate
     const targetMips = this.target!.texture.mipmapsAutoUpdate
     const skyClouds = this.sky.cloudLayerVisible
@@ -239,7 +251,6 @@ export class VehicleReflectionProbe {
       if (mrt) renderer.setMRT(null)
       renderer.xr.enabled = false
       renderer.autoClear = renderer.autoClearColor = true
-      renderer.shadowMap.autoUpdate = false
       this.source.texture.mipmapsAutoUpdate = false
       this.target!.texture.mipmapsAutoUpdate = false
       this.sky.cloudLayerVisible = true
@@ -272,7 +283,7 @@ export class VehicleReflectionProbe {
       if (subject) subject.object.visible = savedVis
       this.source.texture.mipmapsAutoUpdate = sourceMips
       this.target!.texture.mipmapsAutoUpdate = targetMips
-      renderer.shadowMap.autoUpdate = shadowAuto
+      for (let i = 0; i < pausedShadows.length; i++) pausedShadows[i][0].autoUpdate = pausedShadows[i][1]
       renderer.xr.enabled = xr
       renderer.setRenderTarget(previous, face, mip)
       if (mrt) renderer.setMRT(mrt)
@@ -311,7 +322,7 @@ export class VehicleReflectionProbe {
     const xr = renderer.xr.enabled
     const autoClear = renderer.autoClear
     const autoClearColor = renderer.autoClearColor
-    const shadowAuto = renderer.shadowMap.autoUpdate
+    const pausedShadows = this.pauseSceneShadows()
     const sourceMips = this.source.texture.mipmapsAutoUpdate
     const targetMips = this.target.texture.mipmapsAutoUpdate
     const skyClouds = this.sky.cloudLayerVisible
@@ -324,8 +335,6 @@ export class VehicleReflectionProbe {
       if (mrt) renderer.setMRT(null)
       renderer.xr.enabled = false
       renderer.autoClear = renderer.autoClearColor = true
-      // Reuse the main frame's already-rendered CSM shadow maps (zero extra shadow draws, zero frustum churn).
-      renderer.shadowMap.autoUpdate = false
       this.target.texture.mipmapsAutoUpdate = false
       this.sky.cloudLayerVisible = true
       this.sky.showSunDisc.value = 0
@@ -388,7 +397,7 @@ export class VehicleReflectionProbe {
       if (subject) subject.object.visible = savedVis
       this.source.texture.mipmapsAutoUpdate = sourceMips
       this.target.texture.mipmapsAutoUpdate = targetMips
-      renderer.shadowMap.autoUpdate = shadowAuto
+      for (let i = 0; i < pausedShadows.length; i++) pausedShadows[i][0].autoUpdate = pausedShadows[i][1]
       renderer.xr.enabled = xr
       renderer.setRenderTarget(previous, prevFace, prevMip)
       if (mrt) renderer.setMRT(mrt)

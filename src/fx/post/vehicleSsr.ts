@@ -402,7 +402,8 @@ export function buildVehicleSsrLayerNode(
                   const fres = spec.rgb.add(vec3(1).sub(spec.rgb).mul(pow(float(1).sub(ndotv), float(5.0))))
                   // Match showroom.ts envGain scaling (paintGloss * probeLift * brushedLift).
                   const envScale = u.paintGloss.mul(select(isBrushed.greaterThan(0.5), float(2.38), float(1.22)))
-                  const delta = clamp(hitCol.sub(probeEst).mul(fres).mul(envScale).mul(conf), vec3(-2.0), vec3(4.0))
+                  const rawDelta = hitCol.sub(probeEst).mul(fres).mul(envScale).mul(conf)
+                  const delta = max(min(rawDelta, vec3(4.0)), vec3(-2.0))
                   out.assign(vec4(delta, conf))
                 })
               })
@@ -551,7 +552,14 @@ export class VehicleSsrPass {
     const prevAutoClear = renderer.autoClear
     const prevAutoClearColor = renderer.autoClearColor
     const prevAutoClearDepth = renderer.autoClearDepth
-    const prevShadowAuto = renderer.shadowMap.autoUpdate
+    const pausedShadows: Array<[THREE.LightShadow, boolean]> = []
+    for (let i = 0; i < scene.children.length; i++) {
+      const shadow = (scene.children[i] as THREE.DirectionalLight).shadow
+      if (shadow && shadow.autoUpdate) {
+        pausedShadows.push([shadow, shadow.autoUpdate])
+        shadow.autoUpdate = false
+      }
+    }
     const prevClearAlpha = renderer.getClearAlpha()
     renderer.getClearColor(this.savedClearColor)
     const prevBg = scene.background
@@ -570,8 +578,7 @@ export class VehicleSsrPass {
       scene.background = null
       scene.fog = null
       ;(scene as N).fogNode = null
-      renderer.shadowMap.autoUpdate = false
-      renderer.contextNode = null
+      ;(renderer as N).contextNode = null
       if (hasMrtApi) renderer.setMRT(null)
       camera.layers.set(VEHICLE_SSR_LAYER)
       renderer.setRenderTarget(target)
@@ -590,10 +597,10 @@ export class VehicleSsrPass {
       this.activeMeshes.length = 0
       this.savedLayers.length = 0
       this.savedMaterials.length = 0
+      for (let i = 0; i < pausedShadows.length; i++) pausedShadows[i][0].autoUpdate = pausedShadows[i][1]
       renderer.setRenderTarget(prevTarget)
       if (hasMrtApi) renderer.setMRT(prevMRT)
       renderer.contextNode = prevContextNode
-      renderer.shadowMap.autoUpdate = prevShadowAuto
       renderer.setClearColor(this.savedClearColor, prevClearAlpha)
       renderer.autoClear = prevAutoClear
       renderer.autoClearColor = prevAutoClearColor
