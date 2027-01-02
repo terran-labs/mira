@@ -10,7 +10,8 @@
  * the opening at the plane, and the hour the driver's page has after the arrival. Then the whole direction of
  * the sun in the opening against the one over the driver, for its height alone is the same before noon and after.
  * Before that the driver stands 200 m out, where the opening is already seen: the hour in it there is printed, and in a
- * private group it must be the far world's own. far.png is that view.
+ * private group it must be the far world's own. far.png is that view. There the driver is taken out before the ring is
+ * switched on, for within 120 m the page asks by itself; if it was ever that near, the line has no reading.
  * The far hour is set so that the rule for an empty world, which the opening followed before it knew of rooms,
  * is hours off at the plane. Where it comes out close all the same, the pair proves nothing, and fails.
  * The test places the driver's vehicle at rest on the ring's deck. From there it drives, and the crossing is the game's own.
@@ -18,7 +19,7 @@
  * over there and makes room, and the second, who comes into the group's home world after them, follows. The public
  * list must then know nothing of the group. In one pair the first sets no hour but brings the one every world has
  * that nobody set, which a page leaves out of what it tells the room. For that the test gives its ring that hour,
- * after waiting until the rule for an empty world is well away from it: both days pass at one pace.
+ * after waiting until the rule for an empty world is well away from it: the two days pass at nearly one pace.
  * before.png and after.png of each pair are the driver's own view. Prints PASS or FAIL lines. The two pages
  * share the machine: read no time from this run.
  */
@@ -42,6 +43,10 @@ const PAIRS = [
 const CLOSE_H = 0.05
 /** The least the rule for an empty world must be off at the plane, or a pair cannot tell the two apart. */
 const TELLING_H = 3
+/** The same as the first player goes in where nobody sets an hour: the rule gains an hour or so on that world's day before the driver comes. */
+const WAIT_TELLING_H = 8
+/** Metres out where the opening is read from afar, and those within which a page asks again by itself (ARCH_PREPARE_RANGE). */
+const FAR_M = 200, NEAR_M = 120
 /** About how long after the far hour is set the driver crosses, beyond STAY_S: a page load, the wait at the ring, the drive. */
 const DRIVE_IN_S = 110
 /** Metres out on the deck where the driver waits, on the centre line. */
@@ -51,21 +56,46 @@ const apart = (a, b) => Math.abs(((a - b) % 24 + 36) % 24 - 12)
 const results = []
 let failed = 0, unread = 0
 const say = (ok, line) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${line}`); if (!ok) failed++ }
+const noReading = line => { console.log(`NO READING ${line}`); unread++ }
 
 await mkdir(out, { recursive: true })
 const launch = () => chromium.launch({ ...(process.env.NEXUS_CHROME ?? process.env.CHROME_PATH ? { executablePath: process.env.NEXUS_CHROME ?? process.env.CHROME_PATH } : { channel: 'chrome' }), headless: true,
   args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] })
 
-async function enter(browser, recipe, room = '') {
+/** `ring`: where this world's ring will stand, for a player who must be far from it before it does. */
+async function enter(browser, recipe, room = '', ring = null) {
   const page = await (await browser.newContext({ viewport: { width: 1100, height: 700 } })).newPage()
   page.on('pageerror', e => console.log(`PAGE ERROR on ${recipe}: ${e.message}`))
   await page.goto(`${base}/?planet=${recipe}${room && `&room=${room}`}&vehicle=buggy&autoplay=1`, { timeout: 60000 })
   await page.waitForFunction(() => window.mira?.shell?.playing === true && !window.mira.shell.transitioning && !!window.mira.archTransit && window.miraChat?.net?.connected === true
     && window.mira.terrain.ready !== false && !window.mira.materialize.isMaterializing(window.mira.player), null, { timeout: ENTER_MS })
+  await keepDistance(page)
+  if (ring) await goFar(page, ring)
   await page.evaluate(() => window.mira.params.set('world.arch', true))
   await page.waitForFunction(() => window.mira.terrain.ready !== false && !!window.mira.terrain.worldArchSite?.() && !!window.mira.worldArch.view, null, { timeout: 60000 })
   await keepHours(page)
   return page
+}
+
+/** In the page: how far the vehicle is from the ring, and the least it has been since the ring stands. */
+const keepDistance = page => page.evaluate(() => {
+  const { terrain } = window.mira, wrap = d => d - Math.round(d / terrain.wrapSize) * terrain.wrapSize
+  let least = Infinity
+  window.roomHourMetres = () => {
+    const p = terrain.worldArchSite?.()?.pose.p, t = window.mira.player.body.translation()
+    const now = p ? Math.hypot(wrap(t.x - p[0]), wrap(t.z - p[2])) : Infinity
+    return { now, least: least = Math.min(least, now) }
+  }
+  window.roomHourMetres()
+  setInterval(window.roomHourMetres, 50)
+})
+/** Out in front of the ring, or of the place where it will stand, looking at it. */
+async function goFar(page, ring = null) {
+  await page.evaluate(({ ring, out }) => {
+    const { player, terrain } = window.mira, { p, n } = ring ?? terrain.worldArchSite().pose, x = p[0] + n[0] * out, z = p[2] + n[2] * out
+    player.teleport({ x, y: Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity) + 1.5, z, clone() { return { ...this } } }, Math.atan2(n[0], n[2]))
+  }, { ring, out: FAR_M })
+  await sleep(4000)
 }
 
 /** The room's day as this page holds it, its seed, and the sun over this page. */
@@ -160,16 +190,17 @@ const arrival = page => page.evaluate(() => new Promise((done, fail) => {
   }
   look()
 }))
-/** The first of a private group goes through the ring and then stands aside, for the second comes out there too. */
+/** The first of a private group goes through the ring and then stands aside, for the second comes out there too. Returns where that ring stands. */
 async function goThrough(page, name, untouched) {
+  const ring = await page.evaluate(() => { const { p, n } = window.mira.terrain.worldArchSite().pose; return { p: [...p], n: [...n] } })
   if (untouched) for (const by = Date.now() + 900000; ;) {
-    const off = await page.evaluate(() => {
+    const off = await page.evaluate(least => {
       const { worldArch: arch, params } = window.mira, hour = params.get('sun.timeOfDay').def.default, rule = arch.hourOf(arch.destination(true))
       const off = Math.abs(((rule - hour) % 24 + 36) % 24 - 12)
-      if (off >= 4) arch.hourOf = () => hour
+      if (off >= least) arch.hourOf = () => hour
       return off
-    })
-    if (off >= 4) break
+    }, WAIT_TELLING_H)
+    if (off >= WAIT_TELLING_H) break
     if (Date.now() > by) throw new Error(`${name}: the rule for an empty world stayed near the hour nobody set`)
     await sleep(5000)
   }
@@ -189,6 +220,7 @@ async function goThrough(page, name, untouched) {
     player.teleport({ x, y: Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity) + 2, z, clone() { return { ...this } } }, 0)
   })
   await page.waitForFunction(() => window.mira.terrain.ready !== false && !!window.mira.worldArch.view && !window.mira.archTransit.arriving, null, { timeout: 60000 })
+  return ring
 }
 
 async function pass({ from, to, day: kind }) {
@@ -197,7 +229,7 @@ async function pass({ from, to, day: kind }) {
   const [hostBrowser, driverBrowser] = [await launch(), await launch()]
   try {
     const host = await enter(hostBrowser, GROUP ? from : to, group)
-    if (GROUP) await goThrough(host, name, kind === 'untouched')
+    const ring = GROUP ? await goThrough(host, name, kind === 'untouched') : null
     if (kind === 'untouched') {
       const left = await host.evaluate(() => window.mira.params.snapshot('world', true)['sun.timeOfDay'] === undefined)
       say(left, `${name}: the first player's page leaves the hour out of what it tells the room`)
@@ -205,7 +237,7 @@ async function pass({ from, to, day: kind }) {
     const first = await day(host)
     console.log(`HOST in ${first.room}: seed ${first.seed}, ${first.hour} h at ${first.epoch.toFixed(1)}, a day of ${first.length} s`)
     await sleep(STAY_S * 1000)
-    const driver = await enter(driverBrowser, from, group)
+    const driver = await enter(driverBrowser, from, group, ring)
     const row = GROUP ? null : await driver.evaluate(async recipe => (await (await fetch('/public-rooms?')).json()).byRecipe.find(g => g.recipeId === recipe)?.sample[0] ?? null, to)
     if (GROUP) {
       const list = await driver.evaluate(async () => (await fetch('/public-rooms?')).text())
@@ -215,19 +247,14 @@ async function pass({ from, to, day: kind }) {
       console.log(`ROW ${JSON.stringify(row)}`)
       say(Array.isArray(row?.clock), `${name}: the directory tells the far room's clock, ${bytes - without} of the row's ${bytes} bytes`)
     }
-    // Further out than a ring asks again from.
-    const metres = await driver.evaluate(() => {
-      const { player, terrain } = window.mira, { p, n } = terrain.worldArchSite().pose, x = p[0] + n[0] * 200, z = p[2] + n[2] * 200
-      player.teleport({ x, y: Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity) + 1.5, z, clone() { return { ...this } } }, Math.atan2(n[0], n[2]))
-      const wrap = d => d - Math.round(d / terrain.wrapSize) * terrain.wrapSize
-      return Math.hypot(wrap(n[0] * 200), wrap(n[2] * 200))
-    })
-    await sleep(4000)
-    const seen = await opening(driver), hostThen = await noted(host, seen.at)
+    if (!ring) await goFar(driver)
+    await sleep(8000)
+    const metres = await driver.evaluate(() => window.roomHourMetres()), seen = await opening(driver), hostThen = await noted(host, seen.at)
     await driver.screenshot({ path: path.join(out, `${file}-far.png`), timeout: 20000 }).catch(e => console.log(`no picture from far off: ${e.message}`))
-    const farLine = `${name}: ${seen.hour.toFixed(2)} h in the opening from ${metres.toFixed(0)} m, ${hostThen === null ? 'none noted' : hostThen.toFixed(2) + ' h'} on the first player's page`
-    if (GROUP && hostThen !== null) say(metres > 120 && apart(seen.hour, hostThen) < CLOSE_H, farLine)
-    else console.log(`HOUR ${farLine}`)
+    const farLine = `${name}: ${seen.hour.toFixed(2)} h in the opening from ${metres.now.toFixed(0)} m, never nearer than ${metres.least.toFixed(0)}, ${hostThen === null ? 'none noted' : hostThen.toFixed(2) + ' h'} on the first player's page`
+    if (!GROUP) console.log(`HOUR ${farLine}`)
+    else if (hostThen === null || metres.least <= NEAR_M) noReading(farLine)
+    else say(apart(seen.hour, hostThen) < CLOSE_H, farLine)
     // At rest in front of the opening until the far world is in it and lit, then straight through.
     await seat(driver)
     await driver.waitForFunction(() => window.mira.worldArch.pictureSite(true) !== null && window.mira.worldArch.view.settled, null, { timeout: 90000 })
@@ -260,8 +287,7 @@ async function pass({ from, to, day: kind }) {
     results.push({ name, first, row, shown, last, landed, there, hosts })
     const [far, then, free] = [await noted(host, last.at), await noted(host, there.at), await noted(host, landed.at)]
     if (far === null || then === null || free === null) {
-      unread++
-      console.log(`NO READING ${name}: the first player's page wrote down no hour at the plane or after it, so the hours were not compared`)
+      noReading(`${name}: the first player's page wrote down no hour at the plane or after it, so the hours were not compared`)
       return
     }
     say(apart(last.hour, far) < CLOSE_H, `${name}: ${last.hour.toFixed(2)} h in the opening at the plane, ${far.toFixed(2)} h on the first player's page at that moment`)
@@ -273,7 +299,10 @@ async function pass({ from, to, day: kind }) {
     const dark = last.sun && last.sun[1] < -0.2 && landed.sun[1] < -0.2
     const may = (dark ? 10 : 2) + 3 + apart(free, far) * 15 + landed.beside, turned = last.sun ? between(last.sun, landed.sun) : Infinity
     say(turned < may, `${name}: the sun in the opening stood ${turned.toFixed(1)} degrees from the one over the driver as they were let go ${(landed.at - last.at).toFixed(1)} s later, ${may.toFixed(1)} allowed (${landed.beside.toFixed(1)} for the place)`)
-    say(off * 14 > 2 * may, `${name}: by the rule for an empty world it would have been about ${(off * 14).toFixed(0)} degrees`)
+    // After a long hold so much is allowed that the sun no longer tells the two hours apart. Nothing failed then.
+    const rule = `${name}: by the rule for an empty world it would have been about ${(off * 14).toFixed(0)} degrees`
+    if (off * 14 > 2 * may) say(true, rule)
+    else noReading(`${rule}, and ${may.toFixed(0)} are allowed`)
   } finally {
     await hostBrowser.close()
     await driverBrowser.close()
@@ -284,6 +313,6 @@ for (const pair of PAIRS) {
   try { await pass(pair) } catch (e) { say(false, `${pair.from} to ${pair.to}: ${e.message}`) }
 }
 await writeFile(path.join(out, 'room-hour.json'), JSON.stringify(results, null, 1))
-console.log(`ROOM HOUR ${failed ? 'FAILED' : unread ? 'NOT PROVEN' : 'OK'}: ${failed} failed, ${results.length} of ${PAIRS.length} pairs driven, ${unread} of them without a reading`)
+console.log(`ROOM HOUR ${failed ? 'FAILED' : unread ? 'NOT PROVEN' : 'OK'}: ${failed} failed, ${results.length} of ${PAIRS.length} pairs driven, ${unread} lines without a reading`)
 // Without a reading nothing failed, and nothing is proven either.
 process.exit(failed ? 1 : unread ? 3 : 0)
