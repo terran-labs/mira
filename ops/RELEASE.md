@@ -9,6 +9,16 @@ builds." It applies to every release after v26.11.2500.
 it was used by v26.11.2606 on 26 November 2026. Every later version needs the owner's own
 words again, for that version.
 
+## Assemble the beta train
+
+Fetch origin. Factory and peer lanes submit thin PRs against rolling `beta`. A stack declares its open parent with `Depends-On: #<pr>`. Follow [the stage rules](PROTOCOL.md#3-unshipped-work-tracking) and [Pico operations](../.claude/skills/mira-pico-factory/local-operations.md) to sync the latest Nexus receipts and run the strict audit.
+
+Build the train from `node tools/pr-pipeline-audit.mjs -t -j`. Check the exact heads, linked issues, receipts or exemptions and dependency order against the accepted register. The merge check compares each head with its target. Trial merge the whole sequence privately to catch conflicts between PRs. Regenerate the manifest if any head or base changes. Never assemble from a list pasted in chat.
+
+After verifying the deployed version and commit at `https://beta.mira.cc/`, the Release Operator fast-forwards `origin/beta` to the verified record. Never force it. Review `node tools/reconcile-beta-shipped.mjs -v <version>` before applying. Close shipped PRs first. GitHub rejects a base change when a PR has no commits left to merge. Retarget only remaining children whose base reached beta.
+
+GitHub closes linked issues automatically only on the default branch, `main`. A beta merge leaves them open. Reconciliation marks open linked issues `stage:on-beta`. Triage verifies and closes each finished issue explicitly under Rules below. Never use `Closes #<n>` for partial work. Repeat it for each finished issue on promotion to `main`.
+
 ## Checks by stage
 
 Agreed with the owner on 26 November 2026, after measuring that browser checks and the
