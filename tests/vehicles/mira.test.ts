@@ -104,13 +104,15 @@ describe('MiraBuggy', () => {
   ])('input.x %i turns %s', async (x, _name, sign) => {
     const { bed, b } = await spawn()
     bed.run(1)
-    b.input.y = 1
-    bed.run(1)
+    // Check low-speed counter-phase 4WS (< 8 m/s) before accelerating into highway in-phase 4WS (#2091).
+    b.input.y = 0.25
+    bed.run(0.4)
     b.input.x = x
-    bed.run(0.5)
+    bed.run(0.4)
     expect(Math.sign(b.body.angvel().y)).toBe(sign)
     expect(Math.sign(b.steer[0])).toBe(sign)
     expect(Math.sign(b.steer[2])).toBe(-sign)
+    b.input.y = 1
     bed.run(0.5)
     expect(Math.sign(axis(b, 0, 0, -1).x)).toBe(-sign)
   })
