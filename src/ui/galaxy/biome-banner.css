@@ -127,6 +127,81 @@ html[data-glass-material] .mira-shell.exploration-ui .biome-pane button.panel-ac
   color: inherit;
   background: rgb(255 255 255 / .06);
 }
+.biome-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 10px;
+}
+:root .mira-shell .biome-pane.planet-card.is-pinned .biome-banner-actions button.biome-banner-enter {
+  flex: 1 1 150px;
+  width: auto;
+  min-width: 0;
+}
+html[data-glass-material] .mira-shell.exploration-ui .biome-pane button.panel-action.biome-banner-delete:not([hidden]),
+.mira-shell .biome-pane button.panel-action.biome-banner-delete {
+  flex: none;
+  min-height: 54px;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  color: rgb(226 231 236 / .78);
+  background: rgb(255 255 255 / .05);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .11);
+}
+html[data-glass-material] .mira-shell.exploration-ui .biome-pane button.panel-action.biome-banner-delete.is-armed:not([hidden]),
+.mira-shell .biome-pane button.panel-action.biome-banner-delete.is-armed {
+  color: #fff;
+  background: rgb(255 255 255 / .12);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .22);
+}
+.biome-banner-delete-confirm {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgb(255 255 255 / .05);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .12);
+  display: grid;
+  gap: 10px;
+}
+.biome-banner-delete-confirm p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: rgb(236 240 244 / .92);
+  text-wrap: pretty;
+}
+.biome-banner-delete-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+html[data-glass-material] .mira-shell.exploration-ui .biome-pane .biome-banner-delete-confirm button.panel-action:not([hidden]),
+.mira-shell .biome-pane .biome-banner-delete-confirm button.panel-action {
+  min-height: 44px;
+  padding: 6px 14px;
+  font-size: 13px;
+}
+html[data-glass-material] .mira-shell.exploration-ui .biome-pane .biome-banner-delete-confirm button.panel-action.is-danger:not([hidden]),
+.mira-shell .biome-pane .biome-banner-delete-confirm button.panel-action.is-danger {
+  background: rgb(190 48 48 / .92);
+  box-shadow: inset 0 0 0 1px rgb(255 140 140 / .45);
+  color: #fff;
+  font-weight: 600;
+}
+@media (hover: hover) {
+  html[data-glass-material] .mira-shell.exploration-ui .biome-pane button.panel-action.biome-banner-delete:not([hidden]):hover,
+  html .mira-shell.exploration-ui .biome-pane button.panel-action.biome-banner-delete:not([hidden]):hover {
+    color: #fff;
+    background: rgb(255 255 255 / .11);
+  }
+  html[data-glass-material] .mira-shell.exploration-ui .biome-pane .biome-banner-delete-confirm button.panel-action.is-danger:not([hidden]):hover,
+  html .mira-shell.exploration-ui .biome-pane .biome-banner-delete-confirm button.panel-action.is-danger:not([hidden]):hover,
+  .mira-shell .biome-pane .biome-banner-delete-confirm button.panel-action.is-danger:hover {
+    background: rgb(212 62 62 / .96);
+  }
+}
 .mira-shell .biome-pane .biome-banner-more { width: 100%; margin: 3px 0 2px; text-align: center; }
 /* Retry lives outside the room scroller so the glass glow has room on all sides. */
 .mira-shell .biome-pane .biome-banner-status:has(+ .biome-banner-retry:not([hidden])) { margin: 20px 0 8px; }
@@ -283,7 +358,7 @@ html[data-focus-by="pointer"] .mira-shell .biome-pane.planet-card button:not(.ca
   /* With the browser bar showing, put the invitation directly under the guest line.
      Keep the story, facts and directory in the same scrolling rail. */
   @media (max-height: 380px) {
-    .biome-pane-content:has(.biome-banner-enter[hidden] + .biome-banner-meet:not([hidden])) {
+    .biome-pane-content:has(.biome-banner-actions[hidden] + .biome-banner-delete-confirm[hidden] + .biome-banner-meet:not([hidden])) {
       grid-auto-rows: max-content;
       .biome-banner-facts, .biome-banner-worlds { display: contents; }
       .biome-banner-title, .biome-banner-guest:not([hidden]) { margin-block-end: 0; }

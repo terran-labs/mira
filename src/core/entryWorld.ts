@@ -5,12 +5,22 @@
  */
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { params, worldNameSeed, worldSeed } from '../../shared/params'
-import { createdPublicRoom } from '../../shared/publicRooms'
+import { createdPublicRoom, exactPublicBase } from '../../shared/publicRooms'
 import { parallelRoomName } from '../net/parallel'
 import { applyPlanet, currentPlanet } from '../world/planets'
 import type { FirstVisit } from './firstVisit'
 import { joinRoom, namesItsOwnWorld, publicRoomFor, type PublicPreviews } from './publicWorlds'
-import { isDefaultRoom, roomFromQuery } from './roomAddress'
+import { canonicalRoom, isDefaultRoom, roomFromQuery } from './roomAddress'
+
+/**
+ * True when entering a saved world must open a fresh private room of its own rather than
+ * reusing `room`. Always true after leaving a previous world for the lobby, or whenever `room`
+ * is a public room. Only a friend's named room (e.g. `?room=party`) before leaving stays shared.
+ */
+export function savedWorldUsesPrivateRoom(room: string, started = false, leftWorld = false): boolean {
+  if (started && leftWorld) return true
+  return isDefaultRoom(room) || exactPublicBase(canonicalRoom(room)) !== null
+}
 
 interface EntryPage {
   query: URLSearchParams
@@ -53,7 +63,7 @@ export class EntryWorld {
     let asked = shell.room || roomFromQuery(query)
     // A saved world is the player's own: it opens in a parallel universe of itself (net/parallel.ts),
     // never a planet's public room, whose shared world would replace it.
-    if (!joined && isDefaultRoom(asked) && shell.enteringSavedWorld) asked = this.ownRoom()
+    if (!joined && savedWorldUsesPrivateRoom(asked) && shell.enteringSavedWorld) asked = this.ownRoom()
     // So does a link that names its world by seed with no room (a link shared before planets had
     // public worlds): it still shows the world it names.
     const seeded = !joined && isDefaultRoom(asked) && namesItsOwnWorld(query, seed)

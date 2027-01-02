@@ -35,6 +35,10 @@ export interface BiomeBannerDestination {
   enterLabel?: string
   /** Primary entry callback; when omitted, no entry button is shown. */
   enter?: () => void
+  /** Optional quiet delete action (e.g. saved worlds); asks once in place before deleting. */
+  remove?: () => boolean | void
+  /** Accessible name for the delete button (defaults to 'Delete saved world'). */
+  removeLabel?: string
   opener?: HTMLElement
   holdReveal?: (release: () => void) => boolean
 }
@@ -101,10 +105,17 @@ export class BiomeBanner {
   private readonly meet: HTMLButtonElement
   private readonly village: HTMLButtonElement
   private readonly newWorld: HTMLButtonElement
+  private readonly destinationActions: HTMLElement
   private readonly destinationEnter: HTMLButtonElement
   private readonly destinationEnterLabel: HTMLElement
   private readonly destinationEnterDetail: HTMLElement
+  private readonly destinationDelete: HTMLButtonElement
+  private readonly destinationDeleteConfirm: HTMLElement
+  private readonly destinationDeleteText: HTMLElement
+  private readonly destinationDeleteCancel: HTMLButtonElement
+  private readonly destinationDeleteGo: HTMLButtonElement
   private readonly destinationNote: HTMLElement
+  private confirmingDelete = false
   private readonly suggestion: HTMLElement
   private readonly emptyHint: HTMLElement
   private readonly scroller: HTMLElement
@@ -165,7 +176,17 @@ export class BiomeBanner {
         </section>
         <section class="biome-banner-worlds" aria-label="Worlds">
           <p class="biome-banner-note" hidden></p>
-          <button type="button" class="pc-enter biome-banner-enter" hidden><span><strong>Enter World</strong><small></small></span></button>
+          <div class="biome-banner-actions" hidden>
+            <button type="button" class="pc-enter biome-banner-enter" hidden><span><strong>Enter World</strong><small></small></span></button>
+            <button type="button" class="panel-action biome-banner-delete" hidden>Delete</button>
+          </div>
+          <div class="biome-banner-delete-confirm" role="group" aria-label="Confirm delete saved world" hidden>
+            <p></p>
+            <div class="biome-banner-delete-confirm-actions">
+              <button type="button" class="panel-action biome-banner-delete-cancel">Cancel</button>
+              <button type="button" class="panel-action biome-banner-delete-go is-danger">Delete</button>
+            </div>
+          </div>
           <button type="button" class="pc-enter biome-banner-meet" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="${PAW}"/></svg><span><strong>Start Beside Them</strong><small></small></span></button>
           <button type="button" class="pc-enter biome-banner-village" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="${DOME}"/></svg><span><strong>Return to Your Village</strong><small></small></span></button>
           <button type="button" class="pc-enter biome-banner-new"><span aria-hidden="true">+</span><span><strong>New World for Me</strong><small></small></span></button>
@@ -192,9 +213,15 @@ export class BiomeBanner {
     this.meet = banner.querySelector('.biome-banner-meet')!
     this.village = banner.querySelector('.biome-banner-village')!
     this.newWorld = banner.querySelector('.biome-banner-new')!
+    this.destinationActions = banner.querySelector('.biome-banner-actions')!
     this.destinationEnter = banner.querySelector('.biome-banner-enter')!
     this.destinationEnterLabel = this.destinationEnter.querySelector('strong')!
     this.destinationEnterDetail = this.destinationEnter.querySelector('small')!
+    this.destinationDelete = banner.querySelector('.biome-banner-delete')!
+    this.destinationDeleteConfirm = banner.querySelector('.biome-banner-delete-confirm')!
+    this.destinationDeleteText = this.destinationDeleteConfirm.querySelector('p')!
+    this.destinationDeleteCancel = this.destinationDeleteConfirm.querySelector('.biome-banner-delete-cancel')!
+    this.destinationDeleteGo = this.destinationDeleteConfirm.querySelector('.biome-banner-delete-go')!
     this.destinationNote = banner.querySelector('.biome-banner-note')!
     this.suggestion = this.newWorld.querySelector('small')!
     this.emptyHint = banner.querySelector('.biome-banner-empty')!
@@ -233,6 +260,23 @@ export class BiomeBanner {
       if (!action) return
       this.close(true, false)
       action()
+    }, listeners)
+    this.destinationDelete.addEventListener('click', () => {
+      if (!this.destination?.remove) return
+      if (this.confirmingDelete) {
+        this.cancelDeleteConfirm()
+        return
+      }
+      this.openDeleteConfirm()
+    }, listeners)
+    this.destinationDeleteCancel.addEventListener('click', () => {
+      this.cancelDeleteConfirm()
+    }, listeners)
+    this.destinationDeleteGo.addEventListener('click', () => {
+      const remove = this.destination?.remove
+      if (!this.confirmingDelete || !remove) return
+      this.resetDeleteConfirm()
+      if (remove() !== false) this.close(false, true)
     }, listeners)
     this.meet.addEventListener('click', () => { if (this.recipe) options.meet?.(this.recipe) }, listeners)
     this.village.addEventListener('click', () => { if (this.recipe) options.village?.(this.recipe, this.rows) }, listeners)
@@ -403,13 +447,16 @@ export class BiomeBanner {
     this.retirePane()
     this.mode = 'directory'
     this.destination = invite
+    this.resetDeleteConfirm()
     this.element.classList?.remove('is-destination')
+    if (this.destinationActions) this.destinationActions.hidden = !invite
     if (this.destinationEnter) {
       this.destinationEnter.hidden = !invite
       this.destinationEnter.classList.toggle('pc-enter', !!invite)
       this.destinationEnterLabel.textContent = invite?.enterLabel ?? ''
       this.destinationEnterDetail.textContent = invite?.detail ?? ''
     }
+    if (this.destinationDelete) this.destinationDelete.hidden = true
     if (this.destinationNote) {
       this.destinationNote.hidden = true
       this.destinationNote.textContent = ''
@@ -453,6 +500,7 @@ export class BiomeBanner {
     this.retirePane()
     this.mode = 'destination'
     this.destination = destination
+    this.resetDeleteConfirm()
     this.element.classList.add('is-destination')
     this.resetDirectory()
     this.recipe = cleanRecipeId(destination.recipe) ?? undefined
@@ -474,13 +522,61 @@ export class BiomeBanner {
     this.destinationNote.textContent = note
     this.destinationNote.hidden = !note
     const hasEnter = typeof destination.enter === 'function'
+    const hasRemove = typeof destination.remove === 'function'
+    if (this.destinationActions) this.destinationActions.hidden = !hasEnter && !hasRemove
     this.destinationEnter.hidden = !hasEnter
     this.destinationEnter.classList.toggle('pc-enter', hasEnter)
     this.destinationEnterLabel.textContent = destination.enterLabel ?? 'Enter World'
     this.destinationEnterDetail.textContent = destination.detail ?? ''
+    if (this.destinationDelete) {
+      this.destinationDelete.hidden = !hasRemove
+      this.destinationDelete.setAttribute('aria-label', destination.removeLabel ?? 'Delete saved world')
+      this.destinationDelete.setAttribute('aria-expanded', 'false')
+    }
     this.revealOpen(first, destination.holdReveal)
-    const focusTarget = hasEnter ? this.destinationEnter : this.element.querySelector<HTMLButtonElement>('.card-close')!
+    const focusTarget = hasEnter ? this.destinationEnter : hasRemove && this.destinationDelete ? this.destinationDelete : this.element.querySelector<HTMLButtonElement>('.card-close')!
     focusTarget.focus({ preventScroll: true })
+  }
+
+  private openDeleteConfirm(): void {
+    const name = this.destination?.name?.trim()
+    this.confirmingDelete = true
+    if (this.destinationDelete) {
+      this.destinationDelete.setAttribute('aria-expanded', 'true')
+      this.destinationDelete.classList?.add('is-armed')
+    }
+    if (this.destinationDeleteText) {
+      this.destinationDeleteText.textContent = name
+        ? `Delete ${name} from this device? This cannot be undone.`
+        : 'Delete this saved world from this device? This cannot be undone.'
+    }
+    if (this.destinationDeleteGo) {
+      this.destinationDeleteGo.setAttribute('aria-label', name ? `Confirm delete ${name}` : 'Confirm delete saved world')
+    }
+    if (this.destinationDeleteConfirm) {
+      this.destinationDeleteConfirm.hidden = false
+      this.destinationDeleteConfirm.scrollIntoView?.({ block: 'nearest' })
+    }
+    this.destinationDeleteCancel?.focus({ preventScroll: true })
+  }
+
+  private resetDeleteConfirm(): void {
+    this.confirmingDelete = false
+    if (this.destinationDelete) {
+      this.destinationDelete.setAttribute('aria-expanded', 'false')
+      this.destinationDelete.classList?.remove('is-armed')
+    }
+    if (this.destinationDeleteConfirm) this.destinationDeleteConfirm.hidden = true
+  }
+
+  /** Cancel an open inline delete confirmation and return focus to Delete. Returns true if one was open. */
+  cancelDeleteConfirm(): boolean {
+    if (!this.confirmingDelete) return false
+    this.resetDeleteConfirm()
+    if (this.destinationDelete && !this.destinationDelete.hidden) {
+      this.destinationDelete.focus({ preventScroll: true })
+    }
+    return true
   }
 
   private revealPane(): void {
@@ -615,10 +711,13 @@ export class BiomeBanner {
     this.destination = undefined
     this.recipe = undefined
     this.opener = undefined
+    this.resetDeleteConfirm()
+    if (this.destinationActions) this.destinationActions.hidden = true
     if (this.destinationEnter) {
       this.destinationEnter.hidden = true
       this.destinationEnter.classList?.remove('pc-enter')
     }
+    if (this.destinationDelete) this.destinationDelete.hidden = true
     if (this.destinationNote) {
       this.destinationNote.hidden = true
       this.destinationNote.textContent = ''
