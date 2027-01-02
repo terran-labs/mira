@@ -154,9 +154,12 @@ export function cyberAxleAnchors(frame: LinkageFrame, z: number, restOverride?: 
   const rest = restOverride !== undefined && Number.isFinite(restOverride) ? restOverride : frame.restHubY - frame.ground
   const wallX = Math.max(0.32, frame.wall - (frame.bajaHardware ? 0.08 : 0.02))
   const chassisSeatY = bellyY + 0.05
-  const lowerInY = Math.min(bellyY - 0.05, rest + (frame.bajaHardware ? 0.055 : -0.08))
-  const diffY = Math.min(bellyY - 0.01, rest + 0.01)
-  const rackY = lowerInY + 0.075
+  // Seat every inboard subframe pivot cleanly below the recessed axle-bay ceiling (`bellyY`)
+  // so lower wishbones, rear H-arms, EDMs, and steering racks/RWS actuators never slice through
+  // the belly pan or skid plates at full compression, ride height, full droop, or full steer lock.
+  const lowerInY = Math.min(bellyY - 0.055, rest + (frame.bajaHardware ? 0.055 : -0.08))
+  const diffY = Math.min(bellyY - 0.015, rest + 0.01)
+  const rackY = Math.min(bellyY - 0.020, lowerInY + 0.055)
   const upperInY = frame.bajaHardware ? lowerInY + 0.252 : Math.min(bellyY + 0.22, Math.max(bellyY - 0.02, rest + 0.16))
   const shockTopY = frame.bajaHardware ? archTopY - 0.12 : Math.min(archTopY - 0.08, Math.max(bellyY + 0.24, rest + 0.42))
   const diffHalfX = Math.min(0.28, wallX * 0.52)

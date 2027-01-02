@@ -140,18 +140,18 @@ function layoutFor(config: number): UnderbodyLayout {
       bayY: 0.312,
       bayHalfX: 0.515,
       axles: [-CYBER_FRONT, CYBER_REAR],
-      // Sweeps smoothly from front axle subframe forward up into Standard's lower chin bumper.
+      // Stops strictly ahead of front suspension bay (-1.963 - 0.33 = -2.29) for zero arm/tie-rod/CV clip.
       frontSkid: [
-        [-2.20, 0.305], [-2.52, 0.282], [-2.70, 0.315],
-        [-2.68, 0.340], [-2.50, 0.312], [-2.20, 0.326],
+        [-2.30, 0.305], [-2.54, 0.285], [-2.70, 0.318],
+        [-2.68, 0.340], [-2.52, 0.312], [-2.30, 0.326],
       ],
-      frontSkidHalfX: 0.48,
-      // Sweeps cleanly aft from rear axle bay toward departure diffuser, staying below rear thruster bells.
+      frontSkidHalfX: 0.45,
+      // Starts strictly behind rear suspension bay (+1.672 + 0.36 = +2.03) and below rear thruster bells.
       rearSkid: [
-        [2.02, 0.325], [2.46, 0.368], [2.62, 0.402],
-        [2.60, 0.422], [2.43, 0.388], [2.02, 0.346],
+        [2.05, 0.328], [2.46, 0.368], [2.62, 0.402],
+        [2.60, 0.422], [2.43, 0.388], [2.05, 0.348],
       ],
-      rearSkidHalfX: 0.50,
+      rearSkidHalfX: 0.46,
       bellyPorts: CYBER_THRUSTER_SPEC.lift.map(p => ({ x: p.x, z: p.z, r: p.r + 0.04 })),
     }
   }
@@ -162,44 +162,82 @@ function layoutFor(config: number): UnderbodyLayout {
     return {
       panY: 0.343 * sy,
       panHalfX: 0.52 * sx,
-      panZ: [-1.36, 1.02],
-      bayY: 0.343 * sy,
+      panZ: [-1.30, 1.02],
+      bayY: 0.425 * sy,
       bayHalfX: 0.52 * sx,
       axles: [-2.061, 1.6325, 2.8325],
+      // Strictly ahead of front axle (-2.061 - 0.36 = -2.42) and tucked inside Gigacasting rails for zero Leviathan droop/lock clip.
       frontSkid: [
-        [zCarry(-2.22), 0.340 * sy], [zCarry(-2.50), 0.330 * sy], [zCarry(-2.70), 0.405 * sy],
-        [zCarry(-2.68), 0.428 * sy], [zCarry(-2.48), 0.354 * sy], [zCarry(-2.22), 0.362 * sy],
+        [-2.42, 0.355 * sy], [zCarry(-2.54), 0.342 * sy], [zCarry(-2.70), 0.408 * sy],
+        [zCarry(-2.68), 0.430 * sy], [zCarry(-2.52), 0.366 * sy], [-2.42, 0.378 * sy],
       ],
-      frontSkidHalfX: 0.48 * sx,
+      frontSkidHalfX: 0.44 * sx,
+      // Strictly behind trailing tandem rear axle (+2.8325 + 0.48 = +3.32).
       rearSkid: [
-        [3.38, 0.365 * sy], [3.68, 0.408 * sy], [3.84, 0.460 * sy],
-        [3.82, 0.482 * sy], [3.65, 0.432 * sy], [3.38, 0.388 * sy],
+        [3.34, 0.375 * sy], [3.68, 0.415 * sy], [3.84, 0.462 * sy],
+        [3.82, 0.484 * sy], [3.65, 0.438 * sy], [3.34, 0.398 * sy],
       ],
-      rearSkidHalfX: 0.48 * sx,
+      rearSkidHalfX: 0.44 * sx,
       bellyPorts: [],
     }
   }
-  // Behemoth (knobby) & Tracks share the off-road chassis pan (bottom at y = 0.343).
+  // Behemoth (knobby) & Tracks share the off-road chassis pan (mid bottom 0.343, recessed axle bays at 0.425).
   const baja = config === CYBER_CONFIG.knobby
   const wallHalf = baja ? BAJA_TUB_X - 0.015 : 0.485
   return {
     panY: 0.343,
     panHalfX: wallHalf,
-    panZ: baja ? [-1.28, 1.14] : [-0.94, 0.78],
-    bayY: 0.343,
+    panZ: baja ? [-1.26, 1.12] : [-0.94, 0.78],
+    bayY: 0.425,
     bayHalfX: wallHalf,
     axles: [-1.924, 1.776],
+    // Strictly ahead of front axle (-1.924 - 0.36 = -2.28) and tucked inside subframe clevises.
     frontSkid: [
-      [-2.20, 0.338], [-2.47, 0.332], [-2.69, 0.405],
-      [-2.67, 0.427], [-2.45, 0.356], [-2.20, 0.360],
+      [-2.29, 0.345], [-2.48, 0.338], [-2.69, 0.406],
+      [-2.67, 0.428], [-2.46, 0.362], [-2.29, 0.368],
     ],
-    frontSkidHalfX: Math.min(wallHalf, 0.47),
+    frontSkidHalfX: Math.min(wallHalf - 0.02, 0.44),
+    // Strictly behind rear axle (+1.776 + 0.38 = +2.16).
     rearSkid: [
-      [2.16, 0.340], [2.46, 0.346], [2.72, 0.398],
-      [2.70, 0.420], [2.44, 0.370], [2.16, 0.364],
+      [2.18, 0.348], [2.46, 0.352], [2.72, 0.398],
+      [2.70, 0.420], [2.44, 0.376], [2.18, 0.370],
     ],
-    rearSkidHalfX: Math.min(wallHalf, 0.46),
+    rearSkidHalfX: Math.min(wallHalf - 0.02, 0.44),
     bellyPorts: [],
+  }
+}
+
+export interface CyberUnderbodyClearanceZones {
+  readonly frontSkid: T.Box3
+  readonly rearSkid: T.Box3
+  readonly batteryPan: T.Box3
+  readonly bayCeilingY: number
+}
+
+/** Exact body-frame bounding zones of the front/rear aluminum bash skid shields and structural battery pan (for clearance tests). */
+export function cyberUnderbodyZones(config: number, ground: number): CyberUnderbodyClearanceZones {
+  const L = layoutFor(config)
+  const boxOf = (profile: readonly (readonly [z: number, y: number])[], halfX: number): T.Box3 => {
+    let minZ = Infinity, maxZ = -Infinity, minY = Infinity, maxY = -Infinity
+    for (const [z, y] of profile) {
+      if (z < minZ) minZ = z
+      if (z > maxZ) maxZ = z
+      if (y < minY) minY = y
+      if (y > maxY) maxY = y
+    }
+    return new T.Box3(
+      new T.Vector3(-(halfX + 0.022), minY - ground - 0.006, minZ),
+      new T.Vector3(halfX + 0.022, maxY - ground + 0.008, maxZ),
+    )
+  }
+  return {
+    frontSkid: boxOf(L.frontSkid, L.frontSkidHalfX),
+    rearSkid: boxOf(L.rearSkid, L.rearSkidHalfX),
+    batteryPan: new T.Box3(
+      new T.Vector3(-L.panHalfX, L.panY - ground - 0.015, L.panZ[0]),
+      new T.Vector3(L.panHalfX, L.panY - ground + 0.095, L.panZ[1]),
+    ),
+    bayCeilingY: L.bayY - ground,
   }
 }
 

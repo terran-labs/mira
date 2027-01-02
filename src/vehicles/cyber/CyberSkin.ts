@@ -933,7 +933,11 @@ export class CyberSkin implements BuggySkin {
       ground: this.shape.ground,
       joint: tracks ? 0.21 : bajaHardware ? 0.31 : knobby ? 0.14 : six ? this.shape.tyreHalfWidth + 0.07 : 0.11,
       steeredUpright: bajaHardware || six,
-      bellyY: this.config === CYBER_CONFIG.standard ? 0.32 - this.shape.ground : six ? -0.285 : -0.23,
+      bellyY: this.config === CYBER_CONFIG.standard
+        ? 0.312 - this.shape.ground
+        : six
+          ? 0.425 * LEVIATHAN_CARRY.elements[5] - this.shape.ground
+          : 0.425 - this.shape.ground,
       archTopY: this.config === CYBER_CONFIG.standard ? 0.963 - this.shape.ground : six ? 0.50 : 0.40,
       hubInset: tracks ? 0.16 : 0.04,
       hubZ: this.shape.hub.z,

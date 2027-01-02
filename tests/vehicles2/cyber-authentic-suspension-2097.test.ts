@@ -23,6 +23,7 @@ import {
   cyberWheelLinkPoints,
 } from '../../src/vehicles/cyber/cyberLinkages'
 import { LINK_SURFACE } from '../../src/vehicles/cyber/cyberLinkageShapes'
+import { cyberUnderbodyZones } from '../../src/vehicles/cyber/cyberUnderbody'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
 import { roleOf } from '../../src/vehicles/skins/showroom'
 import { loadTrackPod } from '../../src/vehicles/trackPod'
@@ -218,6 +219,134 @@ describe('Authentic Cybertruck underbody & suspension architecture (#2097)', () 
         const norArr = linkages.mesh.geometry.getAttribute('normal').array
         for (let i = 0; i < posArr.length; i++) expect(Number.isFinite(posArr[i])).toBe(true)
         for (let i = 0; i < norArr.length; i++) expect(Number.isFinite(norArr[i])).toBe(true)
+      } finally {
+        skin.dispose()
+      }
+    },
+  )
+
+  it.each(configs)(
+    'clears front/rear skid plates and battery belly pan with zero interpenetration on $name across (compression, ride, full droop) x (straight, full left/right lock)',
+    async ({ name, id }) => {
+      const spec = cyberBuildFor(id)
+      const [[base, delta, wheelSource], pod] = await Promise.all([
+        loadCyberShape(id),
+        id === CYBER_CONFIG.tracks ? loadTrackPod() : null,
+      ])
+      const skin = new CyberSkin(spec.wheels, spec.shape, id)
+      try {
+        skin.attachGlbAssets(base, pod ?? wheelSource!, delta)
+        const linkages = skin.currentLinkages!
+        const frame = linkages.activeFrame
+        const zones = cyberUnderbodyZones(id, spec.shape.ground)
+        const lod0 = skin.object.getObjectByName('cyber-lod0')!
+        lod0.updateWorldMatrix(true, true)
+
+        const segmentHitsBox = (a: T.Vector3, b: T.Vector3, box: T.Box3, pad = 0): boolean => {
+          const expanded = box.clone().expandByScalar(pad)
+          const dir = b.clone().sub(a)
+          const len = dir.length()
+          if (len < 1e-6) return expanded.containsPoint(a)
+          dir.multiplyScalar(1 / len)
+          const ray = new T.Ray(a, dir)
+          const hit = ray.intersectBox(expanded, new T.Vector3())
+          return hit !== null && hit.distanceTo(a) <= len
+        }
+
+        const maxFrontRad = T.MathUtils.degToRad(spec.maxSteerDeg)
+        const maxRearRad = T.MathUtils.degToRad(spec.rearSteerDeg)
+        const drops = [
+          { label: 'compression', frac: 0.0 },
+          { label: 'ride', frac: 0.5 },
+          { label: 'full droop', frac: 1.5 },
+        ] as const
+        const locks = [
+          { label: 'straight', sign: 0 },
+          { label: 'left lock', sign: 1 },
+          { label: 'right lock', sign: -1 },
+        ] as const
+
+        const m = new T.Matrix4()
+        const hub = new T.Vector3()
+        const n = spec.wheels.length
+
+        for (const d of drops) {
+          for (const lk of locks) {
+            const restY = spec.restHubY
+            const bumpY = restY + spec.travel / 2
+            const drop = spec.travel * d.frac
+            skin.setSuspensionRestY(restY)
+
+            for (let i = 0; i < n; i++) {
+              const w = spec.wheels[i]
+              const steer = w.front ? lk.sign * maxFrontRad : -lk.sign * maxRearRad * w.steerShare
+              const z = -w.axle * spec.chassis.wheel.z
+              const clampedY = Math.min(bumpY - drop, skin.maxHubY(i, z))
+              hub.set(w.side * spec.chassis.wheel.x, clampedY, z)
+              skin.setWheel(i, hub, steer, 0)
+
+              const k = i * CYBER_ARMS_PER_WHEEL
+              const s = i * CYBER_SHAFTS_PER_WHEEL
+              const lowerFore = rodEnds((linkages.getArmMatrixAt(k + 0, m), m))
+              const lowerAft = rodEnds((linkages.getArmMatrixAt(k + 1, m), m))
+              const shockBar = rodEnds((linkages.getArmMatrixAt(k + 2, m), m))
+              const upperFore = rodEnds((linkages.getArmMatrixAt(k + 3, m), m))
+              const upperAft = rodEnds((linkages.getArmMatrixAt(k + 4, m), m))
+              const cvShaft = rodEnds((linkages.getShaftMatrixAt(s + 0, m), m))
+              const tieRod = rodEnds((linkages.getShaftMatrixAt(s + 2, m), m))
+              const strut = rodEnds((linkages.getShockMatrixAt(i, m), m))
+              const tag = `${name} ${d.label} ${lk.label} wheel ${i}`
+
+              const links = [
+                ['lowerFore', lowerFore],
+                ['lowerAft', lowerAft],
+                ['shockBar', shockBar],
+                ['upperFore', upperFore],
+                ['upperAft', upperAft],
+                ['cvShaft', cvShaft],
+                ['tieRod', tieRod],
+                ['strut', strut],
+              ] as const
+
+              // Zero intersection with front aluminum bash skid, rear bash skid, or structural battery belly pan.
+              for (const [partName, seg] of links) {
+                expect(segmentHitsBox(seg.a, seg.b, zones.frontSkid), `${tag} ${partName} vs frontSkid`).toBe(false)
+                expect(segmentHitsBox(seg.a, seg.b, zones.rearSkid), `${tag} ${partName} vs rearSkid`).toBe(false)
+                expect(segmentHitsBox(seg.a, seg.b, zones.batteryPan), `${tag} ${partName} vs batteryPan`).toBe(false)
+              }
+
+              // Steering rack/RWS actuator & EDM sit cleanly below the recessed axle-bay ceiling (never buried inside the belly floor).
+              const expected = cyberWheelLinkPoints(frame, w.side, hub, steer, restY)
+              expect(expected.axle.lowerInY, `${tag} lowerInY below bay ceiling`).toBeLessThan(zones.bayCeilingY - 0.04)
+              expect(expected.axle.diffY, `${tag} EDM below bay ceiling`).toBeLessThan(zones.bayCeilingY - 0.01)
+              expect(expected.axle.rackY, `${tag} rack/RWS below bay ceiling`).toBeLessThan(zones.bayCeilingY - 0.015)
+
+              // Live raycast against the assembled `cyber-lod0` body mesh on procedural variants
+              // (Behemoth, Tracks, Leviathan 6x6) proves zero clipping through skid plates or belly pan:
+              // - At full droop (floating/underwater), the full exposed link span clears every hull triangle.
+              // - At ride & compression, everything outboard of the inner wheel-tub wall clears every hull triangle.
+              if (id !== CYBER_CONFIG.standard) {
+                const tubLimit = frame.wall + 0.02
+                for (const [partName, seg] of [['lowerFore', lowerFore], ['lowerAft', lowerAft], ['cvShaft', cvShaft], ['tieRod', tieRod]] as const) {
+                  let tStart = 0.12
+                  if (d.label !== 'full droop') {
+                    const ax = Math.abs(seg.a.x), bx = Math.abs(seg.b.x)
+                    if (bx <= tubLimit) continue
+                    if (ax < tubLimit) tStart = Math.max(tStart, (tubLimit - ax) / (bx - ax) + 0.02)
+                  }
+                  if (tStart >= 0.88) continue
+                  const p0 = seg.a.clone().lerp(seg.b, tStart)
+                  const p1 = seg.a.clone().lerp(seg.b, 0.90)
+                  const dir = p1.clone().sub(p0)
+                  const len = dir.length()
+                  if (len < 1e-4) continue
+                  const hits = new T.Raycaster(p0, dir.multiplyScalar(1 / len), 0, len).intersectObject(lod0, true)
+                  expect(hits, `${tag} ${partName} raycast vs mounted cyber-lod0 body`).toHaveLength(0)
+                }
+              }
+            }
+          }
+        }
       } finally {
         skin.dispose()
       }

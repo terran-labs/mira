@@ -241,7 +241,21 @@ function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
     }
   }
   const panWidth = baja ? 2 * BAJA_TUB_X : f.tracks ? 0.996 : 1.1
-  kit.box(dark, [panWidth, 5.12, 0.108], [0, -0.028, 0.397], 0, [0, 0, 0], 0)
+  // Sculpt the underbody floor with real recessed axle-bay suspension pockets (#2097):
+  // - Central structural battery pack tray sits flush at z = 0.343..0.451 between the wheel wells.
+  // - Front & rear axle bays recess upward to z = 0.425..0.475 so lower wishbones, rear H-arms,
+  //   CV half-shafts, tie-rods, and steering actuators articulate through full bump/droop/lock
+  //   with ZERO pan or skid-plate intersection while keeping the cabin/trunk completely sealed.
+  const midRear = f.six ? -0.78 : -1.16
+  const midFore = f.six ? 1.28 : 1.32
+  kit.box(dark, [panWidth, midFore - midRear, 0.108], [0, (midFore + midRear) * 0.5, 0.397], 0, [0, 0, 0], 0)
+  // Front & rear recessed axle-bay ceilings sealing the Gigacasting cradles cleanly overhead.
+  const frontBayStart = midFore
+  const frontBayEnd = 2.53
+  kit.box(dark, [panWidth, frontBayEnd - frontBayStart, 0.056], [0, (frontBayStart + frontBayEnd) * 0.5, 0.453], 0, [0, 0, 0], 0)
+  const rearBayStart = -2.59
+  const rearBayEnd = midRear
+  kit.box(dark, [panWidth, rearBayEnd - rearBayStart, 0.056], [0, (rearBayStart + rearBayEnd) * 0.5, 0.453], 0, [0, 0, 0], 0)
   // Inboard walls close the wheel tubs on the linkage seat line.
   for (const [a, b, h] of [
     // The tandem wheel tub sits below the aft end of the solar cassette.
