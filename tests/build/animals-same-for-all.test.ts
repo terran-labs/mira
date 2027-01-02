@@ -47,12 +47,18 @@ async function buildPlanet(planet: string, seed: number) {
   const base = sharedTerrain(seed, currentTerrainSettings())
   const plain = await visitorGround(), sea = worldLavaAltitude.value, leads = new LeadKeeper()
   leads.sync(plain, 1, planet === 'ice')
-  // Mars gives up its canyon landing once somebody has built there, and then lays its scenery on the ground without one.
-  const made = plain.riftStart ? openGround(structuredClone(base)) : plain
   /** Every version of it holds the same made one, as in the game. */
-  const withPiece = (piece: KeepOut): TerrainData => {
+  const shaped = (piece: KeepOut, made: TerrainData) => {
     const data = shapeOpenGround(base, { scatterKeepOut: [piece] }, made)
     finishRift(data, sea)
+    return data
+  }
+  // Mars gives up its canyon landing once somebody has built there. Who was there before still holds the made world with the
+  // landing. Who arrives now is sent one that never had it.
+  const neverLanded = plain.riftStart && openGround(structuredClone(base)), arrivals = new Map<TerrainData, TerrainData>()
+  const withPiece = (piece: KeepOut): TerrainData => {
+    const data = shaped(piece, plain)
+    if (neverLanded) arrivals.set(data, shaped(piece, neverLanded))
     return data
   }
   const water = (x: number, z: number, of: TerrainData) => lavaSurfaceAt(of.lava, wrapCoord(x, of.size), wrapCoord(z, of.size), sea)
@@ -80,7 +86,7 @@ async function buildPlanet(planet: string, seed: number) {
       ...plantsOf(sampler),
     } as WorldFaunaContext
   }
-  const built = { plain, withPiece, context, first: undefined as Map<string, unknown> | undefined }
+  const built = { plain, withPiece, arrivals, context, first: undefined as Map<string, unknown> | undefined }
   return built
 }
 
@@ -103,7 +109,8 @@ async function planetOf(planet: string, seed: number) {
 type World = Awaited<ReturnType<typeof buildPlanet>>
 
 /** What each family does for somebody who arrives in this world now. */
-function arrive({ context }: World, data: TerrainData) {
+function arrive({ context, arrivals }: World, standing: TerrainData) {
+  const data = arrivals.get(standing) ?? standing
   const cast = createCast(context(new NotingSampler(data), new THREE.Scene()))!, theirs = rounds(cast)
   cast.dispose()
   return theirs
