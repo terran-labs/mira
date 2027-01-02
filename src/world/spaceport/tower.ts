@@ -13,19 +13,25 @@ const deck = STAND + 1
 
 /** Mechazilla Tower Vehicle/Cargo Elevator & Crew/Cargo Access Arm (CAA) geometry constants (tower-local metres). */
 export const ELEVATOR_X = 13.4
-export const ELEVATOR_Z = -16.5
+/** Aligned flush with the Mechazilla lattice mast (rear = -23.5, front = -15.5) so the upper landing clears the CAA cleanly. */
+export const ELEVATOR_Z = -19.5
 export const ELEVATOR_SHAFT_HALF_W = 4.25
 export const ELEVATOR_SHAFT_HALF_L = 5.25
 export const ELEVATOR_CROWN_Y = 43.2
 export const CAA_DECK_Y = 35.5
-export const CAA_HINGE_X = 7.6
-export const CAA_HINGE_Z = -10.2
+/** Upper Crew/Cargo Transfer Vestibule bounds along local Z (meets elevator +Z exit at -14.7 with 8.2 m of exit runway). */
+export const VESTIBULE_MIN_Z = -14.7
+export const VESTIBULE_MAX_Z = -6.5
+export const VESTIBULE_Z = (VESTIBULE_MIN_Z + VESTIBULE_MAX_Z) * 0.5
+export const VESTIBULE_DEPTH = VESTIBULE_MAX_Z - VESTIBULE_MIN_Z
+export const CAA_HINGE_X = 7.0
+export const CAA_HINGE_Z = VESTIBULE_MAX_Z
 export const CAA_WIDTH = 5.2
-export const CAA_LENGTH = 10.65
+export const CAA_LENGTH = Math.hypot(4.55 - CAA_HINGE_X, 0 - CAA_HINGE_Z)
 /** Angle from tower local +Z toward Starship upper boarding hatch at (-padSide * 4.55, CAA_DECK_Y, 0). */
 export const CAA_DEPLOY_ANGLE = Math.atan2(4.55 - CAA_HINGE_X, 0 - CAA_HINGE_Z)
-/** Stowed angle swinging outward into the open plaza away from Starship & elevator shaft before ignition. */
-export const CAA_STOW_OFFSET = 1.15
+/** Stowed angle swinging outward into the open plaza ahead of the upper transfer vestibule and clear of Starship before ignition. */
+export const CAA_STOW_OFFSET = 1.32
 export const QD_ARM_Y = 22.0
 export const QD_HINGE_X = 6.2
 export const QD_HINGE_Z = -13.5
@@ -157,15 +163,15 @@ function elevatorShaft(m: Metalwork, detail: Detail, inboardSign: number, skirtY
     m.wheel(cx + hw - .5, topY + 1.15, cz, detail === 'near' ? 16 : 10)
   }
 
-  // Fixed upper Crew/Cargo Transfer Vestibule meeting the elevator +Z exit cleanly (z = -11.7..-8.0) and linking to CAA hinge.
-  const vestMinX = inboardSign > 0 ? CAA_HINGE_X - 2.2 : cx - hw - .2
-  const vestMaxX = inboardSign > 0 ? cx + hw + .2 : -(CAA_HINGE_X - 2.2)
+  // Fixed upper Crew/Cargo Transfer Vestibule meeting the elevator +Z exit cleanly (z = -14.7..-6.5) and linking to CAA hinge.
+  const vestMinX = inboardSign > 0 ? CAA_HINGE_X - CAA_WIDTH * .5 : cx - hw - .2
+  const vestMaxX = inboardSign > 0 ? cx + hw + .2 : -(CAA_HINGE_X - CAA_WIDTH * .5)
   const vestMidX = (vestMinX + vestMaxX) * .5
   const vestW = vestMaxX - vestMinX
-  const vestZ = -9.85
-  m.box('iron', [vestMidX, CAA_DECK_Y - .45, vestZ], [vestW, .9, 3.7])
+  const vestZ = VESTIBULE_Z
+  m.box('iron', [vestMidX, CAA_DECK_Y - .45, vestZ], [vestW, .9, VESTIBULE_DEPTH])
   if (!far) {
-    m.box('satin', [vestMidX, CAA_DECK_Y - .02, vestZ], [vestW - .3, .06, 3.4])
+    m.box('satin', [vestMidX, CAA_DECK_Y - .02, vestZ], [vestW - .3, .06, VESTIBULE_DEPTH - .3])
     // Leave the CAA swing-arm boarding entry (around inboardSign * CAA_HINGE_X, width CAA_WIDTH) open;
     // rail only the outer elevator overlook side along +Z so vehicles drive smoothly onto the CAA bridge.
     const railMinX = inboardSign > 0 ? CAA_HINGE_X + CAA_WIDTH * .5 + .2 : vestMinX
@@ -173,8 +179,8 @@ function elevatorShaft(m: Metalwork, detail: Detail, inboardSign: number, skirtY
     const railW = railMaxX - railMinX
     if (railW > .4) {
       const railMidX = (railMinX + railMaxX) * .5
-      m.box('warm', [railMidX, CAA_DECK_Y + .52, vestZ + 1.75], [railW, .14, .14])
-      m.box('frame', [railMidX, CAA_DECK_Y + .25, vestZ + 1.78], [railW, .65, .22])
+      m.box('warm', [railMidX, CAA_DECK_Y + .52, VESTIBULE_MAX_Z - .1], [railW, .14, .14])
+      m.box('frame', [railMidX, CAA_DECK_Y + .25, VESTIBULE_MAX_Z - .07], [railW, .65, .22])
     }
   }
   // Ground elevator pit concrete pad buried to footY (top offset at y = -0.025 m to prevent Z-fighting with blast apron at y = 0).
@@ -219,7 +225,7 @@ function frame(detail: Detail, ground: Ground, padSide: number) {
   const far = detail === 'far', n = far ? 20 : detail === 'near' ? 72 : 40
   let lowestGround = 0
   for (const gx of [-18, -8, 0, 8, 18]) {
-    for (const gz of [-24, -12, 0, 8]) {
+    for (const gz of [-25, -18, -12, 0, 8]) {
       lowestGround = Math.min(lowestGround, ground(gx, gz))
     }
   }
@@ -283,13 +289,13 @@ export function buildAccessArm(detail: Detail = 'middle') {
     m.box('frame', [s * (hw - .16), .42, len * .5], [.32, .84, len])
     if (!far) {
       m.box('ice', [s * (hw - .28), .68, len * .5], [.08, .14, len - .6])
-      for (let z = 2.4; z <= len - 2; z += 3.2) {
+      for (let z = 2.2; z <= len - 1.4; z += 2.6) {
         m.box('iron', [s * (hw - .16), 2.45, z], [.24, 4.1, .24])
       }
     }
   }
   if (!far) {
-    for (let z = 2.4; z <= len - 2; z += 3.2) {
+    for (let z = 2.2; z <= len - 1.4; z += 2.6) {
       m.box('iron', [0, 4.52, z], [CAA_WIDTH, .26, .26])
       m.box('warm', [0, 4.35, z], [CAA_WIDTH - 1.2, .1, .16])
     }

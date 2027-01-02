@@ -54,11 +54,97 @@ export function addWheelSurface(world: RAPIER.World, body: RAPIER.RigidBody, poi
   world.createCollider(hull.setSensor(true).setDensity(0).setCollisionGroups(WHEEL_SURFACE), body)
 }
 
+/** Linear point velocity of a supporting surface (world space, m/s). */
+export interface SurfaceVelocity {
+  x: number
+  y: number
+  z: number
+}
+
+interface SurfaceMotion {
+  vx: number
+  vy: number
+  vz: number
+  wx: number
+  wy: number
+  wz: number
+}
+
+/**
+ * Live world-space motion registered by kinematic moving surfaces (spaceport tower lifts,
+ * HLS flank winch lift, retractable access bridges) that move via `setNextKinematicTranslation`
+ * / `setNextKinematicRotation`. Keeps wheel/pad dampers locked to the exact deck velocity on
+ * the same fixed tick without conflicting with ice floes (`Vehicle.movingGround`).
+ */
+const surfaceMotions = new WeakMap<RAPIER.RigidBody, SurfaceMotion>()
+
+export function setSurfaceVelocity(
+  body: RAPIER.RigidBody | null | undefined,
+  vx: number,
+  vy: number,
+  vz: number,
+  wx = 0,
+  wy = 0,
+  wz = 0,
+): void {
+  if (!body) return
+  let m = surfaceMotions.get(body)
+  if (!m) {
+    m = { vx, vy, vz, wx, wy, wz }
+    surfaceMotions.set(body, m)
+    return
+  }
+  m.vx = vx; m.vy = vy; m.vz = vz
+  m.wx = wx; m.wy = wy; m.wz = wz
+}
+
+export function clearSurfaceVelocity(body: RAPIER.RigidBody | null | undefined): void {
+  if (body) surfaceMotions.delete(body)
+}
+
 /** Only chassis contacts need a second body. Moving terrain already has its own reference frame. */
 export function supportingVehicle(collider: RAPIER.Collider | null): RAPIER.RigidBody | null {
   if (!collider) return null
   const membership = (collider.collisionGroups?.() ?? 0) >>> 16
   return membership === GROUP_VEHICLE ? collider.parent() : null
+}
+
+/**
+ * World-space linear velocity of the supporting surface at `point`.
+ * Handles both supporting vehicles (dynamic or kinematic `GROUP_VEHICLE` bodies) and
+ * registered kinematic platforms (elevators, cargo lifts, swing bridges) with zero allocations.
+ * Returns false (and zeroes `out`) for stationary terrain or ice floes (`Vehicle.movingGround`).
+ */
+export function supportingSurfaceVelocity(
+  collider: RAPIER.Collider | null,
+  point: { x: number; y: number; z: number },
+  out: SurfaceVelocity,
+  vehicleTarget?: RAPIER.RigidBody | null,
+): boolean {
+  const target = vehicleTarget !== undefined ? vehicleTarget : supportingVehicle(collider)
+  if (target) {
+    const v = target.velocityAtPoint(point)
+    out.x = v.x; out.y = v.y; out.z = v.z
+    return true
+  }
+  const parent = collider?.parent?.() ?? null
+  if (parent) {
+    const m = surfaceMotions.get(parent)
+    if (m) {
+      if (m.wx !== 0 || m.wy !== 0 || m.wz !== 0) {
+        const t = parent.translation()
+        const rx = point.x - t.x, ry = point.y - t.y, rz = point.z - t.z
+        out.x = m.vx + m.wy * rz - m.wz * ry
+        out.y = m.vy + m.wz * rx - m.wx * rz
+        out.z = m.vz + m.wx * ry - m.wy * rx
+      } else {
+        out.x = m.vx; out.y = m.vy; out.z = m.vz
+      }
+      return true
+    }
+  }
+  out.x = 0; out.y = 0; out.z = 0
+  return false
 }
 
 /**

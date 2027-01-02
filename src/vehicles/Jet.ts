@@ -18,7 +18,7 @@ import { jetScale } from './jetgen/size'
 import { stepTailFold, tailFoldWanted, type TailFoldQuery } from './jetgen/tailFoldState'
 import { BodyWriter } from './bodyWrite'
 import { RayCaster } from './rayCast'
-import { addWheelSurface, reactAt, supportingVehicle, vehicleLoad } from './chassis/VehicleContact'
+import { addWheelSurface, reactAt, supportingSurfaceVelocity, supportingVehicle, vehicleLoad } from './chassis/VehicleContact'
 import { castWheelGround } from './chassis/WheelContact'
 import { progressiveSuspensionLoad } from './chassis/WheelSuspension'
 import { frictionCircle } from './chassis/BrushDrivetrain'
@@ -276,11 +276,13 @@ const GEAR_OMNI_GROUND_MIN = 0.35
 const GEAR_RAY_ORIGIN = { x: 0, y: 0, z: 0 }
 const GEAR_RAY_DIR = { x: 0, y: -1, z: 0 }
 const GEAR_ARM_SCRATCH = { x: 0, y: 0, z: 0 }
+const JET_SURFACE_VEL = { x: 0, y: 0, z: 0 }
 const JET_OMNI_CTX = {} as OmniTireContext
 const JET_OMNI_OUT = createOmniTireResult()
 
 interface GearStrutSample {
   target: RAPIER.RigidBody | null
+  collider: RAPIER.Collider | null
   hit: boolean
   toi: number
   px: number; py: number; pz: number
@@ -357,7 +359,7 @@ export class Jet extends Vehicle {
   private gearHasContact():boolean { return this.colliderHasGroundContact(this.gearCollider) }
   private readonly rays = new RayCaster(GEAR_STRUTS.length + 1)
   private readonly gearStruts: readonly GearStrutSample[] = GEAR_STRUTS.map(() => ({
-    target: null, hit: false, toi: 0, px: 0, py: 0, pz: 0, nx: 0, ny: 1, nz: 0,
+    target: null, collider: null, hit: false, toi: 0, px: 0, py: 0, pz: 0, nx: 0, ny: 1, nz: 0,
   }))
   private rayDeckY = -Infinity
   /** Cast one landing-gear ground ray through shared WheelContact filters (`EXCLUDE_SENSORS`). */
@@ -386,6 +388,7 @@ export class Jet extends Vehicle {
       const oz = p.z + r20 * lx + r21 * ly + r22 * lz
       const hit = this.castGearRay(ox, oy, oz, dx, dy, dz, reach, k)
       const out = this.gearStruts[k]
+      out.collider = hit ? hit.collider : null
       out.target = hit ? supportingVehicle(hit.collider) : null
       if (hit && hit.normal.y > 0.35) {
         out.hit = true
@@ -452,9 +455,10 @@ export class Jet extends Vehicle {
       const nz = useOmni ? owc.nz : st.nz
       const rx = px - com.x, ry = py - com.y, rz = pz - com.z
       const target = useOmni ? owc.target : st.target
+      const collider = useOmni ? owc.collider : st.collider
       const point = { x: px, y: py, z: pz }
-      const surface = target?.velocityAtPoint(point)
-      const vx = velNow.x - (surface?.x ?? 0), vy = velNow.y - (surface?.y ?? 0), vz = velNow.z - (surface?.z ?? 0)
+      const hasSurface = supportingSurfaceVelocity(collider, point, JET_SURFACE_VEL, target)
+      const vx = velNow.x - (hasSurface ? JET_SURFACE_VEL.x : 0), vy = velNow.y - (hasSurface ? JET_SURFACE_VEL.y : 0), vz = velNow.z - (hasSurface ? JET_SURFACE_VEL.z : 0)
       const pvx = vx + rawW.y * rz - rawW.z * ry
       const pvy = vy + rawW.z * rx - rawW.x * rz
       const pvz = vz + rawW.x * ry - rawW.y * rx

@@ -1,5 +1,6 @@
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, RAPIER } from '../../core/physics'
 import { wrapDelta } from '../../../shared/wrap'
+import { clearSurfaceVelocity, setSurfaceVelocity } from '../../vehicles/chassis/VehicleContact'
 import { worldVehicles, type WorldPerson } from '../people'
 import { Metalwork, type Detail } from './metalwork'
 import { sinceCatch, type Tower } from './schedule'
@@ -317,8 +318,12 @@ export class ElevatorController {
   }
 
   step(dt: number, riders: readonly WorldPerson[]) {
-    if (!this.enabled) return
+    if (!this.enabled) {
+      setSurfaceVelocity(this.body, 0, 0, 0)
+      return
+    }
     const h = dt > 0 ? dt : FIXED_DT
+    const prevDeckY = this.deckY
     const { localX, localZ, localYaw, width, length, bottomY, topY } = this.spec
     const hw = width * 0.5 - 0.35
     const hl = length * 0.5 - 0.35
@@ -447,9 +452,11 @@ export class ElevatorController {
 
     const nextPos = canonical(this.site, { x: localX, y: this.deckY, z: localZ })
     this.body.setNextKinematicTranslation(nextPos)
+    setSurfaceVelocity(this.body, 0, (this.deckY - prevDeckY) / h, 0)
   }
 
   dispose() {
+    clearSurfaceVelocity(this.body)
     for (const c of this.approachColliders) this.world.removeCollider(c, true)
     this.approachColliders.length = 0
     this.world.removeRigidBody(this.body)
@@ -528,12 +535,13 @@ export class AccessArmController {
       )
     }
 
-    // Safety barrier gate at the vestibule entrance: closes automatically when the CAA is retracted
-    // so vehicles on the upper tower deck cannot accidentally drive off an open ledge.
+    // Safety barrier gate at the vestibule CAA doorway edge: closes automatically when the CAA
+    // is retracted so vehicles cannot drive off the open boarding mouth, while keeping the
+    // entire elevator exit lane and upper transfer landing unobstructed.
     const gateWorld = canonical(site, {
       x: this.hingeX,
       y: this.hingeY + 0.6,
-      z: this.hingeZ + 1.1,
+      z: this.hingeZ + 0.15,
     })
     this.gateCollider = world.createCollider(
       RAPIER.ColliderDesc.cuboid(CAA_WIDTH * 0.5, 0.65, 0.25)
@@ -560,13 +568,19 @@ export class AccessArmController {
     this.gateCollider.setEnabled(this.deploy < 0.92)
   }
 
-  update(clock: number) {
+  update(clock: number, dt = FIXED_DT) {
+    const prevAngle = this.localAngle
     this.deploy = accessArmDeploy(clock, this.tower)
     this.localAngle = this.angleForDeploy(this.deploy)
-    if (!this.enabled) return
+    if (!this.enabled) {
+      setSurfaceVelocity(this.body, 0, 0, 0)
+      return
+    }
     const hingeWorld = canonical(this.site, { x: this.hingeX, y: this.hingeY, z: this.hingeZ })
     this.body.setNextKinematicTranslation(hingeWorld)
     this.body.setNextKinematicRotation(quatY(this.site.yaw + this.localAngle))
+    const omegaY = dt > 0 ? (this.localAngle - prevAngle) / dt : 0
+    setSurfaceVelocity(this.body, 0, 0, 0, 0, omegaY, 0)
     const gateClosed = this.deploy < 0.92
     if (this.gateCollider.isEnabled() !== gateClosed) this.gateCollider.setEnabled(gateClosed)
   }
@@ -583,6 +597,7 @@ export class AccessArmController {
   }
 
   dispose() {
+    clearSurfaceVelocity(this.body)
     this.world.removeCollider(this.gateCollider, true)
     this.world.removeRigidBody(this.body)
     this.colliders.length = 0
@@ -658,7 +673,7 @@ export function createSpaceportElevators(world: RAPIER.World, site: PortSite, st
     update(clock: number, dt = FIXED_DT, riders = worldVehicles()) {
       for (const e of towerElevators) e.step(dt, riders)
       hlsElevator?.step(dt, riders)
-      for (const a of accessArms) a.update(clock)
+      for (const a of accessArms) a.update(clock, dt)
     },
     dispose() {
       for (const e of towerElevators) e.dispose()

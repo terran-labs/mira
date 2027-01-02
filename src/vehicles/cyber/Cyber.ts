@@ -19,7 +19,7 @@ import { headlightDrl, sampleBodyHeadlight } from '../effects/headlights'
 import { registerVehicleConfigs, resolveVehicleConfig } from '../configs'
 import { RayCaster, ShapeCaster } from '../rayCast'
 import { WheelRenderSupport } from '../skins/wheelRenderSupport'
-import { reactAt, supportingVehicle, vehicleLoad } from '../chassis/VehicleContact'
+import { reactAt, supportingSurfaceVelocity, supportingVehicle, vehicleLoad } from '../chassis/VehicleContact'
 import { ContactNormalSmoother, DEFAULT_GROUND_MIN, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from '../chassis/WheelContact'
 import { OMNI_SUSPENSION_HANDOFF, createOmniTireResult, createOmniTireWheels, omniSuspensionGroundMin, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from '../chassis/OmniTireContact'
 import { gripAt } from '../surfaceGrip'
@@ -297,6 +297,7 @@ export function cyberBuildFor(rawConfig: number): CyberConfigBuild {
 
 export type CyberThrusterMode = 'off' | 'boost' | 'lift' | 'retro' | 'attitude'
 
+const CYBER_SURFACE_VEL = { x: 0, y: 0, z: 0 }
 const clamp = THREE.MathUtils.clamp
 const moveToward = (v: number, to: number, step: number): number => v < to ? Math.min(to, v + step) : Math.max(to, v - step)
 
@@ -957,6 +958,7 @@ export class Cyber extends Vehicle {
       let bestDrop = Infinity
       let groundedWheel = false
       let target: RAPIER.RigidBody | null = null
+      let hitCollider: RAPIER.Collider | null = null
 
       if (podReach > 0) {
         // Dual-ray + centre ground sampling for triangular track pods, recording winning ray origin (#639).
@@ -977,7 +979,8 @@ export class Cyber extends Vehicle {
         }
         if (bestHit) {
           groundedWheel = true
-          target = supportingVehicle(bestHit.collider)
+          hitCollider = bestHit.collider
+          target = supportingVehicle(hitCollider)
           const toi = bestHit.timeOfImpact
           POINT.x = hitOx + DOWN.x * toi
           POINT.y = hitOy + DOWN.y * toi
@@ -1010,7 +1013,8 @@ export class Cyber extends Vehicle {
         CYBER_VOL_Q.dt = dt
         if (castWheelVolume(CYBER_VOL_Q, CYBER_VOL_HIT)) {
           groundedWheel = true
-          target = supportingVehicle(CYBER_VOL_HIT.collider)
+          hitCollider = CYBER_VOL_HIT.collider
+          target = supportingVehicle(hitCollider)
           bestDrop = CYBER_VOL_HIT.drop
           POINT.x = CYBER_VOL_HIT.px; POINT.y = CYBER_VOL_HIT.py; POINT.z = CYBER_VOL_HIT.pz
           NORMAL.x = CYBER_VOL_HIT.nx; NORMAL.y = CYBER_VOL_HIT.ny; NORMAL.z = CYBER_VOL_HIT.nz
@@ -1048,10 +1052,10 @@ export class Cyber extends Vehicle {
       }
 
       const rx = POINT.x - comX, ry = POINT.y - comY, rz = POINT.z - comZ
-      const surface = target?.velocityAtPoint(POINT)
-      const pvx = vx + avy * rz - avz * ry - (surface?.x ?? 0)
-      const pvy = vy + avz * rx - avx * rz - (surface?.y ?? 0)
-      const pvz = vz + avx * ry - avy * rx - (surface?.z ?? 0)
+      const hasSurface = supportingSurfaceVelocity(hitCollider, POINT, CYBER_SURFACE_VEL, target)
+      const pvx = vx + avy * rz - avz * ry - (hasSurface ? CYBER_SURFACE_VEL.x : 0)
+      const pvy = vy + avz * rx - avx * rz - (hasSurface ? CYBER_SURFACE_VEL.y : 0)
+      const pvz = vz + avx * ry - avy * rx - (hasSurface ? CYBER_SURFACE_VEL.z : 0)
       const vN = pvx * NORMAL.x + pvy * NORMAL.y + pvz * NORMAL.z
       const vF = pvx * wfx + pvy * wfy + pvz * wfz
       const vS = pvx * wsx + pvy * wsy + pvz * wsz

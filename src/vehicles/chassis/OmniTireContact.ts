@@ -38,7 +38,7 @@ import type { RayCaster } from '../rayCast'
 import { gripAt } from '../surfaceGrip'
 import { DEFAULT_MOTOR } from './BrushDrivetrain'
 import { wheelCylinderDimensions } from './WheelContact'
-import { reactAt, supportingVehicle } from './VehicleContact'
+import { reactAt, supportingSurfaceVelocity, supportingVehicle } from './VehicleContact'
 
 const MAX_CONTACTS = 64
 const INV_SQRT2 = Math.SQRT1_2
@@ -172,6 +172,7 @@ export interface OmniTireContext {
 /** Per-wheel strongest omni-angle contact summary written in place when requested (zero allocations). */
 export interface OmniWheelContact {
   target: RAPIER.RigidBody | null
+  collider: RAPIER.Collider | null
   hit: boolean
   depth: number
   px: number; py: number; pz: number
@@ -181,7 +182,7 @@ export interface OmniWheelContact {
 
 export function createOmniWheelContacts(count: number): OmniWheelContact[] {
   return Array.from({ length: count }, () => ({
-    target: null, hit: false, depth: 0, px: 0, py: 0, pz: 0, nx: 0, ny: 1, nz: 0, normalForce: 0,
+    target: null, collider: null, hit: false, depth: 0, px: 0, py: 0, pz: 0, nx: 0, ny: 1, nz: 0, normalForce: 0,
   }))
 }
 
@@ -207,6 +208,9 @@ export function createOmniTireResult(): OmniTireResult {
 
 /** Pre-allocated flat SOA contact buffer (zero per-step allocations). */
 const cTarget = new Array<RAPIER.RigidBody | null>(MAX_CONTACTS)
+const cCollider = new Array<RAPIER.Collider | null>(MAX_CONTACTS)
+const OMNI_SURFACE_PT = { x: 0, y: 0, z: 0 }
+const OMNI_SURFACE_VEL = { x: 0, y: 0, z: 0 }
 const cWheel = new Int32Array(MAX_CONTACTS)
 const cPx = new Float64Array(MAX_CONTACTS)
 const cPy = new Float64Array(MAX_CONTACTS)
@@ -284,7 +288,7 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
   if (wheelSummary) {
     for (let i = 0; i < wheelSummary.length; i++) {
       const ws = wheelSummary[i]
-      ws.target = null; ws.hit = false; ws.depth = 0; ws.normalForce = 0
+      ws.target = null; ws.collider = null; ws.hit = false; ws.depth = 0; ws.normalForce = 0
     }
   }
 
@@ -359,6 +363,7 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
       const depth = (hw - hit.timeOfImpact) * into
       if (depth <= 1e-5) continue
       const toi = hit.timeOfImpact
+      cCollider[count] = hit.collider
       cTarget[count] = supportingVehicle(hit.collider)
       cWheel[count] = i
       cPx[count] = hx + ax * toi; cPy[count] = hy + ay * toi; cPz[count] = hz + az * toi
@@ -510,6 +515,7 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
       const hitRadSq = relX * relX + relY * relY + relZ * relZ - hitAx * hitAx
       if (hitRadSq > maxRadSq) continue
 
+      cCollider[count] = hit.collider
       cTarget[count] = supportingVehicle(hit.collider)
       cWheel[count] = i
       cPx[count] = qx; cPy[count] = qy; cPz[count] = qz
@@ -595,10 +601,11 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
     cMEff[c] = mEff
 
     const rx = cRx[c], ry = cRy[c], rz = cRz[c]
-    const surface = target?.velocityAtPoint({ x: cPx[c], y: cPy[c], z: cPz[c] })
-    const pvx = vx + avy * rz - avz * ry - (surface?.x ?? 0)
-    const pvy = vy + avz * rx - avx * rz - (surface?.y ?? 0)
-    const pvz = vz + avx * ry - avy * rx - (surface?.z ?? 0)
+    OMNI_SURFACE_PT.x = cPx[c]; OMNI_SURFACE_PT.y = cPy[c]; OMNI_SURFACE_PT.z = cPz[c]
+    const hasSurface = supportingSurfaceVelocity(cCollider[c], OMNI_SURFACE_PT, OMNI_SURFACE_VEL, target)
+    const pvx = vx + avy * rz - avz * ry - (hasSurface ? OMNI_SURFACE_VEL.x : 0)
+    const pvy = vy + avz * rx - avx * rz - (hasSurface ? OMNI_SURFACE_VEL.y : 0)
+    const pvz = vz + avx * ry - avy * rx - (hasSurface ? OMNI_SURFACE_VEL.z : 0)
     const vN = pvx * nx + pvy * ny + pvz * nz
     const depth = cDepth[c]
     if (depth > maxDepth) maxDepth = depth
@@ -618,6 +625,7 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
         ws.normalForce += fNormal
         if (!ws.hit || depth > ws.depth) {
           ws.target = target
+          ws.collider = cCollider[c]
           ws.hit = true
           ws.depth = depth
           ws.px = cPx[c]; ws.py = cPy[c]; ws.pz = cPz[c]
@@ -662,7 +670,9 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
   for (let c = 0; c < count; c++) {
     const fN = cNormalForce[c]
     const target = cTarget[c]
+    const collider = cCollider[c]
     cTarget[c] = null
+    cCollider[c] = null
     if (!(fN > 0)) continue
 
     const nx = cNx[c], ny = cNy[c], nz = cNz[c]
@@ -672,10 +682,11 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
     let cfz = nz * fN
 
     if (!ctx.inLiquid && !(freeRolling && uprightMode && ny > 0.35)) {
-      const surface = target?.velocityAtPoint({ x: cPx[c], y: cPy[c], z: cPz[c] })
-      const pvx = vx + avy * rz - avz * ry - (surface?.x ?? 0)
-      const pvy = vy + avz * rx - avx * rz - (surface?.y ?? 0)
-      const pvz = vz + avx * ry - avy * rx - (surface?.z ?? 0)
+      OMNI_SURFACE_PT.x = cPx[c]; OMNI_SURFACE_PT.y = cPy[c]; OMNI_SURFACE_PT.z = cPz[c]
+      const hasSurface = supportingSurfaceVelocity(collider, OMNI_SURFACE_PT, OMNI_SURFACE_VEL, target)
+      const pvx = vx + avy * rz - avz * ry - (hasSurface ? OMNI_SURFACE_VEL.x : 0)
+      const pvy = vy + avz * rx - avx * rz - (hasSurface ? OMNI_SURFACE_VEL.y : 0)
+      const pvz = vz + avx * ry - avy * rx - (hasSurface ? OMNI_SURFACE_VEL.z : 0)
       const vN = pvx * nx + pvy * ny + pvz * nz
       const vtx = pvx - vN * nx
       const vty = pvy - vN * ny

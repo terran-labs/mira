@@ -36,7 +36,11 @@ import { Vehicle, activeVehicles, createWaterWheels, vehicleDetail, type Footfal
 import { BodyWriter } from '../bodyWrite'
 import { RayCaster } from '../rayCast'
 import { airThrottleArmed, createAirGyroState, resetAirGyroState, stepAirArming } from '../chassis/BrushDrivetrain'
+import { supportingSurfaceVelocity } from '../chassis/VehicleContact'
 import { castWheelGround } from '../chassis/WheelContact'
+
+const REY_SURFACE_PT = { x: 0, y: 0, z: 0 }
+const REY_SURFACE_VEL = { x: 0, y: 0, z: 0 }
 import {
   maglevPadBias,
   maglevRollTorque,
@@ -709,7 +713,12 @@ export class Rey extends Vehicle {
     out.nx = nx
     out.ny = ny
     out.nz = nz
-    out.surfaceVy = 0
+    if (hit) {
+      REY_SURFACE_PT.x = x; REY_SURFACE_PT.y = terrainY; REY_SURFACE_PT.z = z
+      out.surfaceVy = supportingSurfaceVelocity(hit.collider, REY_SURFACE_PT, REY_SURFACE_VEL) ? REY_SURFACE_VEL.y : 0
+    } else {
+      out.surfaceVy = 0
+    }
     return out
   }
 
@@ -823,7 +832,7 @@ export class Rey extends Vehicle {
     const wasGrounded = this.groundedNow
     const parkour = this.ledge.parkour
     const soleGap = clearance + parkour.coilLift
-    this.groundedNow = this.boardActive ? supportCount > 0 : soleGap <= .24 && v.y < 6.5
+    this.groundedNow = this.boardActive ? supportCount > 0 : soleGap <= .24 && v.y - surfaceVy < 6.5
     if (this.groundedNow) this.airJumpReady = true
     this.wheelsGrounded = this.boardActive ? Math.min(2, supportCount) : this.groundedNow ? 2 : 0
     this.grab.step(dt, this.isWakeboarding && !this.groundedNow && this.tmpUp.y > .45,
