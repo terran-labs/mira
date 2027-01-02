@@ -57,8 +57,9 @@
  *   is not counted, for the graphics driver keeps what it compiled; then `--loads` of each by turns, `--rest` seconds before each.
  *   On a phone, with NEXUS_CDP at its Chrome and two addresses it can reach, the same arguments work: it opens tabs of its own there.
  *   A phone at level 3 has no maps, so there the wait is near nothing on purpose; at 4 it has them.
- * shaders <before> <after> [worlds] [backends]: one ordinary press per build, world, size and backend, by commas: alpine,volcanic,ice,ares and
- *   webgpu,webgl; Alpine and Fire on WebGPU when none is named. The shaders folder keeps device texts by hash, calls by build,
+ * shaders <before> <after> [worlds] [backends] [pairs]: one ordinary press per build, world, size and backend, by commas: alpine,volcanic,ice,ares and
+ *   webgpu,webgl; Alpine and Fire on WebGPU when none is named. Pairs leaves out all others, as alpine-desktop-webgl. WebGL 2 on a desktop
+ *   asks for level 3 and plays at 2, in every build. A recording ends once no shader has come for eight seconds. The shaders folder keeps device texts by hash, calls by build,
  *   counts and differences by pair. Each diff uses the nearest text in the other set, with the before build on the left.
  * worlds: a change of world with no arch anywhere: Alpine to Fire, Fire to Ice and back to Fire, picked in the lobby by the room's
  *   host, never a reload. First the build that is served here, then `before`, a commit or an address, for something to compare with. Desktop.
@@ -2007,7 +2008,7 @@ async function entry(out, args, check, shaders = false) {
   const option = (name, usual) => { const i = args.indexOf(name); return i < 0 ? usual : Number(args.splice(i, 2)[1]) }
   const loads = option('--loads', 3), rest = option('--rest', 5), [before, after, world = 'alpine', given = '3'] = trace ? args.slice(0, 2) : args, level = Number(given)
   const seeds = { alpine: 373048, volcanic: 982014, ice: 526290, ares: 102488 }
-  const worlds = trace ? (args[2] ?? 'alpine,volcanic').split(',') : [world], backends = trace ? (args[3] ?? 'webgpu').split(',') : ['webgpu']
+  const worlds = trace ? (args[2] ?? 'alpine,volcanic').split(',') : [world], backends = trace ? (args[3] ?? 'webgpu').split(',') : ['webgpu'], only = trace && args[4] ? args[4].split(',') : null
   if (!worlds.every(w => seeds[w]) || !backends.every(b => b === 'webgpu' || b === 'webgl')) throw new Error(`no such worlds or backends: ${worlds} ${backends}`)
   if (!before || !after || !seeds[world] || !(level >= 1 && level <= 6) || !(loads >= 1) || !(rest >= 0)) throw new Error('entry wants two addresses or commits, then alpine or volcanic and a level')
   const runs = [], errors = new Set()
@@ -2063,7 +2064,8 @@ async function entry(out, args, check, shaders = false) {
       if (trace) {
         const actual = await page.evaluate(() => ({ backend: window.mira.game.backend, seed: window.mira.params.get('world.seed').value }))
         if (actual.backend !== backend || actual.seed !== seed || at.phone !== (size === 'phone') || at.recipe !== world ||
-            at.level !== level || at.arch === true || typeof told.playable !== 'number') throw Error('Unexpected entry ' + JSON.stringify({ ...actual, ...at }))
+            at.level !== (backend === 'webgl' ? Math.min(level, 2) : level) || at.arch === true || typeof told.playable !== 'number') throw Error('Unexpected entry ' + JSON.stringify({ ...actual, ...at }))
+        await trace.shadersSettled(page)
         return await trace.saveShaders(page, out, { ...run, ...actual, revision: build.name === 'before' ? before : after })
       }
     } catch (error) {
@@ -2082,6 +2084,7 @@ async function entry(out, args, check, shaders = false) {
     if (trace) {
       for (const backend of backends) for (const recipe of worlds) for (const [size, tier] of [['desktop', 3], ['phone', 2]]) {
         const name = [recipe, size, backend].join('-')
+        if (only && !only.includes(name)) continue
         try {
           const pair = []
           for (const build of builds) pair.push(await visit(build, size, recipe, tier, size, backend))

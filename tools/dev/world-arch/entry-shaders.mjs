@@ -63,6 +63,19 @@ const hash = code => createHash('sha256').update(code).digest('hex')
 const file = (dir, id) => path.join(dir, id + '.wgsl')
 const stages = ['vertex', 'fragment', 'compute']
 
+/** Animals and boulders are built one after another once the world is on show. A recording cut off among them misses
+ * the last ones, and they read as a difference between two equal builds. Wait for eight quiet seconds, a minute at most. */
+export async function shadersSettled(page) {
+  let count = -1, quiet = 0
+  for (let second = 0; second < 60 && quiet < 8; second++) {
+    await new Promise(resolve => setTimeout(resolve, 1000))
+    const now = await page.evaluate(() => window.__entryShaders?.calls.length ?? 0)
+    quiet = now === count ? quiet + 1 : 0
+    count = now
+  }
+  console.log(`SETTLED ${quiet >= 8 ? 'yes' : 'NO, still building after a minute'}, ${count} calls`)
+}
+
 /** Transfer the texts in batches after play. Only the exact device text decides set membership.
  * The game's key is a second comparison, so a renumbered variable need not look like new work. */
 export async function saveShaders(page, out, run) {

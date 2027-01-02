@@ -24,7 +24,7 @@
 #   film    three filmed crossings: to Fire held at desktop and phone size, and let go at desktop size
 #   entry   what the cover's last wait costs an ordinary entry: OWN_BEFORE and OWN_AFTER, two commits, by turns
 #   shaders compare the shader texts of an ordinary entry, OWN_BEFORE and OWN_AFTER, at desktop and phone sizes: OWN_WORLDS
-#           (alpine,volcanic) and OWN_BACKENDS (webgpu), by commas
+#           (alpine,volcanic) and OWN_BACKENDS (webgpu), by commas; OWN_PAIRS names the only ones wanted
 #   worlds  no arch: Alpine to Fire, to Ice and back to Fire by the lobby's own tap, plates, leads and bears judged, in this
 #           checkout's build and in OWN_WAS; desktop, with OWN_GL=webgl on WebGL 2
 #
@@ -104,7 +104,7 @@ for group in $groups; do
       run 600 film volcanic on desktop
       ;;
     entry) for world in alpine volcanic; do run 2400 entry "$before" "$after" $world; done ;;
-    shaders) run 5000 shaders "${OWN_BEFORE:-52d336b1af18554234b7eba69cad23d0ae02debe}" "${OWN_AFTER:-cd99447e58bd3bdd33ef35e20a2eec8db13141f1}" "${OWN_WORLDS:-alpine,volcanic}" "${OWN_BACKENDS:-webgpu}" ;;
+    shaders) run 5000 shaders "${OWN_BEFORE:-52d336b1af18554234b7eba69cad23d0ae02debe}" "${OWN_AFTER:-cd99447e58bd3bdd33ef35e20a2eec8db13141f1}" "${OWN_WORLDS:-alpine,volcanic}" "${OWN_BACKENDS:-webgpu}" "${OWN_PAIRS:-}" ;;
     worlds) run 1860 worlds "$was" ${OWN_GL:-} ;;
   esac
 done
