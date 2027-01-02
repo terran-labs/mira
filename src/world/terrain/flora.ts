@@ -23,10 +23,14 @@
  * data: a shape, a grid and a `grow` rule that reads the ground at a cell.
  */
 import { fireflyGlades, wildflowers } from '../../../shared/previewParams'
+import { wrapDelta } from '../../../shared/wrap'
 import * as THREE from 'three/webgpu'
 import { volcanicBlooms, volcanicInk, volcanicLight } from './volcanicPalette'
 import { fireLook, greenCover } from './fireLook'
 import { clubMoss, groundFern, horsetailStand, seedling } from './fireFlora/groundShapes'
+import { fireParents } from './fireFlora/layout'
+import { SceneryOccupancy, type Footprint } from './sceneryOccupancy'
+import { hash2 } from './noise'
 import { fireSoilGrid } from './fireSoil'
 import { touchesLaunch, type LaunchCorridor } from './launchCorridor'
 import type { HeightSampler } from './sampler'
@@ -1817,6 +1821,25 @@ function fireUnderstory(sampler: HeightSampler): LayerSpec[] {
     if (lane) lanes.push(lane)
   }
   const density = look === 'B' ? 1 : look === 'C' ? .5 : .25
+  // Cache local influences, not another density map. A preference changes
+  // what grows in a cell, never the soil, road or launch decision.
+  const habitat = new SceneryOccupancy<Footprint & { y?: number }>(data.size)
+  function mark(p: { x: number; z: number }, radius: number, category: string, y?: number) {
+    habitat.register({ x: p.x, z: p.z, radius, category, y, clearance: 0 })
+  }
+  for (const p of fireParents(data) ?? []) {
+    const parent = p.kind === 'cycad' || p.kind === 'rosette'
+    mark(p, parent ? 12 : 5 * p.scale, parent ? p.kind : 'shade')
+    mark(p, (p.kind === 'araucaria' ? .72 : p.kind === 'fern' ? .63 : .39) * p.scale + .18, 'stem')
+  }
+  for (const p of country.basins ?? []) mark(p, p.radius + 10, 'bank', p.surface)
+  for (const r of country.streams ?? []) for (const p of r.points) mark(p, r.halfWidth + 14, 'bank', p.y)
+  for (const p of country.sinks ?? []) mark(p.mouth, 24, 'bank', p.floor)
+  for (const p of country.rises ?? []) if (p.kind === 'bluff') {
+    for (let v = -p.span; v <= p.span; v += 15) {
+      mark({ x: p.x - p.dx * 16 - p.dz * v, z: p.z - p.dz * 16 + p.dx * v }, 14, 'shade')
+    }
+  }
   function layer(small: boolean, plants: ReturnType<typeof groundFern>[]): LayerSpec {
     const shapes = plants.map(({ geometry, middle, far }) =>
       ({ geometry: middle, close: geometry, far: small ? undefined : far }))
@@ -1834,14 +1857,35 @@ function fireUnderstory(sampler: HeightSampler): LayerSpec[] {
         for (const lane of lanes) {
           if (touchesLaunch(lane, c.x, c.z, 1.2, data.size)) return
         }
+        let bank = false, shade = false, cycad = false, rosette = false
+        for (const p of habitat.candidates(c.x, c.z)) {
+          const dx = wrapDelta(c.x, p.x, data.size), dz = wrapDelta(c.z, p.z, data.size)
+          if (dx * dx + dz * dz >= p.radius * p.radius) continue
+          if (p.category === 'stem') return
+          if (p.category === 'shade') shade = true
+          if (p.category === 'bank' && p.y !== undefined && Math.abs(p.y - c.y) < 5) bank = true
+          if (p.category === 'cycad') cycad = true
+          if (p.category === 'rosette') rosette = true
+        }
         const pick = unit(h, 12)
-        out.shape = small ? (pick < .5 ? 0 : pick < .8 ? 1 : 2)
-          : pick < .4 ? 0 : pick < .55 ? 1 : pick < .7 ? 2 : pick < .85 ? 3 : 4
+        if (small) {
+          const moss = shade ? .45 : .14
+          out.shape = pick < moss ? 1 : pick < moss + (rosette ? .36 : .12) ? 2 : 0
+        } else {
+          const reeds = bank ? .5 : .04
+          const young = reeds + (cycad ? .24 : .07)
+          const crown = young + (rosette ? .21 : .06)
+          out.shape = pick < reeds ? 1 : pick < young ? 2 : pick < crown ? 3
+            : pick < crown + (shade ? .32 : .07) ? 4 : 0
+        }
         out.scale = .86 + .20 * unit(h, 2)
         const cool = unit(h, 8), tint = .87 + .2 * unit(h, 1)
         out.r = tint * (1.06 - .18 * cool)
         out.g = tint
         out.b = tint * (.9 + .22 * cool)
+        if (out.shape === 0 && unit(hash2(h, 1, data.seed), 0) < .2) {
+          out.r = .32 * tint; out.g = 1.07 * tint; out.b = 2.7 * tint
+        }
       },
     }
   }

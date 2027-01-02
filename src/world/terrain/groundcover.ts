@@ -589,6 +589,9 @@ const invReachScale = uniform(1).setGroup(renderGroup)
 const fireReach = uniform(1).setGroup(renderGroup)
 const fireInvReach = uniform(1).setGroup(renderGroup)
 const FIRE_STEP = 3.2
+const FIRE_SMALL_STEP = 2
+const fireRootOffset = (roll: number, wide: boolean) =>
+  wide ? .2 * (1 + Math.min(3, Math.floor(4 * roll))) : .24 + .52 * roll
 // Standing colour is complete 1.2 fade bands in from the end of the plant.
 const FIRE_FIRST_END = .6 * .95 + 1.2 * .2
 const FIRE_END_SPAN = .95 - FIRE_FIRST_END
@@ -1680,7 +1683,8 @@ class Layer {
     // Keep wide-block layers (wildflowers, 12.8 m margin) stepping every 6.4 m for LOD swaps,
     // while aligning dense grass (6.4 m margin, 9.6 m randomized LOD transition band) with its
     // 6.4 m treadmill block so driving does not trigger an extra full buffer re-sort & upload every 3.2 m.
-    const step = this.spec.fireFloor ? FIRE_STEP : this.hasFar ? Math.min(this.margin, Math.max(this.margin * 0.5, 6.4)) : this.margin
+    const step = this.spec.fireFloor ? (this.hasFar ? FIRE_STEP : FIRE_SMALL_STEP)
+      : this.hasFar ? Math.min(this.margin, Math.max(this.margin * 0.5, 6.4)) : this.margin
     if (!(done && this.dirty) && movedDx * movedDx + movedDz * movedDz < step * step) {
       if (done) this.lapDone()
       return false
@@ -1880,8 +1884,9 @@ class Layer {
     // on the levels that draw a shorter distance.
     const floor = this.spec.fireFloor
     const radius = this.spec.n * this.spec.spacing * .5 * (floor ? fireReach.value : reachScale.value)
-    const far = radius * .95 + (floor ? FIRE_STEP : this.margin)
-    const full = radius * FIRE_FIRST_END + FIRE_STEP
+    const slack = floor ? (this.hasFar ? FIRE_STEP : FIRE_SMALL_STEP) : this.margin
+    const far = radius * .95 + slack
+    const full = radius * FIRE_FIRST_END + slack
     const far2 = far * far
     const sP = this.slotParam, sO = this.slotOrigin, sT = this.slotTint, sG = this.slotGround, sLod = this.slotLodMul
     const active = this.activeSlots
@@ -2447,8 +2452,12 @@ class Layer {
     const h = phash2(cx, cz, this.seed, cells)
     const paintable = !!data.scatter?.length && this.kind !== 'motes', unlucky = this.maxRoll22 < 1 && unit(h, 22) > this.maxRoll22
     if (unlucky && !paintable) return false
-    const x = (cx + 0.1 + 0.8 * unit(h, 0)) * spacing
-    const z = (cz + 0.1 + 0.8 * unit(h, 10)) * spacing
+    // A wide Fire cell covers five by five small cells. Put the large
+    // roots at one of their interior corners and keep the small roots
+    // inside their own cells. This works across the seam in either order.
+    const floor = this.spec.fireFloor
+    const x = (cx + (floor ? fireRootOffset(unit(h, 0), this.hasFar) : 0.1 + 0.8 * unit(h, 0))) * spacing
+    const z = (cz + (floor ? fireRootOffset(unit(h, 10), this.hasFar) : 0.1 + 0.8 * unit(h, 10))) * spacing
     // Painted by hand (#542, scatter.ts): read before the layer's own odds turn the cell away, or a sown one would never get its tries.
     const painted = paintable ? floraAt(data.scatter, data.size, x, z, this.floraHere) : undefined
     if (painted?.clear) return false

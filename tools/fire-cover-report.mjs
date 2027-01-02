@@ -25,6 +25,8 @@ const { snapSeaLevel } = await import('../src/world/seaLevel.ts')
 const { currentTerrainSettings } = await import('../src/world/terrain/settings.ts')
 const { generateTerrain } = await import('../src/world/terrain/generate.ts')
 const { HeightSampler, sealSeam } = await import('../src/world/terrain/sampler.ts')
+const { fireSites, fireBaseGround, fireParents } = await import('../src/world/terrain/fireFlora/layout.ts')
+const { plantGrottos } = await import('./lib/plantGround.ts')
 const { applyRealHoleOpenings } = await import('../src/world/terrain/caves/realHoles.ts')
 const { GroundCover, fireFloorReach, MAX_PLANT_HEIGHT, plantTop } = await import('../src/world/terrain/groundcover.ts')
 const { presetFor } = await import('../src/core/quality.ts')
@@ -47,6 +49,11 @@ if (flat) {
   d.lava.lake = null
 }
 const sampler = new HeightSampler(d), camera = new THREE.PerspectiveCamera()
+if (!flat) {
+  const { liquid, banks } = fireBaseGround(sampler)
+  fireSites(sampler, liquid, banks, undefined, { grottos: plantGrottos(sampler, liquid) })
+  assert.ok(fireParents(d)?.length, 'Missing canopy for the ground plants')
+}
 const scene = new THREE.Scene()
 let cover
 for (const [profile, level] of [['mobile', 2], ['desktop', 2], ['desktop', 3], ['desktop', 4]]) {

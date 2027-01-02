@@ -18,7 +18,7 @@ it('keeps low Fire cover on dry soil and out of launch paths', () => {
     resolution, cell, size, heights, fireSoil,
     settings: { kind: 0, look: 0, dry: 0, landlocked: 1 },
     lava: { pools: [{ x: 0, z: 0, radius: 20, surface: 11, liquid: 'water' }], rivers: [], lake: null },
-    fireCountry: { corridors: [corridor], faces: [], caps: [] },
+    fireCountry: { corridors: [corridor], faces: [], caps: [], rises: [], sinks: [], basins: [], streams: [] },
   } as unknown as TerrainData
   const sampler = new HeightSampler(data)
   const layers = FLORA[0].layers(0, false, sampler)
