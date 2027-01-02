@@ -1,3 +1,4 @@
+import { GreetingReply } from '../creatures/greeting'
 import { Vector3, type Camera, type Scene } from 'three/webgpu'
 import { GROUP_ALL, GROUP_TERRAIN, groups, RAPIER } from '../../core/physics'
 import type { System } from '../../core/Game'
@@ -32,6 +33,7 @@ export class MoonAlienBase implements System {
   readonly mark
   readonly obstacles
   readonly flight = new Flight()
+  private readonly greeting = new GreetingReply('craft')
   private collider: RAPIER.Collider
   private player = new Vector3(0, 0, 1e6)
   private sound?: Resonance
@@ -73,6 +75,8 @@ export class MoonAlienBase implements System {
     root.visible = distance < this.drawDistance
     const fov = 'fov' in this.camera ? Number(this.camera.fov) : 80
     this.art.detail(dt, distance, fov, this.drawDistance)
+    this.greeting.sample(this.flight.time, this.site, size, this.flight.strength > 0)
+    if (this.greeting.began) this.flight.wave(this.greeting.x - x, this.greeting.z - z)
     if (this.flight.step(dt, this.player, this.height)) this.reply = true
     if (root.visible) this.art.animate(this.flight, this.player)
   }

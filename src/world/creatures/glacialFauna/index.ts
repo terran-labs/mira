@@ -14,6 +14,7 @@
  * clock, so every player sees the same Yeti sit down at the same moment. Only where a head turns
  * and whether an arm waves depend on who is watching, as a deer's glance does.
  */
+import { GreetingReply, greetingProfiles } from '../greeting'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../../core/Game'
 import { FarGroup } from '../../../core/farGroup'
@@ -94,7 +95,7 @@ import { createYetiCelebrationWardrobe, type YetiWardrobeTarget } from './yetiCe
 /** How far off a resident is drawn, metres, before the quality level's scale. They are large and pale on a pale world. */
 const DRAWN = 230, DRAWN_MOBILE = 150
 /** A parked vehicle this near earns a wave, after this many seconds. */
-const WAVE_NEAR = 34, WAVE_AFTER = 4
+const WAVE_NEAR = greetingProfiles.yeti[0], WAVE_AFTER = 4
 /** A bear looks round at a vehicle this near, metres. */
 const BEAR_LOOKS = 32
 const YETI_BUFFER = 6.5, BEAR_BUFFER = 7
@@ -117,6 +118,7 @@ interface Body {
   warmth: number
   noticeAt?: number
   tiltWeight: number
+  reply: GreetingReply
   campWeight?: number
   caveVillager?: CaveVillagerSpec
   yeti?: Yeti & { look: YetiLook; age: YetiAge | 'baby'; carries: boolean }
@@ -287,6 +289,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     registerAcrossWater(patch, 'above')
     const made: Body = {
       name, root, member, home, warmth: 0, tiltWeight: 0, shade: patch, phase: poses() * 36, pose: newCreaturePose(member.spec.species.legs.length),
+      reply: new GreetingReply('yeti', bodies.length),
       rig: undefined as unknown as CreatureRig, shieldState: createCreatureShieldState(),
       shield: { offsetX: 0, offsetY: 1.2 * member.spec.scale, rx: 1, ry: 1.4, rz: 1, radius: 1 },
     }
@@ -573,6 +576,19 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       turn = THREE.MathUtils.lerp(turn, harpGaze(tune), busy)
       sit *= 1 - busy; huddle *= 1 - busy
       alert = THREE.MathUtils.lerp(alert, 1, busy); tilt *= 1 - busy; wave *= 1 - busy
+    }
+    const answer = b.reply.sample(now, pose, wrapSize, !!one.greeting || one.visiting >= 0 ||
+      !!busy || !!huddle || !!wave || !!greetings.partners[one.index]?.contact || hello.attention(one.index) > 0)
+    look.replyBeat = undefined
+    if (answer) {
+      const bearing = turnTo(b, b.reply.x, b.reply.z) - turn
+      turn += answer * Math.atan2(Math.sin(bearing), Math.cos(bearing))
+      alert = Math.max(alert, answer)
+      if (y.carries || age === 'young') tilt += .35 * answer
+      else {
+        wave = answer
+        look.replyBeat = t * 3.6
+      }
     }
     look.alert = alert; look.tilt = tilt; look.wave = wave
     look.pace = Math.min(1, pose.speed / cruise); look.stride = pose.stride

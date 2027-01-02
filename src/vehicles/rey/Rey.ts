@@ -26,6 +26,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { parkourFor } from './parkour'
+import { wildlifeWave } from '../../world/creatureSounds'
 import { worldGravity } from '../../../shared/params'
 import { wrapDelta } from '../../../shared/wrap'
 import type { Game } from '../../core/Game'
@@ -205,6 +206,7 @@ export class Rey extends Vehicle {
   private boardActive = false
   /** Seconds of the local rider's wave still to run (#889). */
   private waveTimer = 0
+  private wasWaving = false
   private readonly attention = new ReyAttention()
   private readonly social = new ReySocial()
   /** Monotonic counters so a cue survives multiple physics steps in one frame. */
@@ -1847,6 +1849,8 @@ export class Rey extends Vehicle {
     const latSpd = v.x * this.tmpRight.x + v.z * this.tmpRight.z
     const horizSpd = Math.hypot(v.x, v.z)
 
+    // Local and replicated hands share this edge, after blocked requests have been consumed.
+    this.wasWaving = wildlifeWave(this.object.position, this.waving && !this.zorbed, this.wasWaving)
     // The board overhead. A remote copy has only the replicated keys and its own motion to go by.
     const { x, y, z } = this.object.position
     const gliding = !this.zorbed && this.rig.object.parent === this.object

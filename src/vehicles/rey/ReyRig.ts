@@ -1,6 +1,8 @@
 import * as T from 'three/webgpu'
 import { riderContact, STRIKE } from '../../world/npcContact'
-import { grappleLauncher, WRIST_Y } from './launcher'
+import { WRIST_Y } from './launcher'
+import { axialGrapple } from './axialGrapple'
+import { GrapplePose } from './grapplePose'
 import { retire } from '../../core/retire'
 import { DEFAULT_SKIN, DEFAULT_TRIM } from '../../../shared/protocol'
 import { SIGNATURE_TINTS } from '../tints'
@@ -94,12 +96,11 @@ export class ReyRig {
   readonly rightLeg = leg(this.pelvis, 1)
   readonly leftArm = arm(this.torso, -1)
   readonly rightArm = arm(this.torso, 1)
-  private readonly launcher = grappleLauncher(this.rightArm.wrist, this.pelvis)
+  private readonly launcher = axialGrapple(this.rightArm.wrist, this.pelvis)
   private equipped = false
   private holding = false
-  private readonly aimFrame = new T.Matrix4()
-  private readonly aimUp = new T.Vector3()
-  private readonly aimSide = new T.Vector3()
+  private canBrace = false
+  private readonly grapple = new GrapplePose()
   private readonly aim = new T.Vector3()
   private readonly offset = new T.Vector3()
   readonly transferJoints = [this.pelvis, this.torso, this.head,
@@ -268,7 +269,8 @@ export class ReyRig {
 
   /** Hand the joints, the eyes and both hands' curl to the drawn skin. */
   private skin(sculpt: ReturnType<typeof buildSculpt>, boardBlend = 0): void {
-    sculpt.update(boardBlend, this.blink, this.gaze, Math.max(this.grip, this.gripLeft), this.elevation, Math.max(this.grip, this.gripRight), this.holding)
+    sculpt.update(boardBlend, this.blink, this.gaze, Math.max(this.grip, this.gripLeft), this.elevation, Math.max(this.grip, this.gripRight),
+      this.holding, this.holding ? this.grapple.supportGrip : 0)
   }
 
   /**
@@ -423,7 +425,8 @@ export class ReyRig {
     const overhead = p?.glider ? p.glider.swing > 0 : (p?.glideBlend ?? 0) > 0
     const busy = p?.climb || p?.waving || p?.greet || p?.hearth || p?.transferring || riderContact(this.object)
     barrel.visible = on && this.level !== 2 && !busy
-    this.holding = barrel.visible && !overhead
+    this.canBrace = this.level !== 2 && !busy && !overhead
+    this.holding = on && this.canBrace
     const socket = overhead ? dock : palm
     if (barrel.parent !== socket) socket.add(barrel)
   }
@@ -435,6 +438,11 @@ export class ReyRig {
     if (previous !== this.holding) this.skin(this.views[this.level].sculpt, this.lastPose?.boardBlend)
   }
 
+  /** Cord force in multiples of the effective weight. An airborne hook carries no load. */
+  setGrappleLoad(load: number): void {
+    this.grapple.load = Number.isFinite(load) ? Math.max(0, load) : 0
+  }
+
   /** Solve after interpolation so the cord starts on the lit face even during a carve. */
   getGrappleMuzzleWorld(out: T.Vector3, target?: T.Vector3): T.Vector3 {
     if (target && Number.isFinite(target.x + target.y + target.z)) {
@@ -442,30 +450,7 @@ export class ReyRig {
       // aim query can steal the hand from the overhead rail or a greeting.
       this.seatLauncher(true)
       if (!this.holding) return this.launcher.muzzle.getWorldPosition(out)
-      const arm = this.rightArm
-      const shoulder = arm.shoulder.getWorldPosition(this.contact)
-      this.aim.subVectors(target, shoulder).normalize()
-      // Leave room for the elbow and keep the cuff outside the chest.
-      this.contact.addScaledVector(this.aim, .465)
-      this.pole.set(1, -.7, .15)
-      this.ik.solve(arm.shoulder, arm.elbow, this.contact, this.pole, -arm.wrist.position.y)
-      arm.wrist.getWorldPosition(this.contact)
-      // Correct parallax from the offset barrel, including on short cords.
-      for (let i = 0; i < 3; ++i) {
-        // X runs up the grip, -Y points down the bore. Keep the trigger
-        // above the knuckles independently of yaw, even through a carve.
-        this.pole.copy(this.aim).negate()
-        if (this.pole.lengthSq() < 1e-8) this.pole.set(0, 0, 1)
-        this.aimUp.set(0, 1, 0)
-        if (Math.abs(this.pole.y) > .99) this.aimUp.set(0, 0, -1)
-        this.aimSide.crossVectors(this.aimUp, this.pole).normalize()
-        this.aimUp.crossVectors(this.pole, this.aimSide)
-        this.turnHand.setFromRotationMatrix(this.aimFrame.makeBasis(this.aimUp, this.pole, this.aimSide))
-        this.offset.copy(this.launcher.bore).applyQuaternion(this.turnHand)
-        this.aim.subVectors(target, this.contact).sub(this.offset).normalize()
-      }
-      arm.elbow.getWorldQuaternion(this.frame).invert()
-      arm.wrist.quaternion.copy(this.frame).multiply(this.turnHand)
+      this.grapple.solve(this, target)
       // Bungee solves after the locomotion update. Publish those same
       // joints to the skinned glove before the renderer samples it.
       this.skin(this.views[this.level].sculpt, this.lastPose?.boardBlend)
@@ -560,6 +545,7 @@ export class ReyRig {
       this.transferJoints.forEach((joint, i) => joint.quaternion.slerp(drop.angles[i], w))
       if (!w) this.release = undefined
     }
+    this.grapple.advance(this, p, this.canBrace)
     p.overlay?.()
     this.setCollarLight(p.shield ?? 0)
     this.skin(sculpt, boardBlend)
