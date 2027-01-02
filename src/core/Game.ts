@@ -1442,7 +1442,6 @@ export class Game {
   // may draw another graph, and switching chains can precede the next actual draw.
   private presentedWorldSurface: { readonly width: number; readonly height: number } | null = null
   private drawPresentedWorld(frameMs: number, presentedMs?: number): void {
-    this.lateList.pump()
     const hidden = presentedMs === undefined ? undefined : this.nextDistantMesh(presentedMs)
     if (hidden) {
       const listeners = this.distantMeshes.get(hidden)!
@@ -1472,6 +1471,9 @@ export class Game {
       }
     } else drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
     if (!this.postChain) renderRideHullDirectFallback(this.renderer, this.scene, this.camera)
+    // Issue background async pipeline requests after the live frame has submitted its draw commands
+    // so Dawn's wire front-end overlaps VSync slack rather than serializing ahead of present (#2020).
+    this.lateList.pump()
     if (presentedMs !== undefined) this.lateList.presented(!!hidden)
     this.presentedWorldSurface = this.postChain?.drawnSceneTarget?.() ?? this.canvas
   }
@@ -2073,6 +2075,10 @@ export class Game {
     const submit = () => {
       signal.throwIfAborted()
       const shown = this.showHidden(system => system.precompileQualityMeshes?.())
+      for (const ring of lodRings) {
+        const meshes = ring.warmedMeshes?.(this.scene)
+        if (meshes?.length) shown.show(meshes, true)
+      }
       try {
         for (const system of this.systems) system.prepareWorldDraw?.()
         this.postChain?.setCovered?.(true)
@@ -2301,6 +2307,25 @@ export class Game {
     /** Far things whose shaders this entry asks for last (leaveFar). */
     const far = new Set<THREE.Object3D>()
     const pendingFar = new Set<System>()
+    /** Late rings and system meshes included in the covered sweep when gfx.lateShaders is off (#1971). */
+    const coveredLate = new Set<THREE.Mesh>()
+    const collectCoveredLate = (): number => {
+      if (this.lateShaders) return 0
+      const before = coveredLate.size
+      for (const ring of lodRings) ring.askEarly(this.scene)
+      for (const system of this.systems) system.queueLateShaders?.((meshes, ready) => this.warmHiddenMeshes(meshes, ready))
+      for (const mesh of this.distantMeshes.keys()) coveredLate.add(mesh)
+      return coveredLate.size - before
+    }
+    const completeCoveredLate = (): void => {
+      for (const mesh of coveredLate) {
+        const listeners = this.distantMeshes.get(mesh)
+        if (!listeners) continue
+        this.distantMeshes.delete(mesh)
+        for (const complete of listeners) complete()
+      }
+      coveredLate.clear()
+    }
     let confirmationDraws = 0
     const yieldFrame = async (label: string, discovery = discover) => {
       check()
@@ -2375,12 +2400,17 @@ export class Game {
         const near = function* (meshes?: Iterable<THREE.Object3D>) { for (const mesh of meshes ?? []) if (!far.has(mesh)) yield mesh }
         // The world sweep covers hidden scenery. Only vehicle-specific fixtures (such as
         // the arrival silhouette registered when the buggy skin attaches) change with a pose.
-        if (view !== 'settled') shown = this.showHidden(function* (system) {
-          yield* near(vehicleRoot ? system.precompileVehicleMeshes?.(vehicleRoot)
-            : view === 'quality' ? system.precompileQualityMeshes?.()
-            : view === 'relief' && system.precompileReliefMeshes ? system.precompileReliefMeshes() : system.precompileMeshes?.())
-          if (view === 'entry') yield* near(system.precompileFirstMeshes?.())
-        })
+        if (view !== 'settled') {
+          shown = this.showHidden(function* (system) {
+            yield* near(vehicleRoot ? system.precompileVehicleMeshes?.(vehicleRoot)
+              : view === 'quality' ? system.precompileQualityMeshes?.()
+              : view === 'relief' && system.precompileReliefMeshes ? system.precompileReliefMeshes() : system.precompileMeshes?.())
+            if (view === 'entry') yield* near(system.precompileFirstMeshes?.())
+          })
+          if (!vehicleRoot && !this.lateShaders && coveredLate.size) {
+            shown.show([...coveredLate].filter(mesh => !far.has(mesh)), true)
+          }
+        }
         // The first draw of all, with only what the driver sees: the shaders that take longest start here, wherever the camera looks (#1019).
         else if (discover && !vehicleRoot) shown = this.showHidden(system => [...near(system.precompileLongestMeshes?.())], this.systems, true)
         // Something near can open the parent it shares with a far thing. That must not put the far thing in this draw (#1477).
@@ -2823,6 +2853,7 @@ export class Game {
       const nearStaged = await stageFleet(true, batch)
       markPhase('nearStaging', nearStart)
       phaseAt = markPhase('fleetNear', phaseAt, true)
+      collectCoveredLate()
       await warmCurrentWorld()
       markPhase('worldDiscovery', worldStart)
       beginScenery?.()
@@ -2840,6 +2871,7 @@ export class Game {
       // for their real materials, including when they missed the first sweep.
       const closeBatch = async () => {
         if (this.systems.some(system => system.warmAfterScenery)) await warmAfterScenery()
+        if (collectCoveredLate() > 0) draw(undefined, 'entry')
         progress?.('Compiling graphics pipelines')
         return wait(batch!.ready())
       }
@@ -2867,6 +2899,7 @@ export class Game {
         await warmAlternates()
         await warmAfterScenery()
       }
+      if (batchOk) completeCoveredLate()
       phaseAt = markPhase('alternates', phaseAt)
     } else {
       // Ensure world liquid media (`scene.fogNode`) and sky reflections (`scene.environment`)
@@ -2878,12 +2911,15 @@ export class Game {
       await warmFleet(true)
       phaseAt = markPhase('fleetNear', phaseAt)
       beginScenery?.()
+      collectCoveredLate()
       await runSweep(warmCurrentWorld)
       phaseAt = markPhase('world', phaseAt)
       await warmFleet(false)
       phaseAt = markPhase('fleetFar', phaseAt)
       await runSweep(warmAlternates)
       await warmAfterScenery()
+      if (collectCoveredLate() > 0) await runSweep(warmCurrentWorld)
+      completeCoveredLate()
       phaseAt = markPhase('alternates', phaseAt)
     }
     if (!cpuWarmDone) await runCpuWarm(false)

@@ -73,15 +73,39 @@ export class LodRing {
     if (game) this.ask(parent!, game)
   }
 
+  /** Representative edge meshes already attached in `scene`, for covered quality changes (#1971). */
+  warmedMeshes(scene: T.Object3D): T.Mesh[] {
+    if (!this.compiled || !this.copies.length) return []
+    const parent = this.copies[0].source.parent
+    let root: T.Object3D | null = parent
+    while (root?.parent) root = root.parent
+    if (root !== scene) return []
+    return this.representativeMeshes()
+  }
+
+  private representativeMeshes(): T.Mesh[] {
+    const warm = new Map<EdgeMaterial, Map<boolean, T.Mesh>>()
+    const out: T.Mesh[] = []
+    for (const { mesh, make } of this.copies) {
+      // Three.js WebGPU switches InstancedMesh matrices from uniform to storage buffer above 64 KiB (1024 matrices).
+      const storage = mesh.instanceMatrix.array.byteLength > 65536
+      let byBucket = warm.get(make)
+      if (!byBucket) warm.set(make, byBucket = new Map())
+      if (!byBucket.has(storage)) {
+        byBucket.set(storage, mesh)
+        out.push(mesh)
+      }
+    }
+    return out
+  }
+
   private ask(parent: T.Object3D, game: NonNullable<ReturnType<typeof lodWarmer>>): void {
-    const warm = new Map<EdgeMaterial, T.Mesh>()
     for (const { mesh, make } of this.copies) {
       if (!this.materials.has(make)) this.materials.set(make, typeof make === 'function' ? make() : make)
-      if (!warm.has(make)) warm.set(make, mesh)
       mesh.material = this.materials.get(make)!
       parent.add(mesh)
     }
-    this.cancel = game.warmHiddenMeshes([...warm.values()], () => { this.compiled = true })
+    this.cancel = game.warmHiddenMeshes(this.representativeMeshes(), () => { this.compiled = true })
   }
 
   reset(): void {

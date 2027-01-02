@@ -97,6 +97,7 @@ export class ArchipelagoFerns implements System {
   private readonly group = new THREE.Group()
   private geometry?: THREE.BufferGeometry[]
   private material?: THREE.MeshStandardNodeMaterial
+  private edgeMaterial?: THREE.MeshStandardNodeMaterial
   private readonly stands: Stand[] = []
   private readonly beds: THREE.InstancedMesh[][] = []
   private caster = -1
@@ -189,6 +190,13 @@ export class ArchipelagoFerns implements System {
     } else {
       delete this.material.userData.leanFog
     }
+    if (!this.edgeMaterial) {
+      this.edgeMaterial = this.fernMaterial(mobile, true)
+    } else if (mobile) {
+      this.edgeMaterial.userData.leanFog = 'fx'
+    } else {
+      delete this.edgeMaterial.userData.leanFog
+    }
     const pose = new THREE.Object3D()
     const color = new THREE.Color()
     if (this.world && scenerySpringPhysics.value > 0 && plantChainContact.value > 0) {
@@ -208,7 +216,8 @@ export class ArchipelagoFerns implements System {
     if (!mobile && this.caster < 0) this.caster = this.shadows.kind('Cascade fern', geometry[0], this.material)
     const casts = this.caster
     // A stroke can empty a bank completely. Leave room for every stand on undo.
-    const edgeMaterial = () => this.fernMaterial(mobile, true)
+    // Own the masked edge material so covered entry and post sheds warm it alongside the solid fronds (#1972).
+    const edgeMaterial = this.edgeMaterial
     while (this.beds.length < plan.length) {
       const meshes: THREE.InstancedMesh[] = geometry.map(level => new THREE.InstancedMesh(level, this.material!, FERNS_PER_STAND))
       for (const mesh of meshes) {
@@ -286,6 +295,13 @@ export class ArchipelagoFerns implements System {
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
     for (const meshes of this.beds) yield* meshes.slice(0, FERN_LEVELS.length)
+    // All edge copies share one masked material and identical instance capacity. Warm one under cover
+    // and across shed post targets so Auto never builds cascade-fern-stand-near edge in view (#1972).
+    const edge = this.beds[0]?.[FERN_LEVELS.length]
+    if (edge) {
+      if (!edge.parent) this.group.add(edge)
+      yield edge
+    }
     yield* this.shadows.warm(this.camera)
   }
 
@@ -300,6 +316,8 @@ export class ArchipelagoFerns implements System {
     this.geometry = undefined
     this.material?.dispose()
     this.material = undefined
+    this.edgeMaterial?.dispose()
+    this.edgeMaterial = undefined
     this.scene.remove(this.group)
   }
 }

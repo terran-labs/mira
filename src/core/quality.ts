@@ -149,9 +149,9 @@ const off4: PresetRow = [0, 0, 0, 0, D, D]
  * parameters (tone map, grade, grain, radii, thresholds) stay with the player.
  */
 const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
-  // At desktop Cinematic and Ultra, late pipeline work can span many frames
-  // and stall the landing. Include it in the covered batch on every visit.
-  'gfx.lateShaders': [D, D, D, D, false, false],
+  // At desktop High, Cinematic and Ultra, late pipeline work can span many frames
+  // and stall play (#1851, #2020). Include it in the covered batch on every visit.
+  'gfx.lateShaders': [D, D, D, false, false, false],
   'gfx.shadowQuality': [0, 0, 1, 1, 2, 3],
   'gfx.vehicleShading': [0, 0, 1, 2, 3, 3],
   // 2-cascade toroidal DDGI outdoor global illumination (#1339): active on Desktop High/Cinematic/Ultra,

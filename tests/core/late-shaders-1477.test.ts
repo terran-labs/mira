@@ -395,3 +395,28 @@ it.each(['restored', 'dropped', 'refused'])('keeps pumping while the shared targ
   for (const listener of e.shown) expect(listener).toHaveBeenCalledTimes(1)
   expect(e.game.lateList.busy).toBe(false)
 })
+
+it('submits the live frame draw before pumping deferred pipeline requests (#2020)', () => {
+  const order: string[] = []
+  const scene = new Scene()
+  const game = Object.assign(Object.create(Game.prototype), {
+    scene,
+    renderer: { render: () => { order.push('draw') }, backend: {} },
+    camera: { position: { x: 0, z: 0 } },
+    systems: [],
+    distantMeshes: new Map(),
+    distantGoing: 0,
+    distantVisibleMs: 1000,
+    postChain: { render: () => { order.push('draw') }, drawnSceneTarget: () => null },
+  })
+  game.lateList.add('vehicles', {
+    material: 'rey-hoverboard-deck', pipeline: {},
+    ask(requests: Promise<void>[]) {
+      order.push('pump')
+      requests.push(new Promise<void>(() => {}))
+      return true
+    },
+  })
+  game.drawPresentedWorld(16, 16)
+  expect(order).toEqual(['draw', 'pump'])
+})

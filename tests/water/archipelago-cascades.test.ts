@@ -206,6 +206,13 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
     expect((mobileMeshes[0].material as THREE.Material).userData.leanFog).toBe('fx')
     expect(mobileMeshes.some(m => m.castShadow)).toBe(false)
     expect(mobileMeshes[0].receiveShadow).toBe(false)
+    // Both desktop and mobile precompile a cascade-fern-stand-near edge mesh with an owned masked material (#1972).
+    const desktopEdge = desktopMeshes.find(m => m.name === 'cascade-fern-stand-near edge')
+    const mobileEdge = mobileMeshes.find(m => m.name === 'cascade-fern-stand-near edge')
+    expect(desktopEdge, 'desktop precompile includes edge mesh').toBeDefined()
+    expect(mobileEdge, 'mobile precompile includes edge mesh').toBeDefined()
+    expect((mobileEdge!.material as THREE.Material).userData.leanFog).toBe('fx')
+    expect([...mobileFerns.precompileQualityMeshes()].some(m => m.name === 'cascade-fern-stand-near edge')).toBe(true)
     mobileFerns.dispose()
   })
 

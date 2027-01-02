@@ -48,3 +48,22 @@ it('starts in play once the shader asked for early is there, and forgets it with
   expect(queue[1].cancelled).toBe(true)
   expect(lodRings.has(ring)).toBe(false)
 })
+
+it('warms both uniform and storage instanced buckets when one ring spans 1024 matrices (#1971)', () => {
+  const scene = new Scene(), group = new Group(), asked: Mesh[][] = []
+  const game = {
+    worldInView: false,
+    warmHiddenMeshes(meshes: Mesh[], ready: () => void) { asked.push(meshes); ready(); return () => {} },
+  }
+  lodWarmers.set(scene, game); scene.add(group)
+  const small = new InstancedMesh(new PlaneGeometry(), new MeshBasicNodeMaterial(), 16)
+  const large = new InstancedMesh(new PlaneGeometry(), new MeshBasicNodeMaterial(), 1200)
+  group.add(small, large)
+  const ring = new LodRing(), edgeMat = new MeshBasicNodeMaterial()
+  const smallEdge = ring.copy(small, edgeMat)
+  const largeEdge = ring.copy(large, edgeMat)
+  ring.askEarly(scene)
+  expect(asked).toEqual([[smallEdge, largeEdge]])
+  expect(ring.warmedMeshes(scene)).toEqual([smallEdge, largeEdge])
+  ring.clear()
+})

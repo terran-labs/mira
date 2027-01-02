@@ -10,7 +10,7 @@ interface Warmer {
 export const lodWarmers = new WeakMap<Object3D, Warmer>()
 
 /** Rings with a shader of their own still to come, so that a covered entry can ask for it (#1477). */
-export const lodRings = new Set<{ askEarly(scene: Object3D): void }>()
+export const lodRings = new Set<{ askEarly(scene: Object3D): void; warmedMeshes?(scene: Object3D): Mesh[] }>()
 export function lodWarmer(parent: Object3D): Warmer | undefined {
   while (parent.parent) parent = parent.parent
   return lodWarmers.get(parent)
