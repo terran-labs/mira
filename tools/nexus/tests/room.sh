@@ -3,7 +3,7 @@
 # is late is waited for, one that is silent gets a second start, and after two silences the job ends at once and says why.
 # On 24 December 2026 a capture waited 150 seconds for a page that had no room. In a throwaway home folder.
 . "$(dirname "$0")/own-folder.sh"
-NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(mktemp -d)" || exit 1; H="$(cd "$H" && pwd -P)"; REAL_HOME="$HOME"; export HOME="$H" NEXUS_NIGHT=off; unset NEXUS_KEEP NEXUS_FAST NEXUS_QUEUE_JOB MIRA_NO_ROOM_SERVER
+NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(mktemp -d)" || exit 1; REAL_HOME="$HOME"; export HOME="$H" NEXUS_NIGHT=off; unset NEXUS_KEEP NEXUS_FAST NEXUS_QUEUE_JOB MIRA_NO_ROOM_SERVER
 mkdir -p "$H/toolchains/ffmpeg/bin" "$H/mira-runner"; cp "$HERE"/*.sh "$HERE"/*.py "$H/mira-runner/"
 ln -s "$(command -v node)" "$H/toolchains/ffmpeg/bin/node"  # the scripts look for programs in this home folder only
 printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 85 1 1 1\\n"\n' > "$H/toolchains/ffmpeg/bin/iostat"; chmod +x "$H/toolchains/ffmpeg/bin/iostat"
@@ -44,6 +44,7 @@ is 'with its error' "$(grep -c '^Error: the commit broke it' "$H/broken.said")" 
 is 'a commit from before the port had this name is captured as before' "$(cat "$H/old.got")" '0 went 1'
 is 'a commit without a room server is not held up' "$(cat "$H/none.got")" '0 went 1'
 is 'nor a server of the job itself' "$(cat "$H/own.got")" '0 went 1'
-sleep 1; left=0; for p in $(cat "$H/pids"); do kill -0 "$p" 2>/dev/null && left=$((left + 1)); done; is 'every server is stopped' "$left" 0
+# On a busy machine one was still there after a second (27 December 2026), so they get ten.
+for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 1; left=0; for p in $(cat "$H/pids"); do kill -0 "$p" 2>/dev/null && left=$((left + 1)); done; [ "$left" = 0 ] && break; done; is 'every server is stopped' "$left" 0
 export HOME="$REAL_HOME"
 if [ "$bad" = 0 ]; then rm -rf "$H"; echo "ROOM TEST PASS $n/$n"; else echo "ROOM TEST FAIL $((n - bad))/$n"; exit 1; fi

@@ -1,4 +1,8 @@
-# Shared by nexus-suite.sh and nexus-capture.sh. Keep scratch on the configured temporary disk.
+# Shared by nexus-suite.sh and nexus-capture.sh. Keep scratch on the configured temporary disk; everything else lives in our home folder.
+# A job works with the real path of that folder, also when the folder is a link to another disk. Node knows a script by its real path. So
+# one that asks whether it was started itself (`process.argv[1]`, as thirty of our tools do) does nothing when it is called through a link,
+# and ends with 0 as if all were well.
+real="$(cd "$HOME" && pwd -P)" && export HOME="$real"
 NODE_HOME="$HOME/toolchains/node-v24.18.0-darwin-arm64"
 [ -d "$NODE_HOME" ] || NODE_HOME="$HOME/.nvm/versions/node/v24.18.0"  # another Mac that lends a hand (nexus-away.py)
 RUNNER="$HOME/mira-runner"
@@ -22,6 +26,10 @@ TREES="$HOME/mira-wt.noindex" # a name Spotlight leaves alone
 export TMPDIR="${MIRA_TMP_DIR:-${TMPDIR:-/tmp}}"
 NEXUS_LOGS="$TMPDIR/mira-logs"
 mkdir -p "$TREES" "$HOME/mira-nm" "$NEXUS_LOGS" "$HOME/mira-out" || exit 2
+# These two may each be a link to our own disk, and a checkout or a tool of ours has to be called by its real path as well.
+TREES="$(cd "$TREES" && pwd -P)" || { echo "no folder for checkouts" >&2; exit 2; }
+real="$(cd "$RUNNER" 2>/dev/null && pwd -P)" && RUNNER="$real"
+KEPT="$TREES/kept"
 
 say() { echo "[nexus $(date '+%H:%M:%S')] $*"; }
 die() { say "ERROR: $*"; exit 2; }
@@ -67,7 +75,7 @@ limit() {
 # release operator's jobs or one marked `first`, and nothing on another Mac. A job marks its end with ENDED=1; one that was
 # stopped leaves nothing to keep. Whoever takes a kept checkout looks first, and throws it away when anything is odd.
 export NEXUS_CHECKOUT=fresh  # or reused: nexus-result.py writes it down, and a release reads only a suite that says fresh
-WT=""; ENDED=""; KEPT="$TREES/kept"; KEEP_MOST=7
+WT=""; ENDED=""; KEEP_MOST=7
 remove_tree() { git -C "$HOME/mira" worktree remove --force "$1" 2>/dev/null || say "could not remove $1"; rm -f "$KEPT/$(basename "$1").stamp"; }
 # What tools keep for themselves among the packages. No job's checkout begins with any of it, fresh or used. The store had
 # 4,183 such files on 24 December 2026, of 10,376 in all, from checkouts elsewhere that link to it. Vitest names an entry

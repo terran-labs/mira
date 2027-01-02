@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Run Node tool tests and Python tool tests concurrently, then print their unmodified outputs
- * in deterministic order (Node, heavy.test.py, class_a_toolkit.test.py) so tools/release-tiers.mjs
+ * in deterministic order (Node, heavy.test.py, class_a_toolkit.test.py, nexus-queue.test.py) so tools/release-tiers.mjs
  * parseToolTests() sees the exact expected summary lines while cutting wall time ~6x (#706).
  */
 import { spawn } from 'node:child_process'
@@ -58,6 +58,7 @@ async function main() {
         run(process.execPath, ['--test', ...nodeTests]),
         run('python3', ['tools/heavy.test.py']),
         run('python3', ['tools/class_a_toolkit.test.py']),
+        run('python3', ['tools/nexus/nexus-queue.test.py']),
       ])
 
   let exitCode = 0

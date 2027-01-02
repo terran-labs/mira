@@ -25,7 +25,7 @@ git -C "$HOME/mira" cat-file -e "$C^{commit}" && echo "has the commit"
 for a in "$@"; do case "$a" in *.mjs) cat "$a" > "$O/copy.txt" ;; esac; done
 echo $$ >> "$HOME/started"; env | cut -d= -f1 | sort | tr '\n' ' ' > "$HOME/saw.txt"; [ "${@: -1}" != 1.5 ] || { rm -rf "$O"; ln -s "$HOME/keep" "$O"; }; sleep "${@: -1}"; echo "a picture" > "$O/look.png"; [ "${@: -1}" != 1.3 ] || dd if=/dev/zero of="$O/big.bin" bs=1048576 count=250 2>/dev/null; [ "${@: -1}" != 1.2 ] || chmod 000 "$O/look.png"; echo "NEXUS CAPTURE DONE $C rc=0 wall=1s out=$O"
 SH
-for s in capture run suite; do printf '#!/bin/bash\nO="$HOME/mira-out/$2"; mkdir -p "$O"; echo "a picture from here" > "$O/look.png"; echo "made here"; sleep "$(cat "%s/takes")"; echo "NEXUS CAPTURE DONE $1 rc=0 wall=1s out=$O"\n' "$B" > "$N/mira-runner/nexus-$s.sh"; done; echo 1 > "$B/takes"
+for s in capture run suite; do printf '#!/bin/bash\nO="$HOME/mira-out/$2"; mkdir -p "$O"; echo "a picture from here" > "$O/look.png"; echo "made here"; sleep "$(cat "%s/takes")"; while [ -e "%s/on" ]; do sleep 0.3; done; echo "NEXUS CAPTURE DONE $1 rc=0 wall=1s out=$O"\n' "$B" "$B" > "$N/mira-runner/nexus-$s.sh"; done; echo 1 > "$B/takes"
 git init -q "$N/mira"; G() { git -C "$N/mira" -c user.name=t -c user.email=t@t "$@"; }
 echo '{}' > "$N/mira/package-lock.json"; G add package-lock.json; G commit -q -m a; git clone -q "$N/mira" "$M/mira"; G commit -q --allow-empty -m b; C=$(G rev-parse HEAD); G update-ref refs/remotes/origin/feat/900 "$C"
 mkdir -p "$M/mira-nm/$(shasum -a 256 "$N/mira/package-lock.json" | cut -c1-16)"
@@ -70,15 +70,17 @@ print('made', away.new_mark())  # the first one is there already, and is not thi
 PY
 has() { ls "$N/mira-queue/$1" 2>/dev/null | grep -c "$2"; }
 until_() { local n=0; until eval "$1" || [ $n -gt 200 ]; do sleep 0.3; n=$((n + 1)); done; }
+# What the other Mac does shows in `list` a moment later, on a busy machine a good moment. The look at what runs comes after that.
+says() { until_ "Q list | grep -q '$1'"; }
 # The cores here fill up. The next step waits until the worker has seen it: before that it would take the job itself.
 full() { local n; n=$(grep -c "cores are busy" "$N/work.log"); echo 5 > "$B/cores"; until_ "[ \"\$(grep -c 'cores are busy' '$N/work.log')\" -gt $n ]"; }
 echo 5 > "$B/cores"; echo 20 > "$B/idle"
 HOME="$N" python3 -I "$NEW" work --hours 0.5 --memory 40 > "$N/work.log" 2>&1 & W=$!
 HOME="$M" GITHUB_TOKEN=secret NEXUS_TOKEN=secret python3 -I "$HERE/nexus-away.py" m5 --take captures --hours 1 > "$M/away.log" 2>&1 & AWAY=$!
 ( while kill -0 "$AWAY"; do ps -o rss= -p "$AWAY"; sleep 0.2; done ) > "$M/rss.txt" 2>/dev/null &
-sleep 4; HOME="$M" python3 -I "$HERE/nexus-away.py" m5 --take captures > "$M/second.txt" 2>&1; echo "rc=$?" >> "$M/second.txt"; Q list > "$N/list-busy.txt"; touch "$M/mira-lent/timing"; echo 95 > "$B/idle"; sleep 3; ls "$N/mira-queue/running" > "$N/running-busy.txt"
-echo 'Battery Power' > "$B/power"; rm "$M/mira-lent/timing"; sleep 4; ls "$N/mira-queue/running" > "$N/running-battery.txt"; Q list > "$N/list-battery.txt"
-echo 41 > "$B/load"; echo 'AC Power' > "$B/power"; sleep 4; ls "$N/mira-queue/running" > "$N/running-load.txt"; Q list > "$N/list-load.txt"
+sleep 4; HOME="$M" python3 -I "$HERE/nexus-away.py" m5 --take captures > "$M/second.txt" 2>&1; echo "rc=$?" >> "$M/second.txt"; says 'percent idle'; Q list > "$N/list-busy.txt"; touch "$M/mira-lent/timing"; echo 95 > "$B/idle"; sleep 3; ls "$N/mira-queue/running" > "$N/running-busy.txt"
+echo 'Battery Power' > "$B/power"; rm "$M/mira-lent/timing"; sleep 4; says 'on battery power'; ls "$N/mira-queue/running" > "$N/running-battery.txt"; Q list > "$N/list-battery.txt"
+echo 41 > "$B/load"; echo 'AC Power' > "$B/power"; sleep 4; says 'it is 41'; ls "$N/mira-queue/running" > "$N/running-load.txt"; Q list > "$N/list-load.txt"
 echo 20 > "$B/idle"; sleep 2; echo 39 > "$B/load"; Q away add 900 > /dev/null; sleep 1.5
 echo 36 > "$B/idle"; until_ '[ "$(has running "$A")" = 1 ]'; sleep 1.5; Q list > "$N/list-one.txt"; wc -l < "$M/started" > "$N/started-one.txt"
 # The other Mac gets busy and the cores here clear: the worker starts the rest and leaves 900-two for the other Mac.
@@ -94,8 +96,9 @@ Y=$(Q add capture "$C" 914-link -- 1.5 | tail -1); until_ 'grep -q "goes back, n
 # One whose pictures cannot be read: half a folder must not pass for a whole one.
 U=$(Q add capture "$C" 915-unread -- 1.2 | tail -1); until_ 'grep -q "could not be packed" "$M/away.log"'
 echo 90 > "$B/cores"; until_ '[ "$(has done "$P")$(has done "$Y")$(has done "$U")" = 111 ]'
-# Captures for the other Mac alone. It is busy and the cores here are free, and still this machine does not start one.
-echo 20 > "$B/idle"; sleep 2; X0=$(Q add capture "$C" 917-only -- 1 | tail -1); X=$(Q add --away capture "$C" 917-only -- 1 | tail -1); [ "$X0" = "$X" ] && echo same > "$N/only-same.txt"; H=$(Q add --here capture "$C" 917-here -- 1 | tail -1); until_ '[ "$(has done "$H")" = 1 ]'; sleep 2.5; has waiting "$X" > "$N/only.txt"; Q list > "$N/list-only.txt"
+# Captures for the other Mac alone. It is busy and the cores here are free, and still this machine does not start one. They
+# are free only once both adds are through: on a busy machine the worker here took the first one before the second came.
+echo 20 > "$B/idle"; sleep 2; full; X0=$(Q add capture "$C" 917-only -- 1 | tail -1); X=$(Q add --away capture "$C" 917-only -- 1 | tail -1); [ "$X0" = "$X" ] && echo same > "$N/only-same.txt"; echo 90 > "$B/cores"; H=$(Q add --here capture "$C" 917-here -- 1 | tail -1); until_ '[ "$(has done "$H")" = 1 ]'; sleep 2.5; has waiting "$X" > "$N/only.txt"; Q list > "$N/list-only.txt"
 HOME="$N" python3 -I "$NEW" add --away capture "$C" 917-fps -- 1 > /dev/null 2> "$N/only-said.txt"; echo "rc=$?" >> "$N/only-said.txt"; echo 85 > "$B/idle"; until_ '[ "$(has done "$X")" = 1 ]'
 # One it cannot make goes there three times and ends. And one with 250 MB of pictures, which never pass through a script's memory.
 Z=$(Q add --away --base capture "$C2" 918-never -- 1 | tail -1); until_ '[ "$(has done "$Z")" = 1 ]'; Q wait "$Z" > "$N/never.txt"
@@ -110,10 +113,12 @@ touch "$B/full"; V4=$(Q add --away capture "$C" 921-full -- 1 | tail -1); until_
 # Nexus cannot be reached when a job ends there: the result waits and arrives afterwards.
 K=$(Q add capture "$C" 908-cut -- 2 | tail -1); until_ 'grep -q "908-cut started" "$M/away.log"'; touch "$B/cut"; sleep 4; has done "$K" > "$N/cut.txt"; rm "$B/cut"; until_ '[ "$(has done "$K")" = 1 ]'
 # The other Mac sleeps through the end of a job, as a laptop with its lid closed does. Nexus takes the job back and is in
-# the middle of it when the other Mac wakes up and sends what it made.
+# the middle of it when the other Mac wakes up and sends what it made. It goes on until that word has come, however long a busy machine takes for it.
 S=$(Q add capture "$C" 912-late -- 2 | tail -1); until_ 'grep -q "912-late started" "$M/away.log"'; kill -STOP "$AWAY"; until_ '[ "$(has waiting "$S")" = 1 ]'
-echo 8 > "$B/takes"; echo 90 > "$B/cores"; until_ '[ "$(has running "$S")" = 1 ]'; sleep 1; kill -CONT "$AWAY"; until_ 'grep -q "is not lent to this Mac any more" "$M/away.log"'; has running "$S" > "$N/late.txt"; until_ '[ "$(has done "$S")" = 1 ]'
-echo 1 > "$B/takes"; full; ls "$N/mira-queue/back" > "$N/back.txt"
+touch "$B/on"; echo 90 > "$B/cores"; until_ '[ "$(has running "$S")" = 1 ]'; sleep 1; kill -CONT "$AWAY"; until_ 'grep -q "$S is not lent to this Mac any more" "$M/away.log"'
+has running "$S" > "$N/late.txt"; grep -c "$S is not lent to this Mac any more" "$M/away.log" > "$N/late-said.txt"; rm "$B/on"  # let go even when that word never came: the check below says so
+ until_ '[ "$(has done "$S")" = 1 ]'
+full; ls "$N/mira-queue/back" > "$N/back.txt"
 # The other Mac dies in the middle of a job.
 L=$(Q add capture "$C" 907-lost -- 6 | tail -1); until_ 'grep -q "907-lost started" "$M/away.log"'; kill -9 "$AWAY"; wait "$AWAY" 2>/dev/null
 until_ '[ "$(has waiting "$L")" = 1 ]'; Q list > "$N/list-lost.txt"; echo 90 > "$B/cores"; until_ '[ "$(has done "$L")" = 1 ]'
@@ -170,7 +175,7 @@ checks = {
     'a job there knows that it was lent': 'NEXUS_LENT' in read(m / 'saw.txt'),
     'a job there sees no token of the account': 'PATH' in read(m / 'saw.txt') and 'NEXUS_QUEUE_JOB' in read(m / 'saw.txt') and 'TOKEN' not in read(m / 'saw.txt'),
     'one that puts a link where its folder was comes back, and the place it points to is untouched': 'host' not in done[link] and done[link]['rc'] == 0 and read(m / 'keep/deep/file').strip() == 'safe',
-    'a result that comes too late is dropped, and the log and the pictures made here stay as they are': read(n / 'late.txt').strip() == '1' and done.get(late, {}).get('rc') == 0 and 'host' not in done[late]
+    'a result that comes too late is dropped, and the log and the pictures made here stay as they are': read(n / 'late.txt').strip() == '1' and read(n / 'late-said.txt').strip() == '1' and done.get(late, {}).get('rc') == 0 and 'host' not in done[late]
         and 'made here' in read(n / f'mira-queue/results/{late}.log') and 'has the commit' not in read(n / f'mira-queue/results/{late}.log') and read(n / 'mira-out/912-late/look.png') == 'a picture from here\n',
     'and leaves nothing behind': read(n / 'back.txt').strip() == '' and not list((n / 'mira-queue/back').glob('*')),
     'a job whose Mac went silent comes back and is made here': 'was lost from the M5 and waits here again' in work and done.get(lost, {}).get('rc') == 0 and 'host' not in done[lost] and done[lost].get('here') is True,

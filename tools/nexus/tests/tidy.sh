@@ -2,7 +2,7 @@
 # tidy.sh <nexus-queue.py>: a capture's folder goes once it is old and its archive holds all of it, and stays in every other case
 # (nexus-tidy.py, #1066). It deletes what builders look at, so each reason to stay has a case. In a throwaway home folder.
 . "$(dirname "$0")/own-folder.sh"
-NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(mktemp -d)" || exit 1; H="$(cd "$H" && pwd -P)"; REAL_HOME="$HOME"
+NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(mktemp -d)" || exit 1; REAL_HOME="$HOME"
 export HOME="$H" PATH="$H/bin:$PATH" NEXUS_FREE_FOR_TEST="$H/free" NEXUS_NIGHT=off NEXUS_LOAD_FOR_TEST=5 NEXUS_BUSY_LIMIT=1000; unset NEXUS_TIDY_S NEXUS_TIDY_EVERY_S NEXUS_QUEUE_JOB
 Q="$H/mira-queue"; O="$H/mira-out"; R="$Q/results"; mkdir -p "$H/bin" "$H/mira-runner" "$Q/waiting" "$Q/running" "$R" "$O" "$H/elsewhere"
 tidy() { python3 -I "$HERE/nexus-tidy.py" "$@" 2>&1 | grep -v -i 'safe-chain\|npm install'; }
@@ -51,7 +51,7 @@ cp "$Q/keep.jsonl" "$H/list"; for how in 'printf "{\"file\": \"b" >> "$Q/keep.js
   ok "nothing goes while it is not whole, and nobody begins a new one: $how" '[ -d "$O/whole" ] && grep -q "^nothing is removed, because the list" "$H/k-torn.txt" && grep -q "Nothing was changed" "$H/k-new.txt"'; cp "$H/list" "$Q/keep.jsonl"; done
 keep --by thread-two --release bundles/x-dist.tgz -- done > "$H/k-other.txt"; ok 'nobody releases what another thread keeps' 'grep -q "is not kept by thread-two, but by thread-one" "$H/k-other.txt"'
 keep --by thread-one --release bundles/x-dist.tgz -- done > "$H/k-free.txt"; ok 'and the thread that keeps it does' 'grep -q "^1 released by thread-one" "$H/k-free.txt" && keep | grep -q "^1 files are kept"'
-chflags -R nouchg "$H"; rm "$H/elsewhere"; mv "$H/mira-builds/not-ours" "$H/elsewhere"; rm -r "$H/mira-builds"  # what is still kept is locked
+chflags -R nouchg "$H/"; rm "$H/elsewhere"; mv "$H/mira-builds/not-ours" "$H/elsewhere"; rm -r "$H/mira-builds"  # what is still kept is locked
 tidy --look > "$H/look.txt"; ok '--look names what would go and removes nothing' 'grep -q "^would remove 2 folders" "$H/look.txt" && [ -d "$O/whole" ] && [ ! -e "$Q/tidied.tsv" ]'
 printf '#!/bin/bash\nexit 1\n' > "$H/bin/lsof"; chmod +x "$H/bin/lsof"; tidy > "$H/deaf.txt"; rm "$H/bin/lsof"
 ok 'nothing goes when lsof does not answer' 'grep -q "^removed 0 folders" "$H/deaf.txt" && grep -q "lsof did not answer.: 3" "$H/deaf.txt" && [ -d "$O/whole" ]'
@@ -66,6 +66,28 @@ ok 'and for these very reasons' 'grep -q "^cut stays: its archive cannot be read
 ok 'no archive was removed' '[ "$(ls "$R" | cksum)" = "$A" ]'
 tidy > "$H/again.txt"; ok 'one that is not all in its archive is not read again while nothing is new' 'grep -q "^added stays" "$H/deaf.txt" && ! grep -q "stays: [0-9]" "$H/again.txt" && [ -e "$O/added/judged.md" ]'
 rm "$O/added/judged.md"; old added; tidy > "$H/third.txt"; ok 'and is when something is' '[ ! -e "$O/added" ]'
+# What was compared with its archive waits for the others, and may change until it goes: one byte with its old date put back, or the archive itself.
+for n in late-byte late-swap late-none late-link; do made "$n"; done; mv "$R/late-link.tgz" "$H/late-link.tgz"; ln -s "$H/late-link.tgz" "$R/late-link.tgz"; touch -h -t "$(date -v-7H +%Y%m%d%H%M)" "$R/late-link.tgz"
+python3 -I - "$HERE" 2>&1 <<'PY' | grep -v -i 'safe-chain\|npm install' > "$H/late.txt"
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location('tidy', f'{sys.argv[1]}/nexus-tidy.py'); t = importlib.util.module_from_spec(spec); spec.loader.exec_module(t)
+was = t.missing
+def missing(held, archive):
+    said = was(held, archive)
+    f = {'late-byte.tgz': held.get('shots/a.png'), 'late-swap.tgz': str(archive)}.get(archive.name)
+    if f and not said:
+        s = os.stat(f)
+        with open(f, 'r+b') as file:
+            file.seek(30000); one = file.read(1); file.seek(30000); file.write(bytes([one[0] ^ 1]))
+        os.utime(f, ns=(s.st_atime_ns, s.st_mtime_ns)); print('changed', archive.name, os.stat(f).st_mtime_ns == s.st_mtime_ns, os.stat(f).st_size == s.st_size)
+    return said
+t.missing, sys.argv = missing, ['nexus-tidy.py']
+t.main()
+PY
+ok 'one in which a byte changes after it was compared stays, though its date and size are the old ones' 'grep -q "^changed late-byte.tgz True True$" "$H/late.txt" && [ -e "$O/late-byte/shots/a.png" ]'
+ok 'and one whose archive changes then' 'grep -q "^changed late-swap.tgz True True$" "$H/late.txt" && [ -e "$O/late-swap/shots/a.png" ]'
+ok 'a link to an archive proves nothing, so that one stays too' '[ -L "$R/late-link.tgz" ] && [ -e "$O/late-link/shots/a.png" ]'
+ok 'no line says that they went, and the third one goes' '! grep -q "	late-\(byte\|swap\|link\)	" "$Q/tidied.tsv" && [ ! -e "$O/late-none" ] && grep -q "	late-none	" "$Q/tidied.tsv" && grep -q "changed meanwhile.: 2[,}]" "$H/late.txt"'; rm -r "$O/late-byte" "$O/late-swap" "$O/late-link" "$R"/late-*
 # A job that may read any of them, however it says so, keeps them all, and the last line names it.
 all() { made any; python3 -I -c 'import json, sys; print(json.dumps({"id": "9", "args": ["abc", "p9", "--", sys.argv[1]]}))' "$1" 2>/dev/null | grep '^{' > "$Q/waiting/9-any.json"; tidy > "$H/any.txt"
   ok "one job keeps all of them: $1" '[ -e "$O/any" ] && grep -q "^removed 0 folders" "$H/any.txt" && grep -q "^9-any may read any folder" "$H/any.txt"'; rm "$Q/waiting/9-any.json"; }
@@ -87,13 +109,14 @@ done; made any
 # A folder that gives an error ends itself and not the run. The first is met before `any`, and so is the second.
 made a-shut; chmod 000 "$O/a-shut/shots"; made a-stuck; chmod 500 "$O/a-stuck/shots"; old a-stuck; tidy > "$H/errors.txt"; chmod 700 "$O/a-shut/shots" "$O"/.tidied/a-stuck.*/shots
 ok 'a folder that cannot be listed stays, and is no reason to stop' '[ -e "$O/a-shut/shots/a.png" ] && grep -q "^a-shut: .*Permission denied" "$H/errors.txt" && [ ! -e "$O/any" ]'
-ok 'nor is one that cannot be deleted, and it goes the next time' 'grep -q "^a-stuck: " "$H/errors.txt" && tidy > /dev/null && [ -z "$(ls "$O/.tidied")" ]'
+ok 'nor is one that cannot be deleted, and it goes the next time' 'grep -q "/[.]tidied/a-stuck[.][0-9]*: " "$H/errors.txt" && tidy > /dev/null && [ -z "$(ls "$O/.tidied")" ]'
 # Builds: made again from their commit, so an old one goes. One of a release stays, and one that a job names or something uses.
 rm "$Q"/waiting/*.json "$Q"/running/*.json; M="$H/mira"; B="$H/mira-builds"; mkdir -p "$B"; export NEXUS_TIDY_REST_S=0 NEXUS_TIDY_OWN_S=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 git init -q "$M"; commit() { git -C "$M" commit -q --allow-empty -m "$1" && git -C "$M" rev-parse HEAD; }
 built() { D="$B/${1:0:9}"; mkdir -p "$D/dist" "$D/node_modules"; echo "$1" > "$D/dist/build.json"; touch -t "$(date -v-"${2:-13}"H +%Y%m%d%H%M)" "$D/dist/build.json" "$D"; }
 IN_LEDGER=$(commit ledger); git -C "$M" checkout -q -b release/beta-1; mkdir "$M/release-notes"; { echo "1 $IN_LEDGER"; for n in $(seq 30); do echo "$n" | shasum | cut -c1-40; done; } > "$M/release-notes/betas.tsv"
-echo > "$M/release-notes/history.tsv"; git -C "$M" add -A; ON_BRANCH=$(commit released); LATER=$(commit record); git -C "$M" checkout -q -b work
+OUT_NOW=(); for n in live beta-1 beta-2; do OUT_NOW+=("$(git -C "$M" commit-tree -m "$n" "HEAD^{tree}")"); done; for n in 1 2; do echo "$n ${OUT_NOW[$n]}"; done >> "$M/release-notes/betas.tsv"
+echo "1 ${OUT_NOW[0]}" > "$M/release-notes/history.tsv"; git -C "$M" add -A; ON_BRANCH=$(commit released); LATER=$(commit record); git -C "$M" checkout -q -b work
 PLAIN=$(commit plain); YOUNG=$(commit young); WHOLE=$(commit whole); SHORT=$(commit short); OPENED=$(commit opened); LINKED=$(commit linked); TRIED=$(commit tried); SHUT=$(commit shut)
 LOOSE=$(git -C "$M" commit-tree -m loose "HEAD^{tree}"); for c in "$IN_LEDGER" "$ON_BRANCH" "$PLAIN" "$WHOLE" "$SHORT" "$OPENED" "$LINKED" "$LOOSE" "$TRIED" 0123456789abcdef; do built "$c"; done
 mkdir -p "$B/${SHUT:0:9}/src/shut"; built "$SHUT"; chmod 000 "$B/${SHUT:0:9}/src/shut"; built "$YOUNG" 1
@@ -127,6 +150,17 @@ echo '{"at": 1, "home": 0.00586, "kinds": {"mira-builds": 0.00586}}' > "$Q/space
 ok 'and no more than the limit asks for, also before our home folder is measured again' '! there "${M_N[1]}" && ! there "${M_N[2]}" && there "${M_N[3]}" && grep -q "^removed 0 builds" "$H/b-again.txt"'
 bash "$HERE/nexus-build.sh" "${M_N[3]}" > "$H/b-wanted.txt" 2>&1; ok 'one that is asked for again is a new one from then on' '[ "$(tail -1 "$H/b-wanted.txt")" = "$B/${M_N[3]:0:9}" ] && [ $(($(date +%s) - $(stat -f %m "$B/${M_N[3]:0:9}"))) -lt 60 ]'
 rm "$Q/space.json" "$H/mira-runner/limits.json"
+# A released one goes a day later like any other. What is out now stays, whatever its age: the live production, the last two betas, the tip of the last branch.
+for c in "${OUT_NOW[@]}" "$LATER"; do git -C "$M" branch -q "out-${c:0:9}" "$c"; built "$c" 40; done; MARKED=$(commit marked); built "$MARKED"; touch "$B/${MARKED:0:9}/.keep"; touch -t "$(date -v-13H +%Y%m%d%H%M)" "$B/${MARKED:0:9}"
+HAND=$(commit hand); mkdir "$B/${HAND:0:9}"; echo mine > "$B/${HAND:0:9}/notes.md"; touch -t "$(date -v-5d +%Y%m%d%H%M)" "$B/${HAND:0:9}/notes.md" "$B/${HAND:0:9}"
+# Three tags that are newer than any release branch take no branch its place among the last three, and one branch without its ledgers stops all of it.
+for n in 1 2 3; do git -C "$M" tag "release-900$n" "$(GIT_COMMITTER_DATE="$(($(date +%s) + n * 3600)) +0000" git -C "$M" commit-tree -m "tagged $n" "HEAD^{tree}" < /dev/null)"; done
+git -C "$M" branch -q release/beta-2 "$(git -C "$M" commit-tree -m bare "$(git -C "$M" mktree < /dev/null)" < /dev/null)"; NEXUS_TIDY_RELEASED_S=60 tidy > "$H/b-bare.txt"; git -C "$M" branch -q -D release/beta-2
+ok 'none goes while one of the last three release branches does not say what was released' 'there "$IN_LEDGER" && there "$ON_BRANCH" && grep -q "^removed 0 builds" "$H/b-bare.txt" && grep -q "^which commits were released cannot be read" "$H/b-bare.txt"'
+NEXUS_TIDY_RELEASED_S=60 tidy > "$H/b-day.txt"; ok 'a released build goes a day after it was made or last asked for' '! there "$IN_LEDGER" && ! there "$ON_BRANCH"'
+ok 'the live production, the last two betas and the tip of the last release branch stay' 'there "${OUT_NOW[0]}" && there "${OUT_NOW[1]}" && there "${OUT_NOW[2]}" && there "$LATER" && grep -q "out now.: 4[,}]" "$H/b-day.txt"'
+ok 'and one that somebody packed by hand, however old it is' '[ -e "$B/${HAND:0:9}/notes.md" ] && grep -q "^${HAND:0:9} stays: notes.md came after the build" "$H/b-day.txt"'
+ok 'and one with a file .keep in it' 'there "$MARKED" && grep -q "marked with .keep.: 1[,}]" "$H/b-day.txt"'
 # A folder whose job has just ended stays, however old its files are.
 made ended-now; touch "$R/ended-now.tgz"; tidy > "$H/ended.txt"; ok 'the folder of a job that has just ended stays, however old its files are' '[ -e "$O/ended-now" ]'; old ended-now; tidy > /dev/null; ok 'and goes ten minutes later' '[ ! -e "$O/ended-now" ]'
 # Two caches of ours, and what our home folder holds. The packages of a build are clones: `du` would count them each time.
@@ -149,4 +183,4 @@ rm -f "$Q"/waiting/*.json "$Q"/running/*.json; cp "$HERE"/*.py "$H/mira-runner/"
 python3 -I "$H/mira-runner/nexus-queue.py" work --hours 0.1 --memory 40 > "$H/work.log" 2>&1; wait
 ok 'the worker starts it' '[ ! -e "$O/late" ] && [ ! -e "$O/open" ] && grep -q "^removed" "$H/work.log"'
 export HOME="$REAL_HOME"
-chflags -R nouchg "$H"; if [ "$F" = 0 ]; then rm -rf "$H"; echo "TIDY TEST PASS $T/$T"; else echo "TIDY TEST FAIL $((T - F))/$T"; exit 1; fi
+chflags -R nouchg "$H/"; if [ "$F" = 0 ]; then rm -rf "$H"; echo "TIDY TEST PASS $T/$T"; else echo "TIDY TEST FAIL $((T - F))/$T"; tail -n 20 "$H"/b-look.txt "$H"/b.txt "$H"/b-day.txt | cut -c1-600; exit 1; fi

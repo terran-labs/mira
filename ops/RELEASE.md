@@ -19,14 +19,23 @@ After verifying the deployed version and commit at `https://beta.mira.cc/`, the 
 
 GitHub closes linked issues automatically only on the default branch, `main`. A beta merge leaves them open. Reconciliation marks open linked issues `stage:on-beta`. Triage verifies and closes each finished issue explicitly under Rules below. Never use `Closes #<n>` for partial work. Repeat it for each finished issue on promotion to `main`.
 
+### Local preview rolls (`mira-live`)
+
+Rolling `mira-live` previews (`NYE<n>`) run on top of latest `beta` (or the active verified release train) and refresh immediately whenever verified features land or a new beta ships (`ops/PROTOCOL.md` section 6, "Fast-Lane Roll-In"):
+
+- **Machine-checked carry-forward manifest, unpushed local audit, and tree assertions (Rule 1):** Carry forward every unshipped feature recorded in `.runtime/mira-live-manifest.json` and pass `node tools/preview-nonregression.mjs --prev <prev-live-sha> --next HEAD` (with `--manifest` for superseded tips and `--write-manifest .runtime/mira-live-manifest.json`) before building or restarting `mira-live`. Silent drops are forbidden; intentional drops require `--allow-drop <issueOrSha>:<reason>` with a non-empty reason and must appear on the Preview Question Card. The gate also runs a mandatory 48-hour `Unpushed Local Work Audit` across local `refs/heads/feat/*` and `refs/heads/fix/*` with no upstream or ahead of `origin` (failing with exit 1 unless merged into `--next` or explicitly listed in `manifest.held` or `manifest.ignoredLocal`) and checks optional per-feature `verifyFiles` and `verifyPatterns` assertions directly against `--next`'s Git tree so key visual replacements are verified in the built tree.
+- **Fast roll entry gate (Rule 2):** Merge features into default `mira-live` only after `npm run typecheck`, `npm run check:rules`, affected focused tests, and visual frame inspection (visual/geometry) or handling check (physics), without waiting hours for full 18,000-test suites. Uninspected WIP stays on its branch (or an explicitly labeled separate WIP preview only if asked).
+- **Continuous fast incremental rolls (Rule 3):** Build `dist/` on Nexus via `nexus-build.sh` outside quiet release browser gates, pull via `node_transfer`, restart via `paseo-preview.mjs`, and verify live `/build.json` and bundle assets over Tailscale HTTPS.
+- **Transparent Co-Pilot Preview Card (Rule 4):** Refresh `publish_artifact` (`kind: "url"`) and open a fresh Global Question Card listing (1) Newly Added, (2) Carried Forward / Updated, (3) Intentionally Held or Dropped (with reasons), and (4) Actively In Flight.
+
 ## Checks by stage
 
 Agreed with the owner on 26 November 2026, after measuring that browser checks and the
 shared heavy slots, not the unit suite, were what made releases slow.
 
-- **Branch:** typecheck, the unit tests for what changed, frames reviewed.
-- **Beta:** typecheck, the unit suite, a short works-at-all check on the beta address (loads,
-  enter a world, drive, two players), and the new feature's own checks.
+- **Branch:** low/medium-risk PRs (UI, copy, styling, single-module graphics/FX/tools) graduate to `ready-to-merge` on `npm run typecheck`, `npm run check:rules`, affected focused tests, and verified visual proof when visually relevant (pure logic, net, tooling, and test-only PRs skip browser captures; rendering and UI builders reuse shared per-release cached `origin/beta` baseline captures keyed by `(commit, world link, capture script, WebGPU/WebGL, quality level)` when available, while performance/cost measurements NEVER read from cache). Individual pre-merge full suites are required only for high-risk shared-core, physics, networking/server, or worldgen changes.
+- **Beta:** typecheck, the beta train's single combined full unit suite covering the assembled batch (bisecting only if red; run on Nexus, or proactively on M5 Max whenever `draining: false` and `>= 130 GB` free disk; target `< 5 min` by splitting/pruning `> 10 s` non-invariant tests starting with `world/first-step-ahead-866` alongside higher Vitest file parallelism when the release suite owns Nexus quietly), a short works-at-all check on the beta address (loads, enter a world, drive, two players), and the new feature's own checks.
+- **Narrow full-queue holds (`away:true`):** full-queue `away:true` holds apply strictly during (a) frame-time/FPS quiet timing measurements, (b) the 2-minute two-player smoke (under heavy load of 41 to 45, joins stretched from 1.5 s to 15 s), and (c) the ~20-minute 10-browser release gate. Never freeze ordinary queue work for 60 to 90 minutes during non-timing build, prep, or other non-quiet steps.
 - **At the beta cut, for the promotion:** the core browser checks (`ops/browser-core.json`, ten
   scripts, Chrome in eight and WebKit in eight). They run from source on a dev server at the
   beta's commit, never on the frozen copy, so nothing is gained by waiting for the promotion

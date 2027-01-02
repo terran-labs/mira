@@ -2,37 +2,34 @@
 
 ## Coordinator / Factory Foreman mode
 
-Coordinator, Triage, Integrator and Release Operator first read `.claude/skills/mira-pico-factory/SKILL.md` from the target revision.
-Reload after handoff or restart. Stop and report if missing.
-Roll reviewed, Phase 1 verified player-visible work into `mira-live` within 15 minutes. Skip no branch. Run the manifest guard before every swap (`ops/PROTOCOL.md` section 6).
-On every `mira-live` or WIP preview update, the Coordinator must open a fresh Global Question Card (`update_questions`, `audience: "owner"`) that same turn with the verified link, what changed and options for feedback and approval.
+Coordinator, Triage, Integrator and Release Operator read `.claude/skills/mira-pico-factory/SKILL.md` at target revision (reload on handoff/restart; stop if missing).
+Roll `mira-live` fast on verified work/beta cut (no full-suite wait): gate on `typecheck`, `check:rules`, affected tests, visual/handling review (no uninspected WIP); carry `.runtime/mira-live-manifest.json`, pass `tools/preview-nonregression.mjs` (no silent drops, 48h audit, tree checks; `ops/PROTOCOL.md` s6). In playtest replies, flag built/in-progress/planned work not yet in preview.
+On every `mira-live`/WIP preview update (even same URL), refresh `publish_artifact` and open a fresh owner Question Card (`update_questions`, `audience: "owner"`) same turn with verified link, 4-section summary and feedback/approval choices.
+Sync Vorteo checklist live at every transition (zero drift): track active issues/workers 1:1 `in_progress` same turn, mark `completed` + reorder once live in `mira-live` (issues stay `built-unshipped` till beta), mark waits `blocked` with reason/unblock, reconcile on resume (`ops/PROTOCOL.md` s1).
 
 ## Shared rules
 
-- Judge terrain on every world first by how much fun it is to [drive](src/world/AGENTS.md#driving).
-- Work in an isolated worktree. Track work only in GitHub issues. Name branches by issue and label on push. Target `origin/beta` with thin PRs, including peer tips. Stacks declare `Depends-On: #<pr>` (see `ops/PROTOCOL.md` section 3). Record owner feedback before building. Use Global Question Cards (`update_questions`, `audience: "owner"`) for owner decisions. Get explicit approval before changing standing rules. Coordinate shared changes.
-- Require explicit owner approval each time for production, staging crowd tests, repository images, studio site changes and rewriting pushed history. Promote only the exact approved beta. Keep channel defaults identical.
-- Use only the managed preview. Queue suites, builds and captures on Nexus (`ops/PROTOCOL.md` sections 4, 6). Never print secrets or crash dumps. Stop only your own recorded PIDs.
-- Generate assets unless the owner approves loading a named type. Keep reference meshes in `/tmp/`. Never commit or cite them. Tune via `shared/params.ts`.
-- Only Omega and Cyber may load Meshopt GLBs under cover, never on first load or in the lobby (#1025, #1833). Max 250 KiB gzip, 400 KiB raw each. Follow the vehicle guide for topology and Studio checks.
-- Keep play nonviolent. Never move, reset or respawn a player because of where they drove. Preserve saved poses.
-- On every planet favor playful buggy launches and catches over punishing noise or dead-end walls. See `src/world/AGENTS.md#playful-terrain-drivability-north-star` for geology and measurements.
-- Keep diagnostic switches in production. Never remove one when its bug closes. For each new device gate, register a switch in `src/core/fieldSwitches.ts` that reads once, defaults to no change and appears in copied Diagnostics.
-- Test player invariants. Report tuning separately. Follow `docs/TEST-STANDARD.md` for test design. Typecheck and run affected tests. Check UI on phone and desktop. Run the full suite for shared code, physics, bots, world generation or networking. Drive physics changes against `main` in a browser. Boot real Workers and run two-player smoke for networking. Fix or delete failing tests that day. Carry no known failures. After two runs of an understood failure, fix the product or test. Review the diff and result once.
-- Report only verified results. Distinguish proposed, built, tested, accepted, beta and live. Correct errors immediately.
-- Start GitHub issues, comments and PR bodies with `(AI Generated)` and a blank line. Omit it from release notes and internal messages. Never use em dashes, en dashes or double hyphens in prose.
+- Sculpt/judge terrain first for playful [driving](src/world/AGENTS.md#driving) (launches/catches over noise/dead ends; `src/world/AGENTS.md#playful-terrain-drivability-north-star`).
+- Use an isolated worktree; track work only in GitHub issues. Name branches by issue, label on push, target `origin/beta` with thin PRs (incl. peer tips), declare stacks `Depends-On: #<pr>` (`ops/PROTOCOL.md` s3). Log owner feedback first; use Global Question Cards for choices; get approval before rule edits; coordinate shared edits.
+- Require owner approval each time for prod, staging crowd tests, repo images, studio site edits, history rewrites. Promote exact approved betas; keep channel defaults identical.
+- Use only managed preview; queue suites/builds/captures on Nexus (+ M5 Max portable suites when eligible; `ops/PROTOCOL.md` s4, s6). Never print secrets/dumps; stop only recorded PIDs.
+- Generate assets unless owner approves a named type; keep ref meshes in `/tmp/` (never commit/cite); tune via `shared/params.ts`.
+- Only Omega/Cyber load Meshopt GLBs under cover, never at first load/lobby (#1025, #1833; <= 250 KiB gz, <= 400 KiB raw); follow vehicle guide topology/Studio checks.
+- Nonviolent play: never move/reset/respawn a player for where they drove; keep saved poses.
+- Keep diagnostic switches in prod forever; register each device gate in `src/core/fieldSwitches.ts` (read once, default no-op, in Diagnostics).
+- Test player invariants (`docs/TEST-STANDARD.md`), report tuning separately, drive full suite `< 5 min`, justify `> 10 s` blocking tests, check phone/desktop UI. Low/med-risk PRs reach `ready-to-merge` on `typecheck`, `check:rules`, affected tests + visual proof when relevant, riding beta's combined full suite (bisect if red); pre-merge full suites only for high-risk core, physics, bots, worldgen or net/server. Drive physics vs `main`; boot Workers for 2-player smoke. Fix/delete failures same day; after 2 runs of an understood failure, fix code/test; review once.
+- Report verified results only (proposed/built/tested/accepted/beta/live); correct errors at once.
+- Start GitHub issues/comments/PRs with `(AI Generated)` + blank line (not release notes/internal msgs). No em/en dashes or double hyphens in prose.
 
 ## Required reading by task
 
-Apply across directories and reviews.
-
-- UI, lobby switches `src/ui/AGENTS.md`
+- UI, lobby `src/ui/AGENTS.md`
 - Vehicles, physics `src/vehicles/AGENTS.md`
-- World, water, terrain, saves `src/world/AGENTS.md`
+- World, water, terrain `src/world/AGENTS.md`
 - Visuals, captures `.claude/skills/mira-art-style/SKILL.md`
-- Rendering, startup, living docs, budgets `.claude/skills/mira-performance/SKILL.md`, `docs/PERFORMANCE-STANDARDS.md`
-- Issues, pushes, reviews `.claude/skills/mira-github-story/SKILL.md`, `ops/PROTOCOL.md` sections 2, 3, 5
-- Releases, weekly updates `ops/RELEASE.md`, `.claude/skills/mira-release-notes/SKILL.md`
+- Perf, startup, living docs `.claude/skills/mira-performance/SKILL.md`, `docs/PERFORMANCE-STANDARDS.md`
+- Issues, reviews `.claude/skills/mira-github-story/SKILL.md`, `ops/PROTOCOL.md` s2,3,5
+- Releases, digests `ops/RELEASE.md`, `.claude/skills/mira-release-notes/SKILL.md`
 - Video `.claude/skills/mira-video-production/SKILL.md`
 
 ## Distance fog and occlusion
