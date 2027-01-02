@@ -24,6 +24,8 @@ import { applyChannelDefaults, params } from '../shared/params'
 import { planetById } from '../src/world/planetRecipes'
 import type { HandlingPreset } from '../shared/presets'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../src/core/physics'
+import { roomSeconds } from '../src/core/clock'
+import { setWeatherClock } from '../src/world/weather'
 import { BUGGY_PRESETS } from '../src/vehicles/buggyParams'
 import { JET_PRESETS, jetNeutralThrottle } from '../src/vehicles/Jet'
 import * as buggy from '../tests/vehicles/miraScenarios'
@@ -115,6 +117,12 @@ const settle = (trace: number[], dt: number) => {
   return { top, toTop: steady && i >= 0 ? (i + 1) * dt : Infinity }
 }
 
+/**
+ * Fixed weather clock (seconds) pinned while handling-report scenarios run so wind-driven sea and
+ * lake wave figures never drift with wall time (#2135; matches tests/vehicles2/water-skip.test.ts).
+ */
+export const HANDLING_REPORT_WEATHER_TIME = Date.parse('2026-11-29T02:48:00Z') / 1000
+
 /** The preset being measured; its values are applied over the defaults before every scenario. */
 let preset: HandlingPreset | undefined
 /** Run a scenario with every parameter at its default plus the preset, after `setup` changes some. */
@@ -122,8 +130,12 @@ const atWorld = <T>(scenario: () => T | Promise<T>, setup?: () => void) => at(sc
 async function at<T>(scenario: () => T | Promise<T>, setup?: () => void): Promise<T> {
   buggy.resetParams()
   for (const [id, value] of Object.entries(preset?.values ?? {})) params.set(id, value)
+  setWeatherClock(() => HANDLING_REPORT_WEATHER_TIME)
   setup?.()
-  try { return await scenario() } finally { buggy.resetParams() }
+  try { return await scenario() } finally {
+    buggy.resetParams()
+    setWeatherClock(roomSeconds)
+  }
 }
 
 // ---- Mira buggy -----------------------------------------------------------------------
@@ -423,18 +435,7 @@ async function liquids(kind: liquid.Kind): Promise<Figure[]> {
     )
   }
   out.push(fig('water: speed 20 m past the shore after entering at 40 m/s', 'm/s', await wet(() => liquid.entry('buggy', { liquid: 'water', length: 400, depth: 3, slope: 10 }, 40, 8), (r) => r.trace.find((s) => s.z < -20)?.speed ?? NaN)))
-  for (const [l, w] of [['water', 'sea'], ['water', 'inland'], ['lava', 'sea']] as const) {
-    const bob = await wet(() => liquid.afloat('buggy', l, w, 20), (r) => {
-      const t0 = r.trace[0].t
-      return { heave: liquid.rhythm(r.trace, 'y', t0, t0 + 20), pitch: liquid.rhythm(r.trace, 'pitch', t0, t0 + 20), roll: liquid.rhythm(r.trace, 'roll', t0, t0 + 20) }
-    })
-    const where = w === 'sea' ? (l === 'lava' ? 'lava' : 'sea') : 'lake'
-    out.push(
-      fig(`afloat at rest on ${where} waves: bob, peak to peak`, 'm', bob.heave.amplitude),
-      fig(`afloat at rest on ${where} waves: pitch, peak to peak`, 'deg', bob.pitch.amplitude),
-      fig(`afloat at rest on ${where} waves: roll, peak to peak`, 'deg', bob.roll.amplitude),
-    )
-  }
+  out.push(...(await buggyWaveRestFigures()))
   for (const l of ['water', 'lava'] as const) {
     const a = await at(() => { const r = liquid.wingAscent(l, 3); liquid.dispose(r.run); return r })
     out.push(
@@ -448,6 +449,24 @@ async function liquids(kind: liquid.Kind): Promise<Figure[]> {
     out.push(
       fig(`${l}: wings, nose-first plunge at 5 m/s: time to surface`, 's', tumble.surfaced === null ? Infinity : tumble.surfaced - tumble.run.trace[0].t),
       fig(`${l}: wings, nose-first plunge: peak pitch rate`, 'deg/s', tumble.peakPitchRate),
+    )
+  }
+  return out
+}
+
+/** Buggy afloat at rest on sea, lake and lava waves for 20 s (#2135). */
+export async function buggyWaveRestFigures(): Promise<Figure[]> {
+  const out: Figure[] = []
+  for (const [l, w] of [['water', 'sea'], ['water', 'inland'], ['lava', 'sea']] as const) {
+    const bob = await wet(() => liquid.afloat('buggy', l, w, 20), (r) => {
+      const t0 = r.trace[0].t
+      return { heave: liquid.rhythm(r.trace, 'y', t0, t0 + 20), pitch: liquid.rhythm(r.trace, 'pitch', t0, t0 + 20), roll: liquid.rhythm(r.trace, 'roll', t0, t0 + 20) }
+    })
+    const where = w === 'sea' ? (l === 'lava' ? 'lava' : 'sea') : 'lake'
+    out.push(
+      fig(`afloat at rest on ${where} waves: bob, peak to peak`, 'm', bob.heave.amplitude),
+      fig(`afloat at rest on ${where} waves: pitch, peak to peak`, 'deg', bob.pitch.amplitude),
+      fig(`afloat at rest on ${where} waves: roll, peak to peak`, 'deg', bob.roll.amplitude),
     )
   }
   return out
@@ -493,6 +512,23 @@ async function zorbLiquids(): Promise<Figure[]> {
 
 // ---- Skipping on water -------------------------------------------------------------------
 
+/** One vehicle resting in sea waves for 60 s (#2135). */
+export async function waveRestSkipFigures(kind: skip.SkipKind): Promise<Figure[]> {
+  const rest = await at(() => {
+    const run = skip.skipLaunch(kind, 0, 0, { waves: 'sea', clearance: 0 })
+    try {
+      skip.coastFor(run, 60)
+      const settled = run.trace.filter((s) => s.t > 5)
+      return { range: Math.max(...settled.map((s) => s.y)) - Math.min(...settled.map((s) => s.y)), speed: Math.max(...run.trace.filter((s) => s.gap > -1).map((s) => s.speed), 0), lift: Math.max(...run.trace.map((s) => s.skipping)) }
+    } finally { run.dispose() }
+  })
+  return [
+    fig(`${kind}: at rest in sea waves for 60 s, height range${kind === 'buggy' || kind === 'tank' ? ' (stopped, it sinks, as before)' : ''}`, 'm', rest.range),
+    fig(`${kind}: at rest in sea waves, fastest while on the water`, 'm/s', rest.speed),
+    fig(`${kind}: at rest in sea waves, most planing lift / weight`, '', rest.lift),
+  ]
+}
+
 /**
  * Every vehicle launched across open water (tests/vehicles2/waterSkipScenarios.ts, src/vehicles/
  * skip.ts), at multiples of its own derived planing speed, a third of the skip angle window down:
@@ -525,19 +561,7 @@ async function waterSkipping(): Promise<Figure[]> {
         )
       }
     }
-    const rest = await at(() => {
-      const run = skip.skipLaunch(kind, 0, 0, { waves: 'sea', clearance: 0 })
-      try {
-        skip.coastFor(run, 60)
-        const settled = run.trace.filter((s) => s.t > 5)
-        return { range: Math.max(...settled.map((s) => s.y)) - Math.min(...settled.map((s) => s.y)), speed: Math.max(...run.trace.filter((s) => s.gap > -1).map((s) => s.speed), 0), lift: Math.max(...run.trace.map((s) => s.skipping)) }
-      } finally { run.dispose() }
-    })
-    out.push(
-      fig(`${kind}: at rest in sea waves for 60 s, height range${kind === 'buggy' || kind === 'tank' ? ' (stopped, it sinks, as before)' : ''}`, 'm', rest.range),
-      fig(`${kind}: at rest in sea waves, fastest while on the water`, 'm/s', rest.speed),
-      fig(`${kind}: at rest in sea waves, most planing lift / weight`, '', rest.lift),
-    )
+    out.push(...(await waveRestSkipFigures(kind)))
   }
   return out
 }
@@ -1092,19 +1116,25 @@ const num = (x: number | null, digits = 1) => (x === null ? 'never' : x.toFixed(
 async function main() {
   if (process.argv.includes('--beta')) applyChannelDefaults('beta')
   await initPhysics()
+  setWeatherClock(() => HANDLING_REPORT_WEATHER_TIME)
   /** Per vehicle, per preset name. */
   const results: Record<string, Record<string, VehicleReport>> = {}
   const tyresOnly = process.argv.includes('--tyres')
   /** --only <name>: just that entry of `vehicles` (for example --only 'water skipping'). */
   const onlyAt = process.argv.indexOf('--only'), only = onlyAt >= 0 ? process.argv[onlyAt + 1] : null
-  for (const [name, v] of Object.entries(vehicles)) {
-    if (tyresOnly) break
-    if (only && name !== only) continue
-    results[name] = {}
-    for (const p of v.presets) { preset = p; results[name][p.name] = await v.run() }
-    preset = undefined
+  let tyres: Record<string, Figure[]> = {}
+  try {
+    for (const [name, v] of Object.entries(vehicles)) {
+      if (tyresOnly) break
+      if (only && name !== only) continue
+      results[name] = {}
+      for (const p of v.presets) { preset = p; results[name][p.name] = await v.run() }
+      preset = undefined
+    }
+    tyres = only ? {} : await buggyTyreSizes()
+  } finally {
+    setWeatherClock(roomSeconds)
   }
-  const tyres = only ? {} : await buggyTyreSizes()
 
   if (process.argv.includes('--json')) {
     console.log(JSON.stringify({ ...results, buggyTyreSizes: tyres }, null, 2))
