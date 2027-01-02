@@ -752,11 +752,25 @@ export class Yoink implements System {
   }
 
   private carry(to: number, c: Carry, dt: number): void {
+    const mine = c.holder === this.hooks.self()
+    // Our own clock, beside the room's: a carry made by someone else ends after the time
+    // limit plus a second, at 30 s whatever the limit, and as soon as we stop hearing from
+    // the holder.
+    if (!mine) {
+      const limit = yoinkHoldTime.value > 0 ? yoinkHoldTime.value + CARRY_SLACK : CARRY_MAX
+      if (this.game.time - c.since > Math.min(limit, CARRY_MAX) || this.hooks.responding?.(c.holder) === false) {
+        this.endCarry(to)
+        return
+      }
+    }
     const holder = this.hooks.vehicleOf(c.holder)
     const load = this.hooks.vehicleOf(to)
-    if (!holder || !load) { this.endCarry(to); return }
+    if (!holder || !load) {
+      if (mine) this.endCarry(to)
+      return
+    }
     if (this.carryTeleported(c, holder, load)) {
-      if (c.holder === this.hooks.self()) this.drop()
+      if (mine) this.drop()
       else this.endCarry(to)
       return
     }
@@ -765,16 +779,6 @@ export class Yoink implements System {
     if (typeof load.body.isValid === 'function' && !load.body.isValid()) return
     if (typeof load.body.isKinematic === 'function' && load.body.isKinematic()) return
     if (!Number.isFinite(dt) || !(dt > 0)) return
-    // Our own clock, beside the room's: a carry made by someone else ends after the time
-    // limit plus a second, at 30 s whatever the limit, and as soon as we stop hearing from
-    // the holder.
-    if (c.holder !== this.hooks.self()) {
-      const limit = yoinkHoldTime.value > 0 ? yoinkHoldTime.value + CARRY_SLACK : CARRY_MAX
-      if (this.game.time - c.since > Math.min(limit, CARRY_MAX) || this.hooks.responding?.(c.holder) === false) {
-        this.endCarry(to)
-        return
-      }
-    }
     this.stats.carried++
     this.carryPoint(holder, this.hooks.lagOf(c.holder))
     const target = this.carryPos, tv = this.carryVel

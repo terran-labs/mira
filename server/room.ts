@@ -340,6 +340,8 @@ interface Player {
   shoved: Map<number, number>
   /** The room last relayed this player's Bungee cord as attached. */
   cordOn: boolean
+  /** Latest accepted attached Bungee cord wire for late-join replay (#2061). */
+  cord: Extract<CordWire, { s: 'on' }> | null
   /** The vehicle that cord is tied to, or null for a ground anchor, so it can be let go when that vehicle goes. */
   cordTo: number | null
   /** Room clock ms since when the owner of a cord on someone else has been paused or quiet; see CORD_AWAY_MS. */
@@ -714,6 +716,9 @@ export class Room {
     // Bungee switched off: refreshes are refused from now on, so say the live cords are off
     // rather than leave them to each client's copy of the setting.
     if (!this.paramBool(bungeeAllowed.def)) for (const p of [...this.players.values(), ...this.bots.values()]) this.dropCord(p)
+    else if (!this.paramBool(bungeeVehicles.def)) {
+      for (const p of [...this.players.values(), ...this.bots.values()]) if (p.cordTo !== null) this.dropCord(p)
+    }
     if (!this.paramBool(portalAllowed.def)) this.clearAllPortals(true)
     this.tickCords(this.now())
     this.tickYoink(this.now())
@@ -2147,6 +2152,48 @@ export class Room {
     }
     // And how every floe somebody is standing on rides and leans (#1019).
     for (const bytes of this.liveFloes()) peer.send(bytes)
+    // Replay active Bungee cords and Yoink carries after initial vehicle states so late joiners
+    // attach visuals immediately via the existing cord/yoink messages (#2061).
+    this.replayActiveCordsAndCarries(peer, player)
+  }
+
+  /**
+   * Replay active Bungee cords and Yoink carries to a newly welcomed peer (#2061).
+   * Uses the standard `cord` and `yoink` messages after initial `encodeStored` states so older
+   * clients handle them without protocol changes and vehicles are already spawned on arrival.
+   */
+  private replayActiveCordsAndCarries(peer: Peer, newcomer: Player): void {
+    const nowSec = this.now() / 1000
+    const allowBungee = this.paramBool(bungeeAllowed.def)
+    const allowVehicleCords = this.paramBool(bungeeVehicles.def)
+    const allowYoink = this.paramBool(yoinkAllowed.def)
+    const cordReach = this.paramNumber(bungeeLength.def) * this.paramNumber(bungeeSnap.def) + 10
+    const yoinkReach = this.yoinkReach()
+    const actors = [...this.players.values(), ...this.bots.values()]
+    if (allowBungee) {
+      for (const owner of actors) {
+        if (owner === newcomer || owner.heldUntil || !owner.cordOn || !owner.cord || !owner.lastState) continue
+        const cord = owner.cord
+        if (cord.to !== undefined) {
+          if (!allowVehicleCords) continue
+          const target = this.byId(cord.to)
+          if (!target || target === newcomer || target.heldUntil || !target.lastState) continue
+          if (this.dist(target.lastState.p, owner.lastState.p) > cordReach) continue
+        } else if (cord.sh === undefined) {
+          if (!cord.at || this.dist(cord.at, owner.lastState.p) > cordReach) continue
+        }
+        this.sendTo(peer, { type: 'cord', from: owner.info.id, cord, t: nowSec })
+      }
+    }
+    if (allowYoink) {
+      for (const holder of actors) {
+        if (holder === newcomer || holder.heldUntil || !holder.carry || !holder.lastState || holder.lastState.paused) continue
+        const target = this.byId(holder.carry.to)
+        if (!target || target === newcomer || target.heldUntil || !target.lastState || target.lastState.paused) continue
+        if (this.dist(target.lastState.p, holder.lastState.p) > yoinkReach) continue
+        this.sendTo(peer, { type: 'yoink', from: holder.info.id, y: { s: 'grab', to: holder.carry.to } })
+      }
+    }
   }
 
   // -------------------------------------------------------------------------------------
@@ -2583,6 +2630,10 @@ export class Room {
     // King of the Hill waits for the host's new zone instead of serving the old world's coordinates.
     if (value !== previous && TERRAIN_PARAM_IDS.has(id)) {
       this.clearAllPortals(true)
+      for (const p of [...this.players.values(), ...this.bots.values()]) {
+        this.dropCord(p)
+        this.endCarry(p)
+      }
       if (this.koth.zone !== null) {
         this.koth.zone = null
         if (this.mode === MODE_KOTH) this.broadcastGame(undefined)
@@ -3109,10 +3160,9 @@ export class Room {
   }
 
   /**
-   * A player's Bungee cord (Gear lane). Checked and relayed; the room keeps no cord state,
-   * since owners resend every two seconds while attached. A hook must leave from near the
-   * sender, an anchor must be within the cord's reach, and a cord can tie only to a vehicle
-   * that is in the room.
+   * A player's Bungee cord (Gear lane). Checked, remembered while attached for late-join
+   * replay (#2061), and relayed. A hook must leave from near the sender, an anchor must be
+   * within the cord's reach, and a cord can tie only to a vehicle that is in the room.
    */
   private onCord(peer: Peer, player: Player, raw: unknown): void {
     if (!this.paramBool(bungeeAllowed.def)) return
@@ -3141,6 +3191,7 @@ export class Room {
       }
     }
     player.cordOn = cord.s === 'on'
+    player.cord = cord.s === 'on' ? cord : null
     player.cordTo = cord.s === 'on' ? cord.to ?? null : null
     this.broadcast({ type: 'cord', from: player.info.id, cord, t: this.now() / 1000 }, peer)
   }
@@ -3519,6 +3570,7 @@ export class Room {
   private dropCord(player: Player, except?: Peer): void {
     if (!player.cordOn) return
     player.cordOn = false
+    player.cord = null
     player.cordTo = null
     this.broadcast({ type: 'cord', from: player.info.id, cord: { s: 'off' }, t: this.now() / 1000 }, except)
   }
@@ -4083,7 +4135,7 @@ export class Room {
     // Joining counts as a tag so a newcomer cannot be tagged in their first seconds.
     const now = this.now()
     return {
-      info, lastState: null, lastStateAt: 0, lastHeardAt: now, fast: 0, fastAt: 0, shoved: new Map(), cordOn: false, cordTo: null, carry: null, yoinkAt: -Infinity, portals: [null, null], lastPortalAt: -Infinity, gusted: new Map(), token: null, page: null, heldUntil: 0, lastFireAt: -Infinity, lastRedAt: -Infinity, pesters: new Map(), pesterTargets: new Map(), lastPesterAt: -Infinity, shots: new Map(), reds: new Map(), lastTag: now,
+      info, lastState: null, lastStateAt: 0, lastHeardAt: now, fast: 0, fastAt: 0, shoved: new Map(), cordOn: false, cord: null, cordTo: null, carry: null, yoinkAt: -Infinity, portals: [null, null], lastPortalAt: -Infinity, gusted: new Map(), token: null, page: null, heldUntil: 0, lastFireAt: -Infinity, lastRedAt: -Infinity, pesters: new Map(), pesterTargets: new Map(), lastPesterAt: -Infinity, shots: new Map(), reds: new Map(), lastTag: now,
       windowStart: now, stateCount: 0, jsonCount: 0, joinedAt: now, raceDriving: false, inLobby: false, profileVersion: 0, chat: null, voiceChannel: DEFAULT_VOICE_CHANNEL, voiceBudget: null,
     }
   }
@@ -4428,6 +4480,13 @@ export class Room {
     this.creatures.clear()
     this.floeClaims.clear()
     this.clearAllPortals(false)
+    for (const p of [...this.players.values(), ...this.bots.values()]) {
+      p.cordOn = false
+      p.cord = null
+      p.cordTo = null
+      p.cordAwaySince = undefined
+      p.carry = null
+    }
     this.cooldowns.clear()
     this.asides.clear()
     this.koth.zone = null

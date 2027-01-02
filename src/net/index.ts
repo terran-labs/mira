@@ -1547,7 +1547,7 @@ export class NetClient implements System {
    * A vehicle swap releases the player's gear and cancels held grapple input.
    * Other players' cords still belong to the same world.
    */
-  resetGear(scope: 'all' | 'own' | 'swap' = 'all', options: { keepPortals?: boolean } = {}): void {
+  resetGear(scope: 'all' | 'own' | 'swap' = 'all', options: { keepPortals?: boolean; keepRemoteTies?: boolean } = {}): void {
     if (scope !== 'all') {
       if (scope === 'swap') this.bungee.cancel()
       else this.bungee.letGo('released')
@@ -1559,8 +1559,13 @@ export class NetClient implements System {
     this.lasers.reset()
     this.clearThunderTimers()
     this.blast.reset()
-    this.bungee.reset()
-    this.yoink.reset()
+    if (options.keepRemoteTies) {
+      this.bungee.cancel()
+      this.yoink.cancel()
+    } else {
+      this.bungee.reset()
+      this.yoink.reset()
+    }
     this.bigRed.reset()
     this.pesters.reset()
     if (options.keepPortals) this.portals?.resetCrossingTracking()
@@ -3311,7 +3316,7 @@ export class NetClient implements System {
     const sameGround = groundKey === this.portalGroundKey && worldKey === this.portalWorldKey
     this.portalGroundKey = groundKey
     this.portalWorldKey = worldKey
-    this.resetGear('all', { keepPortals: sameGround })
+    this.resetGear('all', { keepPortals: sameGround, keepRemoteTies: sameGround })
     // New ground: a stuck state from before is void (noticed afresh if it is still in the
     // lava), so the room counts the player on the hill again meanwhile.
     if (this.seat.rescue.stuck && this.connected) this.send({ type: 'freed' })
@@ -3904,6 +3909,8 @@ export class NetClient implements System {
         })
         this.portalGroundKey = terrainGroundKey()
         this.portalWorldKey = worldIdentity()
+        this.bungee.reset()
+        this.yoink.reset()
         this.portals?.clearAll()
         if (Array.isArray(msg.portals)) {
           for (const entry of msg.portals) {
@@ -4126,6 +4133,8 @@ export class NetClient implements System {
         applyRoomWorld(msg.params)
         forgetClouds()
         roomBuild.onReset()
+        this.bungee.reset()
+        this.yoink.reset()
         this.portals?.clearAll()
         this.portalGroundKey = terrainGroundKey()
         this.portalWorldKey = worldIdentity()
