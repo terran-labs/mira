@@ -18,7 +18,6 @@ import { Keepsakes } from '../../src/world/creatures/keepsakes'
 import type { FlightPlan } from '../../src/world/creatures/flight/plan'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
-import { finishRift } from '../../src/world/riftTraffic/plan'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { fireBaseGround, fireLaid, fireSites, FIRE_BANK_MARGIN } from '../../src/world/terrain/fireFlora/layout'
@@ -47,15 +46,11 @@ async function buildPlanet(planet: string, seed: number) {
   const base = sharedTerrain(seed, currentTerrainSettings())
   const plain = await visitorGround(), sea = worldLavaAltitude.value, leads = new LeadKeeper()
   leads.sync(plain, 1, planet === 'ice')
-  /** Every version of it holds the same made one, as in the game. */
-  const shaped = (piece: KeepOut, made: TerrainData) => {
-    const data = shapeOpenGround(base, { scatterKeepOut: [piece] }, made)
-    finishRift(data, sea)
-    return data
-  }
+  const shaped = (piece: KeepOut, made: TerrainData) => shapeOpenGround(base, { scatterKeepOut: [piece] }, made)
   // Mars gives up its canyon landing once somebody has built there. Who was there before still holds the made world with the
   // landing. Who arrives now is sent one that never had it.
   const neverLanded = plain.riftStart && openGround(structuredClone(base)), arrivals = new Map<TerrainData, TerrainData>()
+  /** Every version of it holds the same made one, as in the game. */
   const withPiece = (piece: KeepOut): TerrainData => {
     const data = shaped(piece, plain)
     if (neverLanded) arrivals.set(data, shaped(piece, neverLanded))

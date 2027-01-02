@@ -15,12 +15,10 @@
 import { afterEach, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
-import { createAlpineFauna } from '../../src/world/creatures/worldFauna'
+import { SIERRA_DEER_FAMILY } from '../../src/world/creatures/worldFauna/species'
 import { setWorldPeople, setWorldVehicles, type WorldPerson } from '../../src/world/people'
 import { setDayClock } from '../../src/world/sky/dayCycle'
-import { generateTerrain } from '../../src/world/terrain/generate'
-import { HeightSampler } from '../../src/world/terrain/sampler'
-import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
+import { deerWorld, valleyAnimals } from './deerWorld'
 
 afterEach(() => {
   setDayClock(() => Date.now() / 1000)
@@ -28,21 +26,23 @@ afterEach(() => {
   setWorldVehicles(() => [])
 })
 
-const START = 1_800_014_600, WATER = .04, STEP = 1 / 60
+const START = 1_800_014_600, STEP = 1 / 60
 /** Seconds after the start at which the car comes: moments in which each of them jumped. */
 const VISITS = [46, 69, 92, 184]
 /** The car's speed: it comes at 6 m/s, and either drives by or stands beside the animal from 5.5 to 10 seconds. */
 const drivesBy = () => 6
 const brakes = (t: number) => t < 4 ? 6 : t < 10 ? Math.max(0, 6 - 4 * (t - 4)) : Math.min(6, 4 * (t - 10))
 
-it('lets no animal jump as a visitor slows down beside it, or drives off again', () => {
-  const terrain = generateTerrain(373048, { ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1, alpineRelief: 4 })
-  const sampler = new HeightSampler(terrain), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+it('lets no animal jump as a visitor slows down beside it, or drives off again', async () => {
+  const valley = await deerWorld(373048), herd = valley.frame.toWorld(SIERRA_DEER_FAMILY.home), half = valley.size / 2
+  // The other side of the world from all of them.
+  const away = { x: herd.x + half, z: herd.z + half }
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
   let now = START, seconds = 0
   setDayClock(() => now)
-  const animals = createAlpineFauna({ scene, camera } as Game, (x, z) => sampler.heightAt(x, z), () => WATER, true)
+  const animals = valleyAnimals({ scene, camera } as Game, valley)
   // Somebody is always in the world. Far away, they are nobody to these animals.
-  const visitor = { id: 1, x: 1e4, y: 0, z: 1e4, vx: 0, vy: 0, vz: 0, radius: 2 } satisfies WorldPerson
+  const visitor = { id: 1, ...away, y: 0, vx: 0, vy: 0, vz: 0, radius: 2 } satisfies WorldPerson
   setWorldPeople(() => [visitor])
   setWorldVehicles(() => [visitor])
   const frame = () => { now += STEP; seconds += STEP; animals.update(seconds) }
@@ -56,9 +56,9 @@ it('lets no animal jump as a visitor slows down beside it, or drives off again',
       /** Play `span` seconds from a moment on, with a car of this speed passing `near` metres off, and tell the furthest any point goes in a frame. */
       const play = (from: number, span: number, car?: (t: number) => number) => {
         const worst = { far: 0, when: 0 }
-        visitor.x = visitor.z = 1e4; visitor.vx = 0
+        visitor.x = away.x; visitor.z = away.z; visitor.vx = 0
         // In sight, and not so near that the camera itself is company. Long enough out of sight to have forgotten the last visit.
-        now = from; seconds += 60; camera.position.set(1e4, 0, 1e4); animals.update(seconds)
+        now = from; seconds += 60; camera.position.set(away.x, 0, away.z); animals.update(seconds)
         const watch = () => { root.getWorldPosition(at); camera.position.set(at.x + 18, at.y + 6, at.z) }
         watch(); frame(); watch(); frame()
         home.copy(at)
@@ -66,7 +66,7 @@ it('lets no animal jump as a visitor slows down beside it, or drives off again',
           if (car) {
             way -= car(t) * STEP
             visitor.x = home.x + way; visitor.z = home.z + near; visitor.vx = -car(t)
-            visitor.y = name === 'River otter' ? WATER - 1.2 : home.y
+            visitor.y = name === 'River otter' ? valley.water - 1.16 : home.y
           }
           const { x, z } = root.position
           watch(); frame()

@@ -10,6 +10,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { params } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { initPhysics, RAPIER } from '../../src/core/physics'
@@ -45,17 +46,18 @@ let world: RAPIER.World
 const groupOf = (system: object) => (system as { group: THREE.Object3D }).group
 const casters = (system: object) => (system as { shadows: PlantShadows }).shadows
 
-/** `relief` 4 is today's Alpine; a saved world from before it draws its trees in patches. */
-function alpine(seed: number, relief: number): Bed {
-  const data = sharedTerrain(seed, { ...settingsForRecipe(planetById('alpine')!), alpineAscent: 1, alpineRelief: relief, treeCover: 0.7 })
+const sierra = planetById('alpine')!, today = settingsForRecipe({ ...sierra, values: { ...sierra.values, ...ALPINE_SIERRA_SETTINGS } })
+/** Alpine as it opens today (#2177), or as a saved world from before, which draws its trees in patches. */
+function alpine(seed: number, settings = today): Bed {
+  const data = sharedTerrain(seed, settings)
   const trees = new Trees(new THREE.Scene(), new HeightSampler(data), camera, world)
   return { shadows: casters(trees), group: groupOf(trees), size: data.size, step: () => trees.update(), dispose: () => trees.dispose() }
 }
 
 /** A planted world and the systems in it that cast. */
 const BEDS: Record<string, () => Bed> = {
-  'Alpine bank willows': () => alpine(4, 4),
-  'older Alpine tree patches': () => alpine(1, 1),
+  'Alpine bank willows': () => alpine(4),
+  'older Alpine tree patches': () => alpine(1, { ...settingsForRecipe(sierra), alpineAscent: 1, alpineRelief: 1, treeCover: 0.7 }),
   'glacial flora'() {
     const recipe = planetById('ice')!
     const data = sharedTerrain(canonicalSeed(recipe.id), settingsForRecipe(recipe))

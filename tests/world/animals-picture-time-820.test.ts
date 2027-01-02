@@ -5,13 +5,11 @@ import type { Game } from '../../src/core/Game'
 import { FIXED_DT } from '../../src/core/physics'
 import { laserSpeed } from '../../src/gear/params'
 import { absorbCreatureShieldShot, createCreatureShieldState } from '../../src/world/creatures/shield'
-import { createAlpineFauna } from '../../src/world/creatures/worldFauna'
+import { SIERRA_DEER_FAMILY } from '../../src/world/creatures/worldFauna/species'
+import { deerWorld, valleyAnimals } from './deerWorld'
 import { setWorldPeople, setWorldVehicles } from '../../src/world/people'
 import { setDayClock } from '../../src/world/sky/dayCycle'
-import { generateTerrain } from '../../src/world/terrain/generate'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
-import { HeightSampler } from '../../src/world/terrain/sampler'
-import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
 
 afterEach(() => { setDayClock(() => Date.now() / 1000); setWorldPeople(() => []); setWorldVehicles(() => []) })
 
@@ -68,16 +66,16 @@ it.each([30, 45, 60, 120, 144])('finds a bolt on its way through a cottontail at
   }
 })
 
-it('shows two players the same animals at the same time, one at 60 pictures a second and one at 120, and moves none in a pause', () => {
-  const data = generateTerrain(373048, { ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1, alpineRelief: 4 }), sampler = new HeightSampler(data)
+it('shows two players the same animals at the same time, one at 60 pictures a second and one at 120, and moves none in a pause', async () => {
+  const valley = await deerWorld(373048), home = valley.frame.toWorld(SIERRA_DEER_FAMILY.home), far = valley.size / 2
   let now = 1_800_014_600
   setDayClock(() => now)
   // Somebody is always in the world. Far away, they are nobody to these animals, and neither player's camera is company.
-  const nobody = { id: 1, x: 1e4, y: 0, z: 1e4, vx: 0, vy: 0, vz: 0, radius: 2 }
+  const nobody = { id: 1, x: home.x + far, y: 0, z: home.z + far, vx: 0, vy: 0, vz: 0, radius: 2 }
   setWorldPeople(() => [nobody]); setWorldVehicles(() => [nobody])
   const player = (late: number) => {
     const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), game = { scene, camera, isPaused: false }
-    const animals = createAlpineFauna(game as unknown as Game, (x, z) => sampler.heightAt(x, z), () => .04, true)
+    const animals = valleyAnimals(game as unknown as Game, valley)
     return { scene, camera, game, animals, ...playing(seconds => animals.update(seconds), late) }
   }
   const ann = player(0), ben = player(.013), names = ['Mule deer doe', 'Mule deer buck', 'Cottontail', 'River otter']

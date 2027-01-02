@@ -19,6 +19,7 @@ import { terrainBlendWidth } from '../../src/world/terrain/material'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from './sharedTerrain'
+import { visitorGround } from './visitorGround'
 
 beforeAll(initPhysics)
 afterEach(() => {
@@ -26,9 +27,9 @@ afterEach(() => {
 })
 
 describe('solid Mars rocks', () => {
-  it('stop a ray exactly where they are drawn', () => {
+  it('stop a ray exactly where they are drawn', async () => {
     applyPlanet('ares', 4)
-    const sampler = new HeightSampler(sharedTerrain(4, currentTerrainSettings()))
+    const sampler = new HeightSampler(await visitorGround())
     const rocks = plantMarsRocks(sampler.data, sampler).filter(r => r.solid)
     const scene = new THREE.Scene(), world = createWorld(9.81)
     const system = new MarsRocks(scene, world, sampler, new THREE.PerspectiveCamera(), true)
@@ -70,9 +71,9 @@ describe('solid Mars rocks', () => {
     }
   })
 
-  it('carry the ground they stand on', () => {
+  it('carry the ground they stand on', async () => {
     applyPlanet('ares', 4)
-    const sampler = new HeightSampler(sharedTerrain(4, currentTerrainSettings()))
+    const sampler = new HeightSampler(await visitorGround())
     const scene = new THREE.Scene(), world = createWorld(9.81)
     const system = new MarsRocks(scene, world, sampler, new THREE.PerspectiveCamera(), true)
     const at = new THREE.Matrix4(), spot = new THREE.Vector3()

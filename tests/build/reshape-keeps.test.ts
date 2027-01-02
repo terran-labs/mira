@@ -174,8 +174,10 @@ describe.each(['alpine', 'ares', 'volcanic'])('a stroke on %s', planet => {
     // Along the ground the base's ramps and footings read: one that kept its old shape would be left standing on air.
     const bases = new SpaceBaseSystem(new THREE.Scene(), new RAPIER.World({ x: 0, y: -9.81, z: 0 }), ground, camera)
     bases.rebuild()
-    const read = (bases as unknown as { entries: { footing: number[] }[] }).entries[0].footing, rows = read.length / 3
-    const feet = Array.from({ length: 14 }, (_, i) => 3 * Math.floor(rows * i / 14)).map(i => at({ x: read[i], z: read[i + 1] }, -4))
+    const read = (bases as unknown as { entries: { footing: number[] }[] }).entries[0]?.footing ?? [], rows = read.length / 3
+    // Mars has no base: the canyon landing and its town stand there instead.
+    expect(rows > 0, 'a base to dig at').toBe(planet !== 'ares')
+    const feet = Array.from({ length: rows && 14 }, (_, i) => 3 * Math.floor(rows * i / 14)).map(i => at({ x: read[i], z: read[i + 1] }, -4))
     // A cliff, and a meadow knob with its own shell and scree (#1033).
     const rock = cliffs.obstacles()[0], knob = (cliffs as unknown as { items: TerrainOutcropping[] }).items.find(it => it.variant)
     expect(!!knob, 'a knob to dig at').toBe(planet === 'alpine')
@@ -226,7 +228,7 @@ describe.each(['alpine', 'ares', 'volcanic'])('a stroke on %s', planet => {
       expect(standing(shaped.scene, shaped.physics), `${name}, ${strokes[which][0]}`).toEqual(expected)
       shaped.done()
     }
-    if (which === 1) expect(basesAhead, 'bases with a foot in the stroke').toBeGreaterThan(0)
+    if (which === 1 && planet !== 'ares') expect(basesAhead, 'bases with a foot in the stroke').toBeGreaterThan(0)
   })
 
   it.runIf(planet === 'alpine')('shades every cliff by the ground it now stands on, in a world opened already shaped', () => {

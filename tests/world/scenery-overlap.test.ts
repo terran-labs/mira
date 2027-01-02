@@ -39,7 +39,7 @@ it.each(['archipelago', 'swamp', 'alpine', 'volcanic'] as const)('keeps kelp cle
   let overlaps = 0
   try {
     for (const seed of [1, 2, 3]) {
-      applyPlanet(planet, seed)
+      applyPlanet(planet, seed, { fresh: true })
       const data = sharedTerrain(seed, currentTerrainSettings())
       const sampler = new HeightSampler(data)
       const height = (x: number, z: number) => sampler.heightAt(x, z)

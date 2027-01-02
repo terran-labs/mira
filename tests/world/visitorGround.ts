@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu'
 import { params, worldSeed } from '../../shared/params'
 import type { Game } from '../../src/core/Game'
 import type { SliceStep } from '../../src/core/sliced'
+import { snapSeaLevel } from '../../src/world/seaLevel'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 
@@ -25,12 +26,13 @@ const grounds = new Map<string, Promise<TerrainData>>()
  *
  * The game itself makes it, so a last step added there is here too. `generateTerrain` and `sharedTerrain` stop before
  * those steps, among them the openings of the caves and the canyon landing of Mars. Only the ground is made, and nothing
- * that stands on it. It is shared within a test file: read it, never write to it.
+ * that stands on it. The sea rests at its level. It is shared within a test file: read it, never write to it.
  */
 export function visitorGround(seed = worldSeed.value): Promise<TerrainData> {
   const key = `${seed}|${JSON.stringify(params.snapshot('world'))}`
   let ground = grounds.get(key)
   if (!ground) grounds.set(key, ground = make(seed))
+  snapSeaLevel()
   return ground
 }
 
