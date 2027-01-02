@@ -966,6 +966,57 @@ export class FarView {
   }
 
   /**
+   * Read-only coarse skyline heights (`ndcY` per screen column, -1 = all sky) sampled from the far
+   * ground mesh before frame 1 so ORBIT places planets in free sky (#993). Zero GPU readback.
+   */
+  farSkyProfile(camera: THREE.PerspectiveCamera, outCols: Float32Array): boolean {
+    outCols.fill(-1)
+    if (!this.ground.visible) return false
+    const nCols = outCols.length
+    if (nCols <= 0) return false
+    camera.updateMatrixWorld()
+    const inv = this.m4.copy(camera.matrixWorld).invert().elements
+    const t = this.turn.elements
+    const eye = this.tier === FAR_VIEW_PAINTED ? this.farEye : this.windowCam.position
+    const camX = eye.x, camY = eye.y, camZ = eye.z
+    const inv2R = Number.isFinite(this.farRadius) && this.farRadius > 1 && this.farRadius < 1e7 ? 0.5 / this.farRadius : 0
+    const tanHalf = Math.tan((camera.fov * Math.PI) / 360)
+    const aspect = Number.isFinite(camera.aspect) && camera.aspect > 0.1 ? camera.aspect : 16 / 9
+    const invTan = 1 / Math.max(tanHalf, 1e-4)
+    const invTanX = invTan / aspect
+    let hit = false
+    for (const mesh of [this.ground, this.fine]) {
+      const pos = mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined
+      if (!mesh.visible || !pos || pos.count === 0) continue
+      const arr = pos.array as ArrayLike<number>
+      const stride = pos.count > 1600 ? 3 : 1
+      for (let i = 0; i < pos.count; i += stride) {
+        const i3 = i * 3
+        const dx = arr[i3] - camX
+        const dz = arr[i3 + 2] - camZ
+        const dy = arr[i3 + 1] - camY - (dx * dx + dz * dz) * inv2R
+        // turn^T carries far-world direction -> near-world direction.
+        const nx = t[0] * dx + t[1] * dy + t[2] * dz
+        const ny = t[3] * dx + t[4] * dy + t[5] * dz
+        const nz = t[6] * dx + t[7] * dy + t[8] * dz
+        // Camera view-space direction (rotation part of matrixWorldInverse).
+        const vx = inv[0] * nx + inv[4] * ny + inv[8] * nz
+        const vy = inv[1] * nx + inv[5] * ny + inv[9] * nz
+        const vz = inv[2] * nx + inv[6] * ny + inv[10] * nz
+        if (vz >= -0.05) continue
+        const invZ = -1 / vz
+        const ndcX = vx * invZ * invTanX
+        if (ndcX < -1 || ndcX > 1) continue
+        const ndcY = vy * invZ * invTan
+        const col = Math.max(0, Math.min(nCols - 1, Math.floor((ndcX + 1) * 0.5 * nCols)))
+        if (ndcY > outCols[col]) outCols[col] = Math.min(1, ndcY)
+        hit = true
+      }
+    }
+    return hit
+  }
+
+  /**
    * The hand-back: dissolve the full-screen picture into the real world over `seconds`, then put
    * `fill` and `dissolve` back to 0. Keep calling `update` with the same pose until `isReleasing` is false.
    */

@@ -3,24 +3,23 @@
  *
  * Three candidate looks, selected by the client development setting `arch.crossingLook`:
  *  - 0: none (default, zero extra shaders compiled, zero draws, zero render targets).
- *  - 1: WRAP. Two solid dark basalt Helix bands matching the ring's own stone and single thin
- *       bright inlay thread. Awakens on the ring from 12 m out, starts at the ring's exact screen
- *       position and radius at touch, unwinds continuously in 3D perspective at the car's entry
- *       speed throughout the entire hold (near parts clearly wider than far parts, ends never
- *       stopping in mid-air), and opens wide past the car during the 1.2 s tail with the middle
- *       third clear.
+ *  - 1: WRAP. Two bold solid dark basalt Helix bands matching the ring's own width and single thin
+ *       bright inlay thread. At most 1.2 turns total so near parts sweep large along the outer
+ *       screen edges without reading as hoops, and both ends stay off-screen or tapered to zero so
+ *       no blunt cut end ever enters view.
  *  - 2: POOL. On approach from 12 m out, bends the live opening picture cleanly at the rim with
  *       zero added colour. At touch, copies the last rendered frame once (one GPU blit on WebGPU
- *       and WebGL 2 via `PostChain.drawnSceneTarget`), then launches one continuous outward wave
- *       with a thin clear refractive crest tinted by what lies at and behind it, uncovering the
- *       new world cleanly with zero grey haze, zero corner blotches, and zero inward jump at
- *       release.
+ *       and WebGL 2 via `PostChain.drawnSceneTarget`) and matches its exact departing colour grade
+ *       via `farGrade.ts` (`gradeCube`), so outside the wave the picture matches the frame before
+ *       touch. One continuous monotonic wave with a thin clear refractive crest sweeps smoothly
+ *       outward past the corners through the 1.2 s tail.
  *  - 3: ORBIT. Drawn strictly in the sky, occluded pixel-for-pixel by the held picture's hills
- *       during hold/dissolve and by the real scene depth buffer during the 1.2 s tail. Uses the
- *       game's own planet maps (`skyPlanetMaps`) with crisp solar terminator lighting. The next
- *       world grows and approaches toward the viewer before yielding behind the arriving ground,
- *       while thin orbit arcs sink behind the hills and the small sun glides to the arriving
- *       world's own sun position.
+ *       during hold/dissolve and by the real scene depth buffer during the 1.2 s tail. Samples the
+ *       held picture's free sky before frame 1 so both planets sit cleanly in open sky and the
+ *       small sun stays clear of both. Uses the game's own planet maps (`skyPlanetMaps`), emerges
+ *       both worlds from points of light on their orbits, grows the arriving world toward the
+ *       viewer, lets orbits and arriving planet sink behind the mountains in the tail, and glides
+ *       the small sun to the arriving world's own sun position.
  *
  * Rules:
  *  - Loaded only from `WorldArch.ts` (lazy-loaded by `archSlot.ts`), so with `world.arch` off
@@ -37,7 +36,7 @@ import * as THREE from 'three/webgpu'
 import {
   Fn, If, abs, asin, atan, attribute, cameraProjectionMatrix, cameraProjectionMatrixInverse,
   cameraWorldMatrix, clamp, cos, dot, exp, float, floor, fract, getViewPosition, length, max,
-  min, mix, normalize, pow, screenUV, select, sin, smoothstep, sqrt, texture, uniform,
+  min, mix, normalize, pow, screenUV, select, sin, smoothstep, sqrt, texture, texture3D, uniform,
   vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
@@ -49,11 +48,13 @@ import { SKY_ATLAS_COLS, SKY_ATLAS_ROWS, skyPlanetMaps } from '../sky/skyPlanetA
 import { MONUMENT_ACCENT_HEX } from '../terrain/monumentShapes'
 import { biomeColour } from './archGlyphs'
 import { ARCH_OPENING_HEIGHT, ARCH_RING_CENTRE, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, type PortalPose } from './contract'
+import { FAR_GRADE_SIDE, copyGrade, frameGrade, frameTone, gradeCube, noGrade, sameGrade } from './farGrade'
 import { ARCH_SHEET_WIPE_ORDER } from './FarView'
 import { worldArch } from './params'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
+type FarGrade = ReturnType<typeof noGrade>
 
 /** Development selector for crossing looks: 0 none (default), 1 WRAP, 2 POOL, 3 ORBIT. */
 export const archCrossingLook = defineParam({
@@ -72,6 +73,7 @@ export type CrossingMode = 0 | 1 | 2 | 3
 
 export interface CrossingPostSource {
   drawnSceneTarget?(): THREE.RenderTarget | null
+  readonly shadowToe?: number
 }
 
 export interface CrossingFarSkyState {
@@ -87,6 +89,7 @@ export interface CrossingFarSkyState {
 export interface CrossingFarSource {
   poolApproachLean: number
   crossingSkyState?(outSun: THREE.Vector3): CrossingFarSkyState
+  farSkyProfile?(camera: THREE.PerspectiveCamera, outCols: Float32Array): boolean
 }
 
 export interface CrossingStartInfo {
@@ -113,6 +116,7 @@ const APPROACH_RANGE_M = 13
 const TAIL_SECONDS = 1.2
 const WATER_EXEMPT = 'world arch crossing overlay, drawn over the held picture or opening and never beyond water'
 const MAX_NEIGHBORS = 4
+const SKY_PROFILE_COLS = 8
 
 /** 1x1 transparent black fallback texture so TSL texture nodes always have a valid GPU binding. */
 function makeBlankTexture(srgb: boolean): THREE.DataTexture {
@@ -335,11 +339,122 @@ function resolveOrbitSystem(fromRecipe: string, toRecipe: string) {
   }
 }
 
+/**
+ * Pick uncluttered free-sky screen positions for the arriving planet, departing planet, and small
+ * sun from the held picture's coarse skyline profile (`skyCols`: max ground `ndcY` in each of
+ * `SKY_PROFILE_COLS` columns from left to right). Exported for unit tests.
+ */
+export function chooseOrbitSkyLayout(
+  skyCols: Float32Array,
+  aspect: number,
+  horizonY: number,
+): {
+  readonly fromStart: readonly [number, number]
+  readonly fromEnd: readonly [number, number]
+  readonly toStart: readonly [number, number]
+  readonly toEnd: readonly [number, number]
+  readonly sunStart: readonly [number, number]
+} {
+  const n = skyCols.length
+  const colCenterNx = (i: number): number => ((i + 0.5) / n) * 2 - 1
+  const groundAt = (i: number): number => {
+    const idx = Math.max(0, Math.min(n - 1, i))
+    return Math.max(horizonY - 0.12, skyCols[idx])
+  }
+  const freeAt = (i: number): number => Math.max(0, 0.92 - groundAt(i))
+
+  // 1. Arriving planet (`to`): pick the column in [1..n-2] with the broadest open sky above ground.
+  let bestToCol = Math.min(n - 2, Math.max(1, Math.round(n * 0.6)))
+  let bestToScore = -Infinity
+  for (let i = 1; i <= n - 2; i++) {
+    const nx = colCenterNx(i)
+    const free = freeAt(i)
+    const neigh = Math.min(freeAt(i - 1), freeAt(i + 1))
+    // Prefer open sky strongly; break ties gently toward center-right.
+    const score = free * 0.62 + neigh * 0.38 - Math.abs(nx - 0.08) * 0.14
+    if (score > bestToScore) {
+      bestToScore = score
+      bestToCol = i
+    }
+  }
+  const toNx = colCenterNx(bestToCol)
+  const toGround = Math.max(groundAt(bestToCol), Math.min(groundAt(bestToCol - 1), groundAt(bestToCol + 1)))
+  const toStartY = Math.max(0.16, Math.min(0.64, Math.max(toGround + 0.30, horizonY + 0.34)))
+  const toEndY = Math.max(0.06, Math.min(0.46, Math.max(toGround + 0.18, horizonY + 0.16)))
+  // Slight gentle drift toward center while staying cleanly inside the open sky corridor.
+  const toEndNx = toNx * 0.72
+
+  // 2. Departing planet (`from`): cleanly separated from `to` in open sky.
+  let bestFromCol = toNx >= 0 ? 1 : n - 2
+  let bestFromScore = -Infinity
+  for (let i = 1; i <= n - 2; i++) {
+    const nx = colCenterNx(i)
+    if (Math.abs(nx - toNx) < 0.42) continue
+    const free = freeAt(i)
+    const neigh = Math.min(freeAt(i - 1), freeAt(i + 1))
+    const score = free * 0.65 + neigh * 0.35 + Math.min(0.9, Math.abs(nx - toNx)) * 0.12
+    if (score > bestFromScore) {
+      bestFromScore = score
+      bestFromCol = i
+    }
+  }
+  const fromNx = colCenterNx(bestFromCol)
+  const fromGround = groundAt(bestFromCol)
+  const fromStartY = Math.max(0.16, Math.min(0.62, Math.max(fromGround + 0.24, horizonY + 0.28)))
+  const fromEndNx = Math.max(-0.78, Math.min(0.78, fromNx + (fromNx <= toNx ? -0.10 : 0.10)))
+  const fromEndY = Math.max(0.10, Math.min(0.56, fromStartY - 0.06))
+
+  const fromStart: [number, number] = [fromNx * aspect, fromStartY]
+  const fromEnd: [number, number] = [fromEndNx * aspect, fromEndY]
+  const toStart: [number, number] = [toNx * aspect, toStartY]
+  const toEnd: [number, number] = [toEndNx * aspect, toEndY]
+
+  // 3. Small sun: pick an open-sky spot strictly clear of BOTH planets (start and mid-hold).
+  const fromMidX = (fromStart[0] + fromEnd[0]) * 0.5
+  const fromMidY = (fromStart[1] + fromEnd[1]) * 0.5
+  const toMidX = (toStart[0] + toEnd[0]) * 0.5
+  const toMidY = (toStart[1] + toEnd[1]) * 0.5
+
+  let bestSunX = -0.36 * aspect
+  let bestSunY = Math.max(0.50, Math.min(0.76, horizonY + 0.48))
+  let bestSunScore = -Infinity
+  const candNxs = [-0.74, -0.54, -0.34, -0.12, 0.12, 0.34, 0.54, 0.74]
+  const candYs = [0.46, 0.60, 0.74]
+  for (const cnx of candNxs) {
+    const col = Math.max(0, Math.min(n - 1, Math.floor((cnx + 1) * 0.5 * n)))
+    const colGround = groundAt(col)
+    for (const cy of candYs) {
+      if (cy < colGround + 0.18) continue
+      const cx = cnx * aspect
+      const dFrom = Math.min(Math.hypot(cx - fromStart[0], cy - fromStart[1]), Math.hypot(cx - fromMidX, cy - fromMidY))
+      const dTo = Math.min(Math.hypot(cx - toStart[0], cy - toStart[1]), Math.hypot(cx - toMidX, cy - toMidY))
+      const clearance = Math.min(dFrom - 0.22, dTo - 0.28)
+      const skyHeadroom = cy - colGround
+      // Prefer strong clearance from both globes and high open sky.
+      const score = clearance * 2.2 + Math.min(0.55, skyHeadroom) * 0.5 - Math.abs(cy - 0.60) * 0.15
+      if (score > bestSunScore) {
+        bestSunScore = score
+        bestSunX = cx
+        bestSunY = cy
+      }
+    }
+  }
+
+  return {
+    fromStart,
+    fromEnd,
+    toStart,
+    toEnd,
+    sunStart: [bestSunX, bestSunY],
+  }
+}
+
 export class CrossingLook {
   private readonly scene: THREE.Scene
   private readonly mobile: () => boolean
   private readonly renderer?: THREE.WebGPURenderer
   private readonly post?: CrossingPostSource
+  private readonly graded: () => boolean
   private readonly meshes = new Map<CrossingMode, THREE.Mesh>()
   private readonly approachMeshes = new Map<CrossingMode, THREE.Mesh>()
   private active = false
@@ -352,19 +467,29 @@ export class CrossingLook {
   private curFromRecipe = ''
   private curToRecipe = ''
 
-  // POOL one-shot snapshot target and monotonic outward wave radius.
+  // POOL one-shot snapshot target, exact departing colour grade LUT (`farGrade.ts`), and monotonic wave.
   private poolSnapTarget: THREE.RenderTarget | null = null
   private poolSnapTexNode: N = null
+  private poolGradeTex: THREE.Data3DTexture | null = null
+  private readonly departGrade: FarGrade = noGrade()
+  private departExposure = 0.3
+  private hasDepartFrame = false
+  private readonly poolSnapGrade: FarGrade = noGrade()
+  private readonly poolCurGrade: FarGrade = noGrade()
+  private readonly poolTmpGrade: FarGrade = noGrade()
+  private poolGradeTone = -1
   private poolSnapExposure = 0.3
   private poolWaveR = 0.04
   private poolTailStartR = 0.04
   private lastApproachFar: CrossingFarSource | null = null
 
-  // ORBIT live texture bindings (swapped by `.value` without ever recompiling shaders).
+  // ORBIT live texture bindings (swapped by `.value` without ever recompiling shaders) and free-sky layout.
   private readonly blankMaskTex = makeBlankTexture(false)
   private readonly blankPlanetTex = makeBlankTexture(true)
   private readonly farPlaneTexNode: N = texture(this.blankMaskTex)
   private readonly planetMapsTexNode: N = texture(this.blankPlanetTex)
+  private readonly skyCols = new Float32Array(SKY_PROFILE_COLS)
+  private orbitPicked = false
 
   private readonly carView = new THREE.Vector3()
   private readonly carClip = new THREE.Vector3()
@@ -400,7 +525,7 @@ export class CrossingLook {
   private readonly uCarView: N = uniform(new THREE.Vector3(0, -1.1, -8))
   /** Vehicle contact point in NDC space: (x, y) in [-1, 1]. */
   private readonly uCarNdc: N = uniform(new THREE.Vector2(0, -0.18))
-  /** Exact ring center in view space captured at touch so WRAP begins where the ring stands. */
+  /** Exact ring center in view space captured at touch so WRAP aligns with the ring. */
   private readonly uRingView: N = uniform(new THREE.Vector3(0, 8.5, -8))
   /** Real horizon Y coordinate in NDC [-1, 1], computed every frame from the camera's pitch. */
   private readonly uHorizonY: N = uniform(0.18)
@@ -410,10 +535,12 @@ export class CrossingLook {
   private readonly uApproach: N = uniform(0)
   /** POOL snapshot active flag (1 when last frame was copied via GPU blit, 0 on no-post fallback). */
   private readonly uHasSnap: N = uniform(0)
-  /** Exposure ratio snapExposure / currentExposure so the copied old frame never jumps in brightness. */
-  private readonly uSnapScale: N = uniform(1)
-  /** POOL strictly monotonic outward wave radius in aspect-corrected NDC space. */
+  /** Departing frame's exact toneMappingExposure (frame 124) and this frame's live exposure. */
+  private readonly uSnapExposure: N = uniform(0.3)
+  private readonly uCurExposure: N = uniform(0.3)
+  /** POOL strictly monotonic outward wave radius and exact corner distance in aspect-corrected NDC space. */
   private readonly uWaveR: N = uniform(0.04)
+  private readonly uCornerSpan: N = uniform(2.3)
 
   /** Ring inlay accent colors of the departing and destination worlds. */
   private readonly uFromColor: N = uniform(new THREE.Color(0x9ad4f5))
@@ -431,6 +558,10 @@ export class CrossingLook {
   private readonly uFarN: N = uniform(new THREE.Vector3(0, 0, 1))
   private readonly uFarWin: N = uniform(new THREE.Vector4(1, 1, 0, 0))
   private readonly uFarPart: N = uniform(new THREE.Vector4(1, 1, 0, 0))
+  /** Free-sky screen anchors picked before frame 1: (startX, startY, endX, endY) in aspect-corrected NDC. */
+  private readonly uFromAnchor: N = uniform(new THREE.Vector4(-0.62, 0.44, -0.82, 0.36))
+  private readonly uToAnchor: N = uniform(new THREE.Vector4(0.38, 0.48, 0.08, 0.24))
+  private readonly uSunStart: N = uniform(new THREE.Vector2(-0.55, 0.64))
   /** Arriving world's real sun target in aspect-corrected screen space (x, y) and visibility flag (z). */
   private readonly uTargetSun: N = uniform(new THREE.Vector3(-0.3, 0.35, 0))
   /** Atlas slot indices in `skyPlanetMaps` for (fromRecipe, toRecipe); -1 falls back to procedural globe. */
@@ -455,11 +586,13 @@ export class CrossingLook {
     mobile: () => boolean,
     renderer?: THREE.WebGPURenderer,
     post?: CrossingPostSource,
+    graded: () => boolean = () => true,
   ) {
     this.scene = scene
     this.mobile = mobile
     this.renderer = renderer
     this.post = post
+    this.graded = graded
   }
 
   get selectedMode(): CrossingMode {
@@ -476,6 +609,18 @@ export class CrossingLook {
     for (const mesh of this.meshes.values()) if (mesh === object) return true
     for (const mesh of this.approachMeshes.values()) if (mesh === object) return true
     return false
+  }
+
+  /**
+   * Cache the departing world's exact colour grade and exposure on the frames before touch
+   * (no-op unless POOL is selected), so at touch POOL reproduces the pre-touch frame identically.
+   */
+  recordDepartFrame(plain: boolean, shadowToe: number, exposure: number): void {
+    if (this.active || this.selectedMode !== 2) return
+    frameGrade(plain, this.departGrade, 0)
+    this.departGrade.toe = plain ? 0 : shadowToe
+    this.departExposure = Number.isFinite(exposure) && exposure > 0.02 ? exposure : 0.3
+    this.hasDepartFrame = true
   }
 
   /** Build and yield only the currently selected look (crossing + approach) so nothing compiles at default 0. */
@@ -515,6 +660,44 @@ export class CrossingLook {
       this.poolSnapTexNode = texture(this.poolSnapTarget.texture)
     }
     return this.poolSnapTarget
+  }
+
+  private ensurePoolGradeTex(): THREE.Data3DTexture {
+    if (!this.poolGradeTex) {
+      const tex = new THREE.Data3DTexture(
+        new Uint16Array(FAR_GRADE_SIDE ** 3 * 4),
+        FAR_GRADE_SIDE,
+        FAR_GRADE_SIDE,
+        FAR_GRADE_SIDE,
+      )
+      tex.format = THREE.RGBAFormat
+      tex.type = THREE.HalfFloatType
+      tex.minFilter = THREE.LinearFilter
+      tex.magFilter = THREE.LinearFilter
+      tex.generateMipmaps = false
+      this.poolGradeTex = tex
+      this.writePoolGradeCube(gradeCube(frameTone(), this.poolCurGrade, this.poolSnapGrade))
+    }
+    return this.poolGradeTex
+  }
+
+  private writePoolGradeCube(cube: Float32Array): void {
+    if (!this.poolGradeTex) return
+    const data = this.poolGradeTex.image.data as unknown as Uint16Array
+    for (let i = 0; i < cube.length; i++) data[i] = THREE.DataUtils.toHalfFloat(cube[i])
+    this.poolGradeTex.needsUpdate = true
+  }
+
+  private syncPoolGrade(): void {
+    if (!this.poolGradeTex || this.uHasSnap.value <= 0.5) return
+    const plain = !this.graded()
+    const tone = frameTone()
+    frameGrade(plain, this.poolTmpGrade, 0)
+    this.poolTmpGrade.toe = plain ? 0 : (this.post?.shadowToe ?? 0)
+    if (tone === this.poolGradeTone && sameGrade(this.poolTmpGrade, this.poolCurGrade)) return
+    this.poolGradeTone = tone
+    copyGrade(this.poolTmpGrade, this.poolCurGrade)
+    this.writePoolGradeCube(gradeCube(tone, this.poolCurGrade, this.poolSnapGrade))
   }
 
   private ensureMesh(mode: CrossingMode): THREE.Mesh | null {
@@ -642,12 +825,11 @@ export class CrossingLook {
   }
 
   /**
-   * Look 1 (WRAP): two solid dark polished basalt Helix bands with one thin bright inlay thread each.
-   * Starts at the ring's exact screen center and radius at touch so the real ring visibly unwinds
-   * into depth, corkscrews forward toward and past the camera at the car's entry speed throughout
-   * the entire hold (never frozen, near parts much wider than far parts in true 3D perspective,
-   * ends extending past the lens and deep into the vanishing distance so nothing stops in mid-air),
-   * and opens wide past the car in the 1.2 s tail while keeping the middle third clear.
+   * Look 1 (WRAP): two bold solid dark basalt stone bands matching the real Helix ring's width and
+   * single bright inlay thread. At most 1.2 turns along the entire passage (never concentric thin
+   * hoops), broadside width that sweeps large along the outer screen edges near the camera, near
+   * end anchored 1.95x outside the screen border and far end tapered to zero so no blunt cut end
+   * ever enters view.
    */
   private createWrapMesh(): THREE.Mesh {
     const mobile = this.mobile()
@@ -675,82 +857,58 @@ export class CrossingLook {
       const nearZ: N = this.uViewMetrics.z
       const farZ: N = this.uViewMetrics.w
 
-      // Exact distance to the real ring plane captured at touch (~7..10 m ahead of camera).
-      const touchDepth: N = clamp(this.uRingView.z.negate(), float(3.5), float(14.0)).toVar()
-
-      // Non-linear axial sampling gives dense vertices near the camera where perspective width is boldest.
-      const sPow: N = pow(max(sAttr, 0.0001), 1.45).toVar()
-      // Unwind smoothly from the real ring plane at t = 0 into the full passage (-0.8 m near lens to -58 m vanishing point).
-      const unwind: N = float(1).sub(exp(t.mul(-5.8).mul(spd))).toVar()
-      const zFull: N = mix(float(-0.8), float(-58.0), sPow)
-      const zAtTouch: N = touchDepth.negate().add(mix(float(1.4), float(-1.4), sAttr))
-      const zPhys: N = min(mix(zAtTouch, zFull, unwind), float(-0.45)).toVar()
+      // Monotonic depth from right behind the lens border (-0.30 m) to far vanishing distance (-54 m).
+      const sPow: N = pow(max(sAttr, 0.0001), 1.55).toVar()
+      const zPhys: N = mix(float(-0.30), float(-54.0), sPow).toVar()
       const depthPhys: N = zPhys.negate().toVar()
-      const unwindBlend: N = smoothstep(0.0, 0.55, unwind).toVar()
 
-      // Center starts at the exact ring center at touch (uRingView.xy), gliding smoothly to the true horizon vanishing point.
+      // Gentle perspective center aligned with the real horizon vanishing point, lifting slightly in tail.
       const vanishY: N = this.uHorizonY.mul(depthPhys).mul(tanHalfFov)
-      const cx: N = mix(this.uRingView.x, float(0), unwindBlend)
-      const cy: N = mix(this.uRingView.y, vanishY, unwindBlend).add(easeTail.mul(depthPhys.mul(tanHalfFov).mul(0.28)))
+      const cy: N = vanishY.add(easeTail.mul(depthPhys.mul(tanHalfFov).mul(0.24)))
 
-      // At touch (unwind = 0) matches the real Helix ring radius (16.22 m). Once unwound, forms a dramatic 3D perspective
-      // tunnel that sweeps past the outer screen edges near the camera (1.06x) and narrows cleanly toward the vanishing
-      // point (0.48x), keeping the middle third strictly clear on both desktop and upright phones.
-      const halfHPhys: N = depthPhys.mul(tanHalfFov)
-      const halfWPhys: N = halfHPhys.mul(aspect)
-      const depthFrac: N = smoothstep(float(1.5), float(46.0), depthPhys).toVar()
-      const tailOpen: N = float(1).add(easeTail.mul(0.75))
-      const rxTunnel: N = mix(halfWPhys.mul(1.06), halfWPhys.mul(0.48), depthFrac).mul(tailOpen)
-      const ryTunnel: N = mix(halfHPhys.mul(1.06), halfHPhys.mul(0.48), depthFrac).mul(tailOpen)
-      const rx: N = mix(float(HELIX_ORBIT_RADIUS), rxTunnel, unwindBlend).toVar()
-      const ry: N = mix(float(HELIX_ORBIT_RADIUS), ryTunnel, unwindBlend).toVar()
+      // Guaranteed zero cut ends in view:
+      // - Near end (s = 0): starts at 1.95x viewport radius (completely outside [-1, 1] NDC on all sides).
+      // - Near-mid (s ~ 0.18..0.35): sweeps bold and large right along the outer screen edges (~0.94..1.05x).
+      // - Far (s -> 1): narrows to 0.50x keeping the middle third open while width and opacity taper smoothly to 0.
+      const halfHPhys: N = depthPhys.mul(tanHalfFov).toVar()
+      const halfWPhys: N = halfHPhys.mul(aspect).toVar()
+      const nearOvershoot: N = float(1).sub(smoothstep(0.0, 0.24, sAttr)).mul(0.98)
+      const edgeToFar: N = mix(float(0.98), float(0.50), smoothstep(0.18, 0.88, sAttr))
+      const tailOpen: N = float(1).add(easeTail.mul(1.15))
+      const rFrac: N = edgeToFar.add(nearOvershoot).mul(tailOpen).toVar()
+      const rx: N = halfWPhys.mul(rFrac).toVar()
+      const ry: N = halfHPhys.mul(rFrac).toVar()
 
-      // Continuous forward corkscrew travel at the car's entry speed (~18 m/s * spd) for the entire hold and tail.
-      // Rotating a helix by -k * v * t is geometrically identical to translating the helix toward the camera at v m/s!
-      const travelM: N = live.mul(t).mul(spd.mul(18.0)).add(easeTail.mul(32.0)).toVar()
-      const helixK: N = float((Math.PI * 2) / 26.0)
-      // At t = 0 (unwind = 0), trace the real ring's two arch arcs so the ring seamlessly unwinds with zero jump.
-      const ringArchAngle: N = mix(float(-0.38), float(Math.PI + 0.38), sAttr)
-      const helixBase: N = select(band.greaterThan(0), float(0.18), float(Math.PI + 0.18))
-      const helixAngle: N = helixBase.add(depthPhys.sub(touchDepth).mul(helixK)).sub(travelM.mul(helixK))
-      const angle: N = mix(ringArchAngle, helixAngle, unwindBlend).toVar()
+      // At most 1.2 turns total across the whole depth (~0.85 visible turn before far fade), flowing
+      // continuously forward at entry speed (still when reduced motion).
+      const travelPhase: N = live.mul(t).mul(spd.mul(2.15)).add(easeTail.mul(2.4)).toVar()
+      const baseAngle: N = select(band.greaterThan(0), float(0.15), float(Math.PI + 0.15))
+      const angle: N = baseAngle.add(sAttr.mul(Math.PI * 2 * 1.20)).sub(travelPhase).toVar()
       const ca: N = cos(angle).toVar()
       const sa: N = sin(angle).toVar()
 
-      const spineX: N = cx.add(ca.mul(rx))
+      const spineX: N = ca.mul(rx)
       const spineY: N = cy.add(sa.mul(ry))
       const rad: N = vec3(ca, sa, 0).toVar()
-      const tan: N = vec3(sa.negate(), ca, 0).toVar()
 
-      // Local Helix stone cross-section twist and perspective width: ~130 px wide passing near the lens,
-      // ~90 px at the ring plane (matching the real Helix stone band), narrowing smoothly to ~20 px far ahead.
-      const ringTwist: N = sAttr.mul(Math.PI * HELIX_HALF_TURNS).add(select(band.greaterThan(0), float(0), float(Math.PI)))
-      const tunnelTwist: N = depthPhys.sub(travelM).mul(0.28).add(select(band.greaterThan(0), float(0), float(Math.PI)))
-      const localTwist: N = mix(ringTwist, tunnelTwist, unwindBlend).toVar()
-      const ct: N = cos(localTwist).toVar()
-      const st: N = sin(localTwist).toVar()
-      const splitOffset: N = band.mul(0.95).mul(float(1).sub(unwindBlend))
-      const tunnelHalfM: N = mix(float(0.26), float(0.86), smoothstep(float(2.0), float(34.0), depthPhys))
-      const bandHalfM: N = mix(float(0.76), tunnelHalfM, unwindBlend).toVar()
-      const offDir: N = rad.mul(ct).add(vec3(0, 0, st))
-      const widthDir: N = rad.mul(ct.mul(0.80)).add(tan.mul(st.mul(0.55))).add(vec3(0, 0, st.mul(0.28)))
-
-      const posPhys: N = vec3(spineX, spineY, zPhys)
-        .add(offDir.mul(splitOffset))
-        .add(widthDir.mul(vAttr.mul(bandHalfM)))
-        .toVar()
+      // Broadside radial width as wide as the real Helix ring (~170 px passing near screen edges,
+      // ~115 px mid-near, tapering cleanly to 0 at far end so no blunt cut end ever shows).
+      const farWidthTaper: N = float(1).sub(smoothstep(0.68, 0.98, sAttr))
+      const bandHalf: N = mix(float(0.24), float(0.055), sPow).mul(halfHPhys).mul(farWidthTaper).toVar()
+      const widthDir: N = normalize(rad.add(vec3(0, 0, float(0.18))))
+      const posPhys: N = vec3(spineX, spineY, zPhys).add(widthDir.mul(vAttr.mul(bandHalf))).toVar()
 
       // Ray-preserving depth compression: exact 3D perspective on screen while near parts pass in front of the car
       // and far parts compress cleanly behind the car and in front of heldMesh.
       const carDepth: N = this.uCarView.z.negate().toVar()
-      const behindFrac: N = clamp(depthPhys.sub(carDepth).div(float(52.0)), 0, 1)
+      const behindFrac: N = clamp(depthPhys.sub(carDepth).div(float(48.0)), 0, 1)
       const maxBufDepth: N = mix(min(farZ, carDepth.add(2.0)), farZ, this.uInHold)
       const zBufDepth: N = select(
         depthPhys.lessThan(carDepth),
         max(depthPhys, nearZ),
         mix(carDepth.add(0.25), max(carDepth.add(0.5), maxBufDepth), behindFrac),
       ).toVar()
-      const rayScale: N = zBufDepth.div(max(depthPhys, 0.45))
+      const rayScale: N = zBufDepth.div(max(depthPhys, 0.30))
       const posOut: N = posPhys.mul(rayScale)
       return cameraProjectionMatrix.mul(vec4(posOut, 1))
     })()
@@ -765,52 +923,42 @@ export class CrossingLook {
       const live: N = float(1).sub(calm)
       const easeTail: N = tail.mul(tail).mul(float(3).sub(tail.mul(2))).toVar()
 
-      const touchDepth: N = clamp(this.uRingView.z.negate(), float(3.5), float(14.0))
-      const sPow: N = pow(max(s, 0.0001), 1.45)
-      const unwind: N = float(1).sub(exp(t.mul(-5.8).mul(spd)))
-      const zFull: N = mix(float(-0.8), float(-58.0), sPow)
-      const zAtTouch: N = touchDepth.negate().add(mix(float(1.4), float(-1.4), s))
-      const zPhys: N = min(mix(zAtTouch, zFull, unwind), float(-0.45)).toVar()
-      const depthPhys: N = zPhys.negate().toVar()
+      const sPow: N = pow(max(s, 0.0001), 1.55)
+      const depthPhys: N = mix(float(0.30), float(54.0), sPow).toVar()
       const travelM: N = live.mul(t).mul(spd.mul(18.0)).add(easeTail.mul(32.0)).toVar()
 
-      // Near end exits outside the screen border past the camera lens; far end narrows into the vanishing distance and fades smoothly over s = 0.70..1.0.
-      const behindLensCut: N = float(1).sub(smoothstep(float(-1.35), float(-0.55), zPhys))
-      const farFade: N = float(1).sub(smoothstep(0.70, 1.0, s))
-      const tailFade: N = float(1).sub(smoothstep(0.62, 1.0, easeTail))
-      const envelope: N = behindLensCut.mul(farFade).mul(tailFade).toVar()
+      // Smooth fade at touch, smooth far vanish before s = 1 (zero blunt ends), smooth exit in tail.
+      const entryFade: N = smoothstep(0.0, 0.16, t)
+      const farFade: N = float(1).sub(smoothstep(0.60, 0.92, s))
+      const tailFade: N = float(1).sub(smoothstep(0.58, 1.0, easeTail))
+      const envelope: N = entryFade.mul(farFade).mul(tailFade).toVar()
 
-      // Crisp solid dressed basalt band (never pale see-through smoke).
-      const nearLensSoft: N = smoothstep(float(1.2), float(3.8), depthPhys)
-      const edgeSharp: N = mix(float(0.62), float(0.84), nearLensSoft)
-      const bandMask: N = float(1).sub(smoothstep(edgeSharp, 1.0, abs(v))).toVar()
+      // Solid dressed dark basalt band with crisp bevelled shoulders.
+      const bandMask: N = float(1).sub(smoothstep(0.80, 1.0, abs(v))).toVar()
 
-      // Solid dark polished basalt stone with moving dressed-stone panel courses and sunlit bevel sheen.
-      const worldMix: N = smoothstep(float(6.0), float(44.0), depthPhys).toVar()
+      const worldMix: N = smoothstep(float(4.0), float(38.0), depthPhys).toVar()
       const ringHue: N = mix(this.uFromColor, this.uToColor, worldMix).toVar()
       const skyHue: N = mix(this.uFromSky, this.uToSky, worldMix).toVar()
 
       const coursePhase: N = depthPhys.sub(travelM).mul(0.85)
-      const courseSeam: N = smoothstep(0.92, 0.995, abs(sin(coursePhase))).mul(0.014)
-      const sheenWave: N = sin(coursePhase.mul(0.45).add(band.mul(1.4)).add(v.mul(1.6)))
+      const courseSeam: N = smoothstep(0.92, 0.995, abs(sin(coursePhase))).mul(0.015)
+      const sheenWave: N = sin(coursePhase.mul(0.45).add(band.mul(1.4)).add(v.mul(1.5)))
       const stoneSheen: N = pow(max(sheenWave.mul(0.5).add(0.5), 0.0001), 5.0).mul(0.065)
-      // Subtle angled bevel highlight along each dressed shoulder.
-      const bevel: N = exp(abs(v).sub(0.76).mul(abs(v).sub(0.76)).mul(-140.0)).mul(bandMask).mul(0.075)
+      const bevel: N = exp(abs(v).sub(0.76).mul(abs(v).sub(0.76)).mul(-140.0)).mul(bandMask).mul(0.08)
       const darkStone: N = vec3(0.015, 0.019, 0.025)
-        .add(skyHue.mul(0.020))
+        .add(skyHue.mul(0.022))
         .add(mix(skyHue, this.uSunTint, 0.45).mul(stoneSheen))
         .sub(vec3(courseSeam))
         .toVar()
 
-      // ONE thin bright Helix inlay thread per band (matching archShapes.ts RINGS[2] single outer hair).
-      const dThread: N = v.sub(0.14)
-      const threadCore: N = exp(dThread.mul(dThread).mul(-310.0)).mul(bandMask).toVar()
-      const threadFlow: N = live.mul(sin(coursePhase.mul(1.4).add(band.mul(1.1))).mul(0.14)).add(0.86)
+      // ONE crisp luminous Helix inlay thread per band.
+      const dThread: N = v.sub(0.16)
+      const threadCore: N = exp(dThread.mul(dThread).mul(-320.0)).mul(bandMask).toVar()
+      const threadFlow: N = live.mul(sin(coursePhase.mul(1.3).add(band.mul(1.1))).mul(0.14)).add(0.86)
       const threadLight: N = ringHue.mul(threadCore.mul(0.50).mul(threadFlow))
       const bevelLight: N = mix(skyHue, ringHue, 0.35).mul(bevel)
 
-      // Near-opaque solid stone body (alpha ~ 0.94 in core) plus crisp thin inlay thread.
-      const stoneAlpha: N = bandMask.mul(mix(float(0.82), float(0.95), nearLensSoft)).mul(envelope).toVar()
+      const stoneAlpha: N = bandMask.mul(0.94).mul(envelope).toVar()
       const preGain: N = clamp(max(darkStone, vec3(0.008)).mul(stoneAlpha).add(threadLight.add(bevelLight).mul(envelope)), vec3(0), vec3(0.74))
       const rgb: N = preGain.mul(this.uGain)
       const alpha: N = clamp(stoneAlpha.add(threadCore.mul(0.16).mul(envelope)), 0, 0.96)
@@ -826,13 +974,14 @@ export class CrossingLook {
 
   /**
    * Look 2 (POOL): copies the departing world's last rendered frame once at touch (`copyTextureToTexture`),
-   * then sweeps ONE continuous strictly monotonic outward wave from the car through Hold and Tail.
-   * Thin clear refractive crest (~14 px) bending the old world and carrying a narrow bright optical
-   * edge tinted by what lies at and behind it. Zero grey haze, zero corner blotches, zero second ring.
+   * bends its linear HDR light through `farGrade.ts` (`gradeCube`) so PostChain's arriving biome grade
+   * reproduces the pre-touch frame identically outside the wave, and sweeps ONE continuous monotonic
+   * outward wave with a thin clear refractive crest smoothly past the corners through the 1.2 s tail.
    */
   private createPoolMesh(): THREE.Mesh {
     const mobile = this.mobile()
     this.ensurePoolSnapTarget()
+    const gradeTex = this.ensurePoolGradeTex()
     const geo = new THREE.PlaneGeometry(2, 2)
     const m = new THREE.MeshBasicNodeMaterial()
     m.name = 'world-arch-crossing-pool'
@@ -849,6 +998,7 @@ export class CrossingLook {
       const spd: N = this.uSpeed
       const live: N = float(1).sub(calm)
       const aspect: N = this.uViewMetrics.x
+      const cornerSpan: N = this.uCornerSpan
 
       // Exact NDC [-1, 1] bottom-to-top; top-left screen UV for sampling the copied RenderTarget texture on both backends.
       const ndc: N = attribute('position', 'vec3').xy
@@ -856,7 +1006,6 @@ export class CrossingLook {
       const p: N = vec2(ndc.x.sub(this.uCarNdc.x).mul(aspect), ndc.y.sub(this.uCarNdc.y)).toVar()
       const r: N = length(p).toVar()
       const dir: N = p.div(max(r, 0.001)).toVar()
-      const maxSpan: N = max(aspect, float(1.15)).mul(1.40).toVar()
 
       // Gentle organic liquid curvature bends the circular wave front naturally.
       const flowT: N = t.mul(spd).mul(live)
@@ -866,16 +1015,16 @@ export class CrossingLook {
       const rW: N = r.add(warp).toVar()
 
       // Single strictly monotonic outward wave radius driven from CPU (`uWaveR`) across Hold and Tail.
+      // `frontAlive` stays 1 until the wave front has physically swept past the outermost screen corners.
       const waveR: N = this.uWaveR
       const distFront: N = rW.sub(waveR).toVar()
-      const frontAlive: N = float(1).sub(smoothstep(maxSpan.mul(1.06), maxSpan.mul(1.38), waveR)).toVar()
+      const frontAlive: N = float(1).sub(smoothstep(cornerSpan.mul(1.08), cornerSpan.mul(1.24), waveR)).toVar()
 
       // Crisp clean transition from copied old world (outside wave) to live held new world (inside wave).
       const outsideMask: N = smoothstep(float(-0.014), float(0.018), distFront).mul(frontAlive).toVar()
-      // Thin clear liquid lens (~14 px) + razor-thin specular caustic edge (~6 px), zero 70 px smoke ring!
+      // Thin clear liquid lens (~14 px) + razor-thin specular caustic edge (~6 px), zero smoke ring!
       const crestBand: N = exp(distFront.mul(distFront).div(-0.00018)).mul(frontAlive).mul(live).toVar()
       const causticLine: N = exp(distFront.mul(distFront).div(-0.000042)).mul(frontAlive).mul(live).toVar()
-      // One subtle delicate trailing meniscus ripple right behind the front, vanishing cleanly with the front.
       const trailDist: N = distFront.add(0.048)
       const trailRipple: N = exp(trailDist.mul(trailDist).div(-0.000055))
         .mul(frontAlive)
@@ -887,9 +1036,9 @@ export class CrossingLook {
       const bendStrength: N = crestBand.mul(0.048).add(trailRipple.mul(0.009)).toVar()
       const uvDir: N = vec2(dir.x.div(max(aspect, 0.35)), dir.y.negate()).toVar()
       const bentUv: N = clamp(baseUv.add(uvDir.mul(bendStrength)), vec2(0.002), vec2(0.998)).toVar()
-      let snapSample: N
+      let snapRaw: N
       if (mobile) {
-        snapSample = snapNode.sample(bentUv).level(float(0)).rgb.mul(this.uSnapScale).toVar()
+        snapRaw = snapNode.sample(bentUv).level(float(0)).rgb.toVar()
       } else {
         const chroma: N = crestBand.mul(0.0055)
         const uvR: N = clamp(bentUv.add(uvDir.mul(chroma)), vec2(0.002), vec2(0.998))
@@ -897,18 +1046,32 @@ export class CrossingLook {
         const sR: N = snapNode.sample(uvR).level(float(0)).r
         const sG: N = snapNode.sample(bentUv).level(float(0)).g
         const sB: N = snapNode.sample(uvB).level(float(0)).b
-        snapSample = vec3(sR, sG, sB).mul(this.uSnapScale).toVar()
+        snapRaw = vec3(sR, sG, sB).toVar()
       }
+
+      // Exact pre-touch colour parity (`farGrade.ts`): convert copied HDR light into departing frame's
+      // exposed light, invert the arriving PostChain grade into the departing grade via 3D LUT, then
+      // divide by this frame's live exposure so PostChain reproduces the frame before touch identically.
+      const exposedOld: N = max(snapRaw.mul(this.uSnapExposure), vec3(0)).toVar()
+      const packedOld: N = sqrt(exposedOld.div(exposedOld.add(1)))
+      const bentPacked: N = texture3D(
+        gradeTex,
+        packedOld.mul((FAR_GRADE_SIDE - 1) / FAR_GRADE_SIDE).add(0.5 / FAR_GRADE_SIDE),
+        float(0),
+      ).rgb.toVar()
+      const bentQ: N = bentPacked.mul(bentPacked)
+      const bentExposed: N = bentQ.div(max(float(1).sub(bentQ), 1 / 64))
+      const snapMatched: N = bentExposed.div(max(this.uCurExposure, 0.02)).toVar()
 
       // Fallback when post chain is off (no scene target): quiet translucent departing sky tint, never grey or white.
       const fallbackOld: N = mix(this.uFromSky, this.uFromColor, 0.30).mul(0.12).mul(this.uGain)
-      const oldWorldRgb: N = mix(fallbackOld, snapSample, this.uHasSnap).toVar()
+      const oldWorldRgb: N = mix(fallbackOld, snapMatched, this.uHasSnap).toVar()
       const oldAlpha: N = mix(outsideMask.mul(0.28), outsideMask, this.uHasSnap).toVar()
 
-      // Narrow bright optical rim colored by what lies behind and at the wave front (ZERO flat grey smoke!).
+      // Narrow bright optical rim colored by what lies behind and at the wave front (ZERO flat grey smoke).
       const radialFace: N = smoothstep(-0.30, 0.95, dot(dir, this.uSun2d)).toVar()
       const behindTint: N = mix(this.uToSky, this.uToColor, 0.52).toVar()
-      const sampleTint: N = clamp(snapSample.div(max(this.uGain, 0.2)), vec3(0.04), vec3(0.65))
+      const sampleTint: N = clamp(exposedOld, vec3(0.04), vec3(0.65))
       const edgeHue: N = mix(behindTint, mix(sampleTint, this.uSunTint, 0.25), 0.48)
       const rimStrength: N = causticLine.mul(0.44).add(crestBand.mul(0.08)).add(trailRipple.mul(0.11))
       const crestLight: N = clamp(edgeHue.mul(rimStrength).mul(radialFace.mul(0.50).add(0.50)), vec3(0), vec3(0.56)).mul(this.uGain)
@@ -929,11 +1092,11 @@ export class CrossingLook {
 
   /**
    * Look 3 (ORBIT): drawn strictly in the sky (masked pixel-for-pixel by FarView's held land alpha
-   * during Hold/Dissolve and by the real depth buffer during the 1.2 s Tail). Uses the game's own
-   * `skyPlanetMaps` textures with crisp sunlit terminators, zero Saturn-like lunar ring, zero
-   * horizontal tail bar. The arriving planet grows large toward the viewer and yields behind the
-   * rising ground, thin orbit arcs sink behind the hills, and the small sun glides to the arriving
-   * world's real sun position.
+   * during Hold/Dissolve and by the real depth buffer during the 1.2 s Tail). Places both planets
+   * and the small sun in free sky chosen from the held picture before frame 1, emerges both globes
+   * from points of light on their orbits, grows the arriving planet toward the viewer before it
+   * sinks behind the mountains/ground in the tail, and glides the small sun to the arriving world's
+   * own sun position.
    */
   private createOrbitMesh(): THREE.Mesh {
     const mobile = this.mobile()
@@ -997,7 +1160,6 @@ export class CrossingLook {
           const sampled: N = planetMapsNode.sample(vec2(uTile, vTile)).level(float(0)).toVar()
           albedo.assign(sampled.rgb.mul(microRelief))
           nightEmissive.assign(sampled.a)
-          // Infer ocean specular softly on worlds with sea (blue channel stronger than red/green).
           oceanMask.assign(smoothstep(0.03, 0.14, sampled.b.sub(max(sampled.r, sampled.g))).mul(float(1).sub(smoothstep(0.90, 0.99, surf.x))))
         }).Else(() => {
           // High-detail procedural fallback when atlas tile is unavailable (e.g. phone without maps).
@@ -1080,14 +1242,18 @@ export class CrossingLook {
       const openR: N = float(1).sub(exp(t.mul(-4.0).mul(spd))).mul(maxSpan.mul(1.38))
       const entryOpen: N = float(1).sub(smoothstep(openR.sub(0.16), openR.add(0.12), fromCar)).mul(smoothstep(0.0, 0.05, t)).toVar()
 
+      // Both planets emerge smoothly from two bright points of light on their orbits over the first 0.42 s.
+      const emergeRaw: N = smoothstep(0.0, 0.42, t).toVar()
+      const emerge: N = emergeRaw.mul(emergeRaw).mul(float(3).sub(emergeRaw.mul(2))).toVar()
+      const pointGleam: N = smoothstep(0.02, 0.12, t).mul(float(1).sub(smoothstep(0.12, 0.55, t))).toVar()
+
       // Orbits sink gently downward behind the arriving hills during the 1.2 s tail (NO horizontal bar!).
       const orbitSinkY: N = easeTail.mul(easeTail).mul(0.58)
       const orbitsFade: N = entryOpen.mul(float(1).sub(smoothstep(0.18, 0.88, easeTail))).toVar()
       const planetsFade: N = entryOpen.mul(float(1).sub(smoothstep(0.16, 0.72, easeTail))).toVar()
 
-      // Solar orbital plane anchored around the small Sun; during tail, the orbits sink behind the ground
-      // while the small Sun glides smoothly to where the arriving world's own sun stands.
-      const sunStartPos: N = vec2(aspect.mul(-0.44), clamp(horizonY.add(0.42), 0.24, 0.66)).toVar()
+      // Small Sun starts strictly clear of both planets in free sky and glides to the arriving world's real sun.
+      const sunStartPos: N = this.uSunStart
       const orbitCenter: N = sunStartPos.sub(vec2(0, orbitSinkY)).toVar()
       const sunGlide: N = smoothstep(0.0, 0.84, easeTail).toVar()
       const sunTargetPos: N = this.uTargetSun.xy
@@ -1097,7 +1263,7 @@ export class CrossingLook {
       const tiltCos: N = float(0.985)
       const tiltSin: N = float(-0.174)
       const orbitTiltY: N = float(0.32)
-      const orbitBaseR: N = max(aspect, float(0.85)).mul(0.22).toVar()
+      const orbitBaseR: N = max(aspect, float(0.85)).mul(0.20).toVar()
       const orbitSpanR: N = max(aspect, float(0.85)).mul(0.76).toVar()
 
       const dOrb: N = p.sub(orbitCenter).toVar()
@@ -1135,18 +1301,16 @@ export class CrossingLook {
         neighborLight.addAssign(this.uNeighborColors[i].mul(nbDot.mul(0.42)).mul(orbitsFade))
       }
 
-      // Approach progress: brisk growth even during a 0.6 s hold, continuing smoothly into the tail so the next world
+      // Approach progress: brisk growth even during a short hold, continuing smoothly into the tail so the next world
       // visibly swells toward you and then gives way behind the rising ground.
       const holdProg: N = float(1).sub(exp(t.mul(-1.30).mul(spd))).mul(0.78).add(min(t.mul(0.018).mul(spd), 0.22)).mul(live).add(calm.mul(0.55)).toVar()
       const totalProg: N = clamp(holdProg.add(easeTail.mul(0.55)), 0, 1.35).toVar()
       const prog01: N = min(totalProg, float(1.0)).toVar()
 
-      // Departing world (real planet map, NO Saturn ring!) in upper-left sky, receding gently.
-      const fromPos: N = vec2(
-        aspect.mul(mix(float(-0.34), float(-0.50), prog01)),
-        clamp(horizonY.add(mix(float(0.32), float(0.24), prog01)), 0.06, 0.68).sub(orbitSinkY.mul(0.65)),
-      ).toVar()
-      const fromRad: N = mix(float(0.155), float(0.095), prog01).mul(mix(float(0.85), float(1.12), clamp(this.uBodySizes.x, 0.4, 1.2))).toVar()
+      // Departing world: placed in free sky clear of both the arriving planet and sun, emerging from a point of light.
+      const fromPos: N = mix(this.uFromAnchor.xy, this.uFromAnchor.zw, prog01).sub(vec2(0, orbitSinkY.mul(0.65))).toVar()
+      const fromTargetRad: N = mix(float(0.15), float(0.095), prog01).mul(mix(float(0.85), float(1.12), clamp(this.uBodySizes.x, 0.4, 1.2)))
+      const fromRad: N = mix(float(0.012), fromTargetRad, emerge).toVar()
       const fromSunDir: N = normalize(vec3(sunPos.sub(fromPos), float(0.42)))
       const fromGlobe = shadePlanet(
         p.sub(fromPos),
@@ -1161,15 +1325,13 @@ export class CrossingLook {
         mobile,
       )
 
-      // Arriving world (real planet map): grows dramatically toward the viewer and descends to give way behind the ground!
-      const toPos: N = vec2(
-        aspect.mul(mix(float(0.24), float(0.02), prog01)),
-        horizonY.add(mix(float(0.38), float(0.06), prog01)).sub(easeTail.mul(0.34)),
-      ).toVar()
-      const toRad: N = mix(float(0.115), float(0.38), prog01)
-        .add(max(totalProg.sub(1.0), 0).mul(0.30))
+      // Arriving world: placed in the broadest free sky chosen before frame 1, emerging from a point of light,
+      // growing toward the viewer, and sinking behind the mountains/ground in the 1.2 s tail.
+      const toPos: N = mix(this.uToAnchor.xy, this.uToAnchor.zw, prog01).sub(vec2(0, easeTail.mul(0.46))).toVar()
+      const toTargetRad: N = mix(float(0.12), float(0.36), prog01)
+        .add(max(totalProg.sub(1.0), 0).mul(0.28))
         .mul(mix(float(0.90), float(1.12), clamp(this.uBodySizes.y, 0.4, 1.2)))
-        .toVar()
+      const toRad: N = mix(float(0.012), toTargetRad, emerge).toVar()
       const toSunDir: N = normalize(vec3(sunPos.sub(toPos), float(0.48)))
       const toGlobe = shadePlanet(
         p.sub(toPos),
@@ -1184,6 +1346,14 @@ export class CrossingLook {
         mobile,
       )
 
+      // Two crisp emerging points of light on the orbits that blossom into the departing and arriving globes.
+      const dFromPt: N = length(p.sub(fromPos))
+      const dToPt: N = length(p.sub(toPos))
+      const fromSpark: N = exp(dFromPt.mul(dFromPt).mul(-3200.0)).mul(pointGleam).mul(0.56)
+      const toSpark: N = exp(dToPt.mul(dToPt).mul(-2800.0)).mul(pointGleam).mul(0.62)
+      const birthSparks: N = mix(this.uFromColor, this.uSunTint, 0.45).mul(fromSpark)
+        .add(mix(this.uToColor, this.uSunTint, 0.45).mul(toSpark))
+
       // Subtle hairline transfer arc connecting departing world to arriving world.
       const segVec: N = toPos.sub(fromPos).toVar()
       const segLenSq: N = max(dot(segVec, segVec), 0.01)
@@ -1196,18 +1366,17 @@ export class CrossingLook {
       const transferGlow: N = mix(this.uFromColor, this.uToColor, projT)
         .mul(exp(pathDist.mul(pathDist).mul(-11000.0)).mul(float(0.09).add(sparkPulse.mul(0.28))).mul(pathMask).mul(planetsFade))
 
-      // Pure sky between planets (alpha = 0 everywhere except crisp planets, small sun, and hairline orbits),
-      // masked strictly by `skyMask` so hills and terrain ALWAYS occlude planets and orbits!
+      // Pure sky between planets, masked strictly by `skyMask` so hills and terrain ALWAYS occlude planets and orbits.
       const toCover: N = toGlobe.coverage.mul(planetsFade).toVar()
       const fromCover: N = fromGlobe.coverage.mul(planetsFade).mul(float(1).sub(toCover)).toVar()
 
-      const lineSum: N = sunLight.add(orbitLines).add(transferGlow).add(neighborLight)
-      const withFrom: N = mix(lineSum, fromGlobe.color, fromCover).add(fromGlobe.rimGlow.mul(planetsFade))
-      const withTo: N = mix(withFrom, toGlobe.color, toCover).add(toGlobe.rimGlow.mul(planetsFade))
+      const lineSum: N = sunLight.add(orbitLines).add(transferGlow).add(neighborLight).add(birthSparks)
+      const withFrom: N = mix(lineSum, fromGlobe.color, fromCover).add(fromGlobe.rimGlow.mul(planetsFade).mul(emerge))
+      const withTo: N = mix(withFrom, toGlobe.color, toCover).add(toGlobe.rimGlow.mul(planetsFade).mul(emerge))
 
       const preGain: N = clamp(withTo, vec3(0), vec3(0.70)).mul(skyMask)
       const rgb: N = preGain.mul(this.uGain)
-      const lineAlpha: N = clamp(orbitArc.mul(orbitsFade).mul(0.32).add(sunCore.mul(sunFade).mul(0.45)), 0, 0.28)
+      const lineAlpha: N = clamp(orbitArc.mul(orbitsFade).mul(0.32).add(sunCore.mul(sunFade).mul(0.45)).add(fromSpark.add(toSpark).mul(0.45)), 0, 0.34)
       const alpha: N = clamp(max(lineAlpha, max(fromCover.mul(0.96), toCover.mul(0.96))).mul(skyMask), 0, 0.96)
       return vec4(rgb, alpha)
     })().toVar()
@@ -1271,13 +1440,26 @@ export class CrossingLook {
   /** Capture the last drawn scene frame once via GPU texture blit for POOL (`mode === 2`). */
   private capturePoolSnapshot(exposure: number): void {
     this.uHasSnap.value = 0
-    this.poolSnapExposure = Number.isFinite(exposure) && exposure > 0.05 ? exposure : 0.3
+    const fallbackExp = Number.isFinite(exposure) && exposure > 0.02 ? exposure : 0.3
+    this.poolSnapExposure = this.hasDepartFrame ? this.departExposure : fallbackExp
+    if (this.hasDepartFrame) {
+      copyGrade(this.departGrade, this.poolSnapGrade)
+    } else {
+      const plain = !this.graded()
+      frameGrade(plain, this.poolSnapGrade, 0)
+      this.poolSnapGrade.toe = plain ? 0 : (this.post?.shadowToe ?? 0)
+    }
+    this.poolGradeTone = -1
+    this.uSnapExposure.value = this.poolSnapExposure
+    this.uCurExposure.value = fallbackExp
+
     const srcTarget = this.post?.drawnSceneTarget?.() ?? null
     if (!srcTarget || !this.renderer || typeof this.renderer.copyTextureToTexture !== 'function') return
     const w = srcTarget.width, h = srcTarget.height
     if (!(w > 1 && h > 1)) return
     try {
       const dst = this.ensurePoolSnapTarget()
+      this.ensurePoolGradeTex()
       if (dst.texture.type !== srcTarget.texture.type || dst.texture.format !== srcTarget.texture.format) {
         dst.texture.type = srcTarget.texture.type
         dst.texture.format = srcTarget.texture.format
@@ -1287,7 +1469,6 @@ export class CrossingLook {
       this.renderer.initRenderTarget(dst)
       this.renderer.copyTextureToTexture(srcTarget.texture, dst.texture)
       this.uHasSnap.value = 1
-      this.uSnapScale.value = 1
     } catch {
       this.uHasSnap.value = 0
     }
@@ -1404,12 +1585,13 @@ export class CrossingLook {
     this.tailElapsed = 0
     this.poolWaveR = 0.04
     this.poolTailStartR = 0.04
+    this.orbitPicked = false
 
     const speedRaw = typeof info.speed === 'number' && Number.isFinite(info.speed) ? info.speed : 16
     this.uSpeed.value = Math.max(0.55, Math.min(2.0, speedRaw / 16))
     this.applyPalette(info.fromRecipe, info.toRecipe, info.fromLook)
 
-    // Snapshot the real ring's view-space center at touch so WRAP starts in the ring's real place and size.
+    // Snapshot the real ring's view-space center at touch so WRAP aligns with the ring.
     if (info.face && info.camera) {
       info.camera.updateMatrixWorld()
       this.invView.copy(info.camera.matrixWorld).invert()
@@ -1461,7 +1643,7 @@ export class CrossingLook {
     return this.farSunDir
   }
 
-  /** Sync ORBIT's held-sky mask and arriving-world sun target screen coordinate. */
+  /** Sync ORBIT's free-sky layout (once before frame 1), held-sky mask, and arriving-world sun target. */
   private syncOrbitSky(
     camera: THREE.PerspectiveCamera,
     aspect: number,
@@ -1470,6 +1652,16 @@ export class CrossingLook {
     liveSunWorld: THREE.Vector3 | null,
   ): void {
     this.syncPlanetMaps()
+    if (!this.orbitPicked) {
+      this.orbitPicked = true
+      this.skyCols.fill(-1)
+      farView?.farSkyProfile?.(camera, this.skyCols)
+      const layout = chooseOrbitSkyLayout(this.skyCols, aspect, this.uHorizonY.value)
+      this.uFromAnchor.value.set(layout.fromStart[0], layout.fromStart[1], layout.fromEnd[0], layout.fromEnd[1])
+      this.uToAnchor.value.set(layout.toStart[0], layout.toStart[1], layout.toEnd[0], layout.toEnd[1])
+      this.uSunStart.value.set(layout.sunStart[0], layout.sunStart[1])
+    }
+
     let targetSunWorld: THREE.Vector3 | null = liveSunWorld
     if (inHold && farView?.crossingSkyState) {
       const state = farView.crossingSkyState(this.farSunDir)
@@ -1543,34 +1735,6 @@ export class CrossingLook {
     const rel = this.tailing ? (inHold ? Math.min(1, Math.max(0, dissolve)) : 1) : 0
     const aspect = Number.isFinite(camera.aspect) && camera.aspect > 0.1 ? camera.aspect : 16 / 9
 
-    // POOL single monotonic outward wave: never resets, never spawns a second ring, never jumps inward.
-    if (this.mode === 2) {
-      const maxSpan = Math.max(aspect, 1.15) * 1.40
-      if (!this.tailing) {
-        const holdCap = maxSpan * 0.94
-        const remain = Math.max(0, holdCap - this.poolWaveR)
-        const rate = Math.max(0.012, remain * 1.35 * this.uSpeed.value)
-        this.poolWaveR = Math.min(maxSpan * 1.02, this.poolWaveR + step * rate)
-      } else {
-        const ease = tailFrac * tailFrac * (3 - 2 * tailFrac)
-        const targetR = this.poolTailStartR + (maxSpan * 1.42 - this.poolTailStartR) * ease
-        this.poolWaveR = Math.max(this.poolWaveR, targetR)
-      }
-      this.uWaveR.value = this.poolWaveR
-    }
-
-    this.uTime.value = this.elapsed
-    this.uTail.value = tailFrac
-    this.uRelease.value = rel
-    this.uInHold.value = inHold ? 1 : 0
-    this.uCalm.value = this.isReducedMotion() ? 1 : 0
-
-    const expSafe = Number.isFinite(exposure) && exposure > 0.05 ? exposure : 0.3
-    this.updateGain(expSafe)
-    if (this.mode === 2 && this.uHasSnap.value > 0.5) {
-      this.uSnapScale.value = Math.max(0.15, Math.min(6.0, this.poolSnapExposure / expSafe))
-    }
-
     const safeHold = Math.max(6, Number.isFinite(holdDepth) && holdDepth > 0 ? holdDepth : 20)
     const tanHalfFov = Math.tan((camera.fov * Math.PI) / 360)
     const nearZ = Math.max(0.75, camera.near + 0.5)
@@ -1594,10 +1758,6 @@ export class CrossingLook {
       }
     }
 
-    if (this.mode === 3) {
-      this.syncOrbitSky(camera, aspect, inHold, farView, liveSunWorld)
-    }
-
     if (carWorldPos) {
       this.carView.copy(carWorldPos).applyMatrix4(this.invView)
       this.carView.z = Math.min(-2.5, Math.max(-(farZ - 1.2), this.carView.z))
@@ -1613,6 +1773,39 @@ export class CrossingLook {
       this.carView.set(0, -1.0, -Math.min(8, farZ * 0.5))
       this.uCarView.value.copy(this.carView)
       this.uCarNdc.value.set(0, -0.18)
+    }
+
+    // POOL single monotonic outward wave with non-zero release velocity so it sweeps smoothly past all
+    // corners during the 1.2 s tail even after a very short (0.13 s) hold.
+    if (this.mode === 2) {
+      const cornerSpan = Math.hypot(aspect + Math.abs(this.uCarNdc.value.x) * aspect, 1 + Math.abs(this.uCarNdc.value.y)) + 0.14
+      this.uCornerSpan.value = cornerSpan
+      if (!this.tailing) {
+        const holdCap = cornerSpan * 0.86
+        const remain = Math.max(0, holdCap - this.poolWaveR)
+        const rate = Math.max(0.014, remain * 1.45 * this.uSpeed.value)
+        this.poolWaveR = Math.min(cornerSpan * 0.96, this.poolWaveR + step * rate)
+      } else {
+        const easeOut = 1 - Math.pow(1 - tailFrac, 1.55)
+        const targetR = this.poolTailStartR + (cornerSpan * 1.26 - this.poolTailStartR) * easeOut
+        this.poolWaveR = Math.max(this.poolWaveR, targetR)
+      }
+      this.uWaveR.value = this.poolWaveR
+    }
+
+    this.uTime.value = this.elapsed
+    this.uTail.value = tailFrac
+    this.uRelease.value = rel
+    this.uInHold.value = inHold ? 1 : 0
+    this.uCalm.value = this.isReducedMotion() ? 1 : 0
+
+    const expSafe = Number.isFinite(exposure) && exposure > 0.02 ? exposure : 0.3
+    this.updateGain(expSafe)
+    if (this.mode === 2) {
+      this.uCurExposure.value = expSafe
+      this.syncPoolGrade()
+    } else if (this.mode === 3) {
+      this.syncOrbitSky(camera, aspect, inHold, farView, liveSunWorld)
     }
 
     // Quad depth placement:
@@ -1637,6 +1830,7 @@ export class CrossingLook {
     this.tailing = false
     this.tailElapsed = 0
     this.mode = 0
+    this.orbitPicked = false
     this.uHasSnap.value = 0
     this.uHasFarPlane.value = 0
     this.hideApproach()
@@ -1665,6 +1859,10 @@ export class CrossingLook {
       this.poolSnapTarget.dispose()
       this.poolSnapTarget = null
       this.poolSnapTexNode = null
+    }
+    if (this.poolGradeTex) {
+      this.poolGradeTex.dispose()
+      this.poolGradeTex = null
     }
     this.blankMaskTex.dispose()
     this.blankPlanetTex.dispose()

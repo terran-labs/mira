@@ -8,15 +8,19 @@
  * - every mesh compiles cleanly to both WGSL (WebGPU) and GLSL (WebGL 2) on desktop and mobile;
  * - approach (12 m to 0 m), 1 s and 12 s holds, normal release plus the 1.2 s free-driving tail,
  *   and immediate release (`atOnce`) keep all state finite and hide cleanly at the end;
- * - POOL copies the last rendered frame once at touch, keeps its wave radius strictly monotonic
- *   across hold and tail (never jumping inward on release), and shrinks its snapshot target back
- *   to 1x1 when hidden.
+ * - POOL copies the last rendered frame once at touch, records and matches departing grade state,
+ *   and shrinks its snapshot target back to 1x1 when hidden;
+ * - ORBIT free-sky layout places the arriving planet in open sky away from blocking hills and
+ *   keeps the small sun strictly clear of both planets.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GLSLNodeBuilder, HalfFloatType, PerspectiveCamera, RGBAFormat, RenderTarget, Scene, Vector3, WGSLNodeBuilder } from 'three/webgpu'
 import { params } from '../../shared/params'
 import type { PortalPose } from '../../src/world/arch/contract'
-import { CrossingLook, archCrossingLook, type CrossingFarSource, type CrossingMode } from '../../src/world/arch/crossingLook'
+import {
+  CrossingLook, archCrossingLook, chooseOrbitSkyLayout,
+  type CrossingFarSource, type CrossingMode,
+} from '../../src/world/arch/crossingLook'
 import { waterSortOf } from '../../src/world/water/acrossSurface'
 import { buildStages, shaderScopeErrors, wgslReservedKeywordErrors } from '../lib/shaderScope'
 
@@ -94,6 +98,7 @@ describe('world arch crossing looks (#993)', () => {
         }
 
         for (const holdSeconds of [1, 12]) {
+          look.recordDepartFrame(false, 0.4, 0.28)
           look.begin({ fromRecipe: 'archipelago', toRecipe: 'alpine', fromLook: 3, speed: 16, face: TEST_FACE, camera, exposure: 0.28 })
           if (approachMesh) expect(approachMesh.visible).toBe(false)
           expect(farStub.poolApproachLean).toBe(0)
@@ -132,9 +137,10 @@ describe('world arch crossing looks (#993)', () => {
     const initRenderTarget = vi.fn()
     const copyTextureToTexture = vi.fn()
     const renderer = { initRenderTarget, copyTextureToTexture } as never
-    const post = { drawnSceneTarget: () => srcTarget }
-    const look = new CrossingLook(scene, () => false, renderer, post)
+    const post = { drawnSceneTarget: () => srcTarget, shadowToe: 0.5 }
+    const look = new CrossingLook(scene, () => false, renderer, post, () => true)
     try {
+      look.recordDepartFrame(false, 0.5, 0.3)
       look.begin({ fromRecipe: 'archipelago', toRecipe: 'alpine', fromLook: 3, exposure: 0.3 })
       expect(initRenderTarget).toHaveBeenCalledTimes(1)
       expect(copyTextureToTexture).toHaveBeenCalledTimes(1)
@@ -149,5 +155,22 @@ describe('world arch crossing looks (#993)', () => {
       look.dispose()
       srcTarget.dispose()
     }
+  })
+
+  it('ORBIT chooses free sky away from a blocking hill and keeps the sun clear of both planets', () => {
+    // Moon crossing profile: wide open sky on the left, tall lunar mountain covering the right half.
+    const moonSky = new Float32Array([-0.05, -0.05, -0.04, 0.02, 0.35, 0.58, 0.82, 0.95])
+    const aspect = 16 / 9
+    const layout = chooseOrbitSkyLayout(moonSky, aspect, 0.0)
+    // Arriving planet picks the open left/center sky, never behind the tall right hill.
+    expect(layout.toStart[0]).toBeLessThan(0.25)
+    expect(layout.toStart[1]).toBeGreaterThan(0.20)
+    // Departing planet is horizontally separated from the arriving planet.
+    expect(Math.abs(layout.fromStart[0] - layout.toStart[0])).toBeGreaterThan(0.6)
+    // Small sun stands clearly separated from both planets.
+    const dSunFrom = Math.hypot(layout.sunStart[0] - layout.fromStart[0], layout.sunStart[1] - layout.fromStart[1])
+    const dSunTo = Math.hypot(layout.sunStart[0] - layout.toStart[0], layout.sunStart[1] - layout.toStart[1])
+    expect(dSunFrom).toBeGreaterThan(0.24)
+    expect(dSunTo).toBeGreaterThan(0.28)
   })
 })

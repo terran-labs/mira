@@ -512,6 +512,11 @@ export class WorldArch implements System {
     }
     const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
     if (!this.filling && !this.handingBack) {
+      this.crossing?.recordDepartFrame(
+        !this.game.postConnected,
+        this.options.post?.shadowToe ?? 0,
+        this.game.renderer.toneMappingExposure,
+      )
       const v = this.options.vehicle?.()?.body.linvel()
       if (v) {
         const sp = Math.hypot(v.x, v.y, v.z)
@@ -955,7 +960,7 @@ export class WorldArch implements System {
       const options = { renderer: this.game.renderer, post: this.options.post, graded: () => this.game.postConnected, queue: this.queue, mobile: () => resolvedQualityProfile() === 'mobile' }
       this.view = new FarView(options)
       this.other = new FarView(options)
-      this.crossing = new CrossingLook(this.game.scene, options.mobile, this.game.renderer, this.options.post)
+      this.crossing = new CrossingLook(this.game.scene, options.mobile, this.game.renderer, this.options.post, () => this.game.postConnected)
       this.other.apertureMesh.visible = false
       this.game.scene.add(this.other.apertureMesh)
       this.tellSide()
