@@ -584,8 +584,15 @@ export function coverPresetRows(): Record<string, (number | boolean)[]> {
 
 /** The share of each treadmill's reach that plants are drawn to, by graphics level. Read by the shaders. */
 const reachScale = uniform(1).setGroup(renderGroup)
-/** Where plants start to thin, as a share of the reach, and the span over which they go (coverLakeThin). */
+// A fixed 20 m fade can perforate even the nearest flowers on a phone.
 const PLANT_BAND = 20
+const PLANT_SOLID = 0.6
+
+export function plantCoverage(end: GroundNode, distance: GroundNode): GroundNode {
+  const start = end.mul(PLANT_SOLID).max(end.sub(PLANT_BAND))
+  return end.sub(distance).div(end.sub(start)).clamp()
+}
+
 const SHAPE_BAND = 3
 // Keep the inner 40% of even the shortest sward tuft at full width.
 const SWARD_BAND = 15
@@ -1749,6 +1756,8 @@ class Layer {
   /** What a brush stroke changed is being planted before the rest. */
   get reshaped(): boolean { return this.first !== null }
 
+  get replanting(): boolean { return this.fullLeft > 0 }
+
   /**
    * Go on with the plants of the layer before a brush stroke, which changed something at `moved`. They are all planted
    * again, there first, within each update's time. Until their turn comes those there stand on the ground as it now is,
@@ -2024,7 +2033,8 @@ class Layer {
       const t = Math.min(1, Math.max(0, gap / band))
       return Math.min(age, shade ? t : t * (2 - t * (3 - 2 * t)))
     }
-    return age * Math.max(0, Math.min(1, gap / PLANT_BAND))
+    const start = Math.max(end * PLANT_SOLID, end - PLANT_BAND)
+    return age * Math.max(0, Math.min(1, gap / (end - start)))
   }
 
   updateMireFlies(eye: THREE.Vector3, clock: number, height: (x: number, z: number) => number, surface: (x: number, z: number) => number): void {
@@ -2935,7 +2945,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
         if (inputs.born && inputs.split && stands) {
           const { born, split } = inputs
           const broad = born.greaterThan(0).and(stands.greaterThan(-0.5)).and(stands.lessThan(STANDING.stone))
-          const edge = broad.select(goneAt.sub(d).div(PLANT_BAND).clamp(), float(1))
+          const edge = broad.select(plantCoverage(goneAt, d), float(1))
           const coverage = born.lessThan(0).select(float(1), cellAge.mul(edge))
           out.w.assign(coverage)
           If(split.notEqual(0), () => {
@@ -3285,7 +3295,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
   let currentBlendOn = Boolean(vegBlend.value)
   let currentBiomeKey = look?.groundBiomeKey ?? ''
   applyCoverGraph()
-  material.customProgramCacheKey = () => `groundcover:${vegBlend.value ? 'blend' : 'plain'}${look?.groundBiomeKey ?? ''}${ownName}`
+  material.customProgramCacheKey = () => `groundcover:${vegBlend.value ? 'blend' : 'plain'}${look?.groundBiomeKey ?? ''}${ownName}:solid60`
   const rebuildCoverGraph = () => {
     const nextBlendOn = Boolean(vegBlend.value)
     const nextBiomeKey = look?.groundBiomeKey ?? ''
@@ -4919,7 +4929,7 @@ export class GroundCover implements System {
       }
     }
     if (kept) this.dropMerged(kept)
-    this.turn = goesOn && this.layers.length > 0 ? (this.turn + 1) % this.layers.length : 0
+    this.turn = goesOn ? ((this.turn ?? 0) + 1) % this.layers.length : null
     if (goesOn) {
       const at = markPainted(new GroundTiles(data.size), before?.scatter, data.scatter), { x, z } = this.camera.position
       if (moved) at.add(moved)
@@ -5074,8 +5084,8 @@ export class GroundCover implements System {
   private lastFootDt = -1
   private lastFootBlend = 0
   private readonly compactBudget = { used: false, replantUsed: false, strokeFirst: false, travel: NaN }
-  /** The layer planted first since the last stroke. Each has its turn, or the later ones would wait for as long as somebody goes on painting. */
-  private turn = 0
+  /** First layer for this stroke. Layer zero also gets a turn, so null means no stroke. */
+  private turn: number | null = null
   private readonly driveOrder: Layer[] = []
   private lastX = NaN
   private lastZ = NaN
@@ -5275,8 +5285,10 @@ export class GroundCover implements System {
     this.compactBudget.used = false
     this.compactBudget.replantUsed = false
     this.compactBudget.travel = order === this.driveOrder ? travel : 0
+    // A stroke has two laps. Keep its turn through the full replant after
+    // the edited patch clears. Only moving strips have a nearest missing edge.
     for (let li = 0; li < this.layers.length; li++) {
-      const l = order[(li + (strokeFirst ? this.turn : 0)) % order.length]
+      const l = this.turn === null ? order[li] : this.layers[(li + this.turn) % this.layers.length]
       const kind = l.kind
       // Night life is planted all day and stays in the draw list all day: by day each light
       // is a quad of no size (fireflies.ts), so its pipeline is built with the world's first
@@ -5297,7 +5309,7 @@ export class GroundCover implements System {
       const gpuCoverChanged = this.gpuGrass.syncCoverMap(p.x, p.z, this.amount * this.budget.density, SHADE_N, this.cover, this.coverOff, this.coverDirtyTiles)
       if (gpuCoverChanged) shadeChanged = true
     }
-    if (this.turn && this.layers.every(l => l.settled)) this.turn = 0
+    if (this.turn !== null && !this.layers.some(l => l.reshaped || l.replanting)) this.turn = null
     this.shadePuddles(p.x, p.z, plantsChanged, blended, order === this.driveOrder ? startMs + WITH_SHADE_MS : Infinity)
     // The coverage map + mip chain is ~41 kB: computing mips on CPU (~30 us) avoids 7 GPU mipmap render passes per scroll.
     if (shadeChanged) this.updateCoverMipmaps()
