@@ -473,7 +473,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     ? await (() => {
         const docUrl = new URL(url.href)
         const direct = DIRECT.exec(url.pathname)
-        if (direct && !docUrl.searchParams.has('v')) docUrl.searchParams.set('v', direct[1])
+        if (direct) docUrl.searchParams.append('v', direct[1])
         docUrl.pathname = '/'
         return serveVersioned(new Request(docUrl, { method: req.method, headers: req.headers }), docUrl, env)
       })()

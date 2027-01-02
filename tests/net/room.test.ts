@@ -3,7 +3,8 @@ import { RoomRegistry } from '../../server/registry'
 import { worldName } from '../../src/world/worldName'
 import { IDLE_RESET_MS, LEFT_RESET_MS, type Peer, Room } from '../../server/room'
 import { REJOIN_GRACE } from '../../src/modes/params'
-import { canonicalNameSeed, canonicalSeed, randomPublicPlanet } from '../../shared/publicWorldIdentity'
+import { canonicalNameSeed, canonicalSeed, dailyPublicPlanet, publicRoomSlot, UTC_DAY_MS } from '../../shared/publicWorldIdentity'
+import { dailyPublicPlanetFor } from '../../shared/dailyPublicNames'
 import { planetById } from '../../src/world/planetRecipes'
 import { previewFixture } from '../core/previewFixture'
 import { defineParam, params } from '../../shared/params'
@@ -38,29 +39,30 @@ class FakePeer implements Peer {
 let clock = 0
 let room: Room
 
+// Updated for #2063 (Daily 24-Hour Public Worlds, Midnight UTC): occupied rooms never replace their planet on idle reset,
+// and default public rooms stay on today's UTC daily planet all day instead of rerolling every 15 seconds.
 describe.each([['public-archipelago', 'archipelago'], ['public-swamp#2', 'swamp']])('%s planet identity', (name, recipe) => {
   const biome = planetById(recipe)!.values
 
-  it('keeps its biome, changes identity on idle reset and preserves the new world on rejoin', () => {
+  it('keeps its biome and daily identity on occupied idle reset, and preserves the world on rejoin', () => {
     room = new Room(name, { now: () => clock })
     const resume = 's'.repeat(32)
     const a = join('A', { 'terrain.look': 0, 'world.seed': 1, 'world.nameSeed': 0 }, { resume, largeWelcome: true, sparseWorld: true })
+    const expected = dailyPublicPlanetFor(recipe, clock, publicRoomSlot(name) ?? 1)
     const first = knownParams(a.peer.json)
-    const pair = { 'world.seed': first['world.seed'], 'world.nameSeed': first['world.nameSeed'] }
-    expect(first['world.nameSeed']).toBeGreaterThan(0)
+    const pair = { 'world.seed': expected.seed, 'world.nameSeed': expected.nameSeed }
+    expect(first).toMatchObject(pair)
     expect(room.snapshot().params).toMatchObject({ ...biome, ...pair })
     send(a.peer, { type: 'reset' })
     expect(a.peer.last('reset')!.params).toMatchObject({ ...biome, ...pair })
-    // Keep the paused socket alive until the room's own idle reset fires.
+    // Keep the paused socket alive until the room's own idle reset fires: settings reset, planet stays intact.
     for (let elapsed = 0; elapsed <= IDLE_RESET_MS * 2 && a.peer.last('reset')?.reason !== 'idle'; elapsed += 1000) {
       clock += 1000
       room.receive(a.peer, state([0, 1, 0], undefined, { paused: true }))
     }
-    expect(a.peer.last('reset')).toMatchObject({ reason: 'idle', params: biome })
-    const idle = a.peer.last('reset')!.params
-    expect(idle).not.toMatchObject(pair)
+    expect(a.peer.last('reset')).toMatchObject({ reason: 'idle', params: { ...biome, ...pair } })
     room.disconnect(a.peer)
-    expect(join('A', {}, { resume, largeWelcome: true }).peer.last('welcome')).toMatchObject({ id: a.id, params: { ...biome, 'world.seed': idle['world.seed'], 'world.nameSeed': idle['world.nameSeed'] } })
+    expect(join('A', {}, { resume, largeWelcome: true }).peer.last('welcome')).toMatchObject({ id: a.id, params: { ...biome, ...pair } })
   })
 
   it('repairs a persisted generic reset and preserves a deliberately edited world', () => {
@@ -102,13 +104,17 @@ describe.each(['alpine', 'ice', 'volcanic'] as const)('public %s planet lifetime
     ...planetById(recipe)!.values, 'world.seed': pair.seed, 'world.nameSeed': pair.nameSeed,
   })
 
-  it.each([true, false])('keeps the same world until the exact vacancy deadline (clean leave %s)', clean => {
-    const preview = randomPublicPlanet()
+  // Updated for #2063: empty public rooms stay on today's UTC daily planet past 15 s (resetting custom settings only),
+  // and roll to the next UTC day's daily planet once empty after midnight UTC.
+  it.each([true, false])('stays on today\'s daily planet past vacancy and rotates after midnight UTC (clean leave %s)', clean => {
+    clock = Date.UTC(2027, 0, 1, 12, 0, 0)
+    const day1 = dailyPublicPlanet(recipe, clock)
     const resume = 'h'.repeat(32)
     room = new Room(address, { now: () => clock })
-    const first = join('First', offer(preview), { ...caps, resume })
-    const identity = { 'world.seed': preview.seed, 'world.nameSeed': preview.nameSeed }
+    const first = join('First', offer({ seed: 99, nameSeed: 100 }), { ...caps, resume })
+    const identity = { 'world.seed': day1.seed, 'world.nameSeed': day1.nameSeed }
     expect(knownParams(first.peer.json)).toMatchObject(identity)
+    send(first.peer, { type: 'param', id: 'world.gravity', value: 4 })
     const leave = (peer: FakePeer) => {
       room.receive(peer, state([12, 35, 57]))
       if (clean) send(peer, { type: 'leave' })
@@ -120,30 +126,43 @@ describe.each(['alpine', 'ice', 'volcanic'] as const)('public %s planet lifetime
     room.restore(stored)
     clock += LEFT_RESET_MS - 1
     const back = join('First', offer({ seed: 97, nameSeed: 98 }), { ...caps, resume })
-    expect(knownParams(back.peer.json)).toMatchObject(identity)
+    expect(knownParams(back.peer.json)).toMatchObject({ ...identity, 'world.gravity': 4 })
     if (!clean) expect(back.id).toBe(first.id)
     leave(back.peer)
-    clock += LEFT_RESET_MS
-    const fresh = randomPublicPlanet()
-    const next = join('Next', offer(fresh), caps)
-    expect(knownParams(next.peer.json)).toMatchObject({ 'world.seed': fresh.seed, 'world.nameSeed': fresh.nameSeed })
-    expect(fresh).not.toEqual(preview)
-    expect(fresh).not.toEqual({ seed: canonicalSeed(recipe), nameSeed: canonicalNameSeed(recipe) })
+    // Past LEFT_RESET_MS on the same UTC day: custom gravity resets, daily planet stays identical.
+    clock += LEFT_RESET_MS + 60_000
+    const laterSameDay = join('Later', offer({ seed: 555, nameSeed: 666 }), caps)
+    expect(knownParams(laterSameDay.peer.json)).toMatchObject(identity)
+    expect(knownParams(laterSameDay.peer.json)['world.gravity']).not.toBe(4)
+    // Leave cleanly and cross midnight UTC: next visitor wakes up on the new UTC day's daily planet.
+    send(laterSameDay.peer, { type: 'leave' })
+    room.disconnect(laterSameDay.peer)
+    clock = Date.UTC(2027, 0, 2, 0, 0, 1)
+    const day2 = dailyPublicPlanet(recipe, clock)
+    expect(day2).not.toEqual(day1)
+    expect(day2).not.toEqual({ seed: canonicalSeed(recipe), nameSeed: canonicalNameSeed(recipe) })
+    const nextDay = join('NextDay', offer({ seed: 777, nameSeed: 888 }), caps)
+    expect(knownParams(nextDay.peer.json)).toMatchObject({ 'world.seed': day2.seed, 'world.nameSeed': day2.nameSeed })
   })
 
-  it('shows the occupied world and rejects a competing preview and gravity', () => {
+  it('shows the occupied daily world and rejects a competing preview and gravity', () => {
+    clock = Date.UTC(2027, 0, 1, 14, 0, 0)
+    const daily = dailyPublicPlanet(recipe, clock)
     room = new Room(address, { now: () => clock })
-    const pair = { seed: 3824, nameSeed: 47323 }
-    const first = join('First', offer(pair), caps)
+    const first = join('First', offer({ seed: 3824, nameSeed: 47323 }), caps)
     send(first.peer, { type: 'param', id: 'world.gravity', value: 4 })
     const directory = new RoomRegistry()
     const report = room.presence()
     directory.report(address, report.players, clock, recipe, report.active, report.held, report.seed, room.worldNameSeed)
     const summary = directory.publicSummary(clock, 12)
-    expect(summary.byRecipe[0].sample[0]).toMatchObject(pair)
-    expect(summary.byRecipe[0].sample[0].name).toBe(worldName(pair.nameSeed, pair.seed))
+    expect(summary.byRecipe[0].sample[0]).toMatchObject(daily)
+    expect(summary.byRecipe[0].sample[0].name).toBe(worldName(daily.nameSeed, daily.seed))
     const second = join('Second', { ...offer({ seed: 87, nameSeed: 88 }), 'world.gravity': 2 }, caps)
-    expect(knownParams(second.peer.json)).toMatchObject({ 'world.seed': pair.seed, 'world.nameSeed': pair.nameSeed, 'world.gravity': 4 })
+    expect(knownParams(second.peer.json)).toMatchObject({ 'world.seed': daily.seed, 'world.nameSeed': daily.nameSeed, 'world.gravity': 4 })
+    // Crossing midnight UTC while occupied never disturbs players already inside.
+    clock += UTC_DAY_MS
+    room.receive(first.peer, state([1, 2, 3]))
+    expect(room.snapshot().params).toMatchObject({ 'world.seed': daily.seed, 'world.nameSeed': daily.nameSeed })
   })
 })
 

@@ -16,7 +16,7 @@
  */
 import { DirectionalLight, DirectionalLightNode, HemisphereLight, HemisphereLightNode, Matrix3, type Matrix4, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, Node as ThreeNode, Vector3, Vector4, type Node, type NodeBuilder } from 'three/webgpu'
 import {
-  Fn, If, abs, acos, cameraViewMatrix, normalize, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, nodeObject, normalView, positionViewDirection, positionWorld, renderGroup, select, sin,
+  Fn, If, abs, acos, cameraViewMatrix, normalize, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, nodeObject, normalView, normalWorld, positionViewDirection, positionWorld, renderGroup, select, sin,
   smoothstep, sqrt, uniform, uniformArray, vec2, vec3, vec4, length,
 } from 'three/tsl'
 import { MOON_RISE } from './skyMath'
@@ -441,6 +441,11 @@ function caveAccessHere(builder: NodeBuilder, world: N): N {
   return caveSampleHere(builder, world).x
 }
 
+// Outdoor shadows deliberately leave some direct light even behind solid rock (#1456).
+// Limit that light by passage distance too. At mouths and skylights the full sun
+// still reaches the shadow map, which resolves the shape of the opening.
+const caveSun = (sample: N): N => smoothstep(CAVE_SUN_GONE, CAVE_SUN_FULL, sample.x)
+
 // Without a roof shadow map (including phones), admit the key only at
 // open cells. The existing sample's y is negative metres to an opening.
 // The hemisphere and reflections keep their gradual passage falloff (#1857).
@@ -506,10 +511,13 @@ class TerminatorSunLightNode extends DirectionalLightNode {
     // The plain colour, and the shadow three multiplied into it (or none).
     const plain = self.baseColorNode ?? self.colorNode
     const shadowed = self.colorNode !== plain
-    if (!builder || (shadowed && self.shadowNode === null)) {
-      const keyed = builder ? base.lightColor.mul(mix(float(1), openToMoon(caveSampleHere(builder, litWorld(builder))), keyIsSkyU)) : base.lightColor
-      const share = builder ? sunOnWall(builder, this.viewDirNode) : null
-      return { lightDirection: this.viewDirNode, lightColor: builder ? inDimLight(builder, share ? keyed.mul(share) : keyed) : keyed }
+    if (!builder) return { lightDirection: this.viewDirNode, lightColor: base.lightColor }
+    const world = litWorld(builder)
+    const cave = caveSampleHere(builder, world)
+    if (shadowed && self.shadowNode === null) {
+      const keyed = base.lightColor.mul(mix(caveSun(cave), openToMoon(cave), keyIsSkyU))
+      const share = sunOnWall(builder, this.viewDirNode)
+      return { lightDirection: this.viewDirNode, lightColor: inDimLight(builder, share ? keyed.mul(share) : keyed) }
     }
     // #640: a render context with its own shadow lookup (the contact-shadow pass at Cinematic and
     // Ultra) used to make this light fall back to three's single sun. Its lookup is composed with the
@@ -517,7 +525,6 @@ class TerminatorSunLightNode extends DirectionalLightNode {
     const { shadow, shadowLight } = builder.context as { shadow?: N; shadowLight?: unknown }
     const contact = shadow && shadowLight === this.light ? shadow : null
     const withShadow = (colour: N) => contact ? colour.mul(self.shadowNode).mul(contact) : colour.mul(self.shadowNode)
-    const world = litWorld(builder)
     const { frame: termFrame, terms } = getSharedTerminator(builder, world)
     const direction = Fn(() => {
       const out = vec3(this.viewDirNode).toVar()
@@ -542,17 +549,13 @@ class TerminatorSunLightNode extends DirectionalLightNode {
       })
       return out
     })()
-    const cave = caveSampleHere(builder, world)
     const maps = (this.light as DirectionalLight | null)?.shadow as { shadowNode?: { enabled?: N } } | undefined
     const roofMaps = shadowed && maps?.shadowNode?.enabled
     const colour = Fn(() => {
       const out = vec3(plain).toVar()
       If(terminatorOn, () => { out.assign(lightFromSoftNear(terms.z, terms.y)) })
-      // Shadowed receivers use the rock mesh to resolve angled shafts through a
-      // mouth or skylight. The usual daytime fallback stays unchanged (#1028).
-      const sun = shadowed ? float(1) : smoothstep(float(CAVE_SUN_GONE), float(CAVE_SUN_FULL), cave.x)
       const moon = roofMaps ? select(roofMaps, cave.x, openToMoon(cave)) : openToMoon(cave)
-      return out.mul(mix(sun, moon, keyIsSkyU))
+      return out.mul(mix(caveSun(cave), moon, keyIsSkyU))
     })()
     const dirVar = direction.toVar()
     const onWall = sunOnWall(builder, dirVar)?.toVar() ?? null
@@ -601,7 +604,7 @@ class TerminatorSunLightNode extends DirectionalLightNode {
  * The sky's light, dimmed to each place's own share of it. The share goes onto the lighting
  * context's occlusion, which three multiplies into every indirect term when the lights are
  * summed: this light, and the sky's reflection with it, so a sea in the planet's night does not
- * mirror the camera's day. With the gate off the share is 1 and it is three's HemisphereLight.
+ * mirror the camera's day. With the gate off the share is 1.
  */
 export class TerminatorSkyLight extends HemisphereLight {
   /** Whether hills shade this light (Environment.ts multiplies its colour by landSkylightHere). */
@@ -624,8 +627,13 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     })
   }
   override setup(builder: NodeBuilder) {
-    ;(HemisphereLightNode.prototype.setup as unknown as (this: unknown, builder: NodeBuilder) => void).call(this, builder)
-    const { ambientOcclusion: occlusion, irradiance } = builder.context as { ambientOcclusion?: N; irradiance?: N }
+    // SkyEnvironmentMap already supplies the reflection. Since r188 the base
+    // setup also reflects the hemisphere, even at zero map strength (#1897).
+    // Keep its diffuse blend and the inherited colour updates only.
+    const { ambientOcclusion: occlusion, irradiance } = builder.context as { ambientOcclusion?: N; irradiance: N }
+    const { colorNode } = this as unknown as { colorNode: Node<'vec3'> }
+    const skyWeight = normalWorld.dot(this.lightDirectionNode as Node<'vec3'>).mul(0.5).add(0.5)
+    irradiance.addAssign(mix(this.groundColorNode as Node<'vec3'>, colorNode, skyWeight))
     if (!occlusion) return undefined as never
     // The place's share of the sky light, and inside a cave its sky access (#715): both are on the
     // occlusion, which three multiplies into the sky light and the sky reflection alike. three also multiplies
@@ -636,7 +644,7 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     // So is the dim-light rule (#1156), and with it the night's minimum light for what stands on the ground.
     if (followsDimLight(builder.material)) {
       const land = (this as unknown as { light: TerminatorSkyLight | null }).light?.land
-      const least = irradiance && builder.material ? dimMinimumLight(builder.material, land ? landSkylightHere : null, land ? landSunlightHere : null) : null
+      const least = builder.material ? dimMinimumLight(builder.material, land ? landSkylightHere : null, land ? landSunlightHere : null) : null
       if (least) irradiance.addAssign(least)
       occlusion.mulAssign(dimGainHere(builder))
     }

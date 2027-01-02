@@ -672,6 +672,8 @@ html[data-glass-material] .mira-shell.exploration-ui .lobby-recovery button.pane
 /* The descent: the lobby's words and glass fall away, the galaxy blurs as it dives, and the
    game arrives blurred beneath it (Shell.descent sets the game canvas's own filter). */
 .is-descending .lobby-stage, .is-descending .galaxy-ui { opacity: 0; transition: opacity .45s ease; pointer-events: none; }
+/* Direct planet/seed link warp (#1736): hide lobby chrome from frame 0 with zero fade flash. */
+.is-entry-warp .lobby-stage, .is-entry-warp .galaxy-ui { opacity: 0; pointer-events: none; }
 /* The galaxy blurs itself in its shader as it dives (Galaxy.ts, motion blur): no CSS filter here. */
 
 /* The Daydream status line (src/bots/Daydream.ts) while the bots drive for an idle player. It is

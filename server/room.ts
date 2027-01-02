@@ -21,7 +21,7 @@ import {
 import { playerSearchHints } from './publicSearch'
 import { recipeIdForLook } from '../shared/recipes'
 import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
-import { canonicalNameSeed, canonicalSeed, publicRecipeOf, publicRoomSlot, randomPublicPlanet } from '../shared/publicWorldIdentity'
+import { nextUtcMidnightMs, publicRecipeOf, publicRoomSlot, utcDayKey } from '../shared/publicWorldIdentity'
 import { dailyPublicPlanetFor } from '../shared/dailyPublicNames'
 import { planetById, recipeKeys, type PlanetRecipe } from '../src/world/planetRecipes'
 import { botManagement, canModerate, type Moderator, type RoomKind } from '../shared/moderation'
@@ -254,7 +254,10 @@ export interface RoomSnapshot {
   zone?: HillZone | null
   /** Server ms when an active (not parked) player was last seen; see IDLE_RESET_MS. */
   activeAt?: number
+  /** Server ms until an emptied public room releases customized settings (same UTC day). */
   publicEmptyUntil?: number
+  /** UTC day key (`YYYY-MM-DD`) of the daily planet active in a default public room (#2063). */
+  publicDayKey?: string
   /** The world was reset for being idle: the next player to join brings theirs. */
   vacant?: boolean
   /** Where the clouds are (#871). Absent while nobody has moved a slider that moves them. */
@@ -672,6 +675,8 @@ export class Room {
   private establishedWorld = false
   private readonly publicPlanet: PlanetRecipe | undefined
   private readonly publicSlot: number
+  /** UTC day key (`YYYY-MM-DD`) that seeded the active planet in a default public room (#2063). */
+  private publicDayKey?: string
   private readonly createdWorld?: CreatedPublicWorld
   /** See RoomOptions.creatorKeySha256 and server/creator.ts. */
   private readonly creatorHash: string | null
@@ -1228,9 +1233,15 @@ export class Room {
   /** A player-created address keeps its own planet even when everyone leaves. */
   private get rotatingPublic(): boolean { return !!this.publicPlanet && !this.createdWorld }
 
+  /** True once Midnight UTC has passed since this default public room's planet was seeded. */
+  private publicDayExpired(now = this.now()): boolean {
+    return Boolean(this.rotatingPublic && this.publicDayKey && this.publicDayKey !== utcDayKey(now))
+  }
+
   get publicEmptyUntil(): number {
-    return this.rotatingPublic && this.establishedWorld && this.activeLeft && !this.vacant && this.players.size === this.heldCount
-      ? this.activeAt + LEFT_RESET_MS : 0
+    if (!this.rotatingPublic || !this.establishedWorld || !this.activeLeft || this.vacant || this.players.size !== this.heldCount) return 0
+    if (this.publicDayExpired()) return 0
+    return Math.min(this.activeAt + LEFT_RESET_MS, nextUtcMidnightMs(this.activeAt))
   }
 
   /** Places whose hold has run out leave for real. Turning the rule off releases them all. */
@@ -1377,7 +1388,7 @@ export class Room {
       channel: this.worldChannel,
       ...(this.createdWorld ? { createdWorld: this.createdWorld } : {}),
       params: Object.fromEntries(this.values), it: this.it, scores: { ...this.scores }, nextId: this.nextId,
-      host: this.host, locked: this.locked, ...(this.builder ? { builder: { ...this.builder } } : {}), ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}), ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}), ...(botPlay ? { botPlay } : {}), zone: this.koth.zone, activeAt: this.activeAt, ...(this.publicEmptyUntil ? { publicEmptyUntil: this.publicEmptyUntil } : {}), vacant: this.vacant, ...(this.clouds ? { clouds: this.clouds } : {}), modes: 2, days: 2, tag: this.tag,
+      host: this.host, locked: this.locked, ...(this.builder ? { builder: { ...this.builder } } : {}), ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}), ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}), ...(botPlay ? { botPlay } : {}), zone: this.koth.zone, activeAt: this.activeAt, ...(this.publicEmptyUntil ? { publicEmptyUntil: this.publicEmptyUntil } : {}), ...(this.rotatingPublic && this.publicDayKey ? { publicDayKey: this.publicDayKey } : {}), vacant: this.vacant, ...(this.clouds ? { clouds: this.clouds } : {}), modes: 2, days: 2, tag: this.tag,
       ...(this.rejoinOn() ? { roster: this.roster() } : {}),
       race: { state: this.race, deadline: this.raceDeadline, cooldownUntil: this.raceCooldownUntil, lastId: this.lastRaceId },
     }
@@ -1640,9 +1651,16 @@ export class Room {
       }
     }
     // Rebuilding held players above must not restart the empty countdown.
-    if (this.rotatingPublic && s.publicEmptyUntil) {
-      this.activeAt = s.publicEmptyUntil - LEFT_RESET_MS
-      this.activeLeft = true
+    if (this.rotatingPublic) {
+      if (typeof s.publicDayKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.publicDayKey)) {
+        this.publicDayKey = s.publicDayKey
+      } else if (typeof s.activeAt === 'number' && s.activeAt > 0) {
+        this.publicDayKey = utcDayKey(s.activeAt)
+      }
+      if (s.publicEmptyUntil) {
+        this.activeAt = typeof s.activeAt === 'number' && s.activeAt > 0 ? s.activeAt : s.publicEmptyUntil - LEFT_RESET_MS
+        this.activeLeft = true
+      }
     }
     if (s.race) {
       this.race = s.race.state && { ...s.race.state,
@@ -1781,16 +1799,6 @@ export class Room {
     const planet = this.publicPlanet
     const look = supplied('terrain.look')
     const wrongPlanet = planet && look !== undefined && look !== planet.values['terrain.look']
-    const seed = supplied('world.seed'), nameSeed = supplied('world.nameSeed')
-    // The first visitor proposes only the pair. The room still owns the biome and Alpine revision.
-    // Overflow slots (#2, #3, ...) never adopt slot 1's daily preview: a player overflowing from a
-    // full slot 1 arrives carrying slot 1's seeds, which would duplicate slot 1's name and terrain (#2065).
-    const slot1Daily = planet && this.publicSlot > 1 ? dailyPublicPlanetFor(planet.id, this.now(), 1) : null
-    const matchesSlot1 = Boolean(slot1Daily && (seed === slot1Daily.seed || nameSeed === slot1Daily.nameSeed))
-    const preview = planet && this.rotatingPublic && !wrongPlanet && !matchesSlot1 && typeof seed === 'number'
-      && typeof nameSeed === 'number' && nameSeed > 0
-      && !(seed === canonicalSeed(planet.id) && nameSeed === canonicalNameSeed(planet.id))
-      ? { seed, nameSeed } : undefined
     const acceptsIncoming = (id: string) => {
       const identity = id === 'world.seed' || id === 'world.nameSeed' || recipeKeys.has(id)
       if (planet && (id === 'world.seed' || id === 'world.nameSeed')) return false
@@ -1904,10 +1912,15 @@ export class Room {
     this.pending.delete(peer)
 
     const firstPublic = this.rotatingPublic && bringsWorld
-    const adoptPreview = () => {
-      if (!firstPublic || !preview) return
-      this.storeParam('world.seed', preview.seed)
-      this.storeParam('world.nameSeed', preview.nameSeed)
+    const applyDailyPublic = (): boolean => {
+      if (!firstPublic || !this.publicPlanet) return false
+      const now = this.now()
+      const daily = dailyPublicPlanetFor(this.publicPlanet.id, now, this.publicSlot)
+      const changed = this.values.get('world.seed') !== daily.seed || this.values.get('world.nameSeed') !== daily.nameSeed
+      this.storeParam('world.seed', daily.seed)
+      this.storeParam('world.nameSeed', daily.nameSeed)
+      this.publicDayKey = utcDayKey(now)
+      return changed
     }
     // The first player into an empty room brings the world, as the host did in the original.
     // So does the first into a room reset for idleness; parked players there are told.
@@ -1931,7 +1944,7 @@ export class Room {
         if (id === gameMode.def.id && msg.modes !== 2 && value === MODE_TAG) continue
         this.storeParam(id, value)
       }
-      adoptPreview()
+      applyDailyPublic()
       if (alpine || freshSierra) {
         const values = alpine ?? { ...ALPINE_SIERRA_SETTINGS, [sunDayLength.def.id]: this.paramDefault(sunDayLength.def.id) }
         for (const [id, value] of Object.entries(values)) this.storeParam(id, value)
@@ -1951,11 +1964,10 @@ export class Room {
       // A versioned Alpine room keeps its own ground, so the block above is skipped whole. But
       // the first player into it still brings everything that is not ground, as on every other
       // planet: an idle reset put gravity, sea, sky, weather and game settings at their defaults,
-      // and a host returning from a slow reload offers theirs back (#973). The seed, the
-      // terrain settings and the name stay the room's.
+      // and a host returning from a slow reload offers theirs back (#973). On a default public
+      // biome, today's UTC daily planet replaces yesterday's once the room is empty (#2063).
       const prevValues = this.players.size > 0 ? new Map(this.values) : null
-      adoptPreview()
-      let changed = !!(firstPublic && preview)
+      let changed = applyDailyPublic()
       const accepts = (id: string) => {
         const identity = id === 'world.seed' || id === 'world.nameSeed' || recipeKeys.has(id)
         return !BUILDER_PARAMS.has(id) && !(this.createdWorld && (identity || id === 'terrain.look'))
@@ -1994,6 +2006,8 @@ export class Room {
         }
         if (this.players.size > 0) this.broadcastReset('join', 0, prevValues)
       }
+    } else if (firstPublic) {
+      applyDailyPublic()
     }
     if (keepTerrain || this.rotatingPublic) this.vacant = false
     if (this.rotatingPublic) {
@@ -4324,23 +4338,25 @@ export class Room {
     // inside the 30 s hold (#995). Wait for the holds; the reset follows once they are gone.
     if (this.heldCount > 0) return
     const limit = this.activeLeft ? LEFT_RESET_MS : IDLE_RESET_MS
-    if (now - this.activeAt >= limit) this.resetWorld('idle', 0)
+    if (now - this.activeAt >= limit || (this.players.size === 0 && this.publicDayExpired(now))) this.resetWorld('idle', 0)
   }
 
   /** World parameters to their defaults: those the server knows; others are forgotten. */
-  private setDefaults(reroll = false): void {
+  private setDefaults(): void {
     this.resetParamValues()
-    this.applyPublicPlanet(reroll)
+    this.applyPublicPlanet()
     this.mode = this.paramNumber(gameMode.def)
   }
 
-  private applyPublicPlanet(reroll = false): void {
+  private applyPublicPlanet(): void {
     const recipe = this.publicPlanet
     if (!recipe) return
     for (const [id, value] of Object.entries(recipe.values)) this.storeParam(id, value)
-    const world = this.createdWorld ?? (reroll ? randomPublicPlanet() : dailyPublicPlanetFor(recipe.id, this.now(), this.publicSlot))
+    const now = this.now()
+    const world = this.createdWorld ?? dailyPublicPlanetFor(recipe.id, now, this.publicSlot)
     this.storeParam('world.seed', world.seed)
     this.storeParam('world.nameSeed', world.nameSeed)
+    if (this.rotatingPublic) this.publicDayKey = utcDayKey(now)
   }
 
   private alpinePublicSettings(): Record<string, unknown> {
@@ -4395,6 +4411,7 @@ export class Room {
     logEvent('world_reset', { room: this.tag, reason, by: from })
     this.cancelRace('World reset')
     const prevValues = new Map(this.values)
+    const prevDayKey = this.publicDayKey
     // Somebody else's settings are not theirs to put back: the host's, and whoever started the world's (who may build, #542).
     const kept = reason === 'host' ? [...(from !== this.host ? HOST_ONLY_PARAMS : []), ...(from !== this.builderId() ? BUILDER_PARAMS : [])] : []
     const keepHostParams = kept.flatMap((id) => {
@@ -4406,7 +4423,7 @@ export class Room {
       const value = this.values.get(id)
       return value === undefined ? [] : [[id, value] as const]
     }) : null
-    this.setDefaults(reason === 'idle')
+    this.setDefaults()
     // The ground the build stood on is gone (#542): no joiner is told of a base for a world the room no longer has.
     this.dropBuild()
     if (terrain) {
@@ -4420,13 +4437,18 @@ export class Room {
       for (const [id, value] of terrain) this.storeParam(id, value)
     }
     if (this.rotatingPublic) {
-      // A host reset changes settings only. An idle Sierra room keeps its version but gets new ground.
-      if (reason === 'host') {
+      // A host reset or an idle reset while players are still connected never replaces their planet.
+      // Preserve `publicDayKey` alongside the planet seeds so midnight rollover still triggers once empty (#2063).
+      // An empty room resets onto today's UTC daily planet (same planet within the day, new planet after midnight UTC).
+      if (reason === 'host' || this.players.size > 0) {
         for (const id of ['world.seed', 'world.nameSeed']) this.storeParam(id, prevValues.get(id))
+        this.publicDayKey = prevDayKey
       } else if (terrain) {
-        const fresh = randomPublicPlanet()
-        this.storeParam('world.seed', fresh.seed)
-        this.storeParam('world.nameSeed', fresh.nameSeed)
+        const now = this.now()
+        const daily = dailyPublicPlanetFor(this.publicPlanet!.id, now, this.publicSlot)
+        this.storeParam('world.seed', daily.seed)
+        this.storeParam('world.nameSeed', daily.nameSeed)
+        this.publicDayKey = utcDayKey(now)
       }
     }
     for (const [id, value] of keepHostParams) this.storeParam(id, value)

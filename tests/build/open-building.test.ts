@@ -14,6 +14,7 @@ import { BUILDER_PARAMS, BUILD_BASE_WEIGHT, BUILD_HALVES, BUILD_LIMITS, BUILD_RE
 import { encodeState, tileSize } from '../../shared/protocol'
 import { params } from '../../shared/params'
 import { PUBLIC_EMPTY_MS } from '../../shared/publicRooms'
+import { dailyPublicPlanet, UTC_DAY_MS } from '../../shared/publicWorldIdentity'
 import { gatesOf } from '../../src/build/course'
 import { PIECE_KINDS, PlacementCache, type BuildPiece } from '../../src/build/playerBase'
 import { SEND_GAP_MS } from '../../src/build/roomBuild'
@@ -151,15 +152,16 @@ describe('who may build', () => {
     expect(room.snapshot().params).toMatchObject({ 'world.seed': 4242, 'world.gravity': 3, [buildEveryone.def.id]: false })
   })
 
-  /** A planet's public room keeps its world for PUBLIC_EMPTY_MS after the last player leaves (#1464). */
+  /** A planet's public room stays on today's UTC daily planet across the full 24-hour day (#2063). */
   const visit = (name: string, pair: { seed: number; nameSeed: number }, resume = '', copy?: Client['copy'], extra: Record<string, unknown> = {}, more = {}) =>
     joinRoom(room, name, true, resume, copy, '', { ...planetById('ice')!.values, 'world.seed': pair.seed, 'world.nameSeed': pair.nameSeed, ...more }, { sparseWorld: true, ...extra })
-  const here = { seed: 4242, nameSeed: 77 }
 
-  it('starts closed for whoever comes while an emptied public planet still keeps its world, and whoever had opened it may say so again', () => {
+  it('starts closed for whoever comes while an emptied public planet stays on today\'s daily world, and whoever had opened it may say so again', () => {
     for (const wait of [PUBLIC_EMPTY_MS - 5000, PUBLIC_EMPTY_MS + 5000]) for (const says of [undefined, false, true]) {
+      clock = Date.UTC(2027, 0, 1, 12, 0, 0)
+      const daily = dailyPublicPlanet('ice', clock)
       room = new Room('public-ice', { now: () => clock })
-      const host = visit('Host', here)
+      const host = visit('Host', daily)
       open(host)
       say(host, { type: 'param', id: buildGuestShare.def.id, value: buildGuestShare.def.max })
       add(host, pad(0)); settle(host)
@@ -168,28 +170,33 @@ describe('who may build', () => {
       room.disconnect(host.peer)
       for (let t = 0; t < wait; t += 1000) { clock += 1000; room.tick() }
       const next = visit('Next', { seed: 9, nameSeed: 9 }, '', undefined, { startedWorld: says }, { [buildEveryone.def.id]: true })
-      const seed = wait < PUBLIC_EMPTY_MS ? here.seed : 9, returns = says === true, what = `${wait} ms, says ${says}`
+      const returns = says === true, what = `${wait} ms, says ${says}`
       // Somebody new says nothing of it and builds here at once. Somebody cut off from a world another started waits for them.
       expect(next.copy.isBuilder, what).toBe(says !== false)
-      expect(room.snapshot().params, what).toMatchObject({ ...closed, 'world.seed': seed, [buildEveryone.def.id]: returns })
+      expect(room.snapshot().params, what).toMatchObject({ ...closed, 'world.seed': daily.seed, [buildEveryone.def.id]: returns })
       expect(next.welcome.params[buildEveryone.def.id] ?? false, what).toBe(returns)
     }
   })
 
-  it('leaves the planet under a base whose builder was cut off, however long nobody was there', () => {
+  it('leaves the daily planet under a base whose builder was cut off, however long nobody was there', () => {
+    clock = Date.UTC(2027, 0, 1, 12, 0, 0)
+    const daily = dailyPublicPlanet('ice', clock)
+    const nextDay = dailyPublicPlanet('ice', clock + UTC_DAY_MS)
     room = new Room('public-ice', { now: () => clock })
-    const secret = 'h'.repeat(32), host = visit('Host', here, secret)
+    const secret = 'h'.repeat(32), host = visit('Host', daily, secret)
     add(host, pad(0)); settle(host)
     const started = host.drop(), stands = host.copy.stands
     room.disconnect(host.peer)
     const away = PUBLIC_EMPTY_MS + 5000
     for (let t = 0; t < away; t += 1000) { clock += 1000; room.tick() }
-    const back = visit('Host', publicOffer(here, away, started && stands), secret, host.copy, { startedWorld: started })
-    expect(room.snapshot().params).toMatchObject({ 'world.seed': here.seed, 'world.nameSeed': here.nameSeed })
+    const back = visit('Host', publicOffer(daily, away, started && stands, 'ice', clock), secret, host.copy, { startedWorld: started })
+    expect(room.snapshot().params).toMatchObject({ 'world.seed': daily.seed, 'world.nameSeed': daily.nameSeed })
     expect(back.copy.isBuilder).toBe(true)
-    // Everybody else's next visit is to a new world, and a short drop changes nothing for anyone.
-    expect(publicOffer(here, away, false)).not.toEqual(here)
-    expect(publicOffer(here, PUBLIC_EMPTY_MS - 1, false)).toEqual(here)
+    // Same UTC day stays on today's daily planet; across midnight UTC non-builders roll to the new day while a standing base keeps its planet.
+    expect(publicOffer(daily, away, false, 'ice', clock)).toEqual(daily)
+    expect(publicOffer(daily, away, false, 'ice', clock + UTC_DAY_MS)).toEqual(nextDay)
+    expect(publicOffer(daily, away, true, 'ice', clock + UTC_DAY_MS)).toEqual(daily)
+    expect(publicOffer(daily, PUBLIC_EMPTY_MS - 1, false, 'ice', clock + UTC_DAY_MS)).toEqual(daily)
   })
 
   it('waits after a deploy for whoever started the world, then goes to the host until they come or something stands', () => {

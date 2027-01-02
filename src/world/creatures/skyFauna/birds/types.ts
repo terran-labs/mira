@@ -1,5 +1,6 @@
 /** What a bird model takes and gives (issue #863). The flight code sets a `BirdPose` each frame. */
 import type * as THREE from 'three/webgpu'
+import type { SliceStep } from '../../../../core/sliced'
 import type { Coat } from '../../worldFauna/sculpt'
 
 /** Everything the flight code sets each frame. All fields are always finite. */
@@ -53,4 +54,6 @@ export interface BirdModel {
   readonly beakTip: THREE.Object3D
 }
 
-export type BirdBuilder = (ctx: Coat, root: THREE.Group) => BirdModel
+export type BirdBuilder = ((ctx: Coat, root: THREE.Group) => BirdModel) & {
+  steps?: (ctx: Coat, root: THREE.Group) => Generator<SliceStep, BirdModel>
+}

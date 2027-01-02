@@ -8,7 +8,7 @@ import { Room, type Peer } from '../../server/room'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { params, worldSeed } from '../../shared/params'
 import { alpineRevisionParam } from '../../shared/previewParams'
-import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdentity'
+import { canonicalNameSeed, canonicalSeed, dailyPublicPlanet } from '../../shared/publicWorldIdentity'
 import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
 import { PublicPreviews } from '../../src/core/publicWorlds'
 import { applyRoomWorld } from '../../src/net/params'
@@ -25,9 +25,10 @@ beforeEach(() => { before = params.snapshot(); vi.stubGlobal('matchMedia', () =>
 afterEach(() => { params.applySnapshot(before, 'preset'); vi.unstubAllGlobals() })
 
 /** A lobby that shows Fire; its visitor opens Alpine's card and presses the button. */
-async function press(): Promise<void> {
+async function press(now = 100_000): Promise<void> {
   applyPlanet('volcanic', canonicalSeed('volcanic'), { source: 'preset' })
-  const pair = { seed: 7111, nameSeed: 8111 }
+  // Match production lobby previews (#2063): default public rooms use today's UTC daily planet so welcome never rebuilds ground.
+  const pair = dailyPublicPlanet('alpine', now)
   const shell = {
     previews: new PublicPreviews(() => pair),
     dropping: false, savedEntering: false, started: false, menuVisible: true, leftWorld: false, selectedBiome: { recipe: 'alpine' },

@@ -1,6 +1,6 @@
 import { BIOME_NAMES, RECIPE_IDS, cleanRecipeId, isMergedWorld, type RecipeId } from '../shared/recipes'
 import { publicPlanetIdentity } from '../shared/publicPlanetNames'
-import { utcDayKey } from '../shared/publicWorldIdentity'
+import { nextUtcMidnightMs, UTC_DAY_MS, utcDayKey } from '../shared/publicWorldIdentity'
 import { dailyPublicPlanetFor } from '../shared/dailyPublicNames'
 import { worldName } from '../src/world/worldName'
 import { MAX_NAME_LENGTH } from '../shared/protocol'
@@ -272,7 +272,16 @@ export class RoomRegistry {
     if (recipe && room === 'public-' + recipe) {
       if (players > 0) this.returning.delete(recipe)
       else if (players === 0 && prior?.players && prior.seed !== undefined && prior.nameSeed !== undefined) {
-        this.returning.set(recipe, { seed: prior.seed, nameSeed: prior.nameSeed, until: now + PUBLIC_EMPTY_MS })
+        const today = dailyPublicPlanetFor(recipe, now, 1)
+        const yesterday = dailyPublicPlanetFor(recipe, now - UTC_DAY_MS, 1)
+        const staleYesterday = prior.seed === yesterday.seed && prior.nameSeed === yesterday.nameSeed
+          && (prior.seed !== today.seed || prior.nameSeed !== today.nameSeed)
+        const until = Math.min(now + PUBLIC_EMPTY_MS, nextUtcMidnightMs(now))
+        if (!staleYesterday && until > now) {
+          this.returning.set(recipe, { seed: prior.seed, nameSeed: prior.nameSeed, until })
+        } else {
+          this.returning.delete(recipe)
+        }
       }
       if (!prior || prior.players !== players || prior.seed !== seed || prior.nameSeed !== nameSeed) this.directory = null
     }

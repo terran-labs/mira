@@ -368,7 +368,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     }
     let offsetX=0,offsetZ=0
     const hear=onWildlifeHorn(pos=>{
-      if (Math.abs(pos.y-site.y)<8 && wrapDistance(site.x,site.z,pos.x,pos.z,size)<20) horn=dayNow()+clock.offset
+      const at = dayNow() + clock.offset
+      if ((at < horn || at >= horn + 8) && Math.abs(pos.y-site.y)<8 && wrapDistance(site.x,site.z,pos.x,pos.z,size)<20) horn=at
     })
     own.push(hear,registerWildlifeSource(visit=>{
       if (away.has(site) || !groups.some(g=>g.animals===animals)) return

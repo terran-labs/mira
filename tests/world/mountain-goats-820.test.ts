@@ -40,6 +40,7 @@ import { ZONE_BANDS } from '../../src/world/terrain/elevationZones'
 import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
 import { TREE_STRIDE, forestOccupancy, plannedTrees } from '../../src/world/terrain/forest'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -50,7 +51,7 @@ const TUNING = { bands: goatBands.def.default, scurry: goatScurry.def.default, l
 
 function world(seed: number) {
   applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
-  const data = generateTerrain(seed, currentTerrainSettings())
+  const data = sharedTerrain(seed, currentTerrainSettings())
   const sampler = new HeightSampler(data), trees = forestOccupancy(data)
   return { data, sampler, ground: (x: number, z: number) => sampler.heightAt(x, z), clear: (x: number, z: number, r: number) => !trees.overlaps(x, z, r) }
 }

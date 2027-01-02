@@ -25,9 +25,10 @@ import type { WorkerCaves } from '../../src/world/terrain/caves/caveWorkerClient
 import { COARSE_TILE, SURFACE_TILE, type SurfaceMesh, cutSurfaceSteps } from '../../src/world/terrain/caves/caveSurface'
 import { type CavernVolume, buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
-import { type TerrainData, generateTerrain } from '../../src/world/terrain/generate'
+import type { TerrainData } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
-import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { drain } from '../../src/core/sliced'
 
@@ -38,8 +39,7 @@ beforeAll(async () => {
   await initPhysics()
   applyPlanet('volcanic', 3, { nameSeed: 1 })
   params.set(terrainCaves.def.id, 1)
-  const all = generateTerrain(3, currentTerrainSettings())
-  sealSeam(all)
+  const all = sharedTerrain(3, currentTerrainSettings(), { sealed: true })
   data = { ...all, caverns: [all.caverns![0]] }
   mesh = buildCavernVolume(data, data.caverns![0], 1).collider
   tiles = drain(cutSurfaceSteps(mesh))

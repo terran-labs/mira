@@ -6,7 +6,8 @@
  * public planet sending someone to a universe of another planet, or not back to its own.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { PublicPreviews, canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld, publicRecipeOf, publicRoomFor } from '../../src/core/publicWorlds'
+import { PublicPreviews, canonicalNameSeed, canonicalSeed, dailyPublicPlanet, joinRoom, namesItsOwnWorld, publicRecipeOf, publicRoomFor } from '../../src/core/publicWorlds'
+import { UTC_DAY_MS } from '../../shared/publicWorldIdentity'
 import { canonicalRoom, isDefaultRoom, roomFromQuery, roomLabel, writeRoom } from '../../src/core/roomAddress'
 import { inviteAddress, LobbyAddress, visiblePlayURL } from '../../src/ui/LobbyAddress'
 import { parseResume } from '../../src/core/resume'
@@ -29,25 +30,32 @@ it('reloads a changed lobby vehicle on the clicked public planet, preserving lau
   expect(joinRoom('', currentPlanet().id).room).toBe('public-archipelago')
 })
 
-it('keeps one preview through empty polls, follows a live room and redraws once when its grace ends', () => {
+// Updated for #2063 (Daily 24-Hour Public Worlds, Midnight UTC): replaces the old 15-second empty-room random reroll assertion.
+it('stays on today\'s UTC daily planet across empty polls, follows a live room, and rotates at midnight UTC', () => {
   const lobby = new PublicPreviews()
-  const room = 'public-ice', now = Date.now()
-  const empty = { version: 1 as const, byRecipe: [], generatedAt: now, ttlMs: 45_000 }
-  const first = lobby.get(room)
-  lobby.update(empty)
-  expect(lobby.get(room)).toEqual(first)
+  const room = 'public-ice'
+  const day1 = Date.UTC(2027, 0, 1, 12, 0, 0)
+  const day2 = day1 + UTC_DAY_MS
+  const expectedDay1 = dailyPublicPlanet('ice', day1)
+  const expectedDay2 = dailyPublicPlanet('ice', day2)
+  const empty = { version: 1 as const, byRecipe: [], generatedAt: day1, ttlMs: 45_000 }
+  expect(lobby.get(room, day1)).toEqual(expectedDay1)
+  lobby.update(empty, day1)
+  expect(lobby.get(room, day1)).toEqual(expectedDay1)
   const live = { seed: 6687, nameSeed: 93742 }
   const row = { ...live, room, recipeId: 'ice' as const, slot: 1, players: 1, active: 1, held: 0, capacity: 12, joinable: true }
-  lobby.update({ ...empty, byRecipe: [{ recipeId: 'ice', total: 1, sample: [row] }] })
-  expect(lobby.get(room + '#1')).toEqual(live)
-  const until = now + 15_000
-  lobby.update({ ...empty, returning: [{ ...live, recipeId: 'ice', until }] })
+  lobby.update({ ...empty, byRecipe: [{ recipeId: 'ice', total: 1, sample: [row] }] }, day1)
+  expect(lobby.get(room + '#1', day1)).toEqual(live)
+  const until = day1 + 15_000
+  lobby.update({ ...empty, returning: [{ ...live, recipeId: 'ice', until }] }, day1)
   expect(lobby.get(room, until - 1)).toEqual(live)
-  const next = lobby.get(room, until)
-  expect(next.seed).not.toBe(live.seed)
-  expect(next.nameSeed).not.toBe(live.nameSeed)
-  lobby.update(empty)
-  expect(lobby.get(room, until + 1)).toEqual(next)
+  // After the brief return window on the same UTC day, default previews resolve back to today's daily planet.
+  expect(lobby.get(room, until)).toEqual(expectedDay1)
+  lobby.update(empty, until + 1)
+  expect(lobby.get(room, until + 1)).toEqual(expectedDay1)
+  // After midnight UTC, empty previews rotate cleanly to the next UTC day's daily planet.
+  expect(lobby.get(room, day2)).toEqual(expectedDay2)
+  expect(expectedDay2).not.toEqual(expectedDay1)
 })
 
 const recipes = PLANETS.map(p => p.id)

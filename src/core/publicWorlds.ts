@@ -15,7 +15,7 @@
 import { canonicalRoom, isDefaultRoom } from './roomAddress'
 import { linkSeed } from './resume'
 import {
-  dailyNameSeed, dailyPublicPlanet, dailySeed, nextUtcMidnightMs, publicRecipeOf, publicRoomSlot, randomPublicPlanet, utcDayKey,
+  nextUtcMidnightMs, publicRecipeOf, publicRoomSlot, randomPublicPlanet, utcDayKey,
 } from '../../shared/publicWorldIdentity'
 import { dailyPublicPlanetFor } from '../../shared/dailyPublicNames'
 import { exactPublicBase, exactPublicRoom, type PublicPlanetSeeds, type PublicRoomSummary } from '../../shared/publicRooms'
@@ -33,7 +33,7 @@ function defaultDailyPreview(room: string, now: number): PublicPlanetSeeds {
 /**
  * Lobby and World Arch previews for default public biome rooms (#2063, #2065).
  * Empty rooms resolve deterministically to today's UTC daily planet (slot-aware and collision-free)
- * all day and roll over at 00:00 UTC. Occupied rooms follow the live server's reported seeds.
+ * all day and roll over at 00:00 UTC. Occupied rooms follow the live server's reported seeds until empty.
  */
 export class PublicPreviews {
   private readonly worlds = new Map<string, PublicPlanetSeeds>()
@@ -107,7 +107,7 @@ export const PUBLIC_PREFIX = 'public-'
 /** The internal name of `recipe`'s public room. */
 export const publicRoomFor = (recipe: string): string => PUBLIC_PREFIX + recipe.toLowerCase().replace(/[^a-z0-9]+/g, '')
 export {
-  canonicalNameSeed, canonicalSeed, dailyNameSeed, dailyPublicPlanet, dailySeed, nextUtcMidnightMs, publicRecipeOf, publicRoomSlot, utcDayKey,
+  canonicalNameSeed, canonicalSeed, dailyNameSeed, dailyPublicPlanet, dailySeed, msUntilNextUtcDay, nextUtcMidnightMs, publicRecipeOf, publicRoomSlot, utcDayKey,
 } from '../../shared/publicWorldIdentity'
 export { dailyPublicPlanetFor, dailyPublicPlanetName } from '../../shared/dailyPublicNames'
 
