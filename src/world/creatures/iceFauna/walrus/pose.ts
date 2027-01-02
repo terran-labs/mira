@@ -238,14 +238,16 @@ export function* walrusMotion(m: Walrus) {
     turn('rump', 0, wave * 0.066, 0)
     // On a long shallow shelf the hips run aground before the front
     // paddles have finished the pull. Keep the bend on a steep lip only.
-    if (p.rest < 1 && p.water < 1) {
+    // On the way out the ribs float first, and the hips stay up until the shelf drops away under them too.
+    if (p.rest < 1 && p.ride < 1) {
       const x = p.x + 0.8 * scale * cos(p.yaw),
         z = p.z - 0.8 * scale * sin(p.yaw)
       const shelf = (h.sea + h.floor(x, z) - p.y) / scale
       const height = ids.centre.position.y - shelf
-      const back = T.MathUtils.lerp(angles[p.from][1], angles[p.to][1], p.blend)
+      const ashore = T.MathUtils.lerp(angles[p.from][1], angles[p.to][1], p.blend)
+      const back = T.MathUtils.lerp(ashore, angles.swim[1], p.water)
       const level = cl((0.43 * m.girth - height) / 0.8, -0.7, 0.35)
-      turn('back', 0, 0, max(0, level - back) * (1 - p.water) * (1 - p.rest))
+      turn('back', 0, 0, max(0, level - back) * (1 - p.ride) * (1 - p.rest))
     }
     const attention = 0.08 * sin(0.33 * t + index) + look
     turn('chest', 0, 0.09 * attention * (1 - p.rest), 0)

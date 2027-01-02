@@ -174,7 +174,9 @@ export function paddleStrokes(m: Walrus) {
         if (p.water > 0 || tow > 0) {
           const c = cos(p.yaw),
             s = sin(p.yaw)
-          const depth = -h.floor(p.x + scale * (at.x * c + at.z * s), p.z + scale * (at.z * c - at.x * s))
+          const bed = (x: number, z: number) => h.floor(p.x + scale * (x * c + z * s), p.z + scale * (z * c - x * s))
+          // Swimming off, the toes trail over the shallower shelf behind.
+          const depth = -max(bed(at.x, at.z), bed(at.x + 0.4, at.z))
           // The rear paddles trail the hips until they too reach the
           // shallows. Take up the weight there before starting a stroke.
           under = tow * max(0, depth / scale - 0.025)
@@ -182,6 +184,10 @@ export function paddleStrokes(m: Walrus) {
           if (afloat === 1) return
           lift += 0.18 * ease(0, 0.12, p.water)
           lift *= 1 - ease(0.03, 0.14, under)
+          // Coming home they point up the shelf. Lay the paddle along it.
+          const rise = max(0, bed(at.x + 0.45 * axis.x, at.z + 0.45 * axis.z) + depth) / (0.45 * scale)
+          axis.y += rise * ease(0, 0.12, max(p.water, tow))
+          axis.normalize()
         }
         // A long reach raises a wrist. Never shorten the horizontal step
         // while the pad is touching. The belly takes the intervening weight.
