@@ -59,12 +59,12 @@ import {
   setResidentTerrainPbrPack, terrainPbrPackNode, terrainPbrPackReady,
   type PbrAlpineSurfaceResult,
 } from './pbrTerrainPacks'
-import { PACK_ROLE_LOOSE, PACK_ROLE_SHORE, TERRAIN_PBR_PACKS, TERRAIN_PBR_PACK_IDS, terrainPbrPackFor, type TerrainPbrPackId } from './pbrTerrainPackRegistry'
-import { flatGroundColour, pbrLayeredGroundSurface, type LayeredGroundZones } from './pbrLayeredGround'
+import { TERRAIN_PBR_PACKS, TERRAIN_PBR_PACK_IDS, terrainPbrPackFor, type TerrainPbrPackId } from './pbrTerrainPackRegistry'
+import { pbrLayeredGroundSurface, type LayeredGroundZones } from './pbrLayeredGround'
 import { MIRE_MUD_DROWNED, mireGroundZones } from './mireZones'
 import { zoneGroundColour, zoneIceLine, zoneLedgeSnow, zoneSnow, zoneSnowOn, zoneTalus, zoneTalusAmount, zoneSnowAspect, zoneSnowColour, zoneSnowHold, zoneSnowLine, zoneSnowSoftness, zoneTint, zoneWeights, zoneWindScour } from './elevationZonesShader'
 import { defineParam, params } from '../../../shared/params'
-import { alpineGranite, alpineRoadLook, terrainBedBreakup, terrainBedDip, terrainBedJoints, terrainBedThrow, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores, vegFootPhoto } from '../../../shared/previewParams'
+import { alpineGranite, alpineRoadLook, terrainBedBreakup, terrainBedDip, terrainBedJoints, terrainBedThrow, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
 import { BED_BREAK, BED_LOOKS, FAULT_CRACK, JOINT_PIXELS, bandPhaseOf, bandRunFn, bedBlockFn, bedJointFn, bedMoveFn, bedShareFn, bedStateFn, bedWideFn, dipSlope, packBedsFn, partingOpenFn, rockBlocksFn } from './bedBreakup'
 import {
   LOOK_MARS, MARS_BASALT_ROUGHNESS, MARS_BEDS, MARS_COLORS, MARS_CROSS, MARS_DUST_ROUGHNESS, MARS_FINE_AMP, MARS_FINE_FREQ,
@@ -3017,26 +3017,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   /** 1 where the granitic Alpine ground is drawn from its texture pack, 2 where it is drawn without it, else 0. */
   const uGranitic = uniform(0).setGroup(renderGroup).onRenderUpdate(() => (biomeGranitic ? (biomePbrRocks ? 1 : 2) : 0))
 
-  // The photographs' own colours for a plant's foot (`flatGroundColour`). Fire lays its glass by other rules, and the
-  // Mire's own map has nothing but moss on it for now, which keeps the generated colour.
-  const footPack = () => {
-    const ground = biomeLayeredPack && !biomeFire ? TERRAIN_PBR_PACKS[biomeLayeredPack].ground : null
-    return ground?.kind === 'layered' && !ground.look.zones ? ground.look : null
-  }
-  const footPackU = (read: (look: NonNullable<ReturnType<typeof footPack>>) => readonly number[]): GroundNode => {
-    const value = new THREE.Vector4()
-    return uniform(value).setGroup(renderGroup).onRenderUpdate(() => {
-      const look = footPack()
-      return look ? value.fromArray(read(look)) : value.set(0, 0, 0, 0)
-    })
-  }
-  const packEdges = footPackU(l => [...l.shoreTop, ...l.wallSlope])
-  const packLoose = footPackU(l => [...l.looseSlope, l.looseStrength, l.wetDarken])
-  // The last number is how far the photographs have faded in.
-  const packTide = footPackU(l => [...l.tideRock, l.tideRockStrength, terrainPbrPackReady(biomeLayeredPack!).value * vegFootPhoto.value])
-  const packShoreOwn = footPackU(l => [...l.colour[PACK_ROLE_SHORE], l.share[PACK_ROLE_SHORE]])
-  const packLooseOwn = footPackU(l => [...l.colour[PACK_ROLE_LOOSE], l.share[PACK_ROLE_LOOSE]])
-
   // A place's own fields, as the two world layers below read them: the terrain hands in its pixel's, a
   // plant's foot hands in its own (#1067). `road` is what a road or a pad does to the layer; bare ground has none.
   type GroundPlace = { y: GroundNode; big: GroundNode; mid: GroundNode; fine: GroundNode; cliff: GroundNode; rockAmount: GroundNode }
@@ -5257,22 +5237,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           paintForestFloor(out, can, smoothstep(0.08, 0.72, can).mul(float(1).sub(cliff.clamp(0, 1))).toVar(), mid, fine)
         })
       }
-      // The granitic valley's natural bank darkens toward its water by itself, as buildColour has it.
-      const wet = layers.shore ? shoreWetAt(above, atN, big, mid).mul(select(uGranitic.greaterThan(0.5), float(0), float(1))).toVar() : null
-      // The photographed ground's order: wet, then the photographs' own colours, then the shade of the plants over both.
-      if (wet) If(packTide.w.greaterThan(0), () => {
-        out.assign(wetGround(out, wet))
-        const own = flatGroundColour(out, {
-          shoreTop: [packEdges.x, packEdges.y], wallSlope: [packEdges.z, packEdges.w],
-          looseSlope: [packLoose.x, packLoose.y], looseStrength: packLoose.z, wetDarken: packLoose.w,
-          tideRock: [packTide.x, packTide.y], tideRockStrength: packTide.z, shore: packShoreOwn, loose: packLooseOwn,
-        }, { h: above, slope: float(1).sub(n.normalize().y).toVar(), fields: vec3(big, mid, fine).toVar(), wet })
-        out.assign(mix(out, own, packTide.w))
-        wet.assign(0)
-      })
       // Grass and flowers shade the soil round a foot as they shade the ground beside it.
       if (coverShade && !layers.glacial) out.assign(coverShade(at, out))
-      if (wet) {
+      if (layers.shore) {
+        // The granitic valley's natural bank darkens toward its water by itself, as buildColour has it.
+        const wet = shoreWetAt(above, atN, big, mid).mul(select(uGranitic.greaterThan(0.5), float(0), float(1))).toVar()
         If(wet.greaterThan(0.001), () => {
           out.assign(wetGround(out, wet))
         })

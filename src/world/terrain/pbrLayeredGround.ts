@@ -153,57 +153,6 @@ const TURNED: Plane = {
   lean: t => vec3(t.x.mul(0.74).sub(t.y.mul(0.67)), 0, t.x.mul(-0.67).sub(t.y.mul(0.74))),
 }
 
-/** A number of a look, or the same held in a uniform: a plant's foot is painted by one shader in every world (`footGround`). */
-type Look = number | GroundNode
-type Pair = readonly [Look, Look]
-/** The part of a look that says where its flat roles lie. */
-export interface FlatRoleBands {
-  readonly shoreTop: Pair
-  readonly looseSlope: Pair
-  readonly looseStrength: Look
-  readonly tideRock: Pair
-  readonly tideRockStrength: Look
-}
-const plus = (v: Look, by: number): Look => (typeof v === 'number' ? v + by : v.add(by))
-
-/** How much of the ground is wall rock. `fields` is the shared noise: broad, middle and fine. */
-const wallShare = ([from, to]: Pair, slope: GroundNode, fields: GroundNode): GroundNode =>
-  smoothstep(from, to, slope.add(fields.y.mul(0.03)).add(fields.z.mul(0.015)))
-
-/** How much loose rock lies at a place, and how much shore under it. Ground cover has the rest. `zone` is the biome's own map, `broken` Fire's. */
-function flatShares(look: FlatRoleBands, { h, slope, fields, wall, zone, broken }: {
-  h: GroundNode; slope: GroundNode; fields: GroundNode; wall: GroundNode; zone?: GroundNode | null; broken?: GroundNode
-}): { loose: GroundNode; shore: GroundNode } {
-  const scree = smoothstep(look.looseSlope[0], look.looseSlope[1], slope.add(fields.z.mul(0.02))).mul(look.looseStrength)
-  const tideBand = smoothstep(look.tideRock[0], plus(look.tideRock[0], 0.8), h).mul(float(1).sub(smoothstep(plus(look.tideRock[1], -0.6), look.tideRock[1], h)))
-  const tidePatch = smoothstep(0.05, 0.5, fields.x.mul(0.6).add(fields.y.mul(0.5)))
-  const loose = broken ? select(wall.lessThan(1), broken, float(0)).toVar()
-    : (zone ? zone.x : max(scree, tideBand.mul(tidePatch).mul(look.tideRockStrength))).mul(float(1).sub(wall)).clamp(0, 1).toVar()
-  // Loose rock is laid over the shore, so a mapped shore is its share of what the loose rock leaves.
-  const shore = (zone
-    ? zone.y.div(max(float(1).sub(zone.x), 1e-3)).clamp(0, 1)
-    : float(1).sub(smoothstep(look.shoreTop[0], look.shoreTop[1], h.add(fields.y.mul(0.35)).add(fields.z.mul(0.12))))).toVar()
-  return { loose, shore }
-}
-
-/**
- * What the layers average to at a place, for a plant's foot (#1067): the ground beside it takes a share of the loose
- * rock's and the shore's own colours, and a root that kept the generated colour stood on a pale beach in a dark ring.
- * Their grain is not in it, and ground cover and wall rock must keep the generated colour (a `share` of 0).
- * `shore` and `loose` are each layer's colour with its share.
- */
-export function flatGroundColour(generated: GroundNode, look: FlatRoleBands & {
-  readonly wallSlope: Pair; readonly wetDarken: GroundNode; readonly shore: GroundNode; readonly loose: GroundNode
-}, { h, slope, fields, wet }: { h: GroundNode; slope: GroundNode; fields: GroundNode; wet: GroundNode }): GroundNode {
-  const gen = vec3(generated).toVar()
-  const wall = wallShare(look.wallSlope, slope, fields).toVar()
-  const { loose, shore } = flatShares(look, { h, slope, fields, wall })
-  const wetOwn = float(1).sub(wet.mul(look.wetDarken)).toVar()
-  const lay = (under: GroundNode, own: GroundNode, mask: GroundNode): GroundNode =>
-    mix(under, mix(gen, own.xyz.mul(wetOwn), own.w), smoothstep(0.2, 0.8, mask))
-  return mix(lay(lay(gen, look.shore, shore), look.loose, loose), gen, smoothstep(0.2, 0.8, wall))
-}
-
 /**
  * One read of a flat role's close tile as contrast round its own average, for a plant's foot (#1067): the grain the ground
  * beside it shows within some 14 m, in the same place, at the same size and turned the same way. `at` is the
@@ -241,7 +190,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
     const fields = vec3(big, mid, fine).toVar()
 
     // Where each role lies. Edges are broken by the shared fields, never straight contour lines.
-    const wall = wallShare(look.wallSlope, slope, fields).toVar()
+    const wall = smoothstep(look.wallSlope[0], look.wallSlope[1], slope.add(fields.y.mul(0.03)).add(fields.z.mul(0.015))).toVar()
     const zone = zones && !look.coverToWater ? vec4(zones.at(at, h, slope, mid)).toVar() : null
     const wetK = (zone ? max(float(wet), zone.z) : float(wet)).clamp(0, 1).toVar()
     /** How much of the photographs shows: all of it, unless the biome's bed is drowned in silt. */
@@ -251,7 +200,15 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
     const masks = new Map<Role, GroundNode>([[PACK_ROLE_WALL, wall]])
     if (look.coverToWater) masks.set(PACK_ROLE_COVER, select(wall.lessThan(1), 1, 0).toVar())
     else {
-      const { loose, shore } = flatShares(look, { h, slope, fields, wall, zone, broken: flow?.broken })
+      const scree = smoothstep(look.looseSlope[0], look.looseSlope[1], slope.add(fields.z.mul(0.02))).mul(look.looseStrength)
+      const tideBand = smoothstep(look.tideRock[0], look.tideRock[0] + 0.8, h).mul(float(1).sub(smoothstep(look.tideRock[1] - 0.6, look.tideRock[1], h)))
+      const tidePatch = smoothstep(0.05, 0.5, fields.x.mul(0.6).add(fields.y.mul(0.5)))
+      const loose = flow ? select(wall.lessThan(1), flow.broken, float(0)).toVar()
+        : (zone ? zone.x : max(scree, tideBand.mul(tidePatch).mul(look.tideRockStrength))).mul(float(1).sub(wall)).clamp(0, 1).toVar()
+      // Loose rock is laid over the shore, so a mapped shore is its share of what the loose rock leaves.
+      const shore = (zone
+        ? zone.y.div(max(float(1).sub(zone.x), 1e-3)).clamp(0, 1)
+        : float(1).sub(smoothstep(look.shoreTop[0], look.shoreTop[1], h.add(fields.y.mul(0.35)).add(fields.z.mul(0.12))))).toVar()
       // A fully exposed flow needs no underlying cover or shore taps.
       const covered = flow ? max(wall, loose).toVar() : wall
       masks.set(PACK_ROLE_LOOSE, loose).set(PACK_ROLE_SHORE, select(covered.lessThan(1), shore, 0).toVar())
