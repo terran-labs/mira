@@ -52,7 +52,13 @@ export class Surface {
       const ring: number[] = []
       for (let j=0; j<(r ? n : 1); j++) {
         const a = 2*Math.PI*j/n
-        const q = p.clone().addScaledVector(u, r*Math.cos(a)).addScaledVector(v,w*Math.sin(a))
+        const radial = u.clone().multiplyScalar(Math.cos(a)).addScaledVector(v,Math.sin(a))
+        const q = p.clone().addScaledVector(radial,w)
+        if (w !== r) {
+          // The palm spreads sideways regardless of twist in the forearm.
+          const vertical = new V(0,1,0).addScaledVector(dir,-dir.y).normalize()
+          q.addScaledVector(vertical,(r-w)*radial.dot(vertical))
+        }
         ring.push(this.point(q,tint,hold,mask,0,stroke ? r : 0))
       }
       if (prev) {

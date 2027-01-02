@@ -89,7 +89,7 @@ function feet(surface: Surface, rig: NewtRig, openings: number[][]) {
       [between(pivot,knee,.42),fore?.015:.018],[between(pivot,knee,.68),fore?.013:.015],
       [between(pivot,knee,.88),.011],[knee,.0105],[between(knee,ankle,.2),.010],
       [between(knee,ankle,.49),.0095],[between(knee,ankle,.76),.0076],
-      [ankle,.0068],[between(ankle,palm,.52),.006,.009],[palm,.0045,.012],
+      [ankle,.0068],[between(ankle,palm,.52),.006,.009],[palm,.005,.012],
       [palm.clone().addScaledVector(out,.007),0],
     ]
     const rim = openings[(fore?2:0)+(s>0?1:0)]
@@ -101,7 +101,7 @@ function feet(surface: Surface, rig: NewtRig, openings: number[][]) {
       const root = palm.clone().addScaledVector(out,-.004).addScaledVector(dir,.008)
       const toe = (t:number,h:number) => root.clone().addScaledVector(dir,t*length).setY(h)
       surface.sweep([[root,.0038],[toe(.44,.0035),.0031],[toe(.86,.0024),.0023],
-        [toe(.96,.002),.0019],[toe(1,.002),0]],surface.mobile?4:5,
+        [toe(.96,.002),.002],[toe(1,.002),0]],surface.mobile?4:5,
         fixed(rig.root,l.paw),pad,pink,up)
     })
   }
