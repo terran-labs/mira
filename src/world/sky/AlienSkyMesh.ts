@@ -2155,7 +2155,7 @@ export class AlienSkyMesh extends Mesh {
               const star = fireStarNode(noise, time, direction, sunDir, cosTheta, leanMilkyWay)
               // The disc is thousands of times brighter than the star's face: a trace of it is a white dot there. So it stays
               // out until the star is a faint one, and comes up steeply as that goes.
-              const faint = float(1).sub(min(shows.mul(1 / 0.35), 1)).toVar()
+              const faint = float(1).sub(min(shows.mul(1 / 0.08), 1)).toVar()
               const left = mix(faint.mul(faint).mul(faint).mul(faint).mul(faint).mul(faint), 1, star.clear)
               // Low over the rim it reddens as the air between takes its light.
               const through = mix(min(Fex.mul(1.5), vec3(1)), vec3(1), smoothstep(0.02, 0.14, sunDir.y)).mul(shows).toVar()
