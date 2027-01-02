@@ -98,7 +98,7 @@ function reuseBvhWorkers(): Plugin {
     apply: 'build',
     enforce: 'pre',
     transform(code, id) {
-      if (!/\/three-mesh-bvh\/src\/workers\/(Generate|Parallel)MeshBVHWorker\.js$/.test(id.replaceAll('\\', '/'))) return
+      if (!/\/three-mesh-bvh\/src\/workers\/GenerateMeshBVHWorker\.js$/.test(id.replaceAll('\\', '/'))) return
       const fallback = /new URL\(\s*'\.\/(\w+MeshBVH)\.bundled\.worker\.js',\s*import\.meta\.url\s*\)/
       const name = code.match(fallback)?.[1]
       if (!name) this.error('Review the three-mesh-bvh worker fallback after the dependency change.')

@@ -106,6 +106,8 @@ export class SubjectMatte {
   /** The override for instanced creatures: the same level and number, cut by their visibility. */
   private readonly creatureMaterial: THREE.MeshBasicNodeMaterial
   private readonly initBoxes = new Uint32Array(BOX_WORDS)
+  private readonly sizeScratch = new THREE.Vector2()
+  private readonly clearColorScratch = new THREE.Color()
 
   constructor(private readonly renderer: THREE.WebGPURenderer) {
     const device = (renderer.backend as unknown as Backend).device
@@ -162,7 +164,7 @@ export class SubjectMatte {
    */
   render(scene: THREE.Scene, camera: THREE.Camera, subjects: readonly MatteSubject[], creatures = true): void {
     const r = this.renderer
-    const size = r.getDrawingBufferSize(new THREE.Vector2())
+    const size = r.getDrawingBufferSize(this.sizeScratch)
     const width = size.x, height = size.y
     if ((width * height) % 4) throw new Error(`A ${width} x ${height} matte needs a pixel count divisible by 4`)
     this.fit(width, height)
@@ -189,7 +191,7 @@ export class SubjectMatte {
     }
     const saved = {
       target: r.getRenderTarget(), drawFn: r.getRenderObjectFunction(), autoClear: r.autoClear,
-      clearColor: r.getClearColor(new THREE.Color()), clearAlpha: r.getClearAlpha(),
+      clearColor: r.getClearColor(this.clearColorScratch), clearAlpha: r.getClearAlpha(),
       background: scene.background, backgroundNode: (scene as { backgroundNode?: unknown }).backgroundNode,
       environment: scene.environment, fog: scene.fog, override: scene.overrideMaterial,
     }

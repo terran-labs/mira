@@ -31,7 +31,7 @@ import {
   type LathePoint, type RGB, type SolidMesh, type V3,
 } from './reefShapes'
 import { hash2 } from './noise'
-import { Vector3 } from 'three'
+import { Vector3 } from 'three/webgpu'
 import { ConvexHull } from 'three/addons/math/ConvexHull.js'
 
 export const GROTTO_STYLES = 3

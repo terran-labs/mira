@@ -1,7 +1,7 @@
 import { StorageBufferAttribute, type WebGPURenderer, type Scene, type ComputeNode } from 'three/webgpu'
 import { Fn, instanceIndex, storage } from 'three/tsl'
 import { BVHComputeData, rayStruct, rayIntersectionResultStruct, wgslTagFn } from 'three-mesh-bvh/webgpu'
-import { GenerateMeshBVHWorker, ParallelMeshBVHWorker } from 'three-mesh-bvh/worker'
+import { GenerateMeshBVHWorker } from 'three-mesh-bvh/worker'
 import { collectGeometry, type LocalGeometry } from './ddgiGeometry'
 import { DDGI_VRAM_BYTES } from './ddgiNodes'
 import { DDGI_MAX_PROBES_PER_FRAME as PROBES, DDGI_RAYS_PER_PROBE as RAYS } from './ToroidalDDGI'
@@ -101,8 +101,7 @@ export async function buildTracer(renderer: WebGPURenderer, scene: Scene, x: num
     step = source.next()
   }
   const local = step.value
-  const worker = globalThis.crossOriginIsolated ? new ParallelMeshBVHWorker() : new GenerateMeshBVHWorker()
-  if ('maxWorkerCount' in worker) worker.maxWorkerCount = 2
+  const worker = new GenerateMeshBVHWorker()
   let data: BVHComputeData | undefined
   try {
     const tree = await worker.generate(local.geometry, { targetLeafSize: 8 })

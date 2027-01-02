@@ -25,7 +25,7 @@
  * the ground casts on itself is fixed to the screen whatever the noise does. The march here is
  * built so that flat and gently curved ground cannot shadow itself at all.
  */
-import { Matrix4, Vector3, Vector4 } from 'three'
+import { Matrix4, Vector3, Vector4 } from 'three/webgpu'
 
 /** Fixed rules of the march. The tunable lengths are on the registry (params.ts). */
 export const CONTACT = {

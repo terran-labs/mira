@@ -39,7 +39,7 @@
  * The module knows nothing of the shell, the net client or the terrain: `ArchTransitHooks`
  * supplies them (wired in src/main.ts), so the sequence runs in a unit test with stand-ins.
  */
-import * as THREE from 'three'
+import * as THREE from 'three/webgpu'
 import type { RoomBuild } from '../../build/roomBuild'
 import type { QualityLevel } from '../../core/quality'
 import type { QuatLike, Vec3Like } from '../../gear/portal/portalMath'

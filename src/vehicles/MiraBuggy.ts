@@ -3026,6 +3026,11 @@ export class MiraBuggy extends Vehicle {
     this.rays.dispose()
     this.shapes.dispose()
     this.skin?.dispose()
+    for (const m of this.fbMaterials) m.dispose()
+    this.fbMaterials.length = 0
+    const fbGeos = new Set<THREE.BufferGeometry>()
+    this.fallback.traverse(o => { if (o instanceof THREE.Mesh) fbGeos.add(o.geometry) })
+    for (const g of fbGeos) g.dispose()
     super.dispose()
   }
 }

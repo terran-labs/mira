@@ -23,9 +23,9 @@
  * shape's frame, and each plant's girth, height and yaw are affine, so a convex piece stays
  * convex): a plant waking in play hands Rapier finished convex meshes.
  */
-import { Vector3 } from 'three'
 import { ConvexHull } from 'three/addons/math/ConvexHull.js'
 import * as THREE from 'three/webgpu'
+import { Vector3 } from 'three/webgpu'
 import { RAPIER } from '../../core/physics'
 import { defineParam } from '../../../shared/params'
 import { sampleMushroomBend } from './mushroomBend'

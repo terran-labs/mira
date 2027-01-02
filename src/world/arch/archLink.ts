@@ -24,14 +24,22 @@ export class ArchLink {
   private guess: boolean | null = null
   /** Turned off by hand in the lobby. A planet picked there puts the setting back to its default too, and that is no such choice. */
   private refused = false
+  private unsubscribe?: () => void
 
   constructor(private asked: boolean, private readonly say: (line: string) => void = line => console.info(line)) {}
 
+  private finish(): void {
+    this.asked = false
+    this.unsubscribe?.()
+    this.unsubscribe = undefined
+  }
+
   /** The start world is chosen and its ground is not built yet. `resumed`: a reload brought its own world back. */
   start(query: URLSearchParams, recipe: string, resumed: boolean): void {
-    if (resumed) this.asked = false
+    if (resumed) this.finish()
     if (!this.asked) return
-    params.onChange((id, value, source) => { if (id === worldArch.def.id && source === 'local') this.refused = value === false })
+    this.unsubscribe?.()
+    this.unsubscribe = params.onChange((id, value, source) => { if (id === worldArch.def.id && source === 'local') this.refused = value === false })
     const room = roomFromQuery(query)
     // The same question `join` in main.ts asks: a seed with no room opens a private room of that world.
     if (joinRoom(room, recipe).recipe === null || (isDefaultRoom(room) && namesItsOwnWorld(query, worldSeed.value))) this.raise()
@@ -53,10 +61,10 @@ export class ArchLink {
 
   /** The room to join is settled, and its hello not sent. `own`: it is not a planet's shared world. */
   join(own: boolean, fromSave = false): void {
-    if (fromSave) this.asked = false
+    if (fromSave) this.finish()
     if (!this.asked) return
     if (own) {
-      if (this.refused) this.asked = false
+      if (this.refused) this.finish()
       else if (!worldArch.value) this.raise()
       return
     }
@@ -72,7 +80,7 @@ export class ArchLink {
   welcome(): void {
     if (!this.asked) return
     if (!worldArch.value) this.nothing('this room was already open and keeps the world it has.')
-    this.asked = false
+    this.finish()
   }
 
   private raise(): void {
@@ -81,7 +89,7 @@ export class ArchLink {
   }
 
   private nothing(why: string): void {
-    this.asked = false
+    this.finish()
     this.say(`Mira: ?arch=1 did nothing: ${why}`)
   }
 }

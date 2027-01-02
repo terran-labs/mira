@@ -91,7 +91,7 @@ import { ChatCard } from './ui/chat/ChatCard'
 import { voiceSwitches } from './voice/switches'
 import { HostBanter } from './bots/banter/HostBanter'
 import { HornBand } from './bots/HornBand'
-import { ParamPanel } from './ui/ParamPanel'
+import type { ParamPanel } from './ui/ParamPanel'
 import { LobbyAddress } from './ui/LobbyAddress'
 import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from './core/roomAddress'
 import { botIdentity, generateName } from './ui/data/names'
@@ -1584,8 +1584,9 @@ async function main(): Promise<void> {
   const ahead = shell.lobbyTime !== 'over' && terrain.aheadSteps?.(shell.entryEye(spot), spot)
   if (ahead) void firstWorld.idle(ahead, () => shell.lobbyTime).catch(error => console.warn('The first step was not built ahead', error))
 
-  const panel = new ParamPanel()
-  shell.setParamPanel(panel)
+  let paramPanelPromise: Promise<ParamPanel> | null = null
+  let loadedPanel: ParamPanel | undefined
+  shell.setParamPanelLoader(() => (paramPanelPromise ??= import('./ui/ParamPanel').then(m => (loadedPanel = new m.ParamPanel()))))
   let lastHudMph = -1, lastHudFps = -1, lastHudBackend = '', lastHudNet = ''
   game.add({
     renderUpdate() {
@@ -1947,7 +1948,7 @@ async function main(): Promise<void> {
       && !otherVehicles().some(o => Math.hypot(o.x - x, o.z - z) < 8) && !solidNear(x, z),
   })
   game.add({ update: (dt: number) => { wayOut.update(dt); slot.current.liftTo = wayOut.pocket }, dispose: () => offGround?.() }, 'Way out')
-  Object.assign(window, { mira: { archTransit, get worldArch() { return archSlot.arch ?? archSlot }, planets, game, terrain, ddgi, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, build, captureLimits, whaleSharks: whaleSharks.sharks, iceFloes: iceFloes.floes, skyFloor, airVolume: airVolumeStats } })
+  Object.assign(window, { mira: { archTransit, get worldArch() { return archSlot.arch ?? archSlot }, planets, game, terrain, ddgi, get player() { return slot.current }, slot, swapVehicle, materialize, params, get panel() { return loadedPanel }, shell, audio, bots, camera, lifecycle, pause, physics, capture, build, captureLimits, whaleSharks: whaleSharks.sharks, iceFloes: iceFloes.floes, skyFloor, airVolume: airVolumeStats } })
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.

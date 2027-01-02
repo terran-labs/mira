@@ -14,7 +14,7 @@
  * which every newly rolled or galaxy world carries; a world with name seed 0 is named by its
  * terrain seed, so there a seed change is a new world.
  */
-import * as THREE from 'three'
+import * as THREE from 'three/webgpu'
 import { currentPlanet, currentWorldName } from '../world/planets'
 import { SPAWN_CLEARANCE } from '../world/terrain/spawn'
 import type { Terrain } from '../world/Terrain'

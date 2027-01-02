@@ -485,6 +485,8 @@ export class Shell implements System {
    */
   private playerHooks: Partial<Pick<PlayerPanelActions, 'muteForAll' | 'moderation' | 'eject' | 'botTraits' | 'setBotTrait' | 'resetBotTraits' | 'setBotKind' | 'canReport' | 'report'>> = {}
   private paramPanel?: ParamPanel
+  private paramPanelLoader?: () => Promise<ParamPanel>
+  private paramPanelTurn = 0
   /** Slider groups the advanced panel is limited to, when it was opened from the custom planet. */
   private advancedGroups?: readonly string[]
   private worldDirty = true
@@ -2204,15 +2206,30 @@ export class Shell implements System {
   setVehiclePrepare(prepare: (kind: VehicleKind, config?: number) => Promise<boolean> | null): void { this.vehiclePrepare = prepare }
   setLoadingMessages(messages: string[]): void { bootLoading?.setMessages(messages) }
   setParamPanel(panel: ParamPanel): void { this.paramPanel = panel }
+  setParamPanelLoader(loader: () => Promise<ParamPanel>): void { this.paramPanelLoader = loader }
   showPanel(id: string): void {
     if(id!==this.panels.active)this.audio.cue('click')
     this.lastActivity = performance.now()
     if (id !== 'index') this.galaxyFor(id)
     if (id !== 'advanced') this.advancedGroups = undefined
     if (id === 'advanced') {
+      const turn = ++this.paramPanelTurn
       const panel = this.paramPanel ?? (window as unknown as { mira?: { panel?: ParamPanel } }).mira?.panel
-      panel?.show(this.element.querySelector('.advanced-host')!); panel?.setGroups(this.advancedGroups); this.paramPanel = panel
-    } else this.paramPanel?.hide()
+      if (panel) {
+        panel.show(this.element.querySelector('.advanced-host')!); panel.setGroups(this.advancedGroups); this.paramPanel = panel
+      } else if (this.paramPanelLoader) {
+        void this.paramPanelLoader().then(loaded => {
+          this.paramPanel = loaded
+          if (this.panels.active === 'advanced' && turn === this.paramPanelTurn && !this.abort.signal.aborted) {
+            loaded.show(this.element.querySelector('.advanced-host')!)
+            loaded.setGroups(this.advancedGroups)
+          }
+        }).catch(error => console.warn('Advanced parameter panel failed to load', error))
+      }
+    } else {
+      this.paramPanelTurn++
+      this.paramPanel?.hide()
+    }
     void this.panels.show(id).then(() => {
       if (this.panels.active === id && id === 'index') {
         this.galaxyFor(id)
