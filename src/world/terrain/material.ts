@@ -5235,6 +5235,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const obsidian = exposedGlass(at.y, n.y, reading.rock, evalKalraithObsidian(at))
           paintObsidian(out, obsidian, place)
           out.assign(applyFireHistory(out, at, cliff, float(0), mid, fine, obsidian))
+          // Trees root in Fire's brown soil (`permitsRoot`), and a foot painted as the glass under it stood there grey
+          // blue. The ground's own function gives its colour, close up. On this world the reading's `canopy` holds the
+          // soil's share (clipmapField.ts) and is 0 on bare glass, whose feet stay as they are. Leaf litter lies under
+          // every crown (fireLitter.ts).
+          const deposit = fireGround(float(1).sub(n.y), reading.cavity, float(0), big, mid, fine, float(0), float(0.025), reading.canopy, {
+            at: atN, distance: float(0), litter: float(1), normal: n, shade: smoothstep(0.04, 0.54, n.dot(sunDir)).oneMinus(),
+          })
+          out.assign(mix(out, deposit.colour, deposit.flow.soil))
         })
       }
       if (layers.badlands) {
