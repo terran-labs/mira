@@ -167,8 +167,14 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     size: wrapSize, now: land,
     ground: (x, z) => made.heightAt(x, z),
     liquid: ctx.asMade?.stillWater ?? ctx.stillWater ?? ctx.liquidHeightAt,
-    clear: (x, z, radius) => stands.every(b => dist2W(x, z, b.x, b.z) >= (b.radius + radius) ** 2) && (solid?.(x, z, radius) ?? true),
-    unbuilt: (x, z, radius) => piecesStanding().pieces.every(piece => pieceGap(piece, x, z, wrapSize) >= piece.r + radius),
+    clear(x, z, radius) {
+      for (const b of stands) if (dist2W(x, z, b.x, b.z) < (b.radius + radius) ** 2) return false
+      return solid?.(x, z, radius) ?? true
+    },
+    unbuilt(x, z, radius) {
+      for (const piece of piecesStanding().pieces) if (pieceGap(piece, x, z, wrapSize) < piece.r + radius) return false
+      return true
+    },
     built: () => piecesStanding().pieces,
     hall: (x, z, radius) => piecesStanding().pieces.some(piece => sizeOf(piece) > ROUNDS && pieceGap(piece, x, z, wrapSize) < piece.r + radius),
   }

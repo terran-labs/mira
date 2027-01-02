@@ -244,11 +244,11 @@ export function runSpeed(r: Run, t: number): number {
 export function runOver(r: Run, t: number, pace: number): number {
   if (t <= 0 || max(r.from, r.peak) <= pace) return 0
   const at = min(t, r.seconds), level = r.gained + r.level
-  // Between two speeds it changes evenly.
-  const over = (a: number, b: number, seconds: number) => {
-    const lo = min(a, b) - pace, hi = max(a, b) - pace
-    return hi <= 0 || seconds <= 0 ? 0 : lo >= 0 ? (lo + hi) / 2 * seconds : hi * hi / (hi - lo) / 2 * seconds
-  }
-  return over(r.from, runSpeed(r, min(at, r.gained)), min(at, r.gained)) + max(0, r.peak - pace) * max(0, min(at, level) - r.gained) +
-    (at > level ? over(r.peak, runSpeed(r, at), at - level) : 0)
+  return over(r.from - pace, runSpeed(r, min(at, r.gained)) - pace, min(at, r.gained)) + max(0, r.peak - pace) * max(0, min(at, level) - r.gained) +
+    (at > level ? over(r.peak - pace, runSpeed(r, at) - pace, at - level) : 0)
+}
+/** What is above nothing of a value that changes evenly from `a` to `b`, added up over `seconds`. */
+function over(a: number, b: number, seconds: number): number {
+  const lo = min(a, b), hi = max(a, b)
+  return hi <= 0 || seconds <= 0 ? 0 : lo >= 0 ? (lo + hi) / 2 * seconds : hi * hi / (hi - lo) / 2 * seconds
 }

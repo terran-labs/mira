@@ -122,7 +122,8 @@ function nextCreatureEvent(plan: number, group: number, member: number, now: num
   const key = creatureKey({ plan, group, member }), chain = live.get(key)
   if (!chain) return
   if (chain[chain.length - 1].e.end <= now) { live.delete(key); return }
-  return chain.find(entry => !entry.taken)
+  // Asked in every frame, so nothing is made here.
+  for (const entry of chain) if (!entry.taken) return entry
 }
 
 /** Seconds of its stop an animal keeps clear of a trip, so it is home before the group moves on. */

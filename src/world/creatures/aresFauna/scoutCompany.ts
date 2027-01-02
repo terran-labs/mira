@@ -614,6 +614,12 @@ export class ScoutCompany {
   private readonly other = newTumblerState()
   private readonly body = newScoutState()
   private readonly seen: Spot = { x: 0, z: 0 }
+  /** Where Rey is on this side of the world's edge, and where they will be as the next leg begins. */
+  private readonly pos: Spot = { x: 0, z: 0 }
+  private readonly will: Spot = { x: 0, z: 0 }
+  /** The lip and the foot of its dune. */
+  private readonly lip?: Spot
+  private readonly foot?: Spot
   private epoch = -1
   private calm = 0
   private idle = 0
@@ -643,7 +649,10 @@ export class ScoutCompany {
   private invite = 0
   private restUntil = 0
   private lastWho = -1
-  constructor(private readonly aresPlan: AresPlan, private readonly world: ScoutWorld, private readonly offered: boolean) {}
+  constructor(private readonly aresPlan: AresPlan, private readonly world: ScoutWorld, private readonly offered: boolean) {
+    const down = duneLegs(aresPlan)?.down
+    if (down) { this.lip = { x: down.ax, z: down.az }; this.foot = { x: down.bx, z: down.bz } }
+  }
 
   /** True while it is away from its round, and then where it is. */
   sample(t: number, out: ScoutState, parked?: readonly Parked[]): boolean {
@@ -698,7 +707,9 @@ export class ScoutCompany {
     const b = this.here
     if (!this.sample(t, b)) tumblerPose(aresPlan, 0, t, world.ground, b)
     this.seen.x = rey.x; this.seen.z = rey.z
-    const pos = near(rey, b, world.size), apart = gap(pos, b)
+    const { pos, lip, foot } = this
+    pos.x = nearestImage(rey.x, b.x, world.size); pos.z = nearestImage(rey.z, b.z, world.size)
+    const apart = gap(pos, b)
     if (rey.onFoot && speed < 3 && apart <= SCOUT.arm && abs(rey.y - b.y) < 2.5 && claim?.event.cue !== COMPANY.goodbye && (!claim || t < claim.leave)) this.inviting = true
     this.gone = apart > SCOUT.lost ? this.gone + dt : 0
     if (this.pending) this.asking = undefined
@@ -731,7 +742,6 @@ export class ScoutCompany {
     const does = prior.parts[partAt(prior.parts, start)]
     if (walking && goesAlong(last.cue) && does.kind === 'roll' && start < does.start + does.go) return
     if (s.trot > 0 || (s.speed > 0 && s.tuck < 1) || (!walking && s.speed === 0 && s.tuck > 0)) return
-    const dune = duneLegs(aresPlan), foot = dune && { x: dune.down.bx, z: dune.down.bz }, lip = dune && { x: dune.down.ax, z: dune.down.az }
     const atDune = !!foot && !!lip && prior.count > 3 && min(gap(pos, foot), gap(pos, lip), gap(s, lip)) < SCOUT.dune
     if (!rey.onFoot || this.gone > SCOUT.lostFor ||
       start - prior.since > COMPANY_SECONDS - 62 || prior.count >= COMPANY_HOPS - 2 || (atDune && this.idle > 1.2 && t >= this.invite)) {
@@ -742,7 +752,7 @@ export class ScoutCompany {
       const runs = this.runs > 0
       // A stumble or a tight corner is no walk yet.
       if (runs && speed < SCOUT.running) return
-      const heading = going + this.turn * (start - t), will = onward(pos, vx, vz, this.turn, start - t, { x: 0, z: 0 }), { told } = this, since = start - last.start
+      const heading = going + this.turn * (start - t), will = onward(pos, vx, vz, this.turn, start - t, this.will), { told } = this, since = start - last.start
       const cue = runs ? COMPANY.run : COMPANY.follow
       // Still right: Rey goes on as they did when it was asked for.
       if (last.cue === cue && s.speed > 0 && !this.blocked && age < SCOUT.keeps &&
@@ -793,7 +803,7 @@ export class ScoutCompany {
     this.next = start - LEAD + .15
     if (cue !== COMPANY.goodbye && gap(at, this.aresPlan.site) > SCOUT.far) return
     // Whoever lists the vehicles writes over the list in every frame.
-    this.asking = this.plan(start, { id, vx, vz, turn: this.turn }, near(this.seen, this.here, this.world.size), parked.filter(car => car.id !== id).map(car => ({ ...car })), at, cue, heading, prior, stops)
+    this.asking = this.plan(start, { id, vx, vz, turn: this.turn }, near(this.seen, this.here, this.world.size), parked.filter(car => car.id !== id).map(car => ({ ...car })), { x: at.x, z: at.z }, cue, heading, prior, stops)
   }
 
   /** One try. What is in the way here may not be a little to one side, a moment later. */
@@ -856,9 +866,8 @@ export class ScoutCompany {
     best ??= haste ?? second
     if (!best) return
     // Somebody crosses the way to its lip just now. It stays with Rey a little longer and asks again.
-    const dune = duneLegs(aresPlan)
-    if (cue === COMPANY.goodbye && dune && prior && !overDune(best) && prior.leave - start > 2 &&
-      min(gap(at, { x: dune.down.bx, z: dune.down.bz }), gap(at, { x: dune.down.ax, z: dune.down.az })) < SCOUT.dune) return
+    const { lip, foot } = this
+    if (cue === COMPANY.goodbye && lip && foot && prior && !overDune(best) && prior.leave - start > 2 && min(gap(at, foot), gap(at, lip)) < SCOUT.dune) return
     // Too late for the others to hear it in time. A goodbye has the longest ways to look at, and no hurry: it asks further ahead.
     if (this.now > start - .15) { if (cue === COMPANY.goodbye) this.early = min(.9, this.early + .3); return }
     // Rey has stopped or turned meanwhile. The room knows them a moment late, and would refuse a place further off than that.
@@ -883,22 +892,25 @@ export class ScoutCompany {
   /** Nobody has built in the way, or shaped the ground there so that it could not roll, since the world was made. */
   private stillGood(parts: readonly Part[], after = -Infinity): boolean {
     const { world } = this
-    const good = (x: number, z: number) => (world.unbuilt?.(x, z, .5) ?? true) && world.now(x, z) > world.liquid(x, z)
-    return parts.every(part => {
-      if (part.end < after) return true
-      if (part.kind === 'trot') return good(part.x, part.z)
-      if (part.kind !== 'roll') return true
+    for (const part of parts) {
+      if (part.end < after) continue
+      if (part.kind === 'trot' && !this.good(part.x, part.z)) return false
+      if (part.kind !== 'roll') continue
       const { x, z, s } = part.path
       const gone = runMetres(part.run, max(0, after - part.start - part.go))
       for (let i = 0, last = world.now(x[0], z[0]); i < s.length && s[i] <= part.run.metres + .5; i++) {
         if (s[i] < gone) { last = world.now(x[i], z[i]); continue }
         const y = world.now(x[i], z[i])
         // As steep as the way was made is good enough. The dune is steeper than what it rolls over elsewhere.
-        if (!good(x[i], z[i]) || (i && abs(y - last) > .7 * hypot(x[i] - x[i - 1], z[i] - z[i - 1]) + .02)) return false
+        if (!this.good(x[i], z[i]) || (i && abs(y - last) > .7 * hypot(x[i] - x[i - 1], z[i] - z[i - 1]) + .02)) return false
         last = y
       }
-      return true
-    })
+    }
+    return true
+  }
+  private good(x: number, z: number): boolean {
+    const { world } = this
+    return (world.unbuilt?.(x, z, .5) ?? true) && world.now(x, z) > world.liquid(x, z)
   }
 
   /** It keeps off Rey, where they will both be, off every vehicle that stands, and off the other tumblers at home. Returns until when. */
