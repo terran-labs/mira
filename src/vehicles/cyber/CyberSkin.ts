@@ -400,6 +400,7 @@ export class CyberSkin implements BuggySkin {
   private lastHeadNight = NaN
   private lastHeadDrl = NaN
   private lastTail = -1
+  private splitTail = false
   private readonly lastBodyColor = RAW_STAINLESS.clone()
   private hasBodyColor = false
   private readonly unlistenWrap = params.onChange(id => {
@@ -577,6 +578,15 @@ export class CyberSkin implements BuggySkin {
     const groundY = -this.shape.ground
     const six = this.config === CYBER_CONFIG.leviathan
     const bodySrc = deltaScene ?? baseScene
+    // A truck with one rear lamp material still needs its old running light.
+    // Read the assembly even on a cache hit or a Vehicle Lab remount.
+    this.splitTail = false
+    baseScene.getObjectByName('Shared_RearLight')?.traverse(part => {
+      if (part instanceof T.Mesh && part.material.name === 'CyberRunningLamp') this.splitTail = true
+    })
+    const braking = Math.floor(this.lastTail / 1000) === 2
+    this.lastTail = -1
+    this.setLights(braking, this.lastHead ?? false, this.lastHeadNight)
 
     baseScene.updateMatrixWorld(true)
     if (deltaScene) deltaScene.updateMatrixWorld(true)
@@ -1204,13 +1214,13 @@ export class CyberSkin implements BuggySkin {
     const tailKey = mode * 1000 + tailDark + (headlights ? 200 : 0)
     if (tailKey !== this.lastTail) {
       this.lastTail = tailKey
-      if (this.config === CYBER_CONFIG.standard) {
-        this.tail.emissive.set(0xff1608).multiplyScalar(braking ? 16.0 : headlights ? 6.8 * (0.3 + 0.7 * dark) : 0.4)
-      } else {
-        // The tall stops and short centre lens flare together. The thin
-        // running blade and side markers stay below the bloom threshold.
-        this.tail.emissive.set(0xff0008).multiplyScalar(braking ? 12 : headlights ? 0.22 : 0.04)
+      if (this.splitTail) {
+        // Only the tall corner lenses and the short center stop lamp flare.
+        // Keep the long running blade visible and expose the dark gaps.
+        this.tail.emissive.set(0xff0008).multiplyScalar(braking ? 18 : headlights ? 0.22 : 0.04)
         this.running.emissive.set(0xff0208).multiplyScalar(headlights ? 0.4 + 0.4 * dark : 0.18)
+      } else {
+        this.tail.emissive.set(0xff1608).multiplyScalar(braking ? 16.0 : headlights ? 6.8 * (0.3 + 0.7 * dark) : 0.4)
       }
       this.amber.emissive.set(0xff7808).multiplyScalar(headlights ? 1.0 * (0.35 + 0.65 * dark) : 0)
     }
