@@ -36,6 +36,7 @@ import { forEachWildlife, wildlifeSourceCount } from '../../src/world/wildlifeRe
 import { wildlifeMarkSourceCount } from '../../src/world/wildlifeMarks'
 import { wrapCoord } from '../../shared/wrap'
 import { sharedTerrain } from './sharedTerrain'
+import { wildlifeHorn } from '../../src/world/creatureSounds'
 
 const mire = PLANETS.find(p => p.id === 'swamp')!
 const settings = settingsForRecipe(mire)
@@ -68,6 +69,33 @@ function bones(family: MireFamily) {
   return result
 }
 const registrations = () => [wildlifeSourceCount(),wildlifeMarkSourceCount(),disturbanceListeners()]
+
+it('a horn perks the capybara ears and lifts a heron wing without changing either route', () => {
+  params.set(worldSeaKind.def.id,1)
+  const {family} = build(new HeightSampler(sharedTerrain(373048,settings)), true)
+  try {
+    const start = 1800000000 - family.plan!.offset + 8
+    let now = start + 1.4
+    setDayClock(() => now)
+    family.update(1)
+    const capy = family.roots[0], bird = family.roots.find(r => r.name === 'Wading heron')!
+    const ear = capy.getObjectByName('left ear')!
+    const wing = bird.getObjectByProperty('name', 'mantle')!.children.find(o => o.name.startsWith('shoulder'))!
+    const rest = [ear.quaternion.clone(), wing.quaternion.clone()]
+    const places = [capy.position.clone(), bird.position.clone()]
+    now = start
+    family.update(2)
+    wildlifeHorn(capy.position)
+    wildlifeHorn(bird.position)
+    family.update(3)
+    now = start + 1.4
+    family.update(4)
+    expect(capy.position).toEqual(places[0])
+    expect(bird.position).toEqual(places[1])
+    expect(ear.quaternion.equals(rest[0])).toBe(false)
+    expect(wing.quaternion.equals(rest[1])).toBe(false)
+  } finally { family.dispose() }
+})
 
 it.each([373048,1,4242,90210])('keeps the Mire family in step on safe ground through a full round, seed %i',seed => {
   params.set(worldSeaKind.def.id,1)

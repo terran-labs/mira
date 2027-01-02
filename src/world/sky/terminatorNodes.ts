@@ -26,7 +26,6 @@ import { caveInside, caveMinimumRadiance, caveSkySample, keyIsSkyU } from '../te
 import { CAVE_FOG_FAR, CAVE_FOG_NEAR, CAVE_MIN_EDGE, CAVE_SUN_FULL, CAVE_SUN_GONE } from '../terrain/caves/skyAccessParams'
 import { dimGainHere, dimMinimumLight, followsDimLight, moonlitPaint } from './dimLightNodes'
 import { isSelfLit } from './selfLit'
-import { resolvedQualityProfile } from '../../core/quality'
 
 type N = any // TSL node
 
@@ -442,6 +441,11 @@ function caveAccessHere(builder: NodeBuilder, world: N): N {
   return caveSampleHere(builder, world).x
 }
 
+// Outdoor shadows deliberately leave some direct light even behind solid rock (#1456).
+// Limit that light by passage distance too. At mouths and skylights the full sun
+// still reaches the shadow map, which resolves the shape of the opening.
+const caveSun = (sample: N): N => smoothstep(CAVE_SUN_GONE, CAVE_SUN_FULL, sample.x)
+
 // Without a roof shadow map (including phones), admit the key only at
 // open cells. The existing sample's y is negative metres to an opening.
 // The hemisphere and reflections keep their gradual passage falloff (#1857).
@@ -507,10 +511,13 @@ class TerminatorSunLightNode extends DirectionalLightNode {
     // The plain colour, and the shadow three multiplied into it (or none).
     const plain = self.baseColorNode ?? self.colorNode
     const shadowed = self.colorNode !== plain
-    if (!builder || (shadowed && self.shadowNode === null)) {
-      const keyed = builder ? base.lightColor.mul(mix(float(1), openToMoon(caveSampleHere(builder, litWorld(builder))), keyIsSkyU)) : base.lightColor
-      const share = builder ? sunOnWall(builder, this.viewDirNode) : null
-      return { lightDirection: this.viewDirNode, lightColor: builder ? inDimLight(builder, share ? keyed.mul(share) : keyed) : keyed }
+    if (!builder) return { lightDirection: this.viewDirNode, lightColor: base.lightColor }
+    const world = litWorld(builder)
+    const cave = caveSampleHere(builder, world)
+    if (shadowed && self.shadowNode === null) {
+      const keyed = base.lightColor.mul(mix(caveSun(cave), openToMoon(cave), keyIsSkyU))
+      const share = sunOnWall(builder, this.viewDirNode)
+      return { lightDirection: this.viewDirNode, lightColor: inDimLight(builder, share ? keyed.mul(share) : keyed) }
     }
     // #640: a render context with its own shadow lookup (the contact-shadow pass at Cinematic and
     // Ultra) used to make this light fall back to three's single sun. Its lookup is composed with the
@@ -518,7 +525,6 @@ class TerminatorSunLightNode extends DirectionalLightNode {
     const { shadow, shadowLight } = builder.context as { shadow?: N; shadowLight?: unknown }
     const contact = shadow && shadowLight === this.light ? shadow : null
     const withShadow = (colour: N) => contact ? colour.mul(self.shadowNode).mul(contact) : colour.mul(self.shadowNode)
-    const world = litWorld(builder)
     const { frame: termFrame, terms } = getSharedTerminator(builder, world)
     const direction = Fn(() => {
       const out = vec3(this.viewDirNode).toVar()
@@ -543,20 +549,13 @@ class TerminatorSunLightNode extends DirectionalLightNode {
       })
       return out
     })()
-    const cave = caveSampleHere(builder, world)
     const maps = (this.light as DirectionalLight | null)?.shadow as { shadowNode?: { enabled?: N } } | undefined
     const roofMaps = shadowed && maps?.shadowNode?.enabled
-    // On phones cave rock casts no shadow (Caverns.ts). On computers the quality level switches the shadows by a number.
-    const rockCasts = resolvedQualityProfile() !== 'mobile' && roofMaps
     const colour = Fn(() => {
       const out = vec3(plain).toVar()
       If(terminatorOn, () => { out.assign(lightFromSoftNear(terms.z, terms.y)) })
-      // Where the rock throws its shadow, that resolves angled shafts through a mouth or skylight. Everywhere else the
-      // distance to an opening stands in for it (caveSunShare, #1028), or the noon sun lights a car deep in a cave (#1551).
-      const fade = smoothstep(float(CAVE_SUN_GONE), float(CAVE_SUN_FULL), cave.x)
-      const sun = rockCasts ? select(rockCasts, float(1), fade) : fade
       const moon = roofMaps ? select(roofMaps, cave.x, openToMoon(cave)) : openToMoon(cave)
-      return out.mul(mix(sun, moon, keyIsSkyU))
+      return out.mul(mix(caveSun(cave), moon, keyIsSkyU))
     })()
     const dirVar = direction.toVar()
     const onWall = sunOnWall(builder, dirVar)?.toVar() ?? null
