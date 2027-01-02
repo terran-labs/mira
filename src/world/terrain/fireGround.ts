@@ -29,10 +29,13 @@ function fireEarth(floor: FireFloor, soil: GroundNode, slope: GroundNode,
       const swale = sin(at.xz.dot(vec2(.122, .29)).add(drift.mul(2)).add(mid.mul(2.1))).toVar()
       const stain = drift.mul(.25).add(swale.mul(.21)).add(big.mul(.52)).add(mid.mul(.36)).toVar()
       const fleck = fine.mul(grain).toVar()
-      const rust = smoothstep(.38, .78, stain.add(fleck.mul(.26)))
-      const earth = mix(vec3(...fireGroundLook.colour[2]), vec3(.059, .028, .016), rust).mul(.57).toVar()
+      // Warm the loose earth before mixing in cliff strata. Wheel dust
+      // keeps the dry pack colour and the glass keeps its own response.
+      const crumb = smoothstep(.26, .73, stain.add(fleck.mul(.34)))
+      const humus = vec3(...fireGroundLook.colour[2]).mul(vec3(1.46, 1.33, 1.2))
+      const earth = mix(humus, vec3(.076, .036, .021), crumb).toVar()
       const leaves = smoothstep(.17, .54, fleck.add(mid.mul(.15))).mul(litter).mul(grain)
-      earth.assign(mix(earth, vec3(.122, .094, .049), leaves))
+      earth.assign(mix(earth, vec3(.153, .115, .068), leaves))
 
       // About 35 degrees. Filter the ash and coal lines by the footprint
       // in metres so they thin away instead of flickering on distant cliffs.
@@ -59,11 +62,11 @@ function fireEarth(floor: FireFloor, soil: GroundNode, slope: GroundNode,
         layer.assign(mix(layer, vec3(.008, .007, .009), strip(.21, fold.mul(-.014).add(.036))))
         earth.assign(mix(earth, layer, face.mul(bedStrength).mul(gully.oneMinus())))
       })
-      // Keep the broad light and shadow on the soil after the clods
-      // disappear. Use the existing 11 m noise and cavity at both LODs.
-      const wet = smoothstep(.04, .48, hollow.add(mid.mul(.52))).toVar()
-      const driftBank = smoothstep(.02, .35, hollow.negate().sub(mid.mul(.41)))
-        .mul(smoothstep(-.22, .31, mid.add(big.mul(.38)).add(fine.mul(.17))))
+      // Read the same patches under the wheels and from the ridge. The
+      // middle noise field breaks up damp lows and dry litter on their rims.
+      const wet = smoothstep(.04, .44, hollow.sub(mid.mul(.36))).toVar()
+      const driftBank = smoothstep(-.08, .25, mid.mul(.37).sub(hollow))
+        .mul(smoothstep(.03, .38, mid.sub(big.mul(.32)).add(fleck.mul(.24))))
       // Let the channels run downhill. Where the bank falls along X,
       // vary the channel across Z. Bend it around the buried beds.
       const across = floor.normal.zx.mul(floor.normal.zx)
@@ -71,10 +74,10 @@ function fireEarth(floor: FireFloor, soil: GroundNode, slope: GroundNode,
       const cuts = sin(at.xz.mul(vec2(.68, .57)).add(bend).add(swale.mul(.55)))
       const lines = smoothstep(vec2(.74), vec2(.985), cuts).dot(across)
         .mul(smoothstep(-.13, .29, mid.add(hollow))).mul(3).min(1)
-      const distanceDetail = smoothstep(15, 48, distance).mul(smoothstep(1.4, 5, foot).oneMinus())
-      const tone = mid.mul(.4).sub(wet.mul(.18)).sub(lines.mul(.22)).clamp(-.24, .18)
-      const litterDrift = vec3(.24, .21, .16).mul(driftBank)
-      earth.mulAssign(litterDrift.add(tone).clamp(-.24, .24).mul(distanceDetail).add(1))
+      const resolved = smoothstep(1.4, 5, foot).oneMinus()
+      const tone = mid.mul(.27).sub(wet.mul(.3)).sub(lines.mul(.22))
+      const litterDrift = vec3(.22, .29, .32).mul(driftBank)
+      earth.mulAssign(litterDrift.add(tone).clamp(-.34, .37).mul(resolved).add(1))
       earth.mulAssign(stain.mul(.34).add(1).mul(shade.mul(.08).add(1.2)))
       out.assign(vec4(earth, grain))
     })
