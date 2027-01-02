@@ -4,7 +4,7 @@
 
 Coordinator, Triage, Integrator and Release Operator first read `.claude/skills/mira-pico-factory/SKILL.md` from the target revision.
 Reload after handoff or restart. Stop and report if missing.
-Roll `mira-live` fast when features verify or beta ships (no full-suite wait): require `typecheck`, `check:rules`, affected tests and visual/handling review (no uninspected WIP); carry `.runtime/mira-live-manifest.json`, pass `node tools/preview-nonregression.mjs --prev <sha> --next HEAD` (no silent drops), refresh `publish_artifact` and post a 4-section Preview Question Card (`ops/PROTOCOL.md` section 6).
+Roll `mira-live` fast when features verify or beta ships (no full-suite wait): require `typecheck`, `check:rules`, affected tests and visual/handling review (no uninspected WIP); carry `.runtime/mira-live-manifest.json`, pass `node tools/preview-nonregression.mjs --prev <sha> --next HEAD` (no silent drops, 48h unpushed branch audit, tree assertions), refresh `publish_artifact` and post a 4-section Preview Question Card (`ops/PROTOCOL.md` section 6).
 
 ## Shared rules
 

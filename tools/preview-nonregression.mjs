@@ -2,16 +2,25 @@
 /**
  * Mechanical non-regression gate and manifest writer for rolling `mira-live` previews.
  *
- * Ensures no commit or feature present in `<prev-ref>` silently disappears from `<next-ref>`.
- * Every non-merge commit in `<next-ref>..<prev-ref>` must be either:
- *   1. An ancestor of `<next-ref>` (carried forward cleanly),
- *   2. Superseded by a verified ancestor commit on the same issue/PR/branch in `--manifest`, or
- *   3. Explicitly acknowledged via `--allow-drop <issueOrSha>:<non-empty-reason>`.
+ * Enforces three mechanical guarantees before any `mira-live` build or swap:
+ *   1. Carry-forward diff (`<next-ref>..<prev-ref>`): every non-merge commit in `<prev-ref>`
+ *      must be an ancestor of `<next-ref>`, superseded by a verified ancestor commit on the
+ *      same issue/PR/branch in `--manifest`, or explicitly acknowledged via
+ *      `--allow-drop <issueOrSha>:<non-empty-reason>`.
+ *   2. Unpushed Local Work Audit: scans local `refs/heads/feat/*` and `refs/heads/fix/*`
+ *      updated within the last 48 hours (configurable via `--local-window-hours`) that have
+ *      no upstream tracking branch or are ahead of origin; fails with exit 1 unless each
+ *      active branch is merged into `<next-ref>` or explicitly accounted for in
+ *      `manifest.held` or `manifest.ignoredLocal`.
+ *   3. Manifest tree assertions: verifies optional `verifyFiles` and `verifyPatterns` on
+ *      manifest entries directly against `<next-ref>`'s Git tree so key visual or logic
+ *      replacements are proven present in the target tree.
  *
  * Usage:
  *   node tools/preview-nonregression.mjs --prev <prev-ref> --next <next-ref> \
  *     [--manifest <path>] [--allow-drop <issueOrSha>:<reason> ...] \
- *     [--write-manifest <path>] [--name <label>] [--base <base-ref>] [--repo <dir>]
+ *     [--local-window-hours <hours>] [--write-manifest <path>] \
+ *     [--name <label>] [--base <base-ref>] [--repo <dir>]
  */
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -19,8 +28,14 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 
+const DEFAULT_LOCAL_WINDOW_HOURS = 48
+
 function git(cwd, ...args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+}
+
+function gitRaw(cwd, ...args) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
 }
 
 export function resolveCommit(cwd, ref, label = ref) {
@@ -29,6 +44,14 @@ export function resolveCommit(cwd, ref, label = ref) {
     return git(cwd, 'rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`)
   } catch {
     throw Error(`Unable to resolve Git commit for ${label}: ${ref}`)
+  }
+}
+
+function tryResolveCommit(cwd, ref) {
+  try {
+    return git(cwd, 'rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`)
+  } catch {
+    return null
   }
 }
 
@@ -45,6 +68,26 @@ export function isAncestor(cwd, ancestor, descendant) {
   }
 }
 
+function treeFileExists(cwd, commitSha, relPath) {
+  try {
+    execFileSync('git', ['cat-file', '-e', `${commitSha}:${relPath}`], {
+      cwd,
+      stdio: ['ignore', 'ignore', 'ignore'],
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
+function readTreeFile(cwd, commitSha, relPath) {
+  try {
+    return gitRaw(cwd, 'show', `${commitSha}:${relPath}`)
+  } catch {
+    return null
+  }
+}
+
 export function extractIssueNumbers(text) {
   if (typeof text !== 'string' || !text) return []
   const seen = new Set()
@@ -53,6 +96,14 @@ export function extractIssueNumbers(text) {
     if (Number.isSafeInteger(id)) seen.add(id)
   }
   return [...seen].sort((a, b) => a - b)
+}
+
+export function extractBranchIssueNumber(branch) {
+  if (typeof branch !== 'string' || !branch) return null
+  const match = /(?:^|\/)(?:feat|fix)\/([1-9]\d*)(?:$|[-_/])/.exec(branch)
+  if (!match) return null
+  const id = Number(match[1])
+  return Number.isSafeInteger(id) ? id : null
 }
 
 export function parseAllowDrop(raw) {
@@ -103,6 +154,91 @@ function normalizePositiveInt(value, field) {
   throw Error(`Invalid ${field}: expected positive integer`)
 }
 
+function normalizeRepoPath(value, field) {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw Error(`Invalid ${field}: expected non-empty repo-relative path`)
+  }
+  const clean = value.trim().replace(/^\.\//, '')
+  if (clean.startsWith('/') || clean.split('/').includes('..')) {
+    throw Error(`Invalid ${field} "${value}": must be a clean repo-relative path`)
+  }
+  return clean
+}
+
+function normalizeVerifyFiles(value, field) {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) throw Error(`Invalid ${field}: expected array of file paths`)
+  return value.map((p, idx) => normalizeRepoPath(p, `${field}[${idx}]`))
+}
+
+function normalizeVerifyPatterns(value, field) {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) throw Error(`Invalid ${field}: expected array of pattern assertions`)
+  return value.map((item, idx) => {
+    const itemField = `${field}[${idx}]`
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw Error(`Invalid ${itemField}: expected object { file, pattern|regex|notPattern|notRegex }`)
+    }
+    const file = normalizeRepoPath(item.file, `${itemField}.file`)
+    const pattern = item.pattern !== undefined ? String(item.pattern) : null
+    const regex = item.regex !== undefined ? String(item.regex) : null
+    const notPattern = item.notPattern !== undefined ? String(item.notPattern) : null
+    const notRegex = item.notRegex !== undefined ? String(item.notRegex) : null
+    const flags = item.flags !== undefined ? String(item.flags) : ''
+    if (pattern !== null && !pattern) throw Error(`Invalid ${itemField}.pattern: must be non-empty`)
+    if (regex !== null && !regex) throw Error(`Invalid ${itemField}.regex: must be non-empty`)
+    if (notPattern !== null && !notPattern) throw Error(`Invalid ${itemField}.notPattern: must be non-empty`)
+    if (notRegex !== null && !notRegex) throw Error(`Invalid ${itemField}.notRegex: must be non-empty`)
+    if (pattern === null && regex === null && notPattern === null && notRegex === null) {
+      throw Error(`Invalid ${itemField}: specify at least one of pattern, regex, notPattern, or notRegex`)
+    }
+    if (regex !== null) new RegExp(regex, flags)
+    if (notRegex !== null) new RegExp(notRegex, flags)
+    const out = { file }
+    if (pattern !== null) out.pattern = pattern
+    if (regex !== null) out.regex = regex
+    if (notPattern !== null) out.notPattern = notPattern
+    if (notRegex !== null) out.notRegex = notRegex
+    if (flags) out.flags = flags
+    return out
+  })
+}
+
+function normalizeLocalAccountingList(value, field, requireReason) {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) throw Error(`Invalid ${field}: expected array`)
+  return value.map((item, idx) => {
+    const itemField = `${field}[${idx}]`
+    if (typeof item === 'number' && Number.isSafeInteger(item) && item >= 1) {
+      if (requireReason) throw Error(`Invalid ${itemField}: ${field} entries require a non-empty reason`)
+      return { issue: item, branch: null, sha: null, reason: field, raw: item }
+    }
+    if (typeof item === 'string' && item.trim()) {
+      if (requireReason) throw Error(`Invalid ${itemField}: ${field} entries require a non-empty reason`)
+      const text = item.trim()
+      const stripped = text.startsWith('#') ? text.slice(1) : text
+      if (/^[1-9]\d*$/.test(stripped)) {
+        return { issue: Number(stripped), branch: null, sha: null, reason: field, raw: item }
+      }
+      return { issue: extractBranchIssueNumber(text), branch: text, sha: null, reason: field, raw: item }
+    }
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw Error(`Invalid ${itemField}: expected object { branch?, issue?, sha?, reason }`)
+    }
+    const issue = normalizePositiveInt(item.issue, `${itemField}.issue`)
+    const branch = typeof item.branch === 'string' && item.branch.trim() ? item.branch.trim() : null
+    const sha = typeof item.sha === 'string' && item.sha.trim() ? item.sha.trim().toLowerCase() : null
+    const reason = typeof item.reason === 'string' && item.reason.trim() ? item.reason.trim() : null
+    if (issue === null && branch === null && sha === null) {
+      throw Error(`Invalid ${itemField}: specify at least one of branch, issue, or sha`)
+    }
+    if (requireReason && !reason) {
+      throw Error(`Invalid ${itemField}.reason: must be non-empty`)
+    }
+    return { issue, branch, sha, reason: reason ?? field, raw: item }
+  })
+}
+
 function loadManifest(cwd, manifestPath, prevSha, nextSha) {
   let raw
   try {
@@ -143,8 +279,10 @@ function loadManifest(cwd, manifestPath, prevSha, nextSha) {
     const replaces = typeof entry.prevSha === 'string' && entry.prevSha.trim()
       ? entry.prevSha.trim().toLowerCase()
       : null
+    const verifyFiles = normalizeVerifyFiles(entry.verifyFiles, `features[${i}].verifyFiles`)
+    const verifyPatterns = normalizeVerifyPatterns(entry.verifyPatterns, `features[${i}].verifyPatterns`)
 
-    const normalized = { issue, pr, branch, sha: resolvedSha, status, replaces }
+    const normalized = { issue, pr, branch, sha: resolvedSha, status, replaces, verifyFiles, verifyPatterns }
 
     if (isAncestor(cwd, resolvedSha, nextSha)) {
       activeFeatures.push(normalized)
@@ -162,6 +300,9 @@ function loadManifest(cwd, manifestPath, prevSha, nextSha) {
     }
   }
 
+  const held = normalizeLocalAccountingList(raw.held, 'manifest.held', true)
+  const ignoredLocal = normalizeLocalAccountingList(raw.ignoredLocal, 'manifest.ignoredLocal', false)
+
   return {
     raw,
     isPrevManifest,
@@ -171,7 +312,207 @@ function loadManifest(cwd, manifestPath, prevSha, nextSha) {
     activeByBranch,
     prevMetaBySha,
     prevOnlyFeatures,
+    held,
+    ignoredLocal,
   }
+}
+
+function matchLocalAccounting(entries, branch, sha, issues) {
+  const lowerBranch = branch.toLowerCase()
+  const lowerSha = sha.toLowerCase()
+  for (const entry of entries) {
+    if (entry.branch && entry.branch.toLowerCase() === lowerBranch) return entry
+    if (entry.sha && lowerSha.startsWith(entry.sha)) return entry
+    if (entry.issue !== null && issues.includes(entry.issue)) return entry
+  }
+  return null
+}
+
+export function auditUnpushedLocalBranches(cwd, nextSha, manifest, options = {}) {
+  const windowHours = options.localWindowHours ?? DEFAULT_LOCAL_WINDOW_HOURS
+  if (!Number.isFinite(windowHours) || windowHours < 0) {
+    throw Error(`Invalid --local-window-hours: expected non-negative number`)
+  }
+  const nowUnix = Math.floor((options.nowMs ?? Date.now()) / 1000)
+  const cutoffUnix = nowUnix - Math.round(windowHours * 3600)
+
+  const out = git(
+    cwd,
+    'for-each-ref',
+    '--format=%(refname:short)%x09%(objectname)%x09%(committerdate:unix)%x09%(upstream:short)%x09%(contents:subject)',
+    'refs/heads/feat',
+    'refs/heads/fix',
+  )
+  if (!out) return { windowHours, entries: [], unaccounted: [] }
+
+  const entries = []
+  const unaccounted = []
+
+  for (const line of out.split('\n').filter(Boolean)) {
+    const parts = line.split('\t')
+    const branch = parts[0] ?? ''
+    const sha = parts[1] ?? ''
+    const committerUnix = Number(parts[2] ?? '0')
+    const upstreamShort = (parts[3] ?? '').trim()
+    const subject = parts.slice(4).join('\t')
+
+    if (!branch || !sha || !Number.isFinite(committerUnix)) continue
+    if (committerUnix < cutoffUnix) continue
+
+    let pushState = null
+    if (upstreamShort) {
+      if (tryResolveCommit(cwd, upstreamShort)) {
+        const ahead = Number(git(cwd, 'rev-list', '--count', `${upstreamShort}..${sha}`))
+        if (ahead === 0) continue
+        pushState = `ahead of ${upstreamShort} (+${ahead})`
+      } else {
+        pushState = `upstream gone (${upstreamShort})`
+      }
+    } else {
+      const originRef = `refs/remotes/origin/${branch}`
+      if (tryResolveCommit(cwd, originRef)) {
+        const ahead = Number(git(cwd, 'rev-list', '--count', `${originRef}..${sha}`))
+        if (ahead === 0) continue
+        pushState = `ahead of origin/${branch} (+${ahead})`
+      } else {
+        pushState = 'no upstream'
+      }
+    }
+
+    const issueSet = new Set(extractIssueNumbers(subject))
+    const branchIssue = extractBranchIssueNumber(branch)
+    if (branchIssue !== null) issueSet.add(branchIssue)
+    const issues = [...issueSet].sort((a, b) => a - b)
+
+    if (isAncestor(cwd, sha, nextSha)) {
+      entries.push({
+        branch,
+        sha,
+        shortSha: sha.slice(0, 9),
+        issues,
+        pushState,
+        subject,
+        status: 'merged',
+        note: 'merged into --next',
+      })
+      continue
+    }
+
+    const heldMatch = manifest ? matchLocalAccounting(manifest.held, branch, sha, issues) : null
+    if (heldMatch) {
+      entries.push({
+        branch,
+        sha,
+        shortSha: sha.slice(0, 9),
+        issues,
+        pushState,
+        subject,
+        status: 'held',
+        note: `held: ${heldMatch.reason}`,
+      })
+      continue
+    }
+
+    const ignoredMatch = manifest ? matchLocalAccounting(manifest.ignoredLocal, branch, sha, issues) : null
+    if (ignoredMatch) {
+      entries.push({
+        branch,
+        sha,
+        shortSha: sha.slice(0, 9),
+        issues,
+        pushState,
+        subject,
+        status: 'ignored',
+        note: `ignoredLocal: ${ignoredMatch.reason}`,
+      })
+      continue
+    }
+
+    const entry = {
+      branch,
+      sha,
+      shortSha: sha.slice(0, 9),
+      issues,
+      pushState,
+      subject,
+      status: 'unaccounted',
+      note: 'not merged into --next and absent from manifest.held / manifest.ignoredLocal',
+    }
+    entries.push(entry)
+    unaccounted.push(entry)
+  }
+
+  return { windowHours, entries, unaccounted }
+}
+
+export function verifyManifestAssertions(cwd, nextSha, manifest) {
+  if (!manifest) return { checked: 0, failures: [] }
+  let checked = 0
+  const failures = []
+
+  for (const feature of manifest.activeFeatures) {
+    const label = feature.issue !== null ? `#${feature.issue}` : (feature.branch ?? feature.sha.slice(0, 9))
+
+    for (const filePath of feature.verifyFiles) {
+      checked += 1
+      if (!treeFileExists(cwd, nextSha, filePath)) {
+        failures.push({
+          label,
+          file: filePath,
+          detail: `required file missing in --next (${nextSha.slice(0, 9)})`,
+        })
+      }
+    }
+
+    for (const rule of feature.verifyPatterns) {
+      checked += 1
+      const content = readTreeFile(cwd, nextSha, rule.file)
+      if (content === null) {
+        failures.push({
+          label,
+          file: rule.file,
+          detail: `file missing in --next (${nextSha.slice(0, 9)})`,
+        })
+        continue
+      }
+      if (rule.pattern !== undefined && !content.includes(rule.pattern)) {
+        failures.push({
+          label,
+          file: rule.file,
+          detail: `missing required pattern ${JSON.stringify(rule.pattern)}`,
+        })
+      }
+      if (rule.regex !== undefined) {
+        const re = new RegExp(rule.regex, rule.flags ?? '')
+        if (!re.test(content)) {
+          failures.push({
+            label,
+            file: rule.file,
+            detail: `missing required regex /${rule.regex}/${rule.flags ?? ''}`,
+          })
+        }
+      }
+      if (rule.notPattern !== undefined && content.includes(rule.notPattern)) {
+        failures.push({
+          label,
+          file: rule.file,
+          detail: `forbidden pattern still present ${JSON.stringify(rule.notPattern)}`,
+        })
+      }
+      if (rule.notRegex !== undefined) {
+        const re = new RegExp(rule.notRegex, rule.flags ?? '')
+        if (re.test(content)) {
+          failures.push({
+            label,
+            file: rule.file,
+            detail: `forbidden regex still matches /${rule.notRegex}/${rule.flags ?? ''}`,
+          })
+        }
+      }
+    }
+  }
+
+  return { checked, failures }
 }
 
 function formatDroppedTable(dropped, prevShort, nextShort) {
@@ -194,6 +535,50 @@ function formatDroppedTable(dropped, prevShort, nextShort) {
     '',
     'Carry every commit forward into --next, record a verified superseding tip in --manifest, or pass --allow-drop <issueOrSha>:<reason>.',
   ].join('\n')
+}
+
+export function formatLocalAuditSection(localAudit) {
+  const lines = [`=== Unpushed Local Work Audit (last ${localAudit.windowHours}h) ===`]
+  if (!localAudit.entries.length) {
+    lines.push('No unpushed or ahead local feat/* or fix/* branches found.')
+    return lines.join('\n')
+  }
+  const rows = localAudit.entries.map((e) => ({
+    status: e.status.toUpperCase(),
+    branch: e.branch,
+    sha: e.shortSha,
+    issues: e.issues.length ? e.issues.map((n) => `#${n}`).join(', ') : '(none)',
+    state: e.pushState,
+    note: e.note,
+  }))
+  const statusW = Math.max('STATUS'.length, ...rows.map((r) => r.status.length))
+  const branchW = Math.max('BRANCH'.length, ...rows.map((r) => r.branch.length))
+  const shaW = Math.max('SHA'.length, ...rows.map((r) => r.sha.length))
+  const issueW = Math.max('ISSUES'.length, ...rows.map((r) => r.issues.length))
+  const stateW = Math.max('PUSH STATE'.length, ...rows.map((r) => r.state.length))
+  lines.push(
+    `${'STATUS'.padEnd(statusW)}  ${'BRANCH'.padEnd(branchW)}  ${'SHA'.padEnd(shaW)}  ${'ISSUES'.padEnd(issueW)}  ${'PUSH STATE'.padEnd(stateW)}  NOTE`,
+  )
+  lines.push(
+    `${'-'.repeat(statusW)}  ${'-'.repeat(branchW)}  ${'-'.repeat(shaW)}  ${'-'.repeat(issueW)}  ${'-'.repeat(stateW)}  ${'-'.repeat(30)}`,
+  )
+  for (const r of rows) {
+    lines.push(
+      `${r.status.padEnd(statusW)}  ${r.branch.padEnd(branchW)}  ${r.sha.padEnd(shaW)}  ${r.issues.padEnd(issueW)}  ${r.state.padEnd(stateW)}  ${r.note}`,
+    )
+  }
+  return lines.join('\n')
+}
+
+function formatAssertionFailures(failures) {
+  const lines = [
+    `MANIFEST TREE ASSERTION GATE FAILED: ${failures.length} assertion(s) failed in --next.`,
+    '',
+  ]
+  for (const f of failures) {
+    lines.push(`- ${f.label}  ${f.file}: ${f.detail}`)
+  }
+  return lines.join('\n')
 }
 
 function deriveFeaturesFromRange(cwd, baseSha, prevSha, nextSha) {
@@ -273,7 +658,7 @@ export function checkPreviewNonRegression(options) {
     dropped.push({ ...commit, issues, branch: meta?.branch ?? null })
   }
 
-  // Also guard any previous-manifest feature whose tip was a merge commit (not returned by --no-merges).
+  // Guard any previous-manifest feature whose tip was a merge commit (not returned by --no-merges).
   if (manifest?.prevOnlyFeatures.length) {
     for (const feature of manifest.prevOnlyFeatures) {
       if (seenShas.has(feature.sha)) continue
@@ -301,10 +686,29 @@ export function checkPreviewNonRegression(options) {
     }
   }
 
+  const localAudit = auditUnpushedLocalBranches(cwd, nextSha, manifest, {
+    localWindowHours: options.localWindowHours,
+    nowMs: options.nowMs,
+  })
+  const assertions = verifyManifestAssertions(cwd, nextSha, manifest)
+
   const prevShort = prevSha.slice(0, 9)
   const nextShort = nextSha.slice(0, 9)
+  const errorSections = []
 
   if (dropped.length > 0) {
+    errorSections.push(formatDroppedTable(dropped, prevShort, nextShort))
+  }
+  if (localAudit.unaccounted.length > 0) {
+    errorSections.push(
+      `UNPUSHED LOCAL WORK GATE FAILED: ${localAudit.unaccounted.length} active local feat/* or fix/* branch(es) from the last ${localAudit.windowHours}h are neither merged into ${nextShort} nor accounted for in manifest.held / manifest.ignoredLocal.`,
+    )
+  }
+  if (assertions.failures.length > 0) {
+    errorSections.push(formatAssertionFailures(assertions.failures))
+  }
+
+  if (errorSections.length > 0) {
     return {
       ok: false,
       prevSha,
@@ -313,7 +717,9 @@ export function checkPreviewNonRegression(options) {
       superseded,
       allowed,
       dropped,
-      errorReport: formatDroppedTable(dropped, prevShort, nextShort),
+      localAudit,
+      assertions,
+      errorReport: errorSections.join('\n\n'),
     }
   }
 
@@ -333,7 +739,12 @@ export function checkPreviewNonRegression(options) {
     }
 
     const features = manifest?.activeFeatures.length
-      ? manifest.activeFeatures.map(({ issue, pr, branch, sha, status }) => ({ issue, pr, branch, sha, status }))
+      ? manifest.activeFeatures.map((f) => {
+        const row = { issue: f.issue, pr: f.pr, branch: f.branch, sha: f.sha, status: f.status }
+        if (f.verifyFiles.length) row.verifyFiles = f.verifyFiles
+        if (f.verifyPatterns.length) row.verifyPatterns = f.verifyPatterns
+        return row
+      })
       : deriveFeaturesFromRange(cwd, baseSha, prevSha, nextSha)
 
     const dedupDropped = []
@@ -353,6 +764,8 @@ export function checkPreviewNonRegression(options) {
       features,
       dropped: dedupDropped,
     }
+    if (manifest?.raw?.held !== undefined) writtenManifest.held = manifest.raw.held
+    if (manifest?.raw?.ignoredLocal !== undefined) writtenManifest.ignoredLocal = manifest.raw.ignoredLocal
 
     const outPath = resolve(cwd, options.writeManifest)
     mkdirSync(dirname(outPath), { recursive: true })
@@ -367,6 +780,8 @@ export function checkPreviewNonRegression(options) {
     superseded,
     allowed,
     dropped: [],
+    localAudit,
+    assertions,
     writtenManifest,
   }
 }
@@ -379,6 +794,7 @@ function main(argv = process.argv.slice(2)) {
       next: { type: 'string' },
       manifest: { type: 'string' },
       'allow-drop': { type: 'string', multiple: true },
+      'local-window-hours': { type: 'string' },
       'write-manifest': { type: 'string' },
       name: { type: 'string' },
       base: { type: 'string' },
@@ -388,15 +804,20 @@ function main(argv = process.argv.slice(2)) {
 
   if (!values.prev || !values.next) {
     throw Error(
-      'Required: --prev <prev-ref> --next <next-ref> [--manifest <path>] [--allow-drop <issueOrSha>:<reason> ...] [--write-manifest <path>]',
+      'Required: --prev <prev-ref> --next <next-ref> [--manifest <path>] [--allow-drop <issueOrSha>:<reason> ...] [--local-window-hours <hours>] [--write-manifest <path>]',
     )
   }
+
+  const localWindowHours = values['local-window-hours'] !== undefined
+    ? Number(values['local-window-hours'])
+    : DEFAULT_LOCAL_WINDOW_HOURS
 
   const result = checkPreviewNonRegression({
     prev: values.prev,
     next: values.next,
     manifest: values.manifest,
     allowDrops: values['allow-drop'] ?? [],
+    localWindowHours,
     writeManifest: values['write-manifest'],
     name: values.name,
     base: values.base,
@@ -416,6 +837,12 @@ function main(argv = process.argv.slice(2)) {
     )
   }
 
+  console.log(formatLocalAuditSection(result.localAudit))
+
+  if (result.assertions.checked > 0 && result.assertions.failures.length === 0) {
+    console.log(`MANIFEST ASSERTIONS PASS: ${result.assertions.checked} check(s) verified in ${result.nextSha.slice(0, 9)}`)
+  }
+
   if (!result.ok) {
     console.error(result.errorReport)
     process.exitCode = 1
@@ -424,7 +851,8 @@ function main(argv = process.argv.slice(2)) {
 
   console.log(
     `PREVIEW NON-REGRESSION PASS: ${result.prevSha.slice(0, 9)} -> ${result.nextSha.slice(0, 9)} `
-      + `(missing: ${result.missingCommits.length}, superseded: ${result.superseded.length}, allowed-drops: ${result.allowed.length})`,
+      + `(missing: ${result.missingCommits.length}, superseded: ${result.superseded.length}, allowed-drops: ${result.allowed.length}, `
+      + `local-audit: ${result.localAudit.entries.length}, assertions: ${result.assertions.checked})`,
   )
   if (values['write-manifest']) {
     console.log(`Wrote manifest: ${values['write-manifest']}`)

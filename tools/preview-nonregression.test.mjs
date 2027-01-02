@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -12,22 +12,43 @@ function createRepo(t) {
   const dir = mkdtempSync(join(tmpdir(), 'mira-preview-nonreg-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim()
-  git('init', '-q', '-b', 'beta')
+  const git = (args, env = {}) => execFileSync('git', args, {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { ...process.env, ...env },
+  }).trim()
+  git(['init', '-q', '-b', 'beta'])
 
   let counter = 0
-  function commit(subject, file = null) {
+  function commit(subject, opts = {}) {
     counter += 1
-    const name = file ?? `file-${counter}.txt`
-    writeFileSync(join(dir, name), `${counter}: ${subject}\n`, 'utf8')
-    git('add', name)
-    git(
+    const relPath = opts.file ?? `file-${counter}.txt`
+    const fullPath = join(dir, relPath)
+    mkdirSync(dirname(fullPath), { recursive: true })
+    writeFileSync(fullPath, opts.content ?? `${counter}: ${subject}\n`, 'utf8')
+    git(['add', relPath])
+    const env = {}
+    if (opts.date) {
+      env.GIT_AUTHOR_DATE = opts.date
+      env.GIT_COMMITTER_DATE = opts.date
+    }
+    git([
       '-c', 'user.name=Preview Test',
       '-c', 'user.email=preview-test@example.invalid',
       '-c', 'commit.gpgSign=false',
       'commit', '-q', '-m', subject,
-    )
-    return git('rev-parse', 'HEAD')
+    ], env)
+    return git(['rev-parse', 'HEAD'])
+  }
+
+  function mergeNoFf(branch, message) {
+    git([
+      '-c', 'user.name=Preview Test',
+      '-c', 'user.email=preview-test@example.invalid',
+      '-c', 'commit.gpgSign=false',
+      'merge', '-q', '--no-ff', branch, '-m', message,
+    ])
+    return git(['rev-parse', 'HEAD'])
   }
 
   function runGate(...args) {
@@ -39,11 +60,11 @@ function createRepo(t) {
     return join(dir, relPath)
   }
 
-  return { dir, git, commit, runGate, writeJson }
+  return { dir, git: (...args) => git(args), commit, mergeNoFf, runGate, writeJson }
 }
 
 test('clean carry-forward passes when every commit in prev is an ancestor of next', (t) => {
-  const { git, commit, runGate } = createRepo(t)
+  const { git, commit, mergeNoFf, runGate } = createRepo(t)
   const base = commit('base beta release')
 
   git('checkout', '-q', '-b', 'feat/1801-foam', base)
@@ -53,20 +74,19 @@ test('clean carry-forward passes when every commit in prev is an ancestor of nex
   const c1802 = commit('Fix #1802 rover lamps')
 
   git('checkout', '-q', '-b', 'preview-prev', base)
-  git('-c', 'user.name=Preview Test', '-c', 'user.email=preview-test@example.invalid', 'merge', '-q', '--no-ff', 'feat/1801-foam', '-m', 'Merge #1801')
-  const prevSha = git('rev-parse', 'HEAD')
+  const prevSha = mergeNoFf('feat/1801-foam', 'Merge #1801')
 
   // Advance beta, then build preview-next carrying forward #1801 and adding #1802.
   git('checkout', '-q', 'beta')
   const betaNext = commit('Beta cut v27.1.103')
 
   git('checkout', '-q', '-b', 'preview-next', betaNext)
-  git('-c', 'user.name=Preview Test', '-c', 'user.email=preview-test@example.invalid', 'merge', '-q', '--no-ff', 'feat/1801-foam', '-m', 'Carry #1801')
-  git('-c', 'user.name=Preview Test', '-c', 'user.email=preview-test@example.invalid', 'merge', '-q', '--no-ff', 'feat/1802-lamps', '-m', 'Add #1802')
-  const nextSha = git('rev-parse', 'HEAD')
+  mergeNoFf('feat/1801-foam', 'Carry #1801')
+  const nextSha = mergeNoFf('feat/1802-lamps', 'Add #1802')
 
   const result = runGate('--prev', prevSha, '--next', nextSha)
   assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /Unpushed Local Work Audit/)
   assert.match(result.stdout, /PREVIEW NON-REGRESSION PASS/)
   assert.ok(c1801 && c1802)
 })
@@ -171,6 +191,165 @@ test('superseded tip for same issue in manifest passes and forged unmerged manif
   assert.match(bad.stderr, /not an ancestor of --next/)
 })
 
+test('unpushed local branch sweep catches missing recent feat/fix branches unless merged, held, or ignoredLocal', (t) => {
+  const { git, commit, mergeNoFf, runGate, writeJson } = createRepo(t)
+  const base = commit('base beta release')
+
+  // Simulate an old unpushed branch (>48h old): must NOT block.
+  git('checkout', '-q', '-b', 'feat/1001-ancient-experiment', base)
+  commit('Ancient #1001 experiment', { date: '2025-01-01T00:00:00Z' })
+
+  // Simulate a recent unpushed local branch like NYE13's #2002 miss.
+  git('checkout', '-q', '-b', 'feat/2002-rey-dune-ceramic-suit', base)
+  const sha2002 = commit('Feat #2002 Dune Ceramic suit', {
+    file: 'src/vehicles/rey/suitColors.ts',
+    content: 'export const SUIT_THEME = "DUNE_CERAMIC"\n',
+  })
+
+  // Simulate a recent fix branch that IS pushed to origin/fix/... with 0 commits ahead: must NOT block.
+  git('checkout', '-q', '-b', 'fix/1999-already-pushed', base)
+  const pushedSha = commit('Fix #1999 already pushed')
+  git('update-ref', 'refs/remotes/origin/fix/1999-already-pushed', pushedSha)
+
+  // Simulate a recent fix branch that IS ahead of origin/fix/... by 1 commit: MUST block unless accounted for.
+  git('checkout', '-q', '-b', 'fix/2010-ahead-of-origin', base)
+  const originTip = commit('Fix #2010 initial')
+  git('update-ref', 'refs/remotes/origin/fix/2010-ahead-of-origin', originTip)
+  const aheadTip = commit('Fix #2010 unpushed polish')
+
+  git('checkout', '-q', '-b', 'preview-prev', base)
+  const prevSha = commit('Fix #1801 baseline')
+
+  git('checkout', '-q', '-b', 'preview-next', prevSha)
+  const nextSha = commit('Feat #2088 desert dust')
+
+  // Without accounting for feat/2002 and fix/2010, gate MUST hard-fail and print the audit section.
+  const fail = runGate('--prev', prevSha, '--next', nextSha)
+  assert.equal(fail.status, 1)
+  assert.match(fail.stdout, /=== Unpushed Local Work Audit \(last 48h\) ===/)
+  assert.match(fail.stdout, /feat\/2002-rey-dune-ceramic-suit/)
+  assert.match(fail.stdout, new RegExp(sha2002.slice(0, 9)))
+  assert.match(fail.stdout, /fix\/2010-ahead-of-origin/)
+  assert.match(fail.stdout, new RegExp(aheadTip.slice(0, 9)))
+  assert.doesNotMatch(fail.stdout, /feat\/1001-ancient-experiment/)
+  assert.doesNotMatch(fail.stdout, /fix\/1999-already-pushed/)
+  assert.match(fail.stderr, /UNPUSHED LOCAL WORK GATE FAILED/)
+
+  // Accounting for them in manifest.held and manifest.ignoredLocal passes cleanly.
+  const accountedManifest = writeJson('accounted.json', {
+    name: 'NYE14',
+    sha: nextSha,
+    baseSha: base,
+    features: [],
+    held: [
+      { issue: 2002, branch: 'feat/2002-rey-dune-ceramic-suit', reason: 'awaiting final frame check' },
+    ],
+    ignoredLocal: [
+      { branch: 'fix/2010-ahead-of-origin', reason: 'local scratch polish not ready for preview' },
+    ],
+  })
+  const okAccounted = runGate('--prev', prevSha, '--next', nextSha, '--manifest', accountedManifest)
+  assert.equal(okAccounted.status, 0, okAccounted.stderr)
+  assert.match(okAccounted.stdout, /HELD\s+feat\/2002-rey-dune-ceramic-suit/)
+  assert.match(okAccounted.stdout, /IGNORED\s+fix\/2010-ahead-of-origin/)
+
+  // Merging feat/2002 into preview-next clears it as MERGED even without held.
+  git('checkout', '-q', 'preview-next')
+  const mergedNext = mergeNoFf('feat/2002-rey-dune-ceramic-suit', 'Merge #2002 Dune Ceramic suit')
+  const onlyIgnore2010 = writeJson('ignore-2010.json', {
+    name: 'NYE14',
+    sha: mergedNext,
+    baseSha: base,
+    features: [],
+    ignoredLocal: ['fix/2010-ahead-of-origin'],
+  })
+  const okMerged = runGate('--prev', prevSha, '--next', mergedNext, '--manifest', onlyIgnore2010)
+  assert.equal(okMerged.status, 0, okMerged.stderr)
+  assert.match(okMerged.stdout, /MERGED\s+feat\/2002-rey-dune-ceramic-suit/)
+})
+
+test('manifest verifyFiles and verifyPatterns enforce key visual/symbol replacements in --next tree', (t) => {
+  const { git, commit, runGate, writeJson } = createRepo(t)
+  const base = commit('base beta release', {
+    file: 'src/vehicles/rey/suitColors.ts',
+    content: 'export const SUIT_THEME = "DARK_CHUNKY_ARMOR"\n',
+  })
+
+  git('checkout', '-q', '-b', 'preview-prev', base)
+  const prevSha = commit('Fix #1795 dark chunky armor', {
+    file: 'src/vehicles/rey/suitColors.ts',
+    content: 'export const SUIT_THEME = "DARK_CHUNKY_ARMOR"\n',
+  })
+
+  git('checkout', '-q', '-b', 'preview-next', prevSha)
+  const sha2002 = commit('Feat #2002 Dune Ceramic suit', {
+    file: 'src/vehicles/rey/suitColors.ts',
+    content: 'export const SUIT_THEME = "DUNE_CERAMIC"\n',
+  })
+  const nextSha = git('rev-parse', 'HEAD')
+
+  // Valid assertions pass against preview-next.
+  const goodManifest = writeJson('good-assertions.json', {
+    name: 'NYE14',
+    sha: nextSha,
+    baseSha: base,
+    features: [
+      {
+        issue: 2002,
+        pr: 2101,
+        branch: 'feat/2002-rey-dune-ceramic-suit',
+        sha: sha2002,
+        status: 'added',
+        verifyFiles: ['src/vehicles/rey/suitColors.ts'],
+        verifyPatterns: [
+          {
+            file: 'src/vehicles/rey/suitColors.ts',
+            pattern: 'DUNE_CERAMIC',
+            regex: 'SUIT_THEME\\s*=\\s*"DUNE_CERAMIC"',
+            notPattern: 'DARK_CHUNKY_ARMOR',
+            notRegex: 'CHUNKY_ARMOR',
+          },
+        ],
+      },
+    ],
+  })
+  const ok = runGate('--prev', prevSha, '--next', nextSha, '--manifest', goodManifest)
+  assert.equal(ok.status, 0, ok.stderr)
+  assert.match(ok.stdout, /MANIFEST ASSERTIONS PASS: 2 check\(s\)/)
+
+  // Missing file assertion hard-fails.
+  const missingFileManifest = writeJson('missing-file.json', {
+    name: 'NYE14',
+    sha: nextSha,
+    baseSha: base,
+    features: [
+      {
+        issue: 2002,
+        sha: sha2002,
+        verifyFiles: ['src/vehicles/rey/nonexistent.ts'],
+      },
+    ],
+  })
+  const failFile = runGate('--prev', prevSha, '--next', nextSha, '--manifest', missingFileManifest)
+  assert.equal(failFile.status, 1)
+  assert.match(failFile.stderr, /MANIFEST TREE ASSERTION GATE FAILED/)
+  assert.match(failFile.stderr, /nonexistent\.ts/)
+
+  // Broken replacement (old symbol still present or new symbol missing) hard-fails.
+  git('checkout', '-q', '-b', 'preview-regressed', nextSha)
+  commit('Accidentally clobber suitColors during merge', {
+    file: 'src/vehicles/rey/suitColors.ts',
+    content: 'export const SUIT_THEME = "DARK_CHUNKY_ARMOR"\n',
+  })
+  const regressedSha = git('rev-parse', 'HEAD')
+
+  const failPattern = runGate('--prev', prevSha, '--next', regressedSha, '--manifest', goodManifest)
+  assert.equal(failPattern.status, 1)
+  assert.match(failPattern.stderr, /MANIFEST TREE ASSERTION GATE FAILED/)
+  assert.match(failPattern.stderr, /missing required pattern "DUNE_CERAMIC"/)
+  assert.match(failPattern.stderr, /forbidden pattern still present "DARK_CHUNKY_ARMOR"/)
+})
+
 test('--write-manifest emits clean .runtime/mira-live-manifest.json schema on pass', (t) => {
   const { dir, git, commit, runGate, writeJson } = createRepo(t)
   const base = commit('base beta release')
@@ -181,7 +360,7 @@ test('--write-manifest emits clean .runtime/mira-live-manifest.json schema on pa
   const prevSha = git('rev-parse', 'HEAD')
 
   git('checkout', '-q', '-b', 'preview-next', base)
-  const updated1801 = commit('Fix #1801 foam v2')
+  const updated1801 = commit('Fix #1801 foam v2', { file: 'src/water/foam.ts', content: 'export const FOAM = 2\n' })
   const added2086 = commit('Feat #2086 unified optics')
   const nextSha = git('rev-parse', 'HEAD')
 
@@ -189,7 +368,15 @@ test('--write-manifest emits clean .runtime/mira-live-manifest.json schema on pa
     name: 'NYE13',
     baseSha: base,
     features: [
-      { issue: 1801, pr: 2080, branch: 'fix/1801-foam', sha: updated1801, status: 'updated' },
+      {
+        issue: 1801,
+        pr: 2080,
+        branch: 'fix/1801-foam',
+        sha: updated1801,
+        status: 'updated',
+        verifyFiles: ['src/water/foam.ts'],
+        verifyPatterns: [{ file: 'src/water/foam.ts', pattern: 'FOAM = 2' }],
+      },
       { issue: 2086, pr: 2086, branch: 'feat/2086-optics', sha: added2086, status: 'added' },
     ],
   })
@@ -212,7 +399,15 @@ test('--write-manifest emits clean .runtime/mira-live-manifest.json schema on pa
   assert.equal(written.baseSha, base)
   assert.match(written.builtAt, /^\d{4}-\d{2}-\d{2}T/)
   assert.deepEqual(written.features, [
-    { issue: 1801, pr: 2080, branch: 'fix/1801-foam', sha: updated1801, status: 'updated' },
+    {
+      issue: 1801,
+      pr: 2080,
+      branch: 'fix/1801-foam',
+      sha: updated1801,
+      status: 'updated',
+      verifyFiles: ['src/water/foam.ts'],
+      verifyPatterns: [{ file: 'src/water/foam.ts', pattern: 'FOAM = 2' }],
+    },
     { issue: 2086, pr: 2086, branch: 'feat/2086-optics', sha: added2086, status: 'added' },
   ])
   assert.deepEqual(written.dropped, [
