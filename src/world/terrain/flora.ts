@@ -26,7 +26,8 @@ import { fireflyGlades, wildflowers } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import { volcanicBlooms, volcanicInk, volcanicLight } from './volcanicPalette'
 import { packTrackFoot } from './swish'
-import { sierraCushion, sierraFern, sierraHeathMat, sierraLitter, sierraMeadowClump, sierraRush, sierraShrub, sierraSward } from './elevationUndergrowth'
+import { alpineHeathMat } from './alpineCliffs/meadowShapes'
+import { sierraCushion, sierraFern, sierraLitter, sierraMeadowClump, sierraRush, sierraShrub, sierraSward } from './elevationUndergrowth'
 import { seaLevel } from '../seaLevel'
 import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 
@@ -1654,7 +1655,7 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
       // full reach, scaled by the level's cover.reach).
       // Shapes: the meadow sward, and near the camera the subalpine heath and sedge turf.
       n: 128, spacing: 0.4, geometry: sierraSward(), far: sierraSward(true), forestFloor: 'sward' as const, undergrowth: true, stands: 'blades' as const,
-      shapes: [{ geometry: sierraSward(), far: sierraSward(true) }, { geometry: sierraHeathMat() }], share: 0.95,
+      shapes: [{ geometry: sierraSward(), far: sierraSward(true) }, { geometry: alpineHeathMat() }], share: 0.95,
       clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.95,
       grow() {},
     }, {
@@ -1670,7 +1671,7 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
       // (96 x 0.8 m: about 38 m at full reach). Banks only.
       // Shapes: the bank sward mat, and the heath and sedge turf of the subalpine and tree-limit bands.
       n: 96, spacing: 0.8, geometry: sierraSward(true), forestFloor: 'bankSward' as const, undergrowth: true, stands: 'blades' as const,
-      shapes: [{ geometry: sierraSward(true) }, { geometry: sierraHeathMat() }], share: 0.8,
+      shapes: [{ geometry: sierraSward(true) }, { geometry: alpineHeathMat() }], share: 0.8,
       clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.8,
       grow() {},
     }, {
