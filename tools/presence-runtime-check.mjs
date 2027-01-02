@@ -21,7 +21,7 @@ async function start() {
   child = spawn(process.execPath, mode === 'worker'
     ? ['node_modules/wrangler/bin/wrangler.js', 'dev', '--local', '--port', String(port), '--ip', '127.0.0.1', '--persist-to', persist]
     : ['node_modules/tsx/dist/cli.mjs', 'server/dev.ts'],
-  { env: { ...process.env, PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] })
+  { env: { ...process.env, PORT: String(port), MIRA_DEV_MIRROR_PRESENCE: '0' }, stdio: ['ignore', 'pipe', 'pipe'] })
   child.stdout.on('data', x => { logs += x }); child.stderr.on('data', x => { logs += x })
   for (let i = 0; i < 100; i++) {
     if (child.exitCode !== null) throw new Error(`Server exited: ${logs}`)

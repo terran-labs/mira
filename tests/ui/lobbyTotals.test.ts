@@ -75,6 +75,7 @@ describe('lobby totals footer', () => {
       today: '12,345 players today',
     })
     expect(lobbyTotalsText({ online: 0, today: 1 }, format).today).toBe('1 player today')
+    expect(lobbyTotalsText({ online: 0, today: 9 }, format).today).toBe('9 players today')
   })
 
   it('shows a live zero and drops the same data when its presence snapshot expires', () => {
