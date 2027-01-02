@@ -378,7 +378,9 @@ export class LavaBankRocks {
     // The bank shader and both draw levels are shared. Only the exposed
     // fracture polishes up. The broken sides collect the same ash as basalt.
     const polish = smoothstep(.76, .96, normalGeometry.y).mul(this.glass)
-    const core = basalt.mul(mix(vec3(1), vec3(.34, .38, .46), this.glass))
+    // Fire's fractured banks meet the same dark, neutral rock as the
+    // ground. Keep the basalt variation and the existing lava response.
+    const core = basalt.mul(mix(vec3(1), vec3(.49, .62, .75), this.glass))
     const bank = bankGround(p, normalWorld, camDist, core, mix(rough, float(.23), polish), time)
     material.colorNode = skipInNormalsPrePass(bank.colour, vec3(0.5))
     material.roughnessNode = skipInNormalsPrePass(bank.roughness, float(1))

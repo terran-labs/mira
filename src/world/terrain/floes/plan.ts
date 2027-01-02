@@ -9,13 +9,18 @@
  *    vehicle against the ramp it drives out by;
  *  - no two floes can touch, wherever each is on its wander.
  *
+ * One large slab in each basin is moored instead (`moor`). It neither drifts nor turns, and a tongue of
+ * shelf ice joins it to the firm ice, so a vehicle that cannot swim drives onto it from the shore. The tongue
+ * is a floe of the plan like the rest, but nothing works out its lean: it lies between the shore and the
+ * slab's rim (tilt.ts tongueRide). These two are the only ones that may touch.
+ *
  * Planning decisions use integer hashing and + - * / sqrt only, so every client keeps or rejects
  * the same candidates. Where a floe is at a given moment (floePoseAt) uses sine and cosine of the
  * room clock; engines may differ there in the last bit, which moves nothing a player could see.
  */
 import { drain, type SliceStep } from '../../../core/sliced'
 import { hash2, subSeed } from '../noise'
-import { FLOE_SHAPES } from './shape'
+import { DIRS, FLOE_DRIFT_SHAPES, TONGUE, TONGUE_RADIUS, TONGUE_SHAPE, floeOutline } from './shape'
 
 /** Ice thickness, metres, and how much of it stands out of the water. */
 export const FLOE_THICKNESS = 2.2
@@ -38,12 +43,40 @@ export const FLOE_MAX_SPEED = 0.3
 /** The smallest floe worth placing, metres of radius. */
 const MIN_RADIUS = 5
 
+/** What holds a floe where it is (`FloePlan.held`). */
+export const HELD = { adrift: 0, moored: 1, tongue: 2 } as const
+/** How high a tongue's top lies over the sea where it turns, metres: level with the firm ice, clear of its plane. */
+export const TONGUE_HINGE = 0.03
+/** Water under a moored slab's rim, metres. The rim is where the ice is thinnest, and it never dips under the sea. */
+const MOORED_RIM_DEPTH = 3.5
+/** Metres the hinge lies out from where the firm ice is drawn to end: the crack a player drives over. */
+const HINGE_OUT = 0.6
+/** The most the firm ice's edge may run askew across a tongue's width, metres. */
+const EDGE_ASKEW = 3
+/** Metres of firm ice kept behind a tongue, for whoever drives up to it. */
+const APPROACH = 40
+/** A moored slab is so much the calmer in the swell: as one this many times its size. */
+const MOORED_CALM = 1.9
+
+/** A moored slab, its tongue (both by their place in the plan) and where the two meet, from the slab's middle; (x, z) is the way out to sea. */
+export interface FloeMooring { slab: number; tongue: number; jointX: number; jointZ: number; x: number; z: number }
+
 /** One stretch of open water to put floes in: capsules as [ax, az, bx, bz, R] runs, and how many floes. */
 export interface FloeSite {
   caps: ArrayLike<number>
   /** A basin takes a spread of sizes, giants first; a lead takes a few mid-sized slabs. */
   kind: 'basin' | 'lead'
   count: number
+  /** One large slab here is moored to the shore. */
+  moor?: boolean
+}
+
+/** The shore, for the slabs moored to it. */
+export interface FloeShore {
+  /** Signed metres from (x, z) to where the firm ice is drawn to end: positive on the ice. */
+  edge(x: number, z: number): number
+  /** Metres from (x, z) to the nearest water that is some animal's own. */
+  free(x: number, z: number): number
 }
 
 export interface FloeOptions {
@@ -51,6 +84,9 @@ export interface FloeOptions {
   giant: number
   /** How far a floe may wander from home, metres. */
   drift: number
+  /** The moored slab's longest way across, metres; 0 or absent, none is moored. */
+  moored?: number
+  shore?: FloeShore
 }
 
 export interface FloePlan {
@@ -75,6 +111,9 @@ export interface FloePlan {
   swing: Float32Array
   swingRate: Float32Array
   swingPhase: Float32Array
+  /** What holds each floe (HELD), and the moored ones with their tongues. Absent: all adrift. */
+  held?: Uint8Array
+  moorings?: readonly FloeMooring[]
 }
 
 export function emptyFloePlan(size = 1, sea = 0): FloePlan {
@@ -116,9 +155,22 @@ export function* planFloesSteps(seed: number, size: number, sea: number, sites: 
     }
     return amp
   }
+  const moorings: FloeMooring[] = []
   for (let si = 0; si < sites.length && rows.length < MAX_FLOES; si++) {
     const site = sites[si], nCaps = Math.floor(site.caps.length / 5)
     if (nCaps === 0) continue
+    // The moored slab first: it needs a stretch of shore, and the rest find room round it.
+    if (site.moor && o.moored && o.shore && rows.length + 2 <= MAX_FLOES) {
+      const shape = Math.floor(unit(hash2(si, 21, s)) * FLOE_DRIFT_SHAPES) % FLOE_DRIFT_SHAPES
+      const m = yield* moorSteps(site, shape, o.moored / 2, deep, o.shore)
+      if (m) {
+        const at = (x: number, z: number, r: number, form: number, yaw: number): number =>
+          rows.push([x - size * Math.round(x / size), z - size * Math.round(z / size), r, form, 0, 0, 0, 0, yaw, 0, 0, 0]) - 1
+        const slab = at(m.x, m.z, o.moored / 2, shape, m.yaw)
+        const tongue = at(m.tx, m.tz, TONGUE_RADIUS, TONGUE_SHAPE, Math.atan2(m.wz, m.wx))
+        moorings.push({ slab, tongue, jointX: -m.wx * m.rim, jointZ: -m.wz * m.rim, x: m.wx, z: m.wz })
+      }
+    }
     const want = Math.min(site.count, MAX_FLOES - rows.length)
     for (let f = 0; f < want; f++) {
       yield
@@ -147,7 +199,7 @@ export function* planFloesSteps(seed: number, size: number, sea: number, sites: 
           const rate = Math.min(TAU / period, amp > 0.01 ? FLOE_MAX_SPEED / (1.6 * amp) : TAU / period)
           rows.push([
             x - size * Math.round(x / size), z - size * Math.round(z / size), r,
-            Math.floor(unit(hash2(id, 12, s)) * FLOE_SHAPES) % FLOE_SHAPES,
+            Math.floor(unit(hash2(id, 12, s)) * FLOE_DRIFT_SHAPES) % FLOE_DRIFT_SHAPES,
             amp, rate, unit(hash2(id, 13, s)) * TAU, unit(hash2(id, 14, s)) * TAU,
             unit(hash2(id, 15, s)) * TAU, 0.25 + 0.35 * unit(hash2(id, 16, s)), TAU / (600 + 600 * unit(hash2(id, 17, s))), unit(hash2(id, 18, s)) * TAU,
           ])
@@ -158,13 +210,80 @@ export function* planFloesSteps(seed: number, size: number, sea: number, sites: 
   }
   const n = rows.length
   const col = (j: number) => Float32Array.from(rows, row => row[j])
+  const held = new Uint8Array(n)
+  for (const m of moorings) { held[m.slab] = HELD.moored; held[m.tongue] = HELD.tongue }
   return {
     count: n, size, sea,
     homeX: Float64Array.from(rows, row => row[0]), homeZ: Float64Array.from(rows, row => row[1]),
     radius: col(2), shape: Uint8Array.from(rows, row => row[3]),
     amp: col(4), rate: col(5), phaseA: col(6), phaseB: col(7),
-    yaw: col(8), swing: col(9), swingRate: col(10), swingPhase: col(11),
+    yaw: col(8), swing: col(9), swingRate: col(10), swingPhase: col(11), held, moorings,
   }
+}
+
+interface Moor { x: number; z: number; yaw: number; tx: number; tz: number; wx: number; wz: number; rim: number }
+
+/**
+ * Where a slab of radius `r` can lie moored in this water: its middle and heading, the middle of its tongue, the way
+ * out to sea (wx, wz) and how far its rim is from its middle on the shore side. Every end of every capsule is tried
+ * in each of DIRS, and the place wins where the firm ice ends most squarely across the tongue. Undefined with none.
+ */
+function* moorSteps(site: FloeSite, shape: number, r: number, deep: (x: number, z: number, depth: number) => number,
+  shore: FloeShore): Generator<SliceStep, Moor | undefined> {
+  const caps = site.caps, o = floeOutline(shape)
+  // The nearest of its sides to the shore, square to the tongue: the way across is shortest, and no wheel drops between the two.
+  let near: readonly [number, number] = DIRS[0], reach = Infinity
+  for (let i = 0; i < o.length; i += 2) {
+    const j = (i + 2) % o.length, ex = o[j] - o[i], ez = o[j + 1] - o[i + 1], side = Math.sqrt(ex * ex + ez * ez), far = (ez * o[i] - ex * o[i + 1]) / side
+    if (far < reach) { reach = far; near = [ez / side, -ex / side] }
+  }
+  const rim = reach * r, long = TONGUE.joint - TONGUE.hinge
+  let best: Moor | undefined, least = EDGE_ASKEW
+  for (let c = 0; c + 4 < caps.length; c += 5) for (let end = 0; end < 4; end += 2) for (const [ux, uz] of DIRS) {
+    yield
+    // (ux, uz) points ashore from the end of the capsule; (sx, sz) is where its plain edge lies that way.
+    const sx = caps[c + end] + ux * caps[c + 4], sz = caps[c + end + 1] + uz * caps[c + 4]
+    if (deep(sx - ux * (long + rim), sz - uz * (long + rim), floeWaterDepth(r)) < r / 3) continue
+    let fits = true
+    for (let a = 5; a <= APPROACH && fits; a += 7) for (let side = -8; side <= 8 && fits; side += 8) fits = shore.edge(sx + ux * a - uz * side, sz + uz * a + ux * side) > 0
+    for (let a = 0; a <= long && fits; a += 4) fits = shore.free(sx - ux * a, sz - uz * a) > TONGUE.half + FLOE_CLEAR / 2
+    if (!fits) continue
+    // How far out the firm ice reaches along the tongue's middle and its two sides.
+    let first = Infinity, last = -Infinity, middle = 0
+    for (let side = -5; side <= 5; side += 2.5) {
+      let out = 5
+      while (out > -5 && shore.edge(sx - ux * out - uz * side, sz - uz * out + ux * side) < 0) out -= 0.25
+      if (side === 0) middle = out
+      first = Math.min(first, out); last = Math.max(last, out)
+    }
+    if (last >= 5 || first <= -5 || last - first >= least) continue
+    // Out from the plain edge to the hinge; the tongue and the slab lie from there.
+    const out = middle + HINGE_OUT, mid = out - TONGUE.hinge, far = out + long + rim
+    const x = sx - ux * far, z = sz - uz * far
+    // The heading that turns the side `near` to the shore, and water enough under the whole of it.
+    const cos = near[0] * ux + near[1] * uz, sin = near[0] * uz - near[1] * ux
+    for (let k = 0; k < o.length && fits; k += 2) {
+      const cx = o[k] * r, cz = o[k + 1] * r
+      fits = deep(x + cx * cos - cz * sin, z + cx * sin + cz * cos, MOORED_RIM_DEPTH) >= 0
+    }
+    if (!fits) continue
+    least = last - first
+    best = { x, z, yaw: Math.atan2(sin, cos), tx: sx - ux * mid, tz: sz - uz * mid, wx: -ux, wz: -uz, rim }
+  }
+  return best
+}
+
+/**
+ * Whether (x, z) is within `room` metres of a tongue, or of the firm ice kept behind it for whoever drives up to it.
+ * The seals rest clear of it (creatures/iceFauna/plan.ts).
+ */
+export function onTongueWay(plan: FloePlan, x: number, z: number, room: number): boolean {
+  for (const m of plan.moorings ?? []) {
+    const dx = wrapDelta(x - plan.homeX[m.tongue], plan.size), dz = wrapDelta(z - plan.homeZ[m.tongue], plan.size)
+    const out = dx * m.x + dz * m.z
+    if (out > TONGUE.hinge - APPROACH - room && out < TONGUE.joint + room && Math.abs(dz * m.x - dx * m.z) < TONGUE.half + room) return true
+  }
+  return false
 }
 
 export interface FloePose { x: number; z: number; yaw: number }
@@ -197,7 +316,7 @@ const SWELL_HALF = 30
  * drift, a function of the clock alone: everyone sees the same rocking and nothing is sent.
  */
 export function floeSwellAt(plan: FloePlan, i: number, t: number, degrees: number, out: { x: number; z: number }): { x: number; z: number } {
-  const r = plan.radius[i] / SWELL_HALF
+  const r = plan.radius[i] / SWELL_HALF * (plan.held?.[i] === HELD.moored ? MOORED_CALM : 1)
   const slope = Math.tan(Math.max(0, degrees) * Math.PI / 180) / (1 + r * r)
   out.x = 0; out.z = 0
   for (const s of SWELL) {
