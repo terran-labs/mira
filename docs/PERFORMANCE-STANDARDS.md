@@ -1304,7 +1304,7 @@ bundle and a bitmap is a separate request and megabytes on a phone. What the bui
   `src/assets/terrain/tropic-1k.ktx2`) keeps the same single `texture_2d_array` binding (0 extra textures,
   samplers, varyings, or passes), compiles its procedural fluting, seepage, moss, and loam shader strictly on
   Tropic (`look === 3`), applies `#1035` gradient widening to layered cover layers at zero extra taps, and
-  reduces Tropic's pack download from 486.4 KiB / 1,223.2 KiB to 445.4 KiB mobile / 1,140.2 KiB desktop.
+  reduces Tropic's pack download from 486.4 KiB / 1,223.2 KiB to 453.0 KiB mobile / 1,163.3 KiB desktop.
   Reference phone and quiet desktop frame cost for `#2095` are unmeasured.
 
 No byte or first-frame budget is set beyond these. `tools/startup-profile.mjs` measures where

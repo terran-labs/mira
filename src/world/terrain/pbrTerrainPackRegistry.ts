@@ -166,7 +166,7 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
         share: [0, 0.35, 0.45, 0],
         hue: [0.22, 0.85, 0.75, 0.65],
         relief: [1.55, 1.45, 1.35, 1.25],
-        lean: [[0, 0], [0, 0], [0, 0], [-0.001, -0.001]],
+        lean: [[0, 0], [0, 0], [0, 0], [0, 0]],
         tile: [3.8, [8.5, 2.2], [11, 2.8], [6.5, 1.9]],
         shoreTop: [1.0, 2.4],
         wallSlope: [0.15, 0.29],

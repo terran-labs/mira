@@ -129,11 +129,12 @@ export function tropicKauaiFieldsCpu(
   const fineVis = res(TROPIC_KAUAI.fineFluteFreq * 1.5) * (1 - hermiteCpu(14, 48, camDist))
   const fineWave = Math.sin(uA * (Math.PI * 2 * TROPIC_KAUAI.fineFluteFreq) + fine * 2.4 + y * 0.14) * 0.5 + 0.5
 
-  const fluteHeight = cliffW * (
+  const fluteRaw = cliffW * (
     (broadRib - 0.45) * TROPIC_KAUAI.broadFluteAmp * broadVis
     + (midRib - 0.45) * TROPIC_KAUAI.midFluteAmp * midVis
     + (fineWave - 0.5) * TROPIC_KAUAI.fineFluteAmp * fineVis
   )
+  const fluteHeight = fluteRaw === 0 ? 0 : fluteRaw
   const rib = clamp01(broadRib * 0.62 + midRib * 0.38)
 
   // Damp dark mineral seepage streaks down concave rain gullies on steep cliffs.
