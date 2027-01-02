@@ -3,7 +3,7 @@ import * as T from 'three/webgpu'
 import {Fn,If,atan,attribute,cameraViewMatrix,dot,float,instanceIndex,inverseSqrt,max,mix,positionView,positionWorld,renderGroup,sin,smoothstep,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
 import { headlightLevel } from '../../world/headlightDaylight'
 import { headlightBrightness, headlightsEnabled } from './headlights'
-import {applyFireBlend,fireNoise,particleSeed,type PooledSpriteMeta,type Sprite} from './sprites'
+import {applyFireBlend,particleSeed,type PooledSpriteMeta,type Sprite} from './sprites'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
 import {cutCockpit,outsideCockpit} from '../../world/water/vehicleCutout'
 import {HeightEnvelope} from '../../world/water/heightEnvelope'
@@ -11,6 +11,7 @@ import { markRange } from '../../fx/updateRanges'
 import { createSoftDepthTexture, dustScaleNode, particleLightingNodes, softParticleDepthFactor } from '../../fx/softDepth'
 import { fireBlackbodyActiveNode, MAX_SPARK_STREAK_ASPECT, MIN_SPARK_STREAK_WIDTH } from '../../fx/blackbody'
 import { midPassCopyAllowed } from '../../core/midPassCopy'
+import { SNOW_GRAVITY, snowPowder, snowShape } from './snowPowder'
 import { vertexStageOnly } from './vertexStage'
 
 const batches = new WeakMap<T.Object3D, ParticleBatch>()
@@ -179,7 +180,10 @@ function buildPooledParticleMaterial(
   const growTime = isDust ? mix(unit, unit.mul(float(2).sub(unit)), DUST_GROW_EASE).mul(cfg.y) : t
   // A birth size is nonnegative. Store the snow bit in its sign to keep the same ring layout,
   // shared pipeline and varying count for snow, dust and submerged silt.
-  const rawSize = (isDust ? cfg.z.abs() : cfg.z).add(cfg.w.mul(growTime)).max(0)
+  const snow = cfg.z.lessThan(0)
+  const spray = snow.and(cfg.w.lessThan(0))
+  const growth = isDust ? snow.select(cfg.w.abs(), cfg.w) : cfg.w
+  const rawSize = (isDust ? cfg.z.abs() : cfg.z).add(growth.mul(growTime)).max(0)
   const scaledSize = isDust ? rawSize.mul(dustScaleNode()) : rawSize
   const size = scaledSize.mul(aliveBool.select(1, 0)).toVar()
   // Motion is solved in closed form from the birth record, so nothing uploads after emission:
@@ -197,6 +201,13 @@ function buildPooledParticleMaterial(
   const travel = dragU.greaterThan(0).select(float(1).sub(slowed).mul(invDragU), t)
   const positionNode: T.Node<'vec3'> = Fn(() => {
     const pos = attribute('fxOrigin', 'vec3').add(birthVelocity.mul(travel)).toVar()
+    if (isDust) If(aliveBool.and(snow), () => {
+      If(spray, () => { pos.y.subAssign(t.mul(t).mul(SNOW_GRAVITY * .5)) })
+        .Else(() => {
+          // Powder initially skims the snow, then rolls up as the wake entrains it.
+          pos.y.subAssign(birthVelocity.y.mul(travel).mul(smoothstep(0, .32, unit).oneMinus()).mul(.67))
+        })
+    })
     If(liftU.notEqual(0), () => {
       pos.y.addAssign(t.mul(t).mul(liftU.mul(.5)))
     })
@@ -274,6 +285,12 @@ function buildPooledParticleMaterial(
           const h = s.mul(s).mul(float(3).sub(s.mul(2)))
           env.assign(h.mul(s.mul(0.38).add(0.62)))
         })
+        // Contact snow is visible at the tread. The regular dust ramp would
+        // move the visible origin several metres behind a fast wheel.
+        If(snow, () => {
+          const fade = smoothstep(.04, 1, unit).oneMinus()
+          env.assign(fade.mul(spray.select(1.85, 1.16)))
+        })
         a = opacityNode.mul(env).mul(0.48).mul(halfWeight)
       } else {
         a = opacityNode.mul(unit.mul(Math.PI).sin().max(0).mul(.8)).mul(halfWeight)
@@ -290,13 +307,24 @@ function buildPooledParticleMaterial(
   const vPart = partVal.toVarying('vPart')
   // Pack per-instance seed, clamped age, and life unit into one vec4 varying so fragments skip
   // per-pixel particleSeed hashing, clock subtraction, and lifetime division.
-  const vPartMeta = vec4(seedVert.x, seedVert.y, t, unit).toVarying('vPartMeta')
+  // Preserve the sign of the spray flag in the existing life varying.
+  const packedUnit = isDust ? spray.select(unit.max(.0001).negate(), unit) : unit
+  const vPartMeta = vec4(seedVert.x, seedVert.y, t, packedUnit).toVarying('vPartMeta')
   // Carry computed world billboard size into fragment for depth-aware soft fading without forwarding fxSettings.
   const signedSize = isDust ? cfg.z.lessThan(0).select(visibleSize.negate(), visibleSize) : visibleSize
   const vPartSize = signedSize.toVarying('vPartSize')
   const depthTex = midPassCopyAllowed() ? createSoftDepthTexture() : undefined
   const dustLight = isDust ? particleLightingNodes() : null
   m.scaleNode = vertexStageOnly(streakMetrics ? vec2(visibleSize.mul(streakMetrics.x), visibleSize.mul(streakMetrics.y)) : vec2(visibleSize, visibleSize.mul(aspectU)), vec2(0))
+  if (isDust) {
+    const shape = Fn(() => {
+      const result = vec3(1, aspectU, 0).toVar()
+      If(drawn.and(snow), () => { result.assign(snowShape(birthVelocity, slowed, t, seedVert, spray)) })
+      return result
+    })().toVar()
+    m.scaleNode = vertexStageOnly(shape.xy.mul(visibleSize), vec2(0))
+    m.rotationNode = vertexStageOnly(shape.z, float(0))
+  }
   // The quad's own up axis turned onto the flight direction (a tiny bias keeps atan defined at rest).
   if (flight) m.rotationNode = vertexStageOnly(Fn(() => {
     const rot = float(0).toVar()
@@ -309,7 +337,19 @@ function buildPooledParticleMaterial(
   // guard sprite(), volumetric lighting, and soft depth reads so outer corners pay zero ALU or depth fetches.
   const looked = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
-    If(pLenSq.lessThan(1.0).and(vPart.w.greaterThan(0.001)), () => {
+    // The powder field uses the full projected sheet. Other effects keep their
+    // inscribed disc and skip the snow graph entirely.
+    if (isDust) If(vPartSize.lessThan(0).and(vPart.w.greaterThan(.001)), () => {
+      const powder = snowPowder(p, vPartMeta, count, dustLight!, snowFill)
+      If(powder.w.greaterThan(.001), () => {
+        const soft = softParticleDepthFactor(vPartSize.abs().mul(.32), {
+          depthTex, minRange: .13, maxRange: 1.25,
+        })
+        out.assign(vec4(powder.rgb, powder.w.mul(vPart.w).mul(soft)))
+      })
+    })
+    const ordinary = pLenSq.lessThan(1.0).and(vPart.w.greaterThan(0.001))
+    If(isDust ? ordinary.and(vPartSize.greaterThanEqual(0)) : ordinary, () => {
       const pLen = pLenSq.sqrt().toVar()
       // Inner 70.6% of the disc (pLen <= 0.84, pLenSq <= 0.7056) has round === 1: skip Hermite.
       const round = float(1).toVar()
@@ -345,22 +385,7 @@ function buildPooledParticleMaterial(
         const hemiIrrad = mix(dustLight!.groundRad, dustLight!.skyRad, hemi).mul(0.88)
         const directWeight = wrapDiff.mul(0.58).add(fwdScatter.mul(edgeRim).mul(0.28)).add(0.08)
         const volLight = hemiIrrad.add(dustLight!.sunRad.mul(directWeight)).toVar()
-        // Snow already has a cool tint. Keep the sky brighter on the upper curl
-        // and let the warmer road bounce fall away as the plume leaves the tyres.
-        If(vPartSize.lessThan(0).and(snowFill.x.greaterThan(0)), () => {
-          const sky = snowFill.x.mul(hemi.mul(.4).add(.8))
-          const bounce = snowFill.y.mul(vPartMeta.w.oneMinus())
-          volLight.addAssign(vec3(.95, 1, 1.06).mul(sky).add(vec3(1.2, 1, .74).mul(bounce)))
-        })
         const coverage = s.alpha.mul(round).mul(vPart.w).mul(soft).toVar()
-        // Fine crystals roll through the soft body. Ease out the detail before it shimmers
-        // at distance and leave the single-octave fallback on the coarse billow alone.
-        if (count > 1) If(vPartSize.lessThan(0).and(positionView.z.greaterThan(-50)), () => {
-          const coord = p.mul(22).add(vPartMeta.xy.mul(83)).sub(vec2(0, vPartMeta.z.mul(6)))
-          const grain = fireNoise(coord).sub(.5)
-          const near = smoothstep(-50, -12, positionView.z)
-          coverage.mulAssign(grain.mul(2.1).mul(near).add(1).max(0))
-        })
         out.assign(vec4(s.rgb.mul(volLight), coverage))
       } else {
         // AdditiveBlending: scale RGB color directly by soft factor so depth/near feathering always applies.
@@ -532,7 +557,7 @@ export class ParticleBatch {
     previous.dispose()
   }
   /** `delay`: born that many seconds from now (nothing drawn until then). */
-  emit(position:T.Vector3,velocity:T.Vector3,life:number,size:number,grow:number,color:T.Color,delay=0,snow=false){
+  emit(position:T.Vector3,velocity:T.Vector3,life:number,size:number,grow:number,color:T.Color,delay=0,snow:boolean|'spray'=false){
     if(!Number.isFinite(position.x+position.y+position.z+velocity.x+velocity.y+velocity.z+life+size+grow+color.r+color.g+color.b+delay)||!(life>0)||!(size>=0))return
     const cap=this.capacity
     const i=this.next;const next=i+1;this.next=next>=cap?0:next;this.emitted++
@@ -541,7 +566,8 @@ export class ParticleBatch {
     // The centre's height over its life: y0 + vy f(t) + lift t^2 / 2, with f(t) = (1 - e^-kt) / k
     // (t with no drag) rising to f(life); each term bounded on its own, so the span only widens.
     {
-      const k = this.drag, f = k > 0 ? (1 - Math.exp(-k * life)) / k : life, vy = velocity.y, rise = 0.5 * this.lift * life * life
+      const k = this.drag, f = k > 0 ? (1 - Math.exp(-k * life)) / k : life, vy = velocity.y
+      const rise = 0.5 * (snow === 'spray' ? -SNOW_GRAVITY : this.lift) * life * life
       const y0 = position.y
       this.heights.add(y0 + Math.min(0, vy * f) + Math.min(0, rise), y0 + Math.max(0, vy * f) + Math.max(0, rise), expiry, this.clock.value)
     }
@@ -554,7 +580,7 @@ export class ParticleBatch {
     const r = i * RECORD, a = records.array as Float32Array
     a[r + ORIGIN] = position.x; a[r + ORIGIN + 1] = position.y; a[r + ORIGIN + 2] = position.z
     a[r + VELOCITY] = vx; a[r + VELOCITY + 1] = velocity.y; a[r + VELOCITY + 2] = vz
-    a[r + SETTINGS] = this.clock.value + delay; a[r + SETTINGS + 1] = life; a[r + SETTINGS + 2] = snow ? -size : size; a[r + SETTINGS + 3] = grow
+    a[r + SETTINGS] = this.clock.value + delay; a[r + SETTINGS + 1] = life; a[r + SETTINGS + 2] = snow ? -size : size; a[r + SETTINGS + 3] = snow === 'spray' ? -grow : grow
     a[r + TINT] = color.r; a[r + TINT + 1] = color.g; a[r + TINT + 2] = color.b
     // Neighbouring births share one range, so a frame's births are one upload (fx/updateRanges.ts).
     markRange(records, r, RECORD); records.needsUpdate = true

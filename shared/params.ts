@@ -366,6 +366,12 @@ export const VOLCANIC_SKY_SETTINGS: readonly string[] = [
   volcanicRingBrightness, volcanicLenticularCaps, volcanicStormRate, volcanicAshRays,
 ].map(p => p.def.id)
 
+/** Contact samples per metre as a fraction of the full Glacial wake. */
+export const snowWakeDensity = defineParam<number>({
+  id: 'fx.snowWakeDensity', label: 'Snow wake density', group: 'Effects', scope: 'client',
+  default: 1, min: 0, max: 1, step: .05,
+})
+
 export const spindrift = defineParam<number>({
   id: 'weather.spindrift', label: 'Blowing snow and ice crystals (0 off, 1 light, 2 full)', group: 'Weather', scope: 'client',
   default: 2, min: 0, max: 2, step: 1,

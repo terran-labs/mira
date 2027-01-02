@@ -435,6 +435,8 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'gfx.tyreMarks.life': [0.4, 0.6, D, D, D, D],
   // Weather-coupled snowfall track refill and rim slumping (#1473): Medium and above.
   'gfx.tyreMarks.snowRefill': [0, 0, D, D, D, D],
+  // Less frequent, longer sheets at low budgets. Fine spray spends the remaining samples.
+  'fx.snowWakeDensity': [.3, .45, .65, .85, D, D],
   // Sun-driven microfacet snow crystal glints (#1473, terrain/sastrugi.ts): Desktop High+ and
   // Mobile Cinematic/Ultra (MOBILE_PRESET_OVERRIDES keeps lean mobile shaders compile-untouched).
   'terrain.snowSunGlints': [0, 0, 0, D, D, D],
@@ -540,6 +542,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'terrain.bedBreakup': [0, 0, 0, 0, D, D],
   // Keep Mobile Minimal..High lean terrain shaders compile-untouched (#1473).
   'terrain.snowSunGlints': [0, 0, 0, 0, D, D],
+  'fx.snowWakeDensity': [.25, .35, .5, .65, .8, D],
   // The tilted highlight costs 0.41 ms per frame on the Pixel (#1509).
   'terrain.seaIceGlint': [0, 0, 0, 0, 0, 0],
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
