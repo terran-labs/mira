@@ -5,6 +5,7 @@ import '../../src/world/terrain/settings'
 import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain } from '../../src/world/terrain/generate'
+import { sealSeam } from '../../src/world/terrain/sampler'
 import {
   buildCavernVolume,
   createCavernVolumeStepper,
@@ -33,8 +34,10 @@ afterEach(() => {
 
 function buildWorld(planet: string, seed: number) {
   applyPlanet(planet, seed, { nameSeed: 1 })
-  params.set(terrainCaves.def.id, true)
-  return generateTerrain(currentTerrainSettings())
+  params.set(terrainCaves.def.id, 1)
+  const data = generateTerrain(seed, currentTerrainSettings())
+  sealSeam(data)
+  return data
 }
 
 function makePool(overrides: Partial<MagmaLightPool> = {}): MagmaLightPool {
