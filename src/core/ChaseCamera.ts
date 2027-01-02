@@ -2139,15 +2139,23 @@ export class ChaseCamera implements System {
       this.escapeCorner(vehicle, radius, underwater, length)
       if (best.score === -Infinity) return
     }
-    const escapeNeedsDamp = !manual || Math.abs(this.escapePitch - best.pitch) > 0.02 || Math.abs(this.escapeYaw - best.yaw) > 0.02
-    if (!reset && escapeNeedsDamp && Math.abs(best.yaw) < 0.5) {
-      // The view already smooths the drag. A second long spring over water
-      // can miss a shallow pool entirely and snap back at the horizon; when
-      // returning from a bank escape on the first manual pixel, damp smoothly
-      // so the eye never teleports in one frame (#2104).
-      const time = manual ? 0.24 : blocked ? camRockPullTime.value : this.lookingUp && underwater ? 0.08 : 0.42
-      const pitch = this.damp(this.escapePitch, best.pitch, this.escapeRates, 0, time, dt, false)
-      const yaw = this.damp(this.escapeYaw, best.yaw, this.escapeRates, 1, time, dt, false)
+    if (!reset && Math.abs(best.yaw) < 0.5) {
+      // Smooth escape transitions without a 2nd-order spring overshoot during manual drag (#2104):
+      // first-order exponential easing keeps upward sweeps over rising banks strictly monotonic
+      // while avoiding single-frame snaps when returning from a bank escape on the first manual drag.
+      let pitch: number
+      let yaw: number
+      if (manual) {
+        this.escapeRates[0] = 0
+        this.escapeRates[1] = 0
+        const alpha = ease(dt, 10)
+        pitch = THREE.MathUtils.lerp(this.escapePitch, best.pitch, alpha)
+        yaw = THREE.MathUtils.lerp(this.escapeYaw, best.yaw, alpha)
+      } else {
+        const time = blocked ? camRockPullTime.value : this.lookingUp && underwater ? 0.08 : 0.42
+        pitch = this.damp(this.escapePitch, best.pitch, this.escapeRates, 0, time, dt, false)
+        yaw = this.damp(this.escapeYaw, best.yaw, this.escapeRates, 1, time, dt, false)
+      }
       // Never ease through a wall. Accept the intermediate angle only if
       // it can carry the current arm or the chosen alternative is shorter.
       if (Math.abs(pitch - best.pitch) + Math.abs(yaw - best.yaw) > 1e-5) {
@@ -3090,7 +3098,7 @@ export class ChaseCamera implements System {
     }
     // The escape angle is stored relative to the view. Keep the last
     // physical boom angle as the spring's starting point while pivoting.
-    if (this.lookingUp) this.escapePitch += previousPitch - this.shownPitch
+    if (this.lookingUp && Math.abs(this.escapePitch) > 1e-5) this.escapePitch += previousPitch - this.shownPitch
     if (this.pitch <= 0 && this.shownPitch < 1e-5) this.lookingUp = false
     if (Math.abs(this.shownYaw) > Math.PI * 4) {
       const turns = Math.round(this.shownYaw / (Math.PI * 2)) * Math.PI * 2
@@ -3128,6 +3136,7 @@ export class ChaseCamera implements System {
     const ringRadius = 1.2 - close * 0.5
     let pulledDistance = distance
     let terrainPulledClamped = false
+    const prevOrbitPullShare = this.orbitPullShare
     if (mode === CAMERA_MODE.roam && !first) {
       const rx = Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA'))
       const ry = Number(this.keys.has('KeyE')) - Number(this.keys.has('KeyQ'))
@@ -3262,9 +3271,14 @@ export class ChaseCamera implements System {
       if (skipHistory) {
         this.lift = wanted
       } else {
-        if (manualPitching && wanted < this.lift && Number.isFinite(this.lastUnliftedDesiredY)) {
-          const rayRise = Math.max(0, unliftedDesiredY - this.lastUnliftedDesiredY)
-          if (rayRise > 0) this.lift = Math.max(wanted, this.lift - rayRise)
+        if (manualPitching && wanted < this.lift) {
+          if (this.orbitPullShare < prevOrbitPullShare && prevOrbitPullShare > 1e-4) {
+            this.lift = Math.max(wanted, this.lift * (this.orbitPullShare / prevOrbitPullShare))
+          }
+          if (Number.isFinite(this.lastUnliftedDesiredY)) {
+            const rayRise = Math.max(0, unliftedDesiredY - this.lastUnliftedDesiredY)
+            if (rayRise > 0) this.lift = Math.max(wanted, this.lift - rayRise)
+          }
         }
         if (this.lift !== wanted) {
           const downRate = manualPitching ? Math.max(rate, 10) : (unified ? 2 : 1.5)
