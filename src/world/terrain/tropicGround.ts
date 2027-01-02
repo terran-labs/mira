@@ -194,51 +194,51 @@ export function makeTropicSignal(input: TropicGroundInputs): GroundNode {
       const warpMid = mid.mul(1.85).add(fine.mul(0.52)).sub(pN.y.mul(0.028)).toVar()
 
       // Broad Kauai Nā Pali buttress ribs (~9.5 m spacing, legible out to 440 m).
-      const phBroadA = uA.mul(Math.PI * 2 * TROPIC_KAUAI.broadFluteFreq).add(warpBroad)
-      const phBroadB = uB.mul(Math.PI * 2 * TROPIC_KAUAI.broadFluteFreq * 1.13).sub(warpBroad.mul(0.85))
+      const phBroadA = float(uA.mul(Math.PI * 2 * TROPIC_KAUAI.broadFluteFreq).add(warpBroad))
+      const phBroadB = float(uB.mul(Math.PI * 2 * TROPIC_KAUAI.broadFluteFreq * 1.13).sub(warpBroad.mul(0.85)))
       const ribA = pow(float(1).sub(abs(sin(phBroadA))).max(0.001), float(1.55))
       const ribB = pow(float(1).sub(abs(sin(phBroadB))).max(0.001), float(1.55))
-      const broadRib = ribA.mul(0.58).add(ribB.mul(0.42)).toVar()
+      const broadRib: GroundNode = ribA.mul(0.58).add(ribB.mul(0.42)).toVar()
 
       // Medium rain-carved volcanic flutes (~2.6 m spacing).
-      const phMidA = uA.mul(Math.PI * 2 * TROPIC_KAUAI.midFluteFreq).add(warpMid)
-      const phMidB = uB.mul(Math.PI * 2 * TROPIC_KAUAI.midFluteFreq * 0.91).add(warpMid.mul(0.78))
-      const midRib = pow(float(1).sub(abs(sin(phMidA))).max(0.001), float(1.45)).mul(0.55)
+      const phMidA = float(uA.mul(Math.PI * 2 * TROPIC_KAUAI.midFluteFreq).add(warpMid))
+      const phMidB = float(uB.mul(Math.PI * 2 * TROPIC_KAUAI.midFluteFreq * 0.91).add(warpMid.mul(0.78)))
+      const midRib: GroundNode = pow(float(1).sub(abs(sin(phMidA))).max(0.001), float(1.45)).mul(0.55)
         .add(pow(float(1).sub(abs(sin(phMidB))).max(0.001), float(1.45)).mul(0.45)).toVar()
 
       const broadVis = resolved(TROPIC_KAUAI.broadFluteFreq * 1.4).mul(float(1).sub(smoothstep(140, TROPIC_KAUAI.broadReach, camDist)))
       const midVis = resolved(TROPIC_KAUAI.midFluteFreq * 1.5).mul(float(1).sub(smoothstep(45, TROPIC_KAUAI.midReach, camDist)))
-      const fluteH = broadRib.sub(0.45).mul(TROPIC_KAUAI.broadFluteAmp).mul(broadVis)
+      const fluteH: GroundNode = broadRib.sub(0.45).mul(TROPIC_KAUAI.broadFluteAmp).mul(broadVis)
         .add(midRib.sub(0.45).mul(TROPIC_KAUAI.midFluteAmp).mul(midVis)).toVar()
 
       if (rich) {
         const fineVis = resolved(TROPIC_KAUAI.fineFluteFreq * 1.5).mul(float(1).sub(smoothstep(14, 48, camDist))).toVar()
         If(fineVis.greaterThan(0.002), () => {
-          const fineWave = sin(uA.mul(Math.PI * 2 * TROPIC_KAUAI.fineFluteFreq).add(fine.mul(2.4)).add(pN.y.mul(0.14))).mul(0.5).add(0.5)
+          const fineWave = sin(float(uA.mul(Math.PI * 2 * TROPIC_KAUAI.fineFluteFreq).add(fine.mul(2.4)).add(pN.y.mul(0.14)))).mul(0.5).add(0.5)
           fluteH.addAssign(fineWave.sub(0.5).mul(TROPIC_KAUAI.fineFluteAmp).mul(fineVis))
         })
       }
 
-      const rib = broadRib.mul(0.62).add(midRib.mul(0.38)).clamp(0, 1).toVar()
-      const gully = float(1).sub(rib).toVar()
+      const rib: GroundNode = broadRib.mul(0.62).add(midRib.mul(0.38)).clamp(0, 1).toVar()
+      const gully: GroundNode = float(1).sub(rib).toVar()
 
       // Damp vertical dark mineral seepage streaks down concave rain gullies.
-      const streakBand = smoothstep(0.18, 0.78, sin(uA.mul(0.19).add(big.mul(2.8))).mul(0.5).add(0.5))
-        .mul(smoothstep(0.12, 0.72, sin(uB.mul(0.27).sub(mid.mul(2.2))).mul(0.5).add(0.5)))
+      const streakBand = smoothstep(0.18, 0.78, sin(float(uA.mul(0.19).add(big.mul(2.8)))).mul(0.5).add(0.5))
+        .mul(smoothstep(0.12, 0.72, sin(float(uB.mul(0.27).sub(mid.mul(2.2)))).mul(0.5).add(0.5)))
       const steepWall = smoothstep(0.18, 0.72, cliff).mul(float(1).sub(smoothstep(0.42, 0.78, ny)))
       const cavDamp = bakedCavity.max(0).mul(0.45).add(0.75).clamp(0.75, 1.15)
-      const seepage = gully.mul(gully).mul(streakBand.mul(0.62).add(0.38)).mul(steepWall).mul(cavDamp).mul(natural).clamp(0, 1).toVar()
+      const seepage: GroundNode = gully.mul(gully).mul(streakBand.mul(0.62).add(0.38)).mul(steepWall).mul(cavDamp).mul(natural).clamp(0, 1).toVar()
 
       // Velvet emerald moss & fern creep spilling over ledges, benches, fluted shoulders & damp crevices.
       const ledgeSlope = smoothstep(0.14, 0.58, ny)
       const shoulder = smoothstep(0.32, 0.80, rib.add(mid.mul(0.22))).mul(smoothstep(0.05, 0.38, ny))
       const cavMoss = bakedCavity.max(0).mul(0.35)
       const creepPatch = smoothstep(-0.32, 0.48, big.mul(0.45).add(mid.mul(0.65)).add(fine.mul(0.30)).add(cavMoss))
-      const moss = ledgeSlope.mul(0.82).add(shoulder.mul(0.48))
+      const moss: GroundNode = ledgeSlope.mul(0.82).add(shoulder.mul(0.48))
         .mul(creepPatch.mul(0.65).add(0.35))
         .mul(cliffW).mul(inland).mul(float(1).sub(seepage.mul(0.65))).clamp(0, 1)
 
-      out.assign(vec4(fluteH.mul(cliffW), rib, seepage, moss))
+      out.assign(vec4(float(fluteH.mul(cliffW)), float(rib), float(seepage), float(moss)))
     })
     return out
   })().toVar()

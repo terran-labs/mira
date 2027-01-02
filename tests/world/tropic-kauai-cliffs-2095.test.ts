@@ -79,11 +79,12 @@ describe('Tropic cliff fissures & Kauai basalt / moss (#2095)', () => {
     applyPlanet('archipelago', 585700, { source: 'preset', resetWorld: true })
     const data = generateTerrain(585700, currentTerrainSettings())
     const holes = realHoleState(data)
-    expect(data.caverns.length).toBeGreaterThan(0)
+    const caverns = data.caverns ?? []
+    expect(caverns.length).toBeGreaterThan(0)
 
     // Verify no cavern's roof above its deep covered interior breaches the exterior hill surface
     // unless an explicit skylight chimney is placed there.
-    for (const c of data.caverns) {
+    for (const c of caverns) {
       if (!c.realHole) continue
       const midS = c.portal + Math.max(8, (c.length - c.portal) * 0.5)
       if (midS >= c.length - 4) continue
