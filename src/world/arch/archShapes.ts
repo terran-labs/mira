@@ -17,7 +17,8 @@ import {
   ARCH_RING_CENTRE_Y, ARCH_SILL_HALF_WIDTH, archOpeningOutlineTop, archRampRun, archShore, archTerraceLifts, type ArchLook,
 } from './contract'
 import { RAMP_HALF, rampSections, rampX } from './archRamp'
-import { DEFAULT_ARCH_DESTINATIONS, type Stroke, biomeColour, glyphStrokes, textStrokes } from './archGlyphs'
+import { archDestinations } from './params'
+import { type Stroke, biomeColour, glyphStrokes, textStrokes } from './archGlyphs'
 
 /** What a look needs to know of the world it stands on. */
 export interface ArchWorld {
@@ -531,7 +532,7 @@ export function buildArchShape(look: ArchLook, world: ArchWorld): ArchShape {
   const C: Colours = { ...base, body, rim: mixc(rgb(trim), base.rim, 0.28) }
   const drop = Math.max(0, world.groundDrop ?? 0.6)
   const ground: GroundFn = world.ground ?? (() => -drop)
-  const recipes = world.destinations ?? DEFAULT_ARCH_DESTINATIONS
+  const recipes = world.destinations ?? archDestinations(null).map(to => to.recipe as RecipeId)
 
   const lift = H / 2
   let depth = 0

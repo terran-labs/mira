@@ -169,12 +169,6 @@ export function glyphStrokes(recipe: RecipeId): readonly Stroke[] {
 }
 
 /**
- * The worlds an arch's sign lists when it is given no list of its own: Fire, Desert, Alpine,
- * Tropic, Glacial, Moon and Mire (the lead's list for #993, 24 December 2026).
- */
-export const DEFAULT_ARCH_DESTINATIONS: readonly RecipeId[] = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'moon', 'swamp']
-
-/**
  * The plate's alphabet. Each letter is polylines on a grid 4 wide and 6 tall, written as two
  * digit points (column then row, row 0 at the foot) with a space between points and a comma
  * between polylines. Straight cuts only, as a mason or a machine would letter stone.
