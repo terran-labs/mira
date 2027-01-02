@@ -3,14 +3,17 @@
  * laid by a vehicle that is not stepping (or every frame of one step), prints that ignore the
  * player's "no marks" setting, and a gait that reports a landing somewhere the boot is not.
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { attachVehicleEffects } from '../../src/vehicles/effects'
 import { bootprintStrength, tyreMarkStrength } from '../../src/vehicles/effects/markParams'
 import { ReyFootGait } from '../../src/vehicles/rey/footGait'
+import { resetSnowIndents, SNOW_INDENT_HEADER_VEC4S, SNOW_INDENT_KIND_PRINT, snowIndentDebugState, syncSnowIndents } from '../../src/world/terrain/snowIndents'
 import type { Game, System } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
+
+afterEach(resetSnowIndents)
 
 function world(surface = 'snow', look = 1) {
   const systems: System[] = []
@@ -78,6 +81,19 @@ describe('a walker leaves a print for each boot that comes down (#887)', () => {
   it.each(['sand', 'snow', 'mud'])('prints on soft ground: %s', (surface) => {
     const { frame, step, marks, detach } = world(surface)
     try { frame(); step(); expect(marks()).toBeGreaterThan(0) } finally { detach() }
+  })
+
+  it('presses each boot into snow as a print, and nothing into sand', () => {
+    const snow = world('snow')
+    try {
+      snow.frame(); snow.step(); snow.step()
+      expect(syncSnowIndents(0, 0, 1000)).toBe(2)
+      const { data } = snowIndentDebugState()
+      for (let i = 0; i < 2; i++) expect(data[(SNOW_INDENT_HEADER_VEC4S + i * 2) * 4 + 7]).toBe(SNOW_INDENT_KIND_PRINT)
+    } finally { snow.detach() }
+    resetSnowIndents()
+    const sand = world('sand')
+    try { sand.frame(); sand.step(); expect(syncSnowIndents(0, 0, 1000)).toBe(0) } finally { sand.detach() }
   })
 
   it.each(['grass', 'rock', 'road'])('leaves nothing on ground that takes no print: %s', (surface) => {

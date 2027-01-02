@@ -15,6 +15,7 @@ import { planGlacialFlora } from '../../src/world/terrain/glacialFlora/glacialPl
 import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { addFootprints, foragingTrails } from '../../src/world/yetiCamp/footprints'
+import { SNOW_INDENT_HEADER_VEC4S, SNOW_INDENT_KIND_PRINT, snowIndentDebugState, syncSnowIndents } from '../../src/world/terrain/snowIndents'
 import { buildStages } from '../lib/shaderScope'
 
 function publicMeadow() {
@@ -203,6 +204,8 @@ it.each([true, false])('follows drawn snow in one mesh with no texture sampling 
     expect(mesh.geometry.groups).toHaveLength(0)
     const p = mesh.geometry.getAttribute('position')
     expect(p.count).toBeGreaterThan(0)
+    expect(syncSnowIndents(hearth.x, hearth.z), 'prints pressed into the snow by the camp').toBeGreaterThan(0)
+    expect(snowIndentDebugState().data[SNOW_INDENT_HEADER_VEC4S * 4 + 7]).toBe(SNOW_INDENT_KIND_PRINT)
     lift = .25
     layer.update(0, camp.position)
     for (let i = 0; i < p.count; i++) {
