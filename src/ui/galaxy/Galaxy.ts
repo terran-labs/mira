@@ -60,7 +60,10 @@ import { lobbyLook, type LobbyLook } from '../../world/lobbyLook'
 import { qualityFrame, qualityScale, qualityShed, setQualityFloor } from '../quality/ladder'
 import { LOBBY_QUALITY_PARAM_IDS, lobbyReliefExaggeration, type LobbyQualityPolicy } from './lobbyQuality'
 import { chooseRelief, mipCount, NO_RELIEF, reliefGlsl, reliefMips, type ReliefCandidate, type ReliefFrame } from './planetRelief'
-import { glacialLobbyScale, glacialRingState, glacialRingsGlsl } from './glacialRings'
+import { glacialRingState, glacialRingsGlsl } from './glacialRings'
+import {
+  firePlumeState, LOBBY_PHENOM, lobbyAtmospheresGlsl, lobbyPhenomenonOf, lobbyPlanetScale, tidalLockSpin,
+} from './lobbyAtmospheres'
 import type { PlanetRelief } from '../../world/planetMap'
 import { primarySite } from '../../world/planetMapSite'
 import { pickTwin, projectTwins, type TwinAction, type TwinPlace } from './twinProjection'
@@ -1089,7 +1092,7 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
   const display = view === 'lobby-display'
   const radiusAt = (i: number) => {
     if (!lobby) return worldRadius(bodies[i].size)
-    return isMoon(i) ? Math.min(worldRadius(bodies[i].size), PLANET * 0.6) : PLANET * glacialLobbyScale(bodies[i].id)
+    return isMoon(i) ? Math.min(worldRadius(bodies[i].size), PLANET * 0.6) : PLANET * lobbyPlanetScale(bodies[i].id)
   }
   // A planet's reach: its own radius, or its farthest moon's swing round it.
   const span = (i: number) => {
@@ -2113,6 +2116,8 @@ float airGlow(float sunFacing, float depth) {
 ${reliefGlsl(String(TILT))}
 // Procedural translucent ice rings for Glacial (glacialRings.ts, #1678).
 ${glacialRingsGlsl()}
+// Procedural planetary atmospheres, Araneth far-side base, and Fire ion plume (lobbyAtmospheres.ts, #1681).
+${lobbyAtmospheresGlsl(MAX)}
 #endif
 void main() {
   float minSide = min(uSize.x, uSize.y);
@@ -2405,6 +2410,7 @@ void main() {
     // Turn the world on its tilted axis.
     float tilt = ${TILT}, ct = cos(tilt), st = sin(tilt); vec3 g = vec3(normal.x, ct * normal.y - st * normal.z, st * normal.y + ct * normal.z);
     float spin = uKind[found].z; g = vec3(cos(spin) * g.x + sin(spin) * g.z, g.y, -sin(spin) * g.x + cos(spin) * g.z);
+    vec3 gBody = g;
     vec4 rot = uMapRotation[found];
     g += 2.0 * cross(rot.xyz, cross(rot.xyz, g) + rot.w * g);
     float gFoot = length(fwidth(g));
@@ -2428,11 +2434,17 @@ void main() {
       surface = mix(uSea[found] * (0.85 + 0.3 * detail), uLand[found] * (0.75 + 0.5 * detail), land); wet = 1.0 - land;
     }
     // Weather: cloud only where the world has it, as much as it has, drifting slowly.
+    int phenom = uPhenom[found];
     float cover = look.x, cloud = 0.0;
     if (cover > 0.0 && uKind[found].x < 1.5) {
       float f = fbm(g * 3.2 + vec3(uTime * 0.02, 0.0, uTime * 0.013) + 9.0 + uKind[found].w);
       // Thin cloud on a clear world, a mottled, still translucent deck on a murky one.
       cloud = smoothstep(0.66 - cover * 0.32, 0.8 - cover * 0.3, f) * min(0.8, 0.35 + cover * 0.7) * mix(1.0, uAmbience, 0.5);
+      // Graceful swirling white tropical cyclone spirals over Tropic (#1681).
+      if (phenom == ${LOBBY_PHENOM.TROPIC} && uAtmoFx > 0.001) {
+        float cyclones = lobbyTropicCyclones(gBody, uTime, uKind[found].w) * uAtmoFx;
+        cloud = clamp(max(cloud, cyclones * 0.90), 0.0, 0.92);
+      }
       // On a marched world the tufts carry the cloud: the flat deck gives way as they come in.
       cloud *= 1.0 - deckFade;
     }
@@ -2482,6 +2494,7 @@ void main() {
     if (look.z > 0.5 && look.z < 1.5) world += surface * wet * (0.35 + 0.55 * dark) * (1.0 - cloud * 0.6);
     if (look.z > 1.5 && uShed.y < 1.0 && dark > 0.001) { float gn = noise(g * 140.0); float gn2 = gn * gn; world += vec3(0.25, 0.9, 0.55) * (gn2 * gn2 * gn2) * (1.0 - wet) * dark * 0.35 * (1.0 - cloud) * (1.0 - uShed.y); }
     world += surface * molten * 0.9;                                              // and magma lights itself
+    lobbyPlanetPhenomena(phenom, gBody, normal, shadeN, light, ray, facing, day, dark, wet, cloud, gFoot, uTime, uKind[found].w, uAtmoFx * (1.0 - uShed.y), world);
     // A short, emissive line centered on the seeded materialization pad.
     // Squared-distance gate skips normalize, divide, and 2x exp() on >98% of every planet's surface.
     vec4 site = uSite[found];
@@ -2525,6 +2538,10 @@ void main() {
   }
   // Cloud tufts in front of whatever lies behind them: translucent over the sky, another world or their own ground.
   if (tuftAlpha > 0.0 && tuftT < nearest) c = mix(c, tuftColour, tuftAlpha * uWorlds);
+  // Fire's whisper-thin anti-solar volcanic/sodium ion plume behind Fire (#1681).
+  if (uPlumeIndex >= 0 && uWorlds > 0.001) {
+    c += lobbyFirePlumeSample(uEye, ray, nearest, uTime) * uWorlds;
+  }
   // Glacial's tilted ice rings: exact 3D depth occlusion (tRing < nearest) over sky, orbit lines, and front globe arc (#1678).
   if (uRingIndex >= 0 && uWorlds > 0.001) {
     float ringT = 1e9;
@@ -2805,7 +2822,7 @@ void main() {
 }`
 /** Every uniform the galaxy's fragment shader reads, looked up once per context. */
 /** The companions' places for the shader, reused every frame. */
-const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOrbitStretch', 'uOrbitStretchX', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', ...(import.meta.env.DEV ? ['uMarkStudyPitch', 'uMarkStudyPlane'] as const : []), 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uPathShift', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight', 'uTwilight', 'uDiveNight', 'uDiveWorld', 'uReliefMaps', 'uReliefClose', 'uReliefCloseIndex', 'uReliefIdx', 'uReliefShape', 'uReliefFade', 'uReliefSteps', 'uRingIndex', 'uRingAxis'] as const
+const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOrbitStretch', 'uOrbitStretchX', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', ...(import.meta.env.DEV ? ['uMarkStudyPitch', 'uMarkStudyPlane'] as const : []), 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uPathShift', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight', 'uTwilight', 'uDiveNight', 'uDiveWorld', 'uReliefMaps', 'uReliefClose', 'uReliefCloseIndex', 'uReliefIdx', 'uReliefShape', 'uReliefFade', 'uReliefSteps', 'uRingIndex', 'uRingAxis', 'uPhenom', 'uAtmoFx', 'uPlumeIndex', 'uPlumeStrength'] as const
 /** The fresh-load heading. */
 export const FRESH_YAW = 0.6
 /**
@@ -4459,8 +4476,13 @@ export class Galaxy {
     }
   }
 
-  private spin(i: number, position: readonly [number, number, number]): number {
+  private spin(i: number, position: readonly [number, number, number], places?: readonly OrbitPlace[]): number {
     const world = this.options.worlds[i]
+    const allPlaces = places ?? this.places()
+    const parent = allPlaces[i]?.parent
+    if (parent !== undefined && allPlaces[parent]) {
+      return tidalLockSpin(position, allPlaces[parent].position)
+    }
     const hour = this.lobbySpin.hours.get(world.id) ?? this.worldHour(world, this.spinClock)
     return spinForSolarHour(position, hour)
   }
@@ -4497,7 +4519,7 @@ export class Galaxy {
     if (this.chosen < 0 || this.options.worlds[this.chosen].forming) return this.pitch
     // The island turns slowly with its world and the world moves along its orbit: follow both.
     const at = places[this.chosen].position
-    const spin = this.spin(this.chosen, at)
+    const spin = this.spin(this.chosen, at, places)
     if (this.flight) {
       const observer = this.flight.reverse ? this.departure : this.landingObserver(this.options.worlds[this.chosen])
       const angle = observer.longitude - spin
@@ -4943,8 +4965,9 @@ export class Galaxy {
       }
       kindBuf[o4] = w.forming ? 2 : w.glow ? 1 : 0
       kindBuf[o4 + 1] = this.layers[i] || i === this.closeIndex ? 1 : 0
-      kindBuf[o4 + 2] = this.spin(i, places[i].position)
+      kindBuf[o4 + 2] = this.spin(i, places[i].position, places)
       kindBuf[o4 + 3] = (w.seed % 97) + i * 3.1
+      this.uPhenomBuf[i] = lobbyPhenomenonOf(w)
     }
     for (let i = 0; i < nPlaces; i++) {
       const p = places[i], o4 = i * 4
@@ -4990,6 +5013,9 @@ export class Galaxy {
     const siteView = siteBuf.subarray(0, nWorlds * 4)
     const rotView = rotBuf.subarray(0, nWorlds * 4)
     const kindView = kindBuf.subarray(0, nWorlds * 4)
+    const phenomView = this.uPhenomBuf.subarray(0, nWorlds)
+    const atmoFx = policy?.atmoFx ?? 1
+    const plumeState = firePlumeState(worlds, arrival, this.editing ? this.chosen : -1, this.dive, this.chosen, atmoFx * (1 - shed3))
     // Planet skylines and cloud tufts (planetRelief.ts): which worlds, how strongly. Relief is used only where it
     // belongs to the colour map now drawn, so a world swapped, chosen or restored never shows a stale skyline.
     {
@@ -5076,6 +5102,10 @@ export class Galaxy {
       gl.uniform2f(u.uReliefSteps, relief.steps[0], relief.steps[1])
       gl.uniform1i(u.uRingIndex, ringState.index)
       gl.uniform4f(u.uRingAxis, ringState.axis[0], ringState.axis[1], ringState.axis[2], ringState.axis[3])
+      gl.uniform1f(u.uAtmoFx, atmoFx)
+      gl.uniform1i(u.uPlumeIndex, plumeState.index)
+      gl.uniform1f(u.uPlumeStrength, plumeState.strength)
+      if (nWorlds > 0) gl.uniform1iv(u.uPhenom, phenomView)
       if (hasPulse) gl.uniform3fv(u.uPulseColour, this.uPulseColBuf)
       // The veil's point at full progress is about 6.6 CSS pixels in radius; the sun's core is
       // half its peak at 0.0374 of its size in units of the short side.
@@ -5201,6 +5231,7 @@ export class Galaxy {
   private readonly uAirBuf = new Float32Array(MAX * 4)
   private readonly uCloudBuf = new Float32Array(MAX * 3)
   private readonly uLookBuf = new Float32Array(MAX * 4)
+  private readonly uPhenomBuf = new Int32Array(MAX)
   private readonly uPathNBuf = new Float32Array(MAX * 4)
   private readonly uPathShiftBuf = new Float32Array(MAX * 3)
   private readonly uPathPBuf = new Float32Array(MAX * 4)
@@ -5752,8 +5783,9 @@ export class Galaxy {
     // The name goes the way it came, from this instant: see leavingMark.
     clearOpeningCue(); this.leaving ??= this.present.now; this.returning = null; this.opening = null; this.openingBannerReady = false; this.chrome(null)
     // Settle on the lit side, a quarter turn off the sun, on whichever side the view is now.
-    const at = this.places()[index].position, sun = Math.atan2(-at[0], -at[2])
-    const settle = approach(sun, this.spin(index, at), this.yaw); this.facing = settle.facing; this.facingSide = settle.side
+    const currentPlaces = this.places()
+    const at = currentPlaces[index].position, sun = Math.atan2(-at[0], -at[2])
+    const settle = approach(sun, this.spin(index, at, currentPlaces), this.yaw); this.facing = settle.facing; this.facingSide = settle.side
     // Its full-size map, ahead of anything else waiting, for the close view and the dive.
     const world = this.options.worlds[index]
     if (!world.forming) this.request(world, CLOSE, true)

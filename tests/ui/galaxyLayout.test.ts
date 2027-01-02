@@ -590,7 +590,7 @@ describe('galaxy layout', () => {
       if (originalResonant !== undefined) params.set('lobby.resonantOrbits', originalResonant)
     }
   })
-  it('keeps equal primary globes and clear tilted ellipses in both visible orbit modes', () => {
+  it('keeps the scaled primary globes on clear tilted ellipses in both visible orbit modes', () => {
     const live = lobbyOrbitPlanets().map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id }))
     const original = params.get('lobby.resonantOrbits')!.value
     const moon = live.findIndex(body => body.parent !== undefined)
@@ -603,11 +603,12 @@ describe('galaxy layout', () => {
         const physical = orbitLayout(live, 0)
         const primaries = places.filter(place => place.parent === undefined)
         const radiusById = new Map(live.map((body, idx) => [body.id!, places[idx].radius]))
-        expect(radiusById.get('ice')!).toBeLessThan(radiusById.get('alpine')! * 0.75)
-        const nonGlacialRadii = live
-          .filter(body => body.parent === undefined && body.id !== 'ice')
+        expect(radiusById.get('ice')!).toBeLessThan(radiusById.get('alpine')!)
+        expect(radiusById.get('desert')!).toBeGreaterThan(radiusById.get('alpine')!)
+        const ordinaryRadii = live
+          .filter(body => body.parent === undefined && body.id !== 'ice' && body.id !== 'desert')
           .map(body => radiusById.get(body.id!)!)
-        expect(new Set(nonGlacialRadii).size).toBe(1)
+        expect(new Set(ordinaryRadii).size).toBe(1)
         expect(new Set(physical.filter(place => place.parent === undefined).map(place => place.radius)).size).toBeGreaterThan(1)
         expect(places[moon].parent).toBe(parent)
         expect(places[moon].radius).toBeLessThan(places[parent].radius)
