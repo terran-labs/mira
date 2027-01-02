@@ -19,6 +19,10 @@ it('decodes the shipped Cyber Rocketman with micro-AO and fits each assembled LO
   const { scene } = await parseMeshoptGlb(readFileSync(path))
   expect(scene.getObjectByName('Studio_Tread')).toBeUndefined()
   const source = await cyberSource(scene)
+  // The wheel flares are unlit. Check the actual packed model at every level.
+  source.traverse(part => {
+    if (part instanceof T.Mesh) expect(part.material.name).not.toBe('CyberAmberLamp')
+  })
   for (const name of ['LOD0_Steel', 'LOD0_Cladding', 'LOD1', 'LOD2', 'Shared_Window', 'Wheel_Spin', 'Wheel_Caliper']) {
     expect(source.getObjectByName(name)?.children.length, name).toBeGreaterThan(0)
   }

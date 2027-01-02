@@ -104,7 +104,6 @@ def init_materials() -> dict[str, bpy.types.Material]:
         "CyberRunningLamp": make_mat("CyberRunningLamp", (0.35, 0.004, 0.002), 0.20, 0.0, (1.0, 0.003, 0.001), 1.4),
         "CyberTailLamp": (make_mat("CyberTailLamp", (0.40, 0.01, 0.01), 0.22, 0.0, (1.0, 0.006, 0.003), 2.8)
                           if review else make_mat("CyberTailLamp", (0.40, 0.01, 0.01), 0.22, 0.0, (1.0, 0.04, 0.02), 5.0)),
-        "CyberAmberLamp": make_mat("CyberAmberLamp", (0.42, 0.102, 0.012), 0.30, 0.30),
         "CyberAccent": make_mat("CyberAccent", (0.55, 0.04, 0.04), 0.34, 0.38),
         "CyberInterior": make_mat("CyberInterior", (0.030, 0.031, 0.034), 0.80, 0.05),
         "CyberSeat": make_mat("CyberSeat", (0.032, 0.034, 0.038), 0.88, 0.0),
