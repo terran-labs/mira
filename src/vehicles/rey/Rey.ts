@@ -225,7 +225,7 @@ export class Rey extends Vehicle {
   private boardActive = false
   /** Seconds of the local rider's wave still to run (#889). */
   private waveTimer = 0
-  private readonly attention = new ReyAttention()
+  readonly reyAttention = new ReyAttention()
   private readonly social = new ReySocial()
   /** Monotonic counters so a cue survives multiple physics steps in one frame. */
   greetings = 0
@@ -1959,8 +1959,8 @@ export class Rey extends Vehicle {
     const depth = !showBoard && !this.zorbed && this.terrain.liquidKindAt?.(x, z) !== 'lava'
       ? (this.terrain.liquidHeightAt?.(x, z, y) ?? -Infinity) - y : -Infinity
     const swimming = !showBoard && !this.zorbed && (this.isLocal ? this.swimming : depth > .1)
-    const curious = near && !swimming && (this.isLocal || this.waving) && !this.zorbed && this.towTimer <= 0 && !this.wingsOpen
-    const attentionLook = curious ? this.attention.update(dt, this, activeVehicles, this.terrain.wrapSize ?? 0, this.resetMotion) : undefined
+    const curious = !swimming && (this.isLocal || (near && this.waving && !this.zorbed))
+    const attentionLook = curious ? this.reyAttention.update(dt, this, activeVehicles, this.terrain.wrapSize ?? 0, this.resetMotion) : undefined
     if (attentionLook?.greet && this.isLocal && horizSpd < 2) this.greetings++
     const sc = this.social.control
     const look = sc.useLook ? sc.look : attentionLook
@@ -1970,7 +1970,8 @@ export class Rey extends Vehicle {
     wing.bankRad = this.isLocal ? this.gliderBank : renderedBank
     wing.pitchRad = this.gliderPitch
     const pose = {
-      look: this.climbing ? undefined : look,
+      look,
+      camera: this.isLocal ? this.game.camera : undefined,
       wind: this.wind,
       hearth: sc.hearthBlend,
       cushion: this.social.cushion,

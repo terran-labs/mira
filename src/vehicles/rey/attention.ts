@@ -25,7 +25,9 @@ export class ReyAttention {
   private wrap = 0
   private wait = 0
   private score = Infinity
-  private focusTime = 0
+  private readonly hook = new Vector3()
+  private hasHook = false
+
   private away = 0
   private returning = false
   private near = false
@@ -36,6 +38,12 @@ export class ReyAttention {
   greet = false
   right = 0
   up = 0
+
+  /** The cord is drawn after the rider. Consume its endpoint once on the next pose. */
+  trackGrapple(point: Vector3) {
+    this.hook.copy(point)
+    this.hasHook = true
+  }
 
   private direction(x: number, y: number, z: number) {
     const eye = this.eye
@@ -65,11 +73,12 @@ export class ReyAttention {
   private readonly animal = (x: number, y: number, z: number, radius: number, _buffer?: number, id?: string) =>
     this.consider(x, wildlifeFaceY(y, radius, id), z, false, id)
 
-  update(dt: number, rider: Vehicle, vehicles: Iterable<Vehicle>, wrap: number, reset: boolean) {
+  update(dt: number, rider: Vehicle, vehicles: Iterable<Vehicle>, wrap: number, reset: boolean, seat?: Vector3) {
     this.greet = false
     this.wrap = wrap
     const { position, quaternion } = rider.object
-    this.eye.copy(position).y += .83
+    if (seat) this.eye.set(seat.x, seat.y + .83, seat.z).applyQuaternion(quaternion).add(position)
+    else this.eye.copy(position).y += .83
     this.inverse.copy(quaternion).invert()
     this.wait -= dt
     if (reset || this.wait <= 0 || this.returning !== rider.waving) {
@@ -84,7 +93,6 @@ export class ReyAttention {
       }
       forEachWildlifeNear(position.x, position.z, Math.max(reyLookRange.value, 14), this.animal, wrap)
       const found = this.score < Infinity
-      if (reset || !found || !this.near || this.point.distanceToSquared(this.candidate) > 4) this.focusTime = 0
       this.greet = found && !this.near && this.away > 3 && !reset
       if (found) {
         this.point.copy(this.candidate)
@@ -97,15 +105,21 @@ export class ReyAttention {
       this.near = found
     }
     this.away = this.near || reset ? 0 : this.away + dt
+    if (this.hasHook) {
+      this.hasHook = false
+      const anchor = this.direction(this.hook.x, this.hook.y, this.hook.z)
+      if (anchor.lengthSq() > .01) return this.bearing(anchor)
+    }
     if (!this.near) return
     const v = this.direction(this.point.x, this.point.y, this.point.z)
     const dist = v.length()
     this.subjectDistance = dist
     const closeYeti = this.subjectId === YETI_ID && dist < 8
-    // Hold steady eye contact with a greeting Yeti; release the stare periodically for distant/other subjects.
-    this.focusTime = (this.focusTime + dt) % 5.4
-    if (!rider.waving && !closeYeti && this.focusTime > 3.25) return
     if (v.z > (closeYeti ? .85 : .55) * dist) return
+    return this.bearing(v)
+  }
+
+  private bearing(v: Vector3) {
     this.right = Math.atan2(v.x, -v.z)
     this.up = Math.atan2(v.y, Math.hypot(v.x, v.z))
     return this

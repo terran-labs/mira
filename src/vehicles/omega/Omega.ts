@@ -69,7 +69,8 @@ import { gripAt } from '../surfaceGrip'
 import { BrakeSpinState, type SpinTyreOut } from '../chassis/BrakeSpin'
 import { DriftTrialState, driftBuildOf, driftForceProbe } from '../chassis/DriftTrial'
 import { LAUNCH_UPRIGHT, LaunchState, launchSpringOffset, stepLaunch, type LaunchInput } from '../chassis/LaunchControl'
-import { Vehicle, type WaterWheel, type WheelEffect, createWaterWheels, createWheelEffects } from '../Vehicle'
+import { ReyDriver } from '../drivers/ReyDriver'
+import { Vehicle, activeVehicles, type WaterWheel, type WheelEffect, createWaterWheels, createWheelEffects } from '../Vehicle'
 import type { WheelSpec } from '../MiraBuggy'
 // The merged bodies' shared palette shader (sharedPlain.ts), as the jet's and the hover's.
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
@@ -643,6 +644,10 @@ export class Omega extends Vehicle {
 
   /** Set the shared procedural tyre bump amplitude (0 disables procedural tread relief when previewing sculpted lugs). */
   setTyreBumpScale(scale: number): void { setTyreBumpScale(scale) }
+
+  get reyAttention() {
+    return this.craft.driver instanceof ReyDriver ? this.craft.driver.attention : undefined
+  }
 
   /** True once the sculpted meshes show. */
   override get bodyReady(): boolean { return this.craft.sculpted && this.gear.mounted }
@@ -1479,8 +1484,10 @@ export class Omega extends Vehicle {
     this.wheelAlpha = alpha
     this.placeWheels(alpha)
     // Remote drivers and bots must never follow this screen's camera.
+    const look = this.isLocal ? this.reyAttention?.update(dt, this, activeVehicles,
+      this.terrain.wrapSize ?? 0, false, this.craft.driver.object.position) : undefined
     this.craft.update(this.steerInput, clamp(this.accel / G0, -1, 1), dt, this.bump,
-      this.isLocal ? this.game.camera : undefined)
+      this.isLocal ? this.game.camera : undefined, look)
     // Launch mode (#922): the drawn body trembles while the armed motor spins up. The picture only.
     this.craft.object.position.y += this.launch.trembleStep(this.game.time)
     if (this.craft.instrumentsVisible) {

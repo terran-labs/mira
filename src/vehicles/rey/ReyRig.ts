@@ -11,6 +11,7 @@ import { REY_BOARD_WIDTH, boardWidthAt } from './boardContact'
 import { ContactIK } from './contactIK'
 import type { LedgeCatch } from './ledge'
 import { ReyDrape } from './drape'
+import { ReyHeadLook, type Bearing } from './headLook'
 import { ReyMotion, type ReyMotionInput } from './motion'
 import { pickReyEnergyHex, REY_SHOULDER_Y } from './params'
 import { buildSculpt } from './sculpt'
@@ -24,7 +25,8 @@ export interface ReyPoseInput extends ReyMotionInput {
   readonly sweep?: number
   readonly climb?: Pick<LedgeCatch, 'lip' | 'forward' | 'time'>
   /** Bearing in the rider frame, radians right and up from the eye line. */
-  readonly look?: { right: number; up: number }
+  readonly look?: Bearing
+  readonly camera?: T.Camera
   /** Live world-space wind vector (m/s) for natural cape cloth flutter and billow (#1672). */
   readonly wind?: Readonly<{ x: number; y: number; z: number }>
   readonly busy?: boolean
@@ -137,6 +139,7 @@ export class ReyRig {
   private blinkTime = 2.8
   private lookTime = 0
   readonly rideEye = new T.Vector3()
+  readonly headLook = new ReyHeadLook()
   private gaze = 0
   private elevation = 0
   private turn = 0
@@ -309,7 +312,7 @@ export class ReyRig {
     drape.update({ ...p, dt: 0, reset: false }, this.transferGather, this.transferTail, this.transferLift, 0, 0, this.lastFlick)
   }
 
-  private expression(dt: number, steer: number, p?: ReyPoseInput): void {
+  private expression(dt: number, steer: number, p?: ReyPoseInput, seated?: ReyHeadLook): void {
     const step = Number.isFinite(dt) ? T.MathUtils.clamp(dt, 0, .1) : 0
     this.lookTime += step
     this.blinkTime -= step
@@ -334,9 +337,13 @@ export class ReyRig {
     // Let a little quiet accumulate before each gesture. The arm and tail
     // keep their own release so a step can interrupt even the peak pose.
     this.calm = idle ? (this.calm + step) % 18.7 : 0
-    const tIdle = this.calm
+    const tracking = p?.camera?.isCamera ? this.headLook : seated
+    if (p?.camera?.isCamera) {
+      this.headLook.update(step, this.object, p.camera, p.look, p.towed ? p.towDirection : undefined, !!idle)
+    }
+    const tIdle = tracking ? 0 : this.calm
     const release = 1 - Math.exp(-17 * step)
-    this.flick = lerp(this.flick, pulse(tIdle, 2.6, 2.9, 3.8) * Math.sin((tIdle - 2.6) * 7.4), release)
+    this.flick = lerp(this.flick, pulse(this.calm, 2.6, 2.9, 3.8) * Math.sin((this.calm - 2.6) * 7.4), release)
     this.back = lerp(this.back, look || social > .05 ? 0 : pulse(tIdle, 7.1, 7.75, 8.9), release)
     this.check = lerp(this.check, look || social > .05 ? 0 : pulse(tIdle, 13.3, 13.86, 15.35), release)
 
@@ -346,10 +353,12 @@ export class ReyRig {
       ? (p.waving || social > .05 ? 1 : .87 * (1 - smoothstep(p.speed, 1, 7))) : 0
     const right = clamp(look?.right ?? 0, -1.2, 1.2)
     const up = clamp(look?.up ?? 0, -.7, .55)
-    const eyes = clamp(lerp(target, right * 1.6, interest) + this.back - .55 * this.check, -1, 1)
-    const high = clamp(up * 2 * interest - this.check, -1, 1)
-    this.gaze = lerp(this.gaze, eyes, release)
-    this.elevation = lerp(this.elevation, high, release)
+    // The first stage leads the neck. A small, brief glance breaks a fixed stare.
+    const dart = idle && !p.look ? .07 * Math.sign(glance) * smoothstep(Math.abs(glance), .97, 1) : 0
+    const eyes = tracking ? clamp(tracking.eyes + dart, -1, 1) : clamp(lerp(target, right * 1.6, interest) + this.back - .55 * this.check, -1, 1)
+    const high = tracking ? tracking.elevation : clamp(up * 2 * interest - this.check, -1, 1)
+    this.gaze = tracking ? eyes : lerp(this.gaze, eyes, release)
+    this.elevation = tracking ? high : lerp(this.elevation, high, release)
     if (Math.abs(eyes - this.gaze) < .001) this.gaze = eyes
     if (Math.abs(high - this.elevation) < .001) this.elevation = high
     if (!p) return
@@ -367,6 +376,10 @@ export class ReyRig {
       ? (1 - p.boardBlend) * (1 - smoothstep(p.speed, 0, 2)) : 0
     this.leftArm.wrist.rotation.set(.15 * check - .28 * hang - .42 * hearth, -.46 * check + .21 * hang - .18 * hearth, -.18 * check + .11 * hang)
     this.rightArm.wrist.rotation.set(-.31 * hang - .42 * hearth, -.25 * hang + .18 * hearth, -.11 * hang)
+    if (tracking) {
+      tracking.followChest(this.torso, p.boardBlend)
+      return
+    }
     if (!free) return
     this.torso.rotation.y -= .38 * this.back - (social > .05 ? -right * .16 * social : 0)
     // A sideways board stance already turns the rider beneath the head.
@@ -478,6 +491,7 @@ export class ReyRig {
         hips: this.pelvis.position.clone(), eye: this.rideEye.clone() }
     }
     this.braced = !!p.climb && p.climb.time < 1.4
+    this.head.rotation.order = 'XYZ'
     this.lastPose = p
     this.seatLauncher(this.equipped)
     const greeting = riderContact(this.object)
@@ -500,7 +514,9 @@ export class ReyRig {
     let clapFlick = 0
     if (greeting && greeting.partner) {
       this.pelvis.position.y += greeting.hop
-      this.head.rotation.x -= greeting.nod
+      // Give the contact choreography the final word over the neck.
+      if (p.camera?.isCamera) this.headLook.apply(this.head, this.torso, this.pelvis, greeting.nod)
+      else this.head.rotation.x -= greeting.nod
       const n = greeting.meetNormal
       // The sculpt's palm pad is 27 mm down the cuff and 29 mm forward.
       this.turnHand.setFromAxisAngle(this.pole.set(0, 1, 0), Math.atan2(-n.x, -n.z))
@@ -557,6 +573,7 @@ export class ReyRig {
       this.plant(this.leftArm, grip)
       this.gripLeft = Math.max(this.gripLeft, .8 * grip)
     }
+    if (p.camera?.isCamera && !greeting?.partner) this.headLook.apply(this.head, this.torso, this.pelvis)
     this.setCollarLight(p.shield ?? 0)
     this.skin(sculpt, boardBlend)
     if (this.transferGather > 0 || this.transferTail !== 0 || this.transferLift > 0) {
@@ -576,7 +593,7 @@ export class ReyRig {
 
   /** Transfers pose the joints directly while vehicle physics stays in the active slot. */
   syncPose(
-    dt: number, gather = 0, tailDeflection = 0, gaze = 0, grip = 0, tailLift = 0, seat = 0, flight = 0,
+    dt: number, gather = 0, tailDeflection = 0, gaze: number | ReyHeadLook = 0, grip = 0, tailLift = 0, seat = 0, flight = 0,
     wind?: Readonly<{ x: number; y: number; z: number }>,
   ): void {
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
@@ -584,7 +601,8 @@ export class ReyRig {
     const safeTail = Number.isFinite(tailDeflection) ? Math.max(-1.5, Math.min(1.5, tailDeflection)) : 0
     const { sculpt, drape } = this.views[this.level]
     this.leftArm.shoulder.position.y = this.rightArm.shoulder.position.y = REY_SHOULDER_Y
-    this.expression(safeDt, gaze)
+    if (typeof gaze === 'number') this.expression(safeDt, gaze)
+    else this.expression(safeDt, 0, undefined, gaze)
     this.grip = Number.isFinite(grip) ? T.MathUtils.clamp(grip, 0, 1) : 0
     sculpt.update(0, this.blink, this.gaze, this.grip, this.elevation)
     this.transferGather = safeGather
