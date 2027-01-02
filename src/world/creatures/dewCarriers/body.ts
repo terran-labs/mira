@@ -48,9 +48,9 @@ function thighSkin(back: Hold, l: Leg) {
   }
   function bend() {
     // The leg points down its local Y axis. Wait until the knee is within
-    // a quarter of a thigh length of hip height, clear of standing sway.
+    // a fifth of a thigh length of hip height, clear of standing sway.
     const { x,z } = arm.quaternion
-    const lift = smooth(2*(x*x+z*z)-1,-.25,-.045)
+    const lift = smooth(2*(x*x+z*z)-1,-.2,-.045)
     hip.quaternion.identity()
     fold.quaternion.identity()
     if (!lift) return
