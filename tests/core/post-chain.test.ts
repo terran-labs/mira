@@ -63,20 +63,60 @@ describe('post chain hook', () => {
     updateFocusPass(pass, 1)
     expect(pass.autoUpdate).toBe(true)
   })
-  const scene = { name: 'scene' }, camera = { name: 'camera' }
-  const fakeRenderer = () => { const calls: unknown[][] = []; return { calls, render(...args: unknown[]) { calls.push(args) } } }
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+  const fakeRenderer = () => {
+    const renderer = new THREE.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+    vi.spyOn(renderer, 'render').mockImplementation(() => {})
+    return renderer
+  }
   it('draws straight through the renderer, once, when no chain is registered', () => {
     const renderer = fakeRenderer()
     drawFrame(renderer, scene, camera, null, 16.7)
-    expect(renderer.calls).toEqual([[scene, camera]])
+    expect(renderer.render).toHaveBeenCalledTimes(1)
+    expect(renderer.render).toHaveBeenCalledWith(scene, camera)
   })
   it('hands the frame to the chain alone when one is registered', () => {
     const renderer = fakeRenderer(), seen: unknown[][] = []
     const chain: PostChain<typeof renderer, typeof scene, typeof camera> = { render: (...args) => { seen.push(args) } }
     drawFrame(renderer, scene, camera, chain, 16.7)
     // Game itself asks the renderer for nothing: what reaches the screen is the chain's business.
-    expect(renderer.calls).toEqual([])
+    expect(renderer.render).not.toHaveBeenCalled()
     expect(seen).toEqual([[renderer, scene, camera, 16.7]])
+  })
+  it.each(['direct', 'post'])('restores canvas output and surfaces a failed %s draw', path => {
+    const renderer = fakeRenderer()
+    renderer.toneMapping = THREE.ACESFilmicToneMapping
+    const { toneMapping, outputColorSpace } = renderer
+    const fault = new Error('draw failed')
+    const targets: (THREE.RenderTarget | null)[] = []
+    const scratch = new THREE.RenderTarget()
+    vi.mocked(renderer.render).mockImplementation(() => {
+      targets.push(renderer.getRenderTarget())
+      if (targets.length === 1) {
+        renderer.setRenderTarget(scratch)
+        throw fault
+      }
+    })
+    const chain: PostChain<typeof renderer, typeof scene, typeof camera> | null = path === 'direct' ? null : {
+      render(r, s, c) {
+        if (!targets.length) {
+          r.toneMapping = THREE.NoToneMapping
+          r.outputColorSpace = THREE.LinearSRGBColorSpace
+          r.setMRT(new THREE.MRTNode({}))
+        }
+        r.render(s, c)
+      },
+    }
+    const frame = () => drawFrame(renderer, scene, camera, chain, 16)
+    let caught: unknown
+    try { frame() } catch (error) { caught = error }
+    expect(caught).toBe(fault)
+    expect(renderer.getRenderTarget()).toBeNull()
+    expect(renderer.getMRT()).toBeNull()
+    expect(renderer.toneMapping).toBe(toneMapping)
+    expect(renderer.outputColorSpace).toBe(outputColorSpace)
+    frame()
+    expect(targets).toEqual([null, null])
   })
 })
 

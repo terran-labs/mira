@@ -117,6 +117,7 @@ import { params, type Param, type ParamValue } from '../../../shared/params'
 import type { CoveredWarm } from '../../core/Game'
 import { autoQuality, resolvedQualityProfile, type QualityLevel, type QualityProfile } from '../../core/quality'
 import type { GuardedRenderer } from '../../core/deviceLoss'
+import { drawFrame } from '../../core/renderOptions'
 import { type PostTier, antialiasFor, drawsEffects, lowSunAmount, rayDryness, postTier, shaftTaps, sunHeightFactor, sunScreenFade } from './gate'
 import { roomSeconds } from '../../core/clock'
 import {
@@ -895,7 +896,7 @@ export class PostChain {
         this.scope?.renderer !== renderer || this.scope.scene !== scene || this.scope.camera !== camera ||
         this.scope.backend !== renderer.backend || this.scope.device !== (renderer.backend as { device?: unknown } | undefined)?.device) return false
     if (this.warming ? this.warmGraph === undefined : this.tier !== 'off' && !this.drewGraph) return false
-    this.render(renderer, scene, camera)
+    drawFrame(renderer, scene, camera, this, 16)
     return true
   }
   private drewGraph = false
