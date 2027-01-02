@@ -353,22 +353,14 @@ describe('Mars Spaceport Grounding, Elevators, Retractable CAA & HLS Flank Lift 
     }
   })
 
-  it('grounds makeSpaceport on plan.port (ignoring floating launch.origin), precompiles every mesh, and stays lean with zero dynamic lights', async () => {
+  it('grounds makeSpaceport on terrain bedrock even if plan.port.y is elevated, precompiles every mesh, and stays lean with zero dynamic lights', async () => {
     await initPhysics()
     const world = createWorld(3.72)
     const scene = new Scene()
     const camera = new PerspectiveCamera(75, 16 / 9, 0.1, 2000)
-    const portPos = { x: 0, y: 18, z: -560 }
+    // Intentionally pass an artificially floating y = 156 to prove makeSpaceport always anchors to bedrock.
+    const portPos = { x: 0, y: 156, z: -560 }
     const townPos = { x: 0, y: 18, z: 0 }
-    const floatingLaunch = {
-      turns: 608,
-      height: 126,
-      forward: { x: 0, z: -1 },
-      origin: { x: 0, y: 156, z: -680 },
-      end: { x: 0, y: 156, z: -616 },
-      parking: { x: 17, y: 156, z: -640 },
-      mounts: [{ x: -32, y: 156, z: -692 }, { x: 32, y: 156, z: -692 }] as const,
-    }
     const ground = {
       data: { seed: 42, size: 2048 },
       heightAt: canyonGround.heightAt,
@@ -379,7 +371,6 @@ describe('Mars Spaceport Grounding, Elevators, Retractable CAA & HLS Flank Lift 
         game: { camera, scene, world, worldInView: true } as unknown as Parameters<typeof makeSpaceport>[0]['game'],
         ground,
         plan: {
-          launch: floatingLaunch,
           town: townPos,
           port: portPos,
           solar: { x: 0, z: -420 },
