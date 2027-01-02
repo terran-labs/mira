@@ -5,7 +5,7 @@ import { findDrops } from './lava'
 import { outcrop } from './obsidianBlades/layout'
 import { rootClear } from './obsidianBlades/ramps'
 import { HeightSampler } from './sampler'
-import { carveHighGround, type SoilRise } from './fireHighGround'
+import { carveHighGround, rollingSoil, type SoilRise } from './fireHighGround'
 import { makeStudyRiver } from './fireStudyStream'
 import { launchCorridor, touchesLaunch, type LaunchCorridor } from './launchCorridor'
 import { KIND_VOLCANIC, massifArchetype, type TerrainSettings } from './settings'
@@ -37,6 +37,7 @@ export interface Country {
   banks: (Mouth & { distance: number; side: number; rise: number })[]
   rises: SoilRise[]
   caps: (XZ & { radius: number; top: number })[]
+  faces: number[]
 }
 const sq = (v: number) => v * v
 const dist = (v: number, size: number) => v - size * Math.floor(v / size + 0.5)
@@ -284,7 +285,7 @@ export function newLand(d: TerrainData, mix: Mix) {
   const sea = clearance(shore, n, cell)
   for (let k = 0; k < N; k++) shore[k] = 1 - shore[k]
   const inland = clearance(shore, n, cell)
-  const country: Country = { sinks: [], deeps: [], basins: [], streams: [], corridors: [], banks: [], rises: [], caps: [] }
+  const country: Country = { sinks: [], deeps: [], basins: [], streams: [], corridors: [], banks: [], rises: [], caps: [], faces: [] }
   const protectedLand = new Uint8Array(N)
   const noise = subSeed(seed, 1999)
   const draws = rng(subSeed(seed, 19991))
@@ -883,6 +884,7 @@ export function newLand(d: TerrainData, mix: Mix) {
     pressure,
     apron,
     tongues,
+    swells: regionalNoise(d, noise + 22, 25),
   }
 }
 
@@ -988,11 +990,19 @@ export function districts(d: TerrainData, mix: Mix, land: ReturnType<typeof newL
   let radius = 0,
     total = 0
   while (radius < 400 && total < dry * 0.316) total += bins[radius++]
+  // The exposed slopes lose some sediment. Carry it past the original
+  // front without changing the launch survey or its driving grades.
+  let outer = radius
+  while (outer < 400 && total < dry * .333) total += bins[outer++]
   const deposit = new Uint8Array(N)
+  const blend = new Float32Array(N)
   for (let k = 0; k < N; k++) {
     const margin = radius - edge[k]
-    deposit[k] = Math.floor(255 * ground[k] * ease(-2, 2, margin) + 0.5)
+    deposit[k] = Math.floor(255 * ground[k] * ease(-2, 2, outer - edge[k]) + 0.5)
     if (land.pressure[k]) h[k] += land.pressure[k] * (1 - 0.32 * ease(-32, 23, margin))
+    if (!protectedLand[k] && !wet[k] && road[k] > 12 && free[k]) {
+      blend[k] = ease(-36, -2, outer - edge[k]) * ease(0, .34, free[k]) * ease(12, 23, road[k])
+    }
     ground[k] *= ease(-32, 2, margin)
     free[k] *= protectedLand[k] || wet[k] || road[k] < 12 ? 0 : ease(-20, 16, margin)
   }
@@ -1000,7 +1010,13 @@ export function districts(d: TerrainData, mix: Mix, land: ReturnType<typeof newL
   // Survey the launches before sculpting the remaining ground. Run
   // connectivity on the finished slopes, including isolated cap tops.
   openings(d, land, sites)
+  rollingSoil(d, land, blend)
   carveHighGround(d, land, deposit)
+  const face = new Uint8Array(N)
+  for(const k of country.faces) {
+    face[k] = 1
+    deposit[k] = 255
+  }
   // Resolve fragmented old ground against the same 43 to 57 degree
   // visibility test as the material. The retained field is always raw.
   const seen = new Int32Array(N),
@@ -1012,6 +1028,15 @@ export function districts(d: TerrainData, mix: Mix, land: ReturnType<typeof newL
       const dx = h[k + 1] - h[i ? k - 1 : k + m - 1],
         dz = h[k + n] - h[j ? k - n : k + (m - 1) * n]
       const up = (2 * cell) / Math.sqrt(dx * dx + dz * dz + 4 * cell * cell)
+      // Wind scours the banks of fixed rock. Keep the river sediments
+      // on their cut faces. The clear hills retain the full deposit.
+      if (up < .96 && protectedLand[k] && !face[k] && !country.banks.some(p => {
+        const dx = dist(p.x - (i*cell-half),d.size), dz=dist(p.z-(j*cell-half),d.size)
+        return dx*dx+dz*dz < 42*42
+      })) {
+        const exposed = ease(.937,.804,up)
+        deposit[k]=Math.round(deposit[k]*(1-exposed))
+      }
       // Match quantization to the sampler's cache byte before
       // identifying any free-standing flecks.
       if (Math.floor(254 * (deposit[k] / 255) * ease(0.544639, 0.731354, up) + 0.5) >= 140) seen[k] = -1
