@@ -238,13 +238,13 @@ class AutoSupersedeTests(QueueCase):
         c1 = self.commit('c1')
         c2 = self.commit('c2')
         # A legacy or minimal waiting JSON lacking 'type' (as in scratch.sh) must never crash add().
-        (self.waiting / 'legacy-40.json').write_text(json.dumps({'id': 'legacy-40', 'added': 1, 'needs': [], 'args': ['x', 'y']}))
+        (self.waiting / '40.json').write_text(json.dumps({'id': '40', 'added': 1, 'needs': [], 'args': ['x', 'y', '--', 'ls']}))
         # Queue c2 first, then move ref backwards to c1 and queue c1: c2 must not be dropped.
         self.set_remote('feat/906-order', c2)
         j_desc, _ = self.add('--by', 't1', 'suite', c2)
         self.set_remote('feat/906-order', c1)
         j_anc, _ = self.add('--by', 't1', 'suite', c1)
-        self.assertEqual(self.waiting_ids(), {'legacy-40', j_desc, j_anc})
+        self.assertEqual(self.waiting_ids(), {'40', j_desc, j_anc})
 
     def test_bundled_branch_only_supersedes_same_thread(self):
         c1 = self.commit('c1')

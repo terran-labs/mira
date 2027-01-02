@@ -35,7 +35,7 @@ AGENTS.md and ops/PROTOCOL.md section 4.
 | `release <id>` | The release operator names the suite a release needs: it waits at the gate 15 minutes at most |
 | `urgent`, `accept`, `operator` | The coordinator's lists: branches that go with the release, issues that go before other work, and threads whose jobs may be marked `first` |
 | `closed` | The coordinator's list of other Macs that get no new job now, as in `closed add m5`. A name that never asked for work is refused. What they have still comes back |
-| `work [--hours H] [--memory GiB]` | Runs jobs for H hours, then finishes what is running |
+| `work [--hours H] [--memory GiB]` | Runs jobs for H hours (default 10) within that much memory (default 46), then finishes what is running |
 | `drain` | The worker starts nothing more and ends with its last job |
 
 WebKit crashes on Nexus. Use `--away` for WebKit.

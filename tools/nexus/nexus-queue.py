@@ -63,7 +63,7 @@
                         The coordinator keeps these lists. Without add or remove they are only shown
   quiet off             removes a quiet time left by an older version. There are no quiet times any more:
                         a cost run has the box to itself only for as long as it runs
-  work [--hours H] [--memory GiB]   run jobs for H hours (default 10), then finish what is running
+  work [--hours H] [--memory GiB]   run jobs for H hours (default 10) within that much memory (default 46), then finish what is running
   drain                 the worker starts nothing more and ends with its last job. A new one may start at once
 
 Order: a release's suite and checks, then at night the long measurements that waited for it, those that run alone
