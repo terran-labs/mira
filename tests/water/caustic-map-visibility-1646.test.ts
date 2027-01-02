@@ -451,12 +451,20 @@ describe('#1646 Underwater integration, 2 s hold, Build Mode edits, and zero rec
       underwater.update(1 / 60)
       expect(underwater.causticMapActive).toBe(true)
 
+      const dayGain = underwater['bedGain'].value
       sky.sunDirection.value.set(0, -0.3, 1).normalize()
       const drawsBeforeNight = underwater.causticMapDraws
       underwater.update(1 / 60)
       expect(underwater.causticMapActive).toBe(false)
       expect(underwater.causticHoldRemaining).toBe(0)
       expect(underwater.causticMapDraws).toBe(drawsBeforeNight)
+      // Moonlight still reaches the bed through the wave shader, without solar shafts (#1819).
+      expect(underwater['bedGain'].value).toBeGreaterThan(0)
+      expect(underwater['bedGain'].value).toBeLessThan(dayGain)
+      expect(underwater['causticGain'].value).toBe(0)
+      waterCaustics.value = 0
+      underwater.update(1 / 60)
+      expect(underwater['bedGain'].value).toBe(0)
 
       // Zero shader graph replacement across all transitions.
       expect(scene.fogNode).toBe(initialFogNode)

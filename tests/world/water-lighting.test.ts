@@ -7,6 +7,7 @@ it('darkens underwater fog as the sun sets at every dive depth', () => {
     const scatter = (sun: number) => underwaterLook(depth, {
       ...UNDERWATER_DEFAULTS, daylight: underwaterLighting(sun, waterNightLight.value).ambient,
     }).green
+    expect(scatter(-0.2)).toBeGreaterThan(0)
     expect(scatter(-0.2)).toBeLessThan(scatter(0))
     expect(scatter(0)).toBeLessThan(scatter(1))
   }

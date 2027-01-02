@@ -56,6 +56,13 @@ export interface CausticWave {
   turns: number
 }
 
+/** A little of the night light focuses as the sun sets. Keep direct solar shafts separate. */
+export function moonCausticShare(sunY: number, nightFloor: number): number {
+  if (!(sunY < 0) || !(nightFloor > 0)) return 0
+  const dusk = Math.min(1, -sunY / .15)
+  return Math.min(.3, nightFloor * 2) * dusk * dusk * (3 - 2 * dusk)
+}
+
 function random(seed: number): () => number {
   return () => {
     seed = seed + 0x6D2B79F5 | 0
