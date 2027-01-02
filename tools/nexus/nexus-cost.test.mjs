@@ -36,7 +36,10 @@ globalThis.setTimeout = (run, _ms, ...args) => wait(run, 0, ...args)
 // The browser and the game. A frame costs 9 ms, plus the march its level's preset sets, plus the look, and
 // more when it holds a cube refresh. Builds: plain; newer (1 ms dearer); old (does not know the look);
 // bare (no reflection cube); stuck (never refreshes); flaky (refreshes every other frame); capped (skips every
-// other frame until the rig lifts the cap); drift (every visit half as dear again).
+// other frame until the rig lifts the cap); drift (every visit half as dear again); refusing (the device refuses two
+// things in every block at High); sour (it refuses one thing while the world loads); silent (it refuses the pines and shrubs while the
+// world loads, and from then on they are left out at High without a word); blind (its objects pass the watch by);
+// late (at High one object gets ready half way through the watch, and another is still waiting but not wanted in every frame).
 put('tools/node_modules/playwright-core/index.js', `
 const MARCH = [0, 0, 1, 3, 4, 5]
 let visits = 0
@@ -61,12 +64,61 @@ const world = (build) => {
     },
   }
   visits++
+  // As in three.js: an object whose pipeline is not ready is never handed to the draw call.
+  class Backend {
+    get(pipeline) { return pipeline }
+    draw(item) { if (item.pipeline.error) return }
+    compute() {}
+  }
+  class Pipelines {
+    get(item) { return { pipeline: item.pipeline } }
+    isReady(item) { return Boolean(item.pipeline.pipeline) }
+  }
+  const renderer = game.renderer = { backend: new Backend(), _pipelines: new Pipelines() }
+  const items = {}
+  let frames = 0
+  const show = (name, pipeline) => { const item = items[name] ??= { object: { name }, pipeline }; if (renderer._pipelines.isReady(item)) renderer.backend.draw(item) }
+  globalThis.requestAnimationFrame = (next) => {
+    const at = frames++ % 8 // eight frames to a watch
+    if (build !== 'blind') show('ground', { pipeline: {} })
+    if (build === 'silent' && game.level === 3) {
+      show('pines', { error: true }) // built in the background
+      show('shrubs', { error: true, pipeline: {} }) // built at once
+      show('moss', {}) // still waiting, and nobody says why
+      show('moss', {})
+    }
+    if (build === 'late' && game.level === 3) {
+      if (at === 0) delete items.fern
+      const fern = {}
+      if (at === 4) items.fern.pipeline.pipeline = {}
+      show('fern', fern) // twice a frame: eight calls in vain, in four frames
+      show('fern', fern)
+      if (at !== 3) show('reed', {})
+    }
+    next()
+  }
   return { mira: { game, params, shell: { playing: true, transitioning: false } } }
 }
 class Page {
-  async goto(url) { globalThis.window = world(url.split('/').pop()) }
+  heard = []
+  on(what, run) { if (what === 'console') this.heard.push(run) }
+  say(type, text) { for (const run of this.heard) run({ type: () => type, text: () => text }) }
+  async goto(url) {
+    this.build = url.split('/').pop()
+    globalThis.window = world(this.build)
+    this.say('error', 'Failed to load resource: 404')
+    this.say('warning', 'a ValidationError somebody only warns about')
+    if (this.build === 'sour' || this.build === 'silent') this.say('error', 'THREE.WebGPURenderer: Uncaptured GPUValidationError: at the start')
+  }
   // Through its source, as a real page gets it: a function that leans on the runner's own scope fails here.
-  async evaluate(fn, arg) { return (0, eval)('(' + fn.toString() + ')')(arg) }
+  async evaluate(fn, arg) {
+    const got = (0, eval)('(' + fn.toString() + ')')(arg)
+    if (this.build === 'refusing' && got?.name === 'High') {
+      this.say('error', 'THREE.WebGPURenderer: Render pipeline creation failed (pines): Vertex | buffer count (9)')
+      this.say('error', '[Invalid CommandBuffer from CommandEncoder "frame"] is invalid')
+    }
+    return got
+  }
   async waitForFunction(fn, arg) { if (!await this.evaluate(fn, arg)) throw Error('the page never got there') }
 }
 exports.chromium = { launch: async () => ({ newPage: async () => new Page(), version: () => '1.2.3', close: async () => {} }) }
@@ -144,11 +196,12 @@ const gpu = (run, arm, level) => {
   return all[0]
 }
 
-test('a run without the new options prints what it printed before them', () => {
+test('a run without the new options prints what it printed before them, and that no graphics error was heard', () => {
   const run = cost('plain', 'newer', ['--rounds', '5', '--levels', '2', '--sky', '--passes', '--params', '{"fog":1}'])
   assert.equal(run.status, 0, run.stderr)
   assert.equal(run.stdout, `Desktop frame cost on Nexus (Test CPU, not a phone), WebGPU, 1280 x 720. A is plain, B is newer. 5 rounds. Camera tilted to the sky. Set in both builds: {"fog":1}.
 Load of the whole box: 5 at the start, 5 at the end, 5 to 5 over the run, on 32 cores. Before each measurement: load 5 to 5, 0 to 0 cores in use, GPU 0 to 0% busy. Other people's GPU use during the measurements: 0 to 0%.
+Graphics errors: none in any build at any level.
 
 | Level | Metric | A ms | Control A against A, median (range) | B against A, median (range) | Limit | Verdict |
 |---|---|---:|---:|---:|---:|---|
@@ -165,7 +218,100 @@ GPU time of each pass, Medium. Passes overlap, so they do not add up to the fram
 gpu is the span from the first pass to the last by GPU timestamp. script and total also carry the processor load of other people on the box: read gpu first.
 `)
   assert.deepEqual(Object.keys(run.saved), ['dirA', 'dirB', 'cores', 'rounds', 'levels', 'params', 'sky', 'cpu', 'runs'])
-  assert.deepEqual(Object.keys(run.saved.runs[0]), ['round', 'arm', 'before', 'loadAfter', 'othersGpu', 'version', 'levels'])
+  assert.deepEqual(Object.keys(run.saved.runs[0]), ['round', 'arm', 'gpuErrors', 'before', 'loadAfter', 'othersGpu', 'version', 'levels'])
+})
+
+// Bug (#1493): a build whose pine pipeline was refused lost whole frames of commands, and the report called it cheaper without a word.
+test('a level with refused graphics commands gives no figure, and the other levels keep theirs', () => {
+  for (const more of [[], ['--params-b', '{"look":2}'], ['--smoke']]) {
+    const run = cost('plain', 'refusing', ['--rounds', '5', '--levels', '2,3', '--passes', ...more])
+    assert.equal(run.status, 5, run.stderr)
+    // Two in each of the level's two visits, in five runs of B.
+    assert.match(run.stdout, /\nGRAPHICS ERRORS\. High: B 20 in 5 of 5 runs\. Refused .* First: THREE\.WebGPURenderer: Render pipeline creation failed \(pines\): Vertex \/ buffer count \(9\)\n/)
+    assert.match(run.stdout.trimEnd().split('\n').at(-1), /^REFUSED: graphics errors at High, /)
+    const rows = rowsOf(run), high = rows.filter((row) => row.startsWith('| High'))
+    assert.deepEqual([rows.length, high.length], [7, 3]) // three metrics at two levels, and Medium's one pass
+    for (const row of high) assert.match(row, /\| withheld \| withheld \| withheld \| n\/a \| REFUSED: graphics errors \|$/)
+    const { a, control, change, gpuErrors } = run.summary['3.gpu']
+    assert.deepEqual([a, control, change, gpuErrors], [null, null, null, 'B 20 in 5 of 5 runs'])
+    assert.equal(run.summary['3.pass.scene'], undefined)
+    assert.equal(run.summary['2.gpu'].change.length, 5)
+    assert.doesNotMatch(run.summary['2.gpu'].verdict, /REFUSED/)
+    for (const r of run.saved.runs) assert.deepEqual([r.levels[2].notUsable, r.levels[3].notUsable, r.levels[3].raw.gpu.length], [undefined, r.arm === 'B' ? 'graphics errors' : undefined, 24])
+    const again = cost(null, null, ['--from', run.file])
+    assert.deepEqual([again.stdout, again.status], [run.stdout, 5])
+  }
+  const both = cost('refusing', 'refusing', ['--rounds', '5', '--levels', '3'])
+  assert.match(both.stdout, /\nGRAPHICS ERRORS\. High: A 20 in 5 of 5 runs, control A 20 in 5 of 5 runs, B 20 in 5 of 5 runs\. /)
+})
+
+// Bug: a forced refresh that did not hold ended the run with 3, and a high load with 4 and without a word about the graphics errors,
+// so the run looked as if it only had to be started again.
+test('graphics errors come before a high load, a high load before a missed refresh, and every reason is printed', () => {
+  const args = ['--rounds', '5', '--levels', '2,3', '--cube'], counted = /\nGRAPHICS ERRORS\. High: B 20 in 5 of 5 runs\. /
+  const reasons = { graphics: /\nREFUSED: graphics errors at High, /, load: /\nUNMEASURED: the load was above the 32 cores/, cube: /\nREFUSED: a reflection cube refresh was asked for/ }
+  const whole = (saved) => saved, short = (saved) => { saved.runs.find((r) => r.arm === 'B').seen[3].pop() }
+  const loud = (saved) => { saved.runs[7].loadAfter = 33 }, both = (saved) => { short(saved); loud(saved) }
+  const bad = cost('plain', 'refusing', args), good = cost('plain', 'plain', args)
+  for (const [run, change, status, wanted, keys] of [
+    [bad, whole, 5, ['graphics'], null],
+    [bad, short, 5, ['graphics', 'cube'], ['refused', 'gpuErrors']],
+    [bad, loud, 5, ['graphics', 'load'], ['unmeasured', 'gpuErrors']],
+    [bad, both, 5, ['graphics', 'load', 'cube'], ['refused', 'unmeasured', 'gpuErrors']],
+    [good, short, 3, ['cube'], ['refused']],
+    [good, loud, 4, ['load'], ['unmeasured']],
+    [good, both, 4, ['load', 'cube'], ['refused', 'unmeasured']],
+  ]) {
+    const again = judged(run, change), what = `${wanted}: ${again.stderr}`
+    assert.equal(again.status, status, what)
+    for (const [name, text] of Object.entries(reasons)) assert.equal(text.test(again.stdout), wanted.includes(name), `${name} in ${what}`)
+    assert.equal(counted.test(again.stdout), run === bad, what)
+    if (!keys) continue
+    assert.doesNotMatch(again.stdout, /\| gpu \|/, what) // the whole comparison is withheld, clean levels too
+    assert.deepEqual(Object.keys(again.summary), keys, what)
+    if (run === bad) assert.deepEqual(again.summary.gpuErrors, { 3: 'B 20 in 5 of 5 runs' })
+  }
+})
+
+// Bug: three.js says once that a pipeline was refused and then leaves the object out in silence. Refused while the world loaded,
+// the pines were missing at every later visit, and nothing was heard there. A watch on the draw call saw the shrubs, refused at once, but
+// not the pines, refused in the background: those are never handed to it.
+test('a level that leaves something out since an earlier refusal is refused too', () => {
+  const run = cost('plain', 'silent', ['--rounds', '5', '--levels', '2,3'])
+  assert.equal(run.status, 5, run.stderr)
+  assert.match(run.stdout, /\nGRAPHICS ERRORS\. High: B 0 in 5 of 5 runs and not drawn: pines, shrubs, moss \(never ready\); before the first level: B 5 in 5 of 5 runs\. /)
+  assert.equal(run.summary['3.gpu'].verdict, 'REFUSED: graphics errors')
+  assert.equal(run.summary['2.gpu'].change.length, 5)
+})
+
+// Bug: an error from loading the world was put on the first level timed, whose figures are sound.
+test('an error before the first level is named as that and marks no row', () => {
+  const run = cost('plain', 'sour', ['--rounds', '5', '--levels', '2'])
+  assert.equal(run.status, 0, run.stderr)
+  assert.match(run.stdout, /\nGRAPHICS ERRORS\. before the first level: B 5 in 5 of 5 runs\. /)
+  for (const row of rowsOf(run)) assert.match(row, /^\| Medium \|/)
+})
+
+// Bug: a watch in the wrong place saw nothing at all and reported that nothing was left out.
+test('a watch that saw no object ends the run instead of calling it clean', () => {
+  const run = cost('plain', 'blind', ['--rounds', '5', '--levels', '2'])
+  assert.equal(run.status, 1)
+  assert.match(run.stderr, /only 0 of 8 frames showed an object, so what is left out is not known/)
+  assert.equal(run.summary, null)
+})
+
+// Bug: calls were counted and not frames. An object asked for twice a frame and ready after four frames was called "never ready",
+// and a clean level was refused.
+test('an object that only gets ready late, or is not wanted in every frame, does not spoil a level', () => {
+  const run = cost('plain', 'late', ['--rounds', '5', '--levels', '2,3'])
+  assert.equal(run.status, 0, run.stderr)
+  assert.match(run.stdout, /\nGraphics errors: none in any build at any level\.\n/)
+  assert.equal(run.summary['3.gpu'].change.length, 5)
+})
+
+test('a run saved before errors were counted does not claim that there were none', () => {
+  const again = judged(cost('plain', 'plain', ['--rounds', '5', '--levels', '2']), (saved) => { for (const r of saved.runs) delete r.gpuErrors })
+  assert.match(again.stdout, /\nGraphics errors: not recorded in this run\.\n/)
 })
 
 test('--params-b reaches B alone, and holds a setting that every change of level writes over', () => {
@@ -377,6 +523,7 @@ test('only a whole, measured run of one build sets noise limits, and a refusal w
     'is unmeasured: the load reached 33 on 32 cores': judged(plain, (saved) => { saved.runs[7].loadAfter = 33 }).file,
     'is not a whole run: 14 measurements': judged(plain, (saved) => { saved.runs.pop() }).file,
     'is not a whole run: 12 measurements': judged(plain, (saved) => { saved.rounds = 4; saved.runs.length = 12 }).file,
+    'had graphics errors': cost('refusing', 'refusing', ['--rounds', '5', '--levels', '3']).file,
     'did not hold its reflection cube refresh': cost('stuck', 'stuck', [...small, '--cube']).file,
   }
   for (const [why, file] of Object.entries(refused)) {

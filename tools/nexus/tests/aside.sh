@@ -21,8 +21,8 @@ until_there() { local n=0; until [ -e "$1" ] || [ $n -gt 60 ]; do sleep 0.5; n=$
 # alone, which stands aside between the core count and the gate's limit of twice that.
 echo 99 > "$H/load"; export NEXUS_LOAD_FOR_TEST="$H/load" NEXUS_LOAD_LIMIT=1000
 J cost-1 cost 40; J run-a run 30; J run-b run 20
-( sleep 3; Q list | grep cost-1 > "$H/list.txt" ) &
-( sleep 7; echo 5 > "$H/load" ) &
+( n=0; until Q list | grep cost-1 > "$H/list.txt"; grep -q 'aside since' "$H/list.txt" || [ $n -gt 40 ]; do sleep 0.2; n=$((n + 1)); done
+  n=0; until [ -e "$H/mira-queue/running/run-b.json" ] || [ -e "$H/mira-queue/done/run-b.json" ] || [ $n -gt 60 ]; do sleep 0.5; n=$((n + 1)); done; echo 5 > "$H/load" ) &
 ( until_there "$H/mira-queue/done/cost-1.json"; echo 99 > "$H/load"; J cost-never cost 0 ) &
 NEXUS_ASIDE_RETRY_S=3 NEXUS_ASIDE_LIMIT_S=8 Q work --hours 0.017 --memory 40 | tee "$H/work.log" | cut -c1-150
 wait

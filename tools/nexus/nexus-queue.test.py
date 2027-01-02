@@ -257,6 +257,38 @@ class AutoSupersedeTests(QueueCase):
         self.assertEqual(self.read_job(self.done, b1)['rc'], 'replaced')
         self.assertIn(b2_same, self.waiting_ids())
 
+    def test_keeps_older_when_commit_missing_and_announces_lost_mark(self):
+        c1 = self.commit('c1')
+        c2 = self.commit('c2')
+        self.set_remote('feat/908-mark', c1)
+        marked_id, _ = self.add('--by', 't1', 'run', c1, '908-types', '--', 'npm run typecheck')
+        self.q('next', '--by', 'coord', marked_id, 'owner word')
+        self.assertTrue(self.read_job(self.waiting, marked_id).get('next'))
+
+        # Missing commit on an older waiting job must NOT be dropped when git cannot compare.
+        missing_job = {
+            'id': 'ghost-old',
+            'kind': 'v2',
+            'type': 'run',
+            'branch': 'feat/908-mark',
+            'issues': ['908'],
+            'name': '908-ghost',
+            'args': ['deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', '908-ghost', '--', 'npm run typecheck'],
+            'added': time.time() - 600,
+            'by': 't1',
+        }
+        (self.waiting / 'ghost-old.json').write_text(json.dumps(missing_job))
+
+        self.set_remote('feat/908-mark', c2)
+        newer_marked, err_marked = self.add('--by', 't1', 'run', c2, '908-types', '--', 'npm run typecheck')
+        self.assertIn('mark `next` does not go along', err_marked)
+        self.assertFalse(self.read_job(self.waiting, newer_marked).get('next', False))
+        self.assertEqual(self.read_job(self.done, marked_id)['rc'], 'replaced')
+
+        newer_ghost, _ = self.add('--by', 't1', 'run', c2, '908-ghost', '--', 'npm run typecheck')
+        self.assertIn('ghost-old', self.waiting_ids())
+        self.assertIn(newer_ghost, self.waiting_ids())
+
 
 class NonQuietConcurrencyTests(QueueCase):
     def test_defaults_and_room_allow_four_to_six_parallel_runs_with_safety_guards(self):
@@ -265,20 +297,26 @@ class NonQuietConcurrencyTests(QueueCase):
         self.assertEqual(mod.FAST_SLOTS, 2)
 
         box = types.SimpleNamespace(idle=24.0, gpu=0.0)
-        # Up to 6 parallel runs fit when cores and memory allow.
-        self.assertEqual(mod.room('run', ['run'] * 5, [], box, memory=48), 'yes')
-        self.assertEqual(mod.room('run', ['run'] * 6, [], box, memory=48), 'enough')
+        # Up to 6 parallel lightweight runs fit when cores and memory allow.
+        self.assertEqual(mod.room('run', ['run'] * 5, [], box, memory=48, light=True, long_runs=0), 'yes')
+        self.assertEqual(mod.room('run', ['run'] * 6, [], box, memory=48, light=True, long_runs=0), 'enough')
+        # Long runs (> 900 s) are capped at 4 so places 5 and 6 stay reserved for lightweight may_be_fast runs.
+        self.assertEqual(mod.room('run', ['run'] * 3, [], box, memory=48, light=False, long_runs=3), 'yes')
+        self.assertEqual(mod.room('run', ['run'] * 4, [], box, memory=48, light=False, long_runs=4), 'enough')
+        self.assertEqual(mod.room('run', ['run'] * 4, [], box, memory=48, light=True, long_runs=4), 'yes')
+        self.assertEqual(mod.room('run', ['run'] * 5, [], box, memory=48, light=True, long_runs=4), 'yes')
+        self.assertEqual(mod.room('run', ['run'] * 6, [], box, memory=48, light=True, long_runs=4), 'enough')
         # Combined run + fast respects the 6-run ceiling.
-        self.assertEqual(mod.room('run', ['run'] * 4 + ['fast'] * 2, [], box, memory=48), 'enough')
+        self.assertEqual(mod.room('run', ['run'] * 4 + ['fast'] * 2, [], box, memory=48, light=True, long_runs=4), 'enough')
         # 4 to 6 runs fit alongside captures when memory permits.
-        self.assertEqual(mod.room('run', ['capture'] * 2 + ['run'] * 5, [], box, memory=48), 'yes')
+        self.assertEqual(mod.room('run', ['capture'] * 2 + ['run'] * 5, [], box, memory=48, light=True, long_runs=0), 'yes')
         # Memory guard remains strictly enforced (2 * 4.6 + 5 * 4 + 4 = 33.2 > 32).
-        self.assertEqual(mod.room('run', ['capture'] * 2 + ['run'] * 5, [], box, memory=32), 'full')
+        self.assertEqual(mod.room('run', ['capture'] * 2 + ['run'] * 5, [], box, memory=32, light=True, long_runs=0), 'full')
         # Idle-core guard remains intact (2 + 4 fresh + 1 keep_free = 7 > 6).
         tight_box = types.SimpleNamespace(idle=6.0, gpu=0.0)
-        self.assertEqual(mod.room('run', ['run'], ['run', 'run'], tight_box, memory=48), 'full')
+        self.assertEqual(mod.room('run', ['run'], ['run', 'run'], tight_box, memory=48, light=True, long_runs=0), 'full')
         # Quiet timing / cost slot blocks all concurrent runs.
-        self.assertEqual(mod.room('run', ['cost'], [], box, memory=48), 'enough')
+        self.assertEqual(mod.room('run', ['cost'], [], box, memory=48, light=True, long_runs=0), 'enough')
 
         # Shared-machine 75% (24 of 32 cores) busy gate holds the ordinary line intact.
         cores = os.cpu_count()
@@ -396,6 +434,77 @@ class NonQuietConcurrencyTests(QueueCase):
                 continue
             self.assertTrue(e <= cost_s or s >= cost_e, f'{name} overlapped quiet cost-1: {spans}')
         self.assertGreaterEqual(spans['run-after'][0], cost_e)
+
+    def test_four_long_runs_leave_places_five_and_six_for_two_short_runs(self):
+        (self.bin_dir / 'iostat').write_text('#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n5 5 90 1 1 1\\n"\n')
+        (self.bin_dir / 'iostat').chmod(0o755)
+        events = self.home / 'long-short-events.log'
+        run_script = self.runner / 'nexus-run.sh'
+        run_script.write_text(
+            f'#!/bin/bash\n'
+            f'dur=5; case "$2" in short-*) dur=2 ;; esac\n'
+            f'echo "$2 start $(python3 -c "import time; print(time.time())")" >> "{events}"\n'
+            f'sleep "$dur"\n'
+            f'echo "$2 end $(python3 -c "import time; print(time.time())")" >> "{events}"\n'
+            f'echo "NEXUS CAPTURE DONE $2 rc=0 wall=${{dur}}s"\n'
+        )
+        run_script.chmod(0o755)
+
+        now = time.time()
+        def write_run(jid: str, age_s: int, limit_s: int | None):
+            args = ['c1', jid, *(['--limit', str(limit_s)] if limit_s else []), '--', 'npm run typecheck']
+            job = {'id': jid, 'kind': 'v2', 'type': 'run', 'branch': f'feat/{jid}', 'issues': [], 'name': jid, 'args': args, 'added': now - age_s}
+            (self.waiting / f'{jid}.json').write_text(json.dumps(job))
+
+        # 5 long runs (> 900 s) older than 2 short runs (<= 900 s): at most 4 long runs run at once,
+        # while both short runs immediately take places 5 and 6 instead of waiting behind the 5th long run.
+        for i in range(1, 6):
+            write_run(f'long-{i}', 300 - i, 1500)
+        write_run('short-1', 100, 300)
+        write_run('short-2', 99, 300)
+
+        worker = subprocess.Popen(
+            [sys.executable, '-I', str(QUEUE_SCRIPT), 'work', '--hours', '0.02', '--memory', '48'],
+            env=self.base_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        try:
+            deadline = time.monotonic() + 30
+            expected = {*(f'long-{i}' for i in range(1, 6)), 'short-1', 'short-2'}
+            while time.monotonic() < deadline:
+                if expected <= {p.stem for p in self.done.glob('*.json')}:
+                    break
+                time.sleep(0.3)
+            self.q('drain', check=False)
+            out, _ = worker.communicate(timeout=20)
+        finally:
+            if worker.poll() is None:
+                worker.kill()
+                worker.wait(timeout=5)
+
+        done_jobs = {p.stem: json.loads(p.read_text()) for p in self.done.glob('*.json')}
+        self.assertEqual(set(done_jobs), expected, f'missing jobs; worker log:\n{out}')
+        self.assertTrue(all(j['rc'] == 0 for j in done_jobs.values()), out)
+
+        spans: dict[str, list[float]] = {}
+        for line in events.read_text().splitlines():
+            name, phase, ts = line.split()
+            spans.setdefault(name, [0.0, 0.0])[0 if phase == 'start' else 1] = float(ts)
+
+        long_spans = [spans[f'long-{i}'] for i in range(1, 6)]
+        max_parallel_long = max(
+            sum(s <= t < e for s, e in long_spans)
+            for s0, _ in long_spans
+            for t in (s0 + 0.05,)
+        )
+        self.assertLessEqual(max_parallel_long, 4, f'long runs exceeded 4: {max_parallel_long}; spans={spans}')
+        # Both short runs started while the first 4 long runs were still active (before long-5 could start).
+        first_four_end = min(spans[f'long-{i}'][1] for i in range(1, 5))
+        self.assertLess(spans['short-1'][0], first_four_end, f'short-1 waited behind long runs: {spans}')
+        self.assertLess(spans['short-2'][0], first_four_end, f'short-2 waited behind long runs: {spans}')
+        self.assertGreaterEqual(spans['long-5'][0], first_four_end - 0.1, f'long-5 started before a long slot freed: {spans}')
 
 
 if __name__ == '__main__':

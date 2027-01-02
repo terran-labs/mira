@@ -30,7 +30,7 @@
         pass on, and a mark does not go along. Under the same name on the same branch none of this is needed: `add`
         alone replaces the older one. Do not `drop` it first, or its place is gone
         `add --needs <id>[,<id>...] ...` names the older results that the job unpacks, or `none`. They stay whole until it has ended; every
-        other one over 10 MB loses its pictures after twelve hours and is then called <id>.no-pictures.tar.gz. An id that stands in the command
+        other one loses its pictures after twelve hours, or 24 when it is under 10 MB, and is then called <id>.no-pictures.tar.gz. An id that stands in the command
         or in a script it names counts by itself. Without either, a job that speaks of ~/mira-queue is refused, because it may need any
   list                  every job in the order it will start, its state and its last line
   stale [tips file]     waiting jobs that probably need not run: on a commit that is no longer a branch's tip,
@@ -116,6 +116,7 @@ SCRIPT = {'suite': 'nexus-suite.sh', 'capture': 'nexus-capture.sh', 'film': 'nex
 # frames a second, four at 47 to 57 with pictures no further apart than two single captures are. At six the game
 # starts to lower its own quality, which would change what a capture shows. Four already fill the GPU.
 MOST = {'suite': 1, 'capture': 4, 'film': 1, 'run': int(os.environ.get('NEXUS_RUN_SLOTS') or 6), 'rest': 1, 'cost': 1}
+MOST_LONG_RUN = 4  # at most 4 runs that ask for > 900 s (or fail may_be_fast); places 5 and 6 stay reserved for lightweight runs
 CORES = {'suite': 5, 'capture': 2, 'film': 3, 'run': 2, 'fast': 2, 'rest': 3, 'cost': 2}
 # A run, measured on 24 December 2026 from 15:36 to 16:11, the whole process tree every three seconds, at a load of 36
 # to 57: 29 in the fast lane held 2.2 GiB in the middle and 3.6 at most, leaving out one that starts several programs at
@@ -143,7 +144,7 @@ FAST_MORE_LOAD = os.cpu_count()
 FAST_ASKS_S = 900
 FAST_LIMIT_S = float(os.environ.get('NEXUS_FAST_LIMIT_S') or 300)
 # What starts several programs side by side has no place in the lane: a lone & (not && and not 2>&1), xargs -P, parallel.
-SIDE_BY_SIDE = re.compile(r'(?<![&>|<\\])&(?![&>\d])|\bxargs\b[^\n;|]*\s-P|\bparallel\b')
+SIDE_BY_SIDE = re.compile(r'(?<![&>|<\\])&(?![&>\d])|\bxargs\b[^\n;|]*\s-P|\bparallel(?![\w./-])')
 DAY_S = 24 * 3600
 SESSIONS = int(os.environ.get('NEXUS_SESSIONS') or 24)  # ssh sessions our account may hold before `wait` refuses one more
 SESSION_LOOK_S = float(os.environ.get('NEXUS_SESSION_LOOK_S') or 30)  # how often a wait looks whether its connection is still there
@@ -540,11 +541,27 @@ def needs_of(job, said):
     gone = [n for n in dict.fromkeys(re.findall(r'mira-out/([\w~-][\w.~-]*)', text)) if n != (job['args'] + [''])[1] and not (HOME / 'mira-out' / n).exists()]
     tidied = (ROOT / 'tidied.tsv').read_text(errors='replace') if gone and (ROOT / 'tidied.tsv').exists() else ''
     for n, tgz in ((n, line.split('\t')[4]) for n in gone[:5] for line in tidied.splitlines()[::-1] if line.split('\t')[1:2] == [n]):
+        if not tgz.endswith('.tgz'):
+            print(f'~/mira-out/{n} is gone, and no archive holds it: nobody had used it for two days. Whatever this job wants there has to be made again', file=sys.stderr)
+            break
         thin = re.sub(r'\.tgz$', nexus_keep.THIN, tgz)
         print(f'~/mira-out/{n} is gone and its archive has lost its pictures. The rest is in ~/mira-queue/results/{thin}, and its first file says how to make them again' if (RESULTS / thin).exists() and not (RESULTS / tgz).exists() else
               f'~/mira-out/{n} is gone and its archive is {tgz}. Unpack it in the command itself: mkdir -p ~/mira-out/{n} && tar -xzf ~/mira-queue/results/{tgz} -C ~/mira-out/{n} --strip-components 1', file=sys.stderr)
         break
+    say_what_went(text)
     return sorted({*(said or ()), *named} - {i for i in named if not there(i) and not comes(i)})
+
+
+def say_what_went(text):
+    """Tell whoever adds a job which of the things it names nexus-tidy.py has removed: it would fail when its turn comes."""
+    named = {f'{a}/{n}' for a, n in re.findall(r'(?<![\w.-])(bundles|mira-in|npc-out|mira-tmp|mira-logs|mira-builds|mira-wt\.noindex)/([\w.~+@-]*\w)', text)}
+    gone = {n for n in named if not (HOME / n).exists()}
+    log = ROOT / 'tidied.tsv'
+    for n in sorted(n for n in gone if n.startswith('mira-wt.noindex/')):  # no job makes one there for another, and while one is being removed no line says so yet
+        print(f'~/{n} is not there. Make that checkout again, or this job fails', file=sys.stderr)
+    gone = {n for n in gone if not n.startswith('mira-wt.noindex/')}
+    for n in sorted(gone & {line.split('\t')[1] for line in log.read_text(errors='replace').splitlines() if line.count('\t') > 3} if gone and log.exists() else ()):
+        print(f'~/{n} is gone: nobody had used it for a while, and nexus-tidy.py removed it. Put it there again, or this job fails', file=sys.stderr)
 
 
 def is_quiet_slot(job):
@@ -566,7 +583,8 @@ def same_name_or_tag(job, old):
 
 def can_supersede(job, old, keep_older=False, base=False):
     """Whether queueing `job` should auto-supersede unstarted waiting job `old` on matching (branch, kind, name/tag).
-    Never drops distinct checks, --base baselines, quiet/scheduled slots, or jobs opted out with --keep-older."""
+    Never drops distinct checks, --base baselines, quiet/scheduled slots, or jobs opted out with --keep-older.
+    When git cannot verify or compare the two commits, keeps the older job."""
     if keep_older or base or old.get('keep_older') or is_base(old) or is_quiet_slot(old):
         return False
     if job['type'] not in ('capture', 'film', 'run', 'suite') or old.get('type') != job['type']:
@@ -577,7 +595,10 @@ def can_supersede(job, old, keep_older=False, base=False):
         return False
     old_commit, new_commit = old['args'][0], job['args'][0]
     if old_commit != new_commit:
-        if subprocess.run(['git', '-C', str(HOME / 'mira'), 'merge-base', '--is-ancestor', new_commit, old_commit], capture_output=True).returncode == 0:
+        if not git('rev-parse', '-q', '--verify', old_commit + '^{commit}') or not git('rev-parse', '-q', '--verify', new_commit + '^{commit}'):
+            return False
+        cmp = subprocess.run(['git', '-C', str(HOME / 'mira'), 'merge-base', '--is-ancestor', new_commit, old_commit], capture_output=True)
+        if cmp.returncode != 1:
             return False
     return True
 
@@ -706,7 +727,7 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, lo
     put(WAITING / f'{jid}.json', job)
     short = nexus_space.stops([slot_kind(j) for j in jobs(RUNNING) if 'type' in j])
     if short:
-        print(f'it waits like all the others until the disk has room again: {short}', file=sys.stderr)
+        print(f'it waits like all the others until that is over: {short}', file=sys.stderr)
     print(jid)
 
 
@@ -736,7 +757,7 @@ def show():
     minutes = max([ours[k] * MINUTES[k] / MOST[k] for k in ('suite', 'capture', 'film', 'run', 'rest')]) + ours['cost'] * MINUTES['cost'] if order else 0
     print(f"{len(order)} waiting ({', '.join(f'{n} {k}' for k, n in left.items() if n)}), about {minutes:.0f} minutes if other people leave us the room" + (f'. {held} of them wait for midnight' if held else ''))
     short = [j for j in order if may_be_fast(j)]
-    print(f"fast lane: {sum(bool(j.get('fast')) for j in jobs(RUNNING))} of {FAST_SLOTS} running, {len(short)} waiting" + (f", the oldest for {(time.time() - min(j['added'] for j in short)) / 60:.0f} minutes" if short else '') + '. It does not wait for the cores, only for the load')
+    print(f"fast lane: {sum(bool(j.get('fast')) for j in jobs(RUNNING))} of {FAST_SLOTS} running, {len(short)} waiting" + (f", the oldest for {(time.time() - min(j['added'] for j in short)) / 60:.0f} minutes" if short else '') + '. It does not wait for busy cores, but for the load, the disk and a release suite')
     for host in hosts():
         note, able, runs = note_of(host), sum(may_be_lent(j) and not waits_for_night(j) for j in order), sum(may_be_lent(j, 'run') for j in order)
         ago = time.time() - note.get('seen', 0)
@@ -744,12 +765,12 @@ def show():
     try:
         gate = json.loads(GATE.read_text())
         if time.time() - gate['seen'] < 60:  # an older one was left by a worker that is gone
-            print(f"held since {time.strftime('%H:%M', time.localtime(gate['since']))}: {gate['why']}. No new job starts until that clears{'' if 'space' in gate['by'] or 'release+' in gate['by'] else ', except jobs with release priority' if gate['by'] == 'release' else ', except in the fast lane'}; what is running finishes")
+            print(f"held since {time.strftime('%H:%M', time.localtime(gate['since']))}: {gate['why']}. No new job starts until that clears{passes(gate['by'])}; what is running finishes{by_hand(gate['by'])}")
     except (OSError, ValueError, KeyError):
         pass
     disk = nexus_space.stops([slot_kind(j) for j in jobs(RUNNING) if 'type' in j])
     if disk:
-        print(f'no job starts in any lane, because the disk is short: {disk}. Say `space` for more')
+        print(f'no job starts in any lane without `{nexus_space.way_past(disk)}`: {disk}. Say `space` for more')
     try:
         nexus_keep.kept()
     except (OSError, ValueError, KeyError) as e:
@@ -1319,6 +1340,22 @@ def holds(box):
     return '+'.join(by), ' and '.join(why)
 
 
+def passes(by):
+    """The end of `No new job starts until that clears` in `list`: what starts all the same while `by` holds the line."""
+    if 'space' in by or 'load' in by:  # the fast lane waits for both as well
+        return ''
+    if by == 'release':
+        return ', except jobs with release priority'
+    return ', except in the fast lane' + (', and there only jobs with release priority' if 'release' in by else '')
+
+
+def by_hand(by):
+    """The words after it: what somebody can let through for one job while `by` holds the line (may_pass)."""
+    some = [f"a release's suite named with `release`, once it has waited {RELEASE_WAITS_S / 60:.0f} minutes"] if 'cores' in by or 'load' in by else []
+    some += ['a job with a `space pass`, or with a `space quiet` for this hold by hand'] if 'space' in by else []
+    return f". Let through by hand, each past its own limit: {' and '.join(some)}" if some else ''
+
+
 def release_suite(job):
     return job.get('type') == 'suite' and bool(re.match(r'release/', job.get('branch') or ''))
 
@@ -1329,9 +1366,15 @@ def quiet_for(now):
     return f"the suite of {suite['branch']} has the machine to itself, for {RELEASE_QUIET_S / 60:.0f} minutes at most" if suite else ''
 
 
-def may_pass(job, why, short):
+def may_pass(job, why, short, kinds, up):
     """Whether this job starts although the line is held: by the cores or the load (`why`), because the disk is `short`, or by both."""
-    return (not why or may_pass_gate(job)) and (not short or bool(job.get('space')))
+    return (not why or may_pass_gate(job)) and (not short or may_pass_space(job, kinds, up))
+
+
+def may_pass_space(job, kinds, up):
+    """With a `space pass` always. With a `space quiet` only past the one hold by hand that it names, while that is in force: the disks still need their
+    room, with what the running `kinds` may write and what it takes to begin again, and they have to be measured."""
+    return bool(job.get('space')) or bool(job.get('quiet')) and not nexus_space.stops(kinds, stopped=True, up=up, past=job['quiet'])
 
 
 def may_pass_gate(job):
@@ -1359,10 +1402,15 @@ def say_release_waits(jid):
     why = short or why or f"{order.index(jid) if jid in order else 0} jobs go before it and {len([j for j in jobs(RUNNING) if 'type' in j])} are running"
     print(f"NEXUS RELEASE WAITS {jid} has not started after {RELEASE_WAITS_S / 60:.0f} minutes: {why}.\n"
           'It keeps its place in the line. '
-          + (f'No name helps against a full disk. On the coordinator\'s word: python3 ~/mira-runner/nexus-queue.py space pass {jid} <whose word>' if short else
+          + (f'No name helps against that. On the coordinator\'s word: python3 ~/mira-runner/nexus-queue.py {nexus_space.way_past(short, jid)}' if short else
              'It was named and should have started: see that a worker runs and that no other suite does (list).' if job.get('release') else
              f'If a release needs it now, its operator names it and it starts within seconds:\n  python3 ~/mira-runner/nexus-queue.py release {jid}'))
     sys.exit(3)
+
+
+def is_long_run(job):
+    """Whether a run asks for > 900 s or otherwise cannot enter the fast lane (capped at MOST_LONG_RUN)."""
+    return job.get('type') == 'run' and not job.get('fast') and not may_be_fast(job)
 
 
 def fast_slots_now(load):
@@ -1373,11 +1421,12 @@ def fast_slots_now(load):
     return FAST_SLOTS if load <= FAST_MORE_LOAD else min(FAST_SLOTS, 1)
 
 
-def room(kind, live, fresh, box, memory, film=False):
+def room(kind, live, fresh, box, memory, film=False, light=True, long_runs=0):
     """'yes' when one more job of this kind fits now beside the kinds in `live`, 'enough' when there are as many
     of its kind as may run together, 'full' when the box has too little left. `fresh` are those started so
     recently that the idle cores do not show them yet. `film`: one that somebody marked waits for its place, so no
-    more captures start than may run beside it. Until 26 December 2026 each that ended made room for the next capture."""
+    more captures start than may run beside it. For `run`, at most MOST_LONG_RUN (4) long runs may run together;
+    places 5 and 6 are reserved for lightweight `may_be_fast` runs."""
     n = live.count
     if n('cost'):
         return 'enough'
@@ -1386,8 +1435,12 @@ def room(kind, live, fresh, box, memory, film=False):
     if kind == 'film' and (n('capture') > BESIDE_FILM or box.gpu >= 40):
         return 'enough'
     most = min(captures, BESIDE_FILM) if kind == 'capture' and (film or n('film')) else captures if kind == 'capture' else MOST[kind]
-    active = n('run') + n('fast') if kind == 'run' else n(kind)
-    if active >= most:
+    if kind == 'run':
+        if not light and long_runs >= min(MOST_LONG_RUN, most):
+            return 'enough'
+        if n('run') + n('fast') >= most:
+            return 'enough'
+    elif n(kind) >= most:
         return 'enough'
     if sum(GIB[k] for k in live) + GIB[kind] > memory:
         return 'full'
@@ -1557,6 +1610,7 @@ def work(hours, memory):
             now = [j for j in jobs(RUNNING) if 'type' in j and not j.get('host')]  # another worker's too, while it finishes
             away = issues_away()
             kinds, fresh = [slot_kind(j) for j in now], [slot_kind(j) for j in now if time.time() - j.get('started', 0) < 25]
+            long_runs = sum(is_long_run(j) for j in now)
             started, held = 0, False
             order, accept = in_order()
             for j in order:
@@ -1570,10 +1624,11 @@ def work(hours, memory):
             written = folders_in_use()
             order = [j for j in order if writes_to(j) not in written]  # it goes when the one that writes there has ended, and holds up nobody till then
             (by, why), quiet = holds(box), quiet_for(now)
-            short = nexus_space.stops(stopped=bool(short), up=time.time() - begun)
+            up = time.time() - begun
+            short = nexus_space.stops(stopped=bool(short), up=up)
             nexus_space.news(short, len(kinds), len(order), append_end)
             # Those that could start now. One that the gate holds as well would only take the box from a measurement.
-            release = [j for j in order if rank(j, accept)[0][0] == 0 and may_pass(j, why, short)]
+            release = [j for j in order if rank(j, accept)[0][0] == 0 and may_pass(j, why, short, kinds, up)]
             for jid, (job, child, log, _) in list(live.items()):
                 if alone(job) and release:  # a release does not wait for a measurement: it runs again later
                     os.killpg(child.pid, signal.SIGTERM)
@@ -1607,7 +1662,7 @@ def work(hours, memory):
                     order, line = ([j for j in some if rank(j, accept)[0][0] == 0 and not alone(j)] for some in (order, line))
                     cost_next = None
                 if why or short:
-                    order = [j for j in order if may_pass(j, why, short)][:1]
+                    order = [j for j in order if may_pass(j, why, short, kinds, up)][:1]
             elif gate:
                 print(f"[queue {time.strftime('%H:%M:%S')}] clear after {(time.time() - gate['since']) / 60:.0f} minutes held: jobs start again", flush=True)
                 gate = None
@@ -1679,11 +1734,13 @@ def work(hours, memory):
                         continue
                     aside.pop(jid, None)
                 else:
-                    fits = room(kind, kinds, fresh, box, memory, film)
+                    light = kind != 'run' or may_be_fast(job)
+                    fits = room(kind, kinds, fresh, box, memory, film, light=light, long_runs=long_runs)
                     if kind == 'film' and fits != 'yes' and (job.get('first') or job.get('next')):
                         film = True
                     active_kind = kinds.count('run') + kinds.count('fast') if kind == 'run' else kinds.count(kind)
-                    if fits == 'full' and rank(job, accept)[0][0] == 0 and active_kind < MOST[kind]:
+                    long_cap_ok = kind != 'run' or light or long_runs < min(MOST_LONG_RUN, MOST['run'])
+                    if fits == 'full' and rank(job, accept)[0][0] == 0 and active_kind < MOST[kind] and long_cap_ok:
                         fits = 'yes'  # a release does not wait for idle cores
                     if fits == 'full' and time.time() - job['added'] > 600:
                         held = kind != 'run'  # it has waited long enough: only a `run` slips in front of it now
@@ -1692,10 +1749,12 @@ def work(hours, memory):
                     if fits != 'yes':
                         ahead = True
                         continue
-                if nexus_space.stops(kinds) and not job.get('space'):
+                if nexus_space.stops(kinds) and not may_pass_space(job, kinds, up):
                     break  # those that run may still write as much as is left: the next one starts when one of them has ended
                 if not start(job, accept, kinds, fresh, past=why):
                     continue  # dropped a moment ago, or skipped as stale
+                if is_long_run(job):
+                    long_runs += 1
                 started += 1
                 if quiet_for([job]):  # nothing starts behind it in this pass, in no lane; its own jobs do in the next one
                     line = []
@@ -1703,12 +1762,13 @@ def work(hours, memory):
                 if alone(job):
                     break
             # The fast lane, after the ordinary line had its turn. `line` is the whole line: `order` is empty while the
-            # gate holds. Nothing starts here while a cost run runs or waits for the box to empty, or during a release quiet hold.
+            # gate holds, and during a release quiet hold `line` is already filtered to release-priority non-alone jobs.
+            # Nothing starts here while a cost run runs or waits for the box to empty.
             fast_cap = fast_slots_now(load_now())
             run_cap = max(MOST['run'], fast_cap)
-            if not cost_next and 'cost' not in kinds and not quiet and fast_cap > 0:
+            if not cost_next and 'cost' not in kinds and fast_cap > 0:
                 for job in line:
-                    if (short or nexus_space.stops(kinds)) and not job.get('space'):
+                    if (short or nexus_space.stops(kinds)) and not may_pass_space(job, kinds, up):
                         continue
                     if kinds.count('fast') >= fast_cap or kinds.count('run') + kinds.count('fast') >= run_cap or sum(GIB[k] for k in kinds) + GIB['fast'] > memory:
                         break
@@ -1727,9 +1787,16 @@ def work(hours, memory):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    what, rest = (argv[0] if argv else ''), argv[1:]
+    if what == 'space' and rest[:1] == ['disk']:  # it looks where the queue is itself, and makes nothing there
+        sys.exit(nexus_space.main(rest))
+    try:  # A machine that never had a queue gets one here. One whose queue lies on a disk of our own does not get a second one when the way to it is lost.
+        if os.path.lexists(ROOT) or nexus_space.settings().get('own_disk'):
+            nexus_space.queue_is_there()
+    except (OSError, ValueError, TypeError) as e:
+        sys.exit(f'NEXUS QUEUE LOST: {ROOT} cannot be taken for the queue ({type(e).__name__} {e}). Nothing was made and nothing was changed. Mend the link, or the disk')
     for folder in (WAITING, RUNNING, DONE, RESULTS):
         folder.mkdir(parents=True, exist_ok=True)
-    what, rest = (argv[0] if argv else ''), argv[1:]
     who = rest[1] if what in ('drop', 'next') and rest[:1] == ['--by'] and len(rest) > 2 else None
     if who:
         rest = rest[2:]
@@ -1800,14 +1867,18 @@ def main(argv=None):
         print(f'{rest[0]} is a release\'s: it starts at {time.strftime("%H:%M", time.localtime(job["added"] + RELEASE_WAITS_S))} at the latest, or when no other suite runs after that')
     elif what == 'keep':
         nexus_keep.main(rest)
-    elif what == 'space' and rest[:1] == ['pass']:
-        if not rest[2:]:
+    elif what == 'space' and rest[:1] in (['pass'], ['quiet']):
+        if rest[0] == 'pass' and not rest[2:]:
             sys.exit('say which job, and on whose word: space pass <job id> <whose word>')
+        if rest[0] == 'quiet' and len(rest) != 3:
+            sys.exit('say which job, and past which hold: space quiet <job id> <hold id>')
         waiting_job(rest[1])
-        if not change(rest[1], space=' '.join(rest[2:])):
+        if rest[0] == 'quiet' and nexus_space.held().get('id') != rest[2]:
+            sys.exit(f'{rest[2]} does not hold the queue, so nothing was changed')
+        if not change(rest[1], **({'space': ' '.join(rest[2:])} if rest[0] == 'pass' else {'quiet': rest[2]})):
             waiting_job(rest[1])  # it has started or ended, and this says so and ends
             sys.exit(f'somebody else was changing {rest[1]} at that moment, so nothing was changed. Try again')
-        print(f'{rest[1]} starts however short the disk is, when its turn comes')
+        print(f'{rest[1]} starts {"however short the disk is" if rest[0] == "pass" else f"past {rest[2]}, but not while a disk is short"}, when its turn comes')
     elif what == 'space':
         nexus_space.main(rest, [slot_kind(j) for j in jobs(RUNNING) if 'type' in j])
     elif what in ('accept', 'urgent', 'away', 'operator', 'closed'):
