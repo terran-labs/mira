@@ -23,8 +23,8 @@
  * 11. King of the Hill: A switches the mode, the host's zone reaches everyone, A alone on the
  *     rim scores, B joins it and the hill is contested, B sinks into the lava lake and is
  *     stuck (still visible to A), then is lifted back to its pad
- * 12. host away: Alice hosts with a bot and her tab is hidden; within 5 s Bob is host and the
- *     bot moves on Bob's page; Alice comes back as a guest
+ * 12. host away: the first eligible guest takes over within 5 s, simulates a moving bot
+ *     and stays host when Alice returns
  * Exits non zero on any failure or page error.
  */
 import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
@@ -40,6 +40,7 @@ import { browserEnv } from './lib/safe-env.mjs'
 import { createShotEvidence, createShotDecision } from './shot-evidence.mjs'
 import { legacyPageNames } from './lib/legacy-page-names.mjs'
 import { wrapDistance } from '../shared/wrap.ts'
+import { checkHandover } from './lib/smoke-handover.mjs'
 
 // Opt-in only. Reserve a caller-owned fresh directory before opening a browser.
 const evidenceDir = process.env.MIRA_SHOT_EVIDENCE_DIR
@@ -1047,9 +1048,8 @@ try {
   })
 
   // 12. A host whose tab is hidden hands host on (server/room.ts, HOST_AWAY_MS): the host
-  // simulates the bots, so otherwise every guest watches them freeze. Alice hosts with a bot
-  // that drives; her tab is hidden; within 5 s Bob is host and the bot moves on Bob's page;
-  // Alice comes back as a guest. Last, because host does not come back to Alice.
+  // simulates the bots, so otherwise every guest watches them freeze. Last, because
+  // host does not come back to Alice. Carol is still here after the seed check.
   await step('host away', async () => {
   const hostAtStart = await a.evaluate(() => window.miraNet.game.host)
   if (hostAtStart !== idA) throw new Error(`Alice is not host at the start (host ${hostAtStart}); rerun`)
@@ -1064,30 +1064,11 @@ try {
   })
   const hasBot = await a.waitForFunction(() => window.mira.bots.vehicles.length >= 1 && !window.mira.bots.remote, null, { timeout: 10000 }).then(() => true, () => false)
   check('Alice hosts with a bot', hasBot, {})
-  const hiddenAt = Date.now()
-  await a.evaluate(() => {
-    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
-    document.dispatchEvent(new Event('visibilitychange'))
+  await checkHandover({
+    alice: { page: a, id: idA },
+    guests: clients.slice(1).map(({ name, page }) => ({ name, page, id: ids.get(name) })),
+    check, settle, distance: d2,
   })
-  const took = await settle(() => b.evaluate(() => window.miraNet.isHost), (host) => host === true, 10000)
-  const tookMs = Date.now() - hiddenAt
-  check('Bob is host within 5 s of Alice\'s tab hiding', took.value === true && tookMs <= 5000, { tookMs, waitedMs: took.waitedMs })
-  // The bot is Bob's now: his manager simulates it, and it drives.
-  const botOnB = await b.waitForFunction(() => !window.mira.bots.remote && window.mira.bots.vehicles.length >= 1, null, { timeout: 8000 }).then(() => true, () => false)
-  const where = () => b.evaluate(() => { const v = window.mira.bots.vehicles[0]; if (!v) return null; const t = v.body.translation(); return [t.x, t.y, t.z] })
-  // A bot that has just arrived settles out of its arrival before it drives (one arriving at a
-  // spawn point far from a host in lava first finds its way): wait for it to move, up to 10 s.
-  const p0 = botOnB ? await where() : null
-  const drove = botOnB ? await settle(where, (p) => p && p0 && d2(p0, p) > 1, 10000) : { value: null, waitedMs: 0 }
-  const p1 = drove.value
-  check('the bot moves on Bob\'s page, simulated there', botOnB && p0 && p1 && d2(p0, p1) > 1, { botOnB, p0, p1, moved: p0 && p1 ? +d2(p0, p1).toFixed(2) : null, waitedMs: drove.waitedMs })
-  await a.evaluate(() => {
-    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
-    document.dispatchEvent(new Event('visibilitychange'))
-  })
-  const back = await settle(() => a.evaluate(() => ({ host: window.miraNet.game.host, isHost: window.miraNet.isHost, remote: window.mira.bots.remote, paused: window.miraNet.heartbeat?.paused ?? null })), (v) => v.isHost === false && v.remote === true && v.host !== 0)
-  check('Alice comes back as a guest, Bob still host', back.value.isHost === false && back.value.remote === true && back.value.host === idB, { ...back.value, idB, waitedMs: back.waitedMs })
-  await b.evaluate(() => window.mira.params.set('bots.count', 0))
   }, { retryable: false })
 
   const hud = await b.evaluate(() => document.getElementById('hud').textContent)

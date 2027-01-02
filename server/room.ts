@@ -4022,7 +4022,7 @@ export class Room {
     return count > 0 ? out : undefined
   }
 
-  private broadcastGame(event: TagEvent | undefined, actor?: number, target?: number, extra: { from?: number; reason?: 'left' | 'away' | 'ejected'; muted?: boolean } = {}): void {
+  private broadcastGame(event: TagEvent | undefined, actor?: number, target?: number, extra: Pick<Extract<ServerMessage, { type: 'game' }>, 'from' | 'reason' | 'muted' | 'handover'> = {}): void {
     this.broadcast({ type: 'game', game: this.gameState(), event, actor, target, ...extra })
     this.persist()
   }
@@ -4243,6 +4243,12 @@ export class Room {
       if (p.lastState && !p.lastState.paused && now - p.lastStateAt <= RESPONDING_MS) { next = p; break }
     }
     if (!next) return
+    // Snapshot only on a handover, using the same clock as the election. Client receipt
+    // times cannot distinguish a stale state from a delayed announcement.
+    const guests = [...this.players.values()].filter(p => p !== host && !p.info.bot).map(p => ({
+      id: p.info.id, ageMs: p.lastState ? now - p.lastStateAt : null,
+      paused: Boolean(p.lastState?.paused), held: Boolean(p.heldUntil), inLobby: p.inLobby,
+    }))
     logEvent('host_away', { room: this.tag, from: host.info.id, to: next.info.id, reason: st.paused ? (st.userPaused ? 'user_pause' : 'hidden') : 'silent', ms: now - since })
     this.hostPausedSince = 0
     // As on leave: a race needs its host's simulation, and the bots belong to the old host.
@@ -4250,7 +4256,7 @@ export class Room {
     const from = host.info.id
     this.host = next.info.id
     this.clearBots()
-    this.broadcastGame('host', next.info.id, undefined, { from, reason: 'away' })
+    this.broadcastGame('host', next.info.id, undefined, { from, reason: 'away', handover: { respondingMs: RESPONDING_MS, guests } })
   }
 
   /** In tag, pass "it" on from a holder who has been away too long; see IT_ABSENT_MS. */

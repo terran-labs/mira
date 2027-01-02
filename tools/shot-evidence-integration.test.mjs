@@ -132,6 +132,7 @@ async function fixtureChild(scenario) {
     '../shared/wrap.ts': moduleFrom({ wrapDistance }),
     './lib/chrome-log.mjs': moduleFrom({ prepareChromeLogs: () => '/tmp/fixture-chrome-logs', nameNextLaunch() {}, chromeTail: () => [] }),
     './lib/smoke-retry.mjs': new vm.SourceTextModule(readFileSync(path.join(here, 'lib', 'smoke-retry.mjs'), 'utf8'), { context }),
+    './lib/smoke-handover.mjs': new vm.SourceTextModule(readFileSync(path.join(here, 'lib', 'smoke-handover.mjs'), 'utf8'), { context }),
   }
   let thrown = null
   try {
