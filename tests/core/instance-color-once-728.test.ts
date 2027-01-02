@@ -132,8 +132,8 @@ describe('instanced material instanceColor applied at most once (#728)', () => {
       for (const [label, mesh] of [['near', near], ['far', far]] as const) {
         expect(mesh.instanceColor, `${label} cone has no instanceColor`).toBeNull()
         expect(mesh.geometry.getAttribute('coneColour'), `${label} cone carries coneColour`).toBeTruthy()
-        const frag = compileFragmentWgsl(mesh)
-        expect(countOccurrences(frag, 'vInstanceColor'), `${label} cone WGSL has no vInstanceColor`).toBe(0)
+        const { fragment } = buildStages(mesh, WGSLNodeBuilder)
+        expect(countOccurrences(fragment, 'vInstanceColor'), `${label} cone WGSL has no vInstanceColor`).toBe(0)
       }
     } finally {
       near.geometry.dispose()

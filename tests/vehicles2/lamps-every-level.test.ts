@@ -118,8 +118,8 @@ describe('light bar on the shared headlight rig (#2036)', () => {
       const [primary, spare] = spots
       expect(primary.parent).toBeTruthy()
       expect(spare.parent).toBe(primary.parent)
-      expect(primary.position.x).toBe(0)
-      expect(primary.target.position.x).toBe(0)
+      expect(Math.abs(primary.position.x)).toBe(0)
+      expect(Math.abs(primary.target.position.x)).toBe(0)
       expect(primary.bar.length()).toBeCloseTo(lampPoseFor(kind, config).barHalfWidth!, 5)
       expect(primary.intensity).toBeGreaterThan(0)
       expect(spare.intensity).toBe(0)

@@ -61,8 +61,11 @@ function buildShader(
   scene.add(mesh, sky, ...extraLights)
   try {
     const b = new Builder(mesh, renderer) as unknown as {
+      getUniformBufferLimit(): number
       scene: T.Scene; camera: T.Camera; lightsNode: T.LightsNode; fogNode: unknown; build(): void; vertexShader: string; fragmentShader: string
     }
+    // Instanced cone vertices need the same device limit as tests/lib/shaderScope.
+    b.getUniformBufferLimit = () => 65536
     b.scene = scene; b.camera = camera; b.lightsNode = new T.LightsNode().setLights([sky, ...extraLights])
     b.fogNode = scene.fogNode
     b.build()
