@@ -36,10 +36,13 @@ const size = 512
  */
 export const CRETACEOUS_FIRE_INK = {
   charcoal: 0x151412,
-  basaltBark: 0x25231e,
-  darkWood: 0x362d24,
-  mossBark: 0x2c3620,
-  barkRim: 0x52573b,
+  // Red cedar hues at the old inks' reflectances. The same tile
+  // paints the trunk and the distant tree. Only the bark uses these.
+  barkShadow: 0x1b120d,
+  basaltBark: 0x2f2015,
+  darkWood: 0x3d2b1a,
+  mossBark: 0x40301e,
+  barkRim: 0x655135,
   deepShadow: 0x10130c,
   // Species 1 (Umbrella-canopy prehistoric tree): deep dark olive with warm sunlit olive-gold tips.
   deepPine: 0x192112,
@@ -191,7 +194,7 @@ export function atlas(seed: number, mobile: boolean) {
           : k === tile.scale
             ? [ink.coneDark, ink.coneCoral, ink.coneEmber, ink.coneGold]
             : k === tile.bark
-              ? [ink.charcoal, ink.basaltBark, ink.mossBark]
+              ? [ink.barkShadow, ink.basaltBark, ink.mossBark]
               : [ink.deepShadow, ink.bioBase, ink.bioMid]
       colors.forEach((c, i) => gradient.addColorStop(i / (colors.length - 1), c))
       ctx.fillStyle = gradient
@@ -209,9 +212,9 @@ export function atlas(seed: number, mobile: boolean) {
             ctx.lineTo(x + 22, y + 101)
             ctx.lineTo(x - 6, y + 52)
             ctx.closePath()
-            ctx.fillStyle = [ink.basaltBark, ink.charcoal, ink.darkWood, ink.mossBark][Math.floor(rand() * 4)]
+            ctx.fillStyle = [ink.basaltBark, ink.barkShadow, ink.darkWood, ink.mossBark][Math.floor(rand() * 4)]
             ctx.fill()
-            ctx.strokeStyle = ink.charcoal
+            ctx.strokeStyle = ink.barkShadow
             ctx.lineWidth = 5
             ctx.stroke()
             stroke(x, y, x + 12, y - 19, x + 23, y - 31, ink.barkRim, 3)
