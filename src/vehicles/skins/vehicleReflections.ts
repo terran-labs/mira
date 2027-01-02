@@ -18,7 +18,6 @@ import {
   inverseSqrt, length, max, min, mix, normalLocal, normalWorld, positionLocal, positionWorld, pow,
   renderGroup, select, sin, smoothstep, step, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
-import { defineParam } from '../../../shared/params'
 import { flashSwitches } from '../../core/flashSwitches'
 import { levelNumber, qualityLevel, resolvedQualityProfile } from '../../core/quality'
 import { vehicleProbe, vehicleReflections } from './vehicleReflectionParams'
@@ -201,9 +200,11 @@ export function applyBrushedSteel30X(
   const modeVal = vehicleReflectionModeU
   const active = brushedMask.mul(step(float(0.5), modeVal)).toVar()
   const normalPerturbed = perturbBrushedSteelNormal(baseNormalView, positionLocal, normalLocal, brushedMask, modeVal).toVar()
+  // Keep fwidth(normalWorld) strictly in uniform control flow for WGSL derivative uniformity rules.
+  const normalGrad = length(fwidth(normalWorld)).toVar()
 
   // Compute brushed grain, panel variation, edge catchlights, and rocker patina in one guarded helper.
-  const packed = Fn(([colIn, roughIn, metalIn, fpSq, act]: [N, N, N, N, N]) => {
+  const packed = Fn(([roughIn, metalIn, fpSq, nGrad, act]: [N, N, N, N, N]) => {
     // Returns vec4(roughOut, metalOut, tintMul, patinaMix)
     const out = vec4(roughIn, metalIn, float(1), float(0)).toVar()
     If(act.greaterThan(0.001), () => {
@@ -239,7 +240,6 @@ export function applyBrushedSteel30X(
       const grainTint = float(1.0).add(grain.sub(0.5).mul(0.055))
 
       // Crease edge bevel catchlight detection (high normal curvature along Cyber's folded edges).
-      const nGrad = length(fwidth(normalWorld))
       const edgeMask = smoothstep(float(0.06), float(0.28), nGrad)
 
       // Subtle lower-rocker road dust patina (lowest ~0.45 m of steel panels, organic longitudinal breakup).
@@ -269,7 +269,7 @@ export function applyBrushedSteel30X(
       ))
     })
     return out
-  })(baseColor, baseRoughness, baseMetalness, posFwSq, active).toVar()
+  })(baseRoughness, baseMetalness, posFwSq, normalGrad, active).toVar()
 
   // Apply subtle cool/warm nickel-steel panel tint + warm dusty lower-rocker patina.
   const colorOut = Fn(([colIn, tintMul, patina, act]: [N, N, N, N]) => {
@@ -285,7 +285,7 @@ export function applyBrushedSteel30X(
 
   // Procedural anisotropic brushed-steel highlight sheen (Ward/GGX-aniso stretched specular lobe
   // perpendicular to the horizontal brush lines, plus crisp folded-edge catchlight).
-  const anisoSheen = Fn(([colIn, act, vis]: [N, N, N]) => {
+  const anisoSheen = Fn(([colIn, nGrad, act, vis]: [N, N, N, N]) => {
     const res = vec3(0).toVar()
     const w = act.mul(vis).toVar()
     If(w.greaterThan(0.001), () => {
@@ -318,7 +318,6 @@ export function applyBrushedSteel30X(
       const anisoSky = float(1.0).div(max(denomK.mul(denomK), float(0.25))).mul(0.16).min(0.85)
 
       // Crease edge bevel catchlight (glints cleanly along Cyber's razor-sharp folded steel angles).
-      const nGrad = length(fwidth(normalWorld))
       const edgeMask = smoothstep(float(0.06), float(0.28), nGrad)
       const fres = pow(clamp(float(1).sub(ndotv), 0, 1).max(1e-5), float(3.0))
       const edgeCatch = edgeMask.mul(fres.mul(0.75).add(0.25)).mul(0.26)
@@ -329,7 +328,7 @@ export function applyBrushedSteel30X(
       res.assign(min(steelTint.mul(directPart.add(skyPart)), vec3(1.8)).mul(w))
     })
     return res
-  })(colorOut, active, skyVis)
+  })(colorOut, normalGrad, active, skyVis)
 
   return {
     color: colorOut,
