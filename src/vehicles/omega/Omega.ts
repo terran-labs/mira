@@ -212,7 +212,7 @@ const PITCH_TUNE: PitchRockTune = { ...DEFAULT_PITCH_ROCK }
 const ROLL_SIDE = 0.3
 const OMEGA_OMNI_CTX = {} as OmniTireContext
 const OMEGA_OMNI_OUT = createOmniTireResult()
-const LINK: LinkWheel = { x: 0, y: 0, z: 0, restY: 0, steer: 0, knuckleIn: 0.13, hubInset: 0.04 }
+const LINK: LinkWheel = { x: 0, y: 0, z: 0, restY: 0, steer: 0, knuckleIn: 0.13, hubInset: 0.04, buildId: 0 }
 const SEAL: SealPath = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, grounded: true, gravity: 9.81, restHeight: 0, sillY: 0 }
 
 /** True on a Solar Laboratory visit (`?forge=`), where the lab-only builds are offered. */
@@ -1454,6 +1454,7 @@ export class Omega extends Vehicle {
         LINK.steer = steer
         LINK.knuckleIn = this.build.gear === 'tracks' ? 0.21 : this.build.gear === 'offroad' ? 0.18 : this.build.is6x6 ? 0.14 : 0.13
         LINK.hubInset = this.build.gear === 'tracks' ? 0.16 : 0.04
+        LINK.buildId = this.build.id
         this.linkage.set(i, wheel.side, LINK)
       }
     }

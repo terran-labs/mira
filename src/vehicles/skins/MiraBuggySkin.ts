@@ -643,7 +643,6 @@ export class MiraBuggySkin implements BuggySkin {
   private lastDriveTime = -1
   private readonly start = performance.now()
   private readonly random = mulberry32(0x5e3d)
-  private readonly strutRest: number
   /** Emissive colour shared with the merged body (and its far LOD). */
   private tailLamps?: THREE.Color
   /** The headlight lenses' glow: HEAD_LAMP times the headlight setting (effects/headlights.ts), kept current by unlistenLamps. */
@@ -687,9 +686,6 @@ export class MiraBuggySkin implements BuggySkin {
   constructor(private readonly bodySource: BuggyBodySource = buggyBody) {
     // Scripts find the skin by this name (tools/velocity-isolate.mjs).
     this.object.name = 'mira buggy skin'
-    const r0 = LAYOUT.rest, m0 = LAYOUT.mounts[3]
-    const dx0 = r0.x - m0.x, dy0 = r0.y - m0.y, dz0 = r0.z - m0.z
-    this.strutRest = Math.sqrt(dx0 * dx0 + dy0 * dy0 + dz0 * dz0)
     this.wheels.forEach((w, i) => {
       this.object.add(w)
       w.add(this.rollers[i])
@@ -992,7 +988,9 @@ export class MiraBuggySkin implements BuggySkin {
     const sy = span.y
     const thick = scratch.thick.set(span.x * sy, sy * sy - 1, span.z * sy).normalize()
     const chord = scratch.chord.crossVectors(span, thick)
-    const stretch = Math.max(1, (length + STRUT_SPAN - this.strutRest) * INV_STRUT_SPAN)
+    // Seat the arm root 5 cm cleanly past the body mount across both droop and compression,
+    // instead of letting a fixed 0.83 m span stab 27 cm past the mount through the skid plate (#2110).
+    const stretch = (length + 0.05) * INV_STRUT_SPAN
     out.makeBasis(chord, span.multiplyScalar(stretch), thick).setPosition(hub)
   }
 

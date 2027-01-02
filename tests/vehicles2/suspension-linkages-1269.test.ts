@@ -103,6 +103,7 @@ describe('Fleet-wide suspension linkages and undercarriage geometry invariants (
                 steer,
                 knuckleIn,
                 hubInset,
+                buildId: build.id,
               })
             }
             linkage.commit()
@@ -131,7 +132,7 @@ describe('Fleet-wide suspension linkages and undercarriage geometry invariants (
             for (let i = 0; i < n; i++) {
               const w = build.wheels[i]
               const steer = w.front ? pose.steer : -pose.steer * 0.35 * w.steerShare
-              const wheel = { x: w.side * hubX, y: bumpY - drop, z: wheelZ(w), restY, steer, knuckleIn, hubInset }
+              const wheel = { x: w.side * hubX, y: bumpY - drop, z: wheelZ(w), restY, steer, knuckleIn, hubInset, buildId: build.id }
               const expected = omegaWheelLinkPoints(w.side, wheel)
               const k = i * OMEGA_STEEL_PER_WHEEL
 
@@ -145,6 +146,9 @@ describe('Fleet-wide suspension linkages and undercarriage geometry invariants (
               const spindle = rodEnds((linkage.getSteelMatrixAt(k + 7, m), m))
               const steerArm = rodEnds((linkage.getSteelMatrixAt(k + 8, m), m))
               const tieRod = rodEnds((linkage.getSteelMatrixAt(k + 9, m), m))
+              const rafterFore = rodEnds((linkage.getSteelMatrixAt(k + 10, m), m))
+              const rafterAft = rodEnds((linkage.getSteelMatrixAt(k + 11, m), m))
+              const towerTie = rodEnds((linkage.getSteelMatrixAt(k + 13, m), m))
               const shock = rodEnds((linkage.getShockMatrixAt(i, m), m))
 
               // Lower wishbone meets subframe fore/aft clevises and upright bottom ball joint.
@@ -153,14 +157,14 @@ describe('Fleet-wide suspension linkages and undercarriage geometry invariants (
               expect(lowerFore.b.distanceTo(upright.a)).toBeLessThan(TOL)
               expect(lowerAft.b.distanceTo(upright.a)).toBeLessThan(TOL)
 
-              // Upper wishbone stays strictly inside Omega's 0.46 m wheel-well wall & meets upright top ball joint.
-              expect(Math.abs(upperFore.a.x)).toBeLessThan(OMEGA_LINKAGE_DATUMS.wellWallX)
-              expect(Math.abs(upperAft.a.x)).toBeLessThan(OMEGA_LINKAGE_DATUMS.wellWallX)
+              // Upper wishbone meets structural shock-tower clevises (never floating) & upright top ball joint.
+              expect(upperFore.a.distanceTo(rafterFore.a)).toBeLessThan(TOL)
+              expect(upperAft.a.distanceTo(rafterAft.a)).toBeLessThan(TOL)
               expect(upperFore.a.y).toBeGreaterThanOrEqual(-0.56)
               expect(upperFore.b.distanceTo(upright.b)).toBeLessThan(TOL)
               expect(upperAft.b.distanceTo(upright.b)).toBeLessThan(TOL)
 
-              // Half-shaft meets diff output and knuckle centre; spindle continues into wheel/pod hub.
+              // Half-shaft meets outboard e-drive flange and knuckle centre; spindle continues into wheel/pod hub.
               expect(shaft.a.distanceTo(v3(expected.shaftIn))).toBeLessThan(TOL)
               expect(shaft.b.distanceTo(spindle.a)).toBeLessThan(TOL)
               expect(Math.abs(spindle.b.x - wheel.x)).toBeLessThanOrEqual(hubInset + TOL)
@@ -168,10 +172,12 @@ describe('Fleet-wide suspension linkages and undercarriage geometry invariants (
               // Shock crossbar spans between the two lower wishbone legs; coilover lands at its exact midpoint.
               const shockBarMid = shockBar.a.clone().add(shockBar.b).multiplyScalar(0.5)
               expect(shock.a.distanceTo(shockBarMid)).toBeLessThan(TOL)
-              // Coilover top sits strictly INSIDE the 0.46 m inner wheel-well wall (never floating at 0.58 m!).
-              expect(Math.abs(shock.b.x)).toBeLessThan(OMEGA_LINKAGE_DATUMS.wellWallX)
-              expect(shock.b.y).toBeGreaterThanOrEqual(-0.35)
-              expect(shock.b.y).toBeLessThanOrEqual(-0.10)
+              // Coilover top meets triangulated A-frame rafters and inboard chassis anchor gusset (never floating!).
+              expect(shock.b.distanceTo(rafterFore.b)).toBeLessThan(TOL)
+              expect(shock.b.distanceTo(rafterAft.b)).toBeLessThan(TOL)
+              expect(shock.b.distanceTo(towerTie.a)).toBeLessThan(TOL)
+              expect(shock.b.y).toBeGreaterThanOrEqual(-0.36)
+              expect(shock.b.y).toBeLessThanOrEqual(-0.14)
 
               // Steering tie-rod meets steering rack output and steered knuckle arm tip.
               expect(tieRod.a.distanceTo(v3(expected.rackIn))).toBeLessThan(TOL)
