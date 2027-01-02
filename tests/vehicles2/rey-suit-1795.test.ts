@@ -1,5 +1,6 @@
 import { expect, it, onTestFinished } from 'vitest'
-import { type BufferGeometry, Mesh, SkinnedMesh, Vector3 } from 'three/webgpu'
+import { type BufferGeometry, type Material, Mesh, SkinnedMesh, Vector3 } from 'three/webgpu'
+import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
 import { ReyRig, type ReyPoseInput } from '../../src/vehicles/rey/ReyRig'
 import { plateDepth } from '../../src/vehicles/rey/sculptGeometry'
 import { farTail, torsoForms } from '../../src/vehicles/rey/sculptForms'
@@ -22,7 +23,7 @@ function rider() {
 it('carries the hip width through the thighs and calves without a projecting seat', () => {
   const { body } = rider()
   const { position, skinIndex } = body.geometry.attributes
-  // Measure the drawn outlines relative to the pivots, excluding the belt,
+  // Measure the drawn outlines relative to the pivots, excluding the waist seam,
   // kneecaps and boots. A spherical seat above two pencil legs fails both ratios.
   const root = body.skeleton.bones[0]
   const leg = root.children.find(b => b.position.x > 0 || b.matrix.elements[12] > 0)!
@@ -105,10 +106,11 @@ it.each([0, 1] as const)('keeps the chest lights visible after packing at detail
   expect(sides.size).toBe(2)
 })
 
-it('keeps the far tail sleeve on the body side of the midpoint', () => {
+it('joins the distant fabric sleeve to a longer exposed tail', () => {
   const lengths: number[] = []
   const rims: Vector3[] = []
   farTail((surface, geometry) => {
+    expect(surface).toBe(lengths.length ? 'skin' : 'suit')
     const p = geometry.attributes.position
     const sides = geometry.userData.reyRingSize
     const centres: Vector3[] = []
@@ -118,17 +120,17 @@ it('keeps the far tail sleeve on the body side of the midpoint', () => {
       centres.push(center.divideScalar(sides))
     }
     // The pole hidden inside the pelvis precedes the actual root.
-    if (surface === 'ceramic') centres.shift()
-    rims.push(surface === 'ceramic' ? centres[centres.length - 1] : centres[0])
+    if (surface === 'suit') centres.shift()
+    rims.push(surface === 'suit' ? centres[centres.length - 1] : centres[0])
     lengths.push(centres.slice(1).reduce((sum, c, i) => sum + c.distanceTo(centres[i]), 0))
     geometry.dispose()
   })
   expect(rims[0].distanceTo(rims[1])).toBeLessThan(1e-6)
-  expect(lengths[0]).toBeLessThanOrEqual(lengths[1])
-  expect(lengths[0] / (lengths[0] + lengths[1])).toBeGreaterThanOrEqual(.48)
+  expect(lengths[0]).toBeGreaterThan(0)
+  expect(lengths[0]).toBeLessThan(lengths[1])
 })
 
-it.each([0, 1] as const)('keeps the moving cuff inside the first half and every seam closed at detail %i', level => {
+it.each([0, 1] as const)('keeps one short fabric sleeve and a closed tail at detail %i', level => {
   const { rig } = rider()
   rig.setDetail(level)
   rig.setColors('#fffaff', '#49e6ff', '#68757a', '#16fc19')
@@ -139,6 +141,11 @@ it.each([0, 1] as const)('keeps the moving cuff inside the first half and every 
   const rings = (p.count - 1 - start) / sides
   const cuff = Array.from({ length: rings }, (_, i) => i).find(i => color.getY(start + i * sides) > 2 * color.getX(start + i * sides))!
   expect(cuff).toBeGreaterThan(1)
+  for (let i = start; i < start + cuff * sides; i++) {
+    expect(color.getX(i)).toBe(color.getX(start))
+    expect(color.getY(i)).toBe(color.getY(start))
+    expect(color.getZ(i)).toBe(color.getZ(start))
+  }
   for (let i = start + cuff * sides; i < p.count; i++) expect(color.getY(i)).toBeGreaterThan(2 * color.getX(i))
   // Every tail edge including the skin transition must have two incident
   // triangles. Testing coordinates alone would miss two coincident open rims.
@@ -169,7 +176,7 @@ it.each([0, 1] as const)('keeps the moving cuff inside the first half and every 
         if (i) length += c.distanceTo(centres[i - 1])
         if (i === cuff) covered = length
         // A closed mesh can still fold inside out on the inner bend.
-        // Follow each longitudinal edge through the armored section.
+        // Follow each longitudinal edge through the root sleeve.
         if (i > 0 && i <= cuff) {
           axis.subVectors(c, centres[i - 1]).normalize()
           for (let j = 0; j < sides; j++) {
@@ -179,8 +186,8 @@ it.each([0, 1] as const)('keeps the moving cuff inside the first half and every 
           }
         }
       }
-      expect(covered / length).toBeGreaterThanOrEqual(.48)
-      expect(covered / length).toBeLessThanOrEqual(.50)
+      expect(covered).toBeGreaterThan(0)
+      expect(covered).toBeLessThan(length - covered)
       const relative = point.subVectors(centres[cuff], centres[0])
       rest ??= relative.clone()
       movement = Math.max(movement, relative.distanceTo(rest))
@@ -188,6 +195,24 @@ it.each([0, 1] as const)('keeps the moving cuff inside the first half and every 
   }
   expect(minAdvance).toBeGreaterThan(0)
   expect(movement).toBeGreaterThan(.1)
+})
+
+it.each([0, 1] as const)('uses the selected skin across both whole hands at detail %i', level => {
+  const { rig } = rider()
+  rig.setDetail(level)
+  rig.setColors('#1768b4', '#49e6ff', undefined, '#c36524')
+  const body = rig.object.getObjectByName('rey-sculpt-' + level)!.getObjectByName('rey-sculpt-body') as SkinnedMesh
+  const { skinIndex, surfaceId } = body.geometry.attributes
+  const palette = mergedSurfaces.get(body.material as Material)!
+  const wrist = rig.rightArm.wrist.position.y
+  const hands = new Set<number>()
+  for (let i = 0; i < skinIndex.count; i++) {
+    const bone = skinIndex.getX(i)
+    if (body.skeleton.bones[bone].matrix.elements[13] !== wrist) continue
+    hands.add(bone)
+    expect(palette[surfaceId.getX(i)].color.getHexString()).toBe('c36524')
+  }
+  expect(hands.size).toBe(2)
 })
 
 it('seats the handle inside the drawn fingers through a late aim solve and docks it clear of both rails', () => {

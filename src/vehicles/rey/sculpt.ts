@@ -4,6 +4,7 @@ import { retire } from '../../core/retire'
 import { GECKO_COLOURS } from '../drivers/GeckoDriver'
 import { craftMaterial } from '../omega/craftKit'
 import { mergedMaterial } from '../skins/mergeStatic'
+import { DUNE } from './suitColors'
 import { ReyEyes } from './eyes'
 import { reyBootSize, reyFaceDepth, reyFingerLength } from './params'
 import { bootForms, farBoard, farCape, farTail, handForms, headForms, limbForms, pelvisForms, torsoForms,
@@ -43,25 +44,24 @@ function makePalette(level: SculptLevel): Record<Exclude<Surface, 'jaw' | 'jawBl
   const lamp = (hex: number, intensity: number) => craftMaterial('lamp', hex, { glow: hex, glowStrength: intensity })
   const eyeRoughness = level === 2 ? .21 : .085
   return {
-    ceramic: craftMaterial('trim', 0xf2e5cf, { roughness: .34, metalness: .14 }),
-    suit: craftMaterial('trim', 0x293541, { roughness: .71, metalness: .09 }),
-    // Both articulated tiers share the shell finish. The far cape uses this slot for linen.
-    shell: level === 2 ? craftMaterial('trim', 0xe6d6bc, { roughness: .82 })
-      : craftMaterial('trim', 0xa8b2b7, { roughness: .38, metalness: .32 }),
-    metal: craftMaterial('trim', 0xb1a89a, { roughness: .39, metalness: .48 }),
-    tread: craftMaterial('trim', 0x172432, { roughness: .83 }),
-    gold: level !== 2 ? craftMaterial('trim', 0xd69b4d, { roughness: .32, metalness: .55 })
-      : craftMaterial('trim', 0xb77b36, { roughness: .36, metalness: .63 }),
-    amber: lamp(0xffac31, 15),
-    core: lamp(0xe98412, 2.1),
-    cyan: lamp(0x68dfff, 3.6),
+    ceramic: craftMaterial('trim', DUNE.ceramic, { roughness: .52, metalness: .04 }),
+    suit: craftMaterial('trim', DUNE.sand, { roughness: .93, metalness: 0 }),
+    // At long range the cape shares the shell slot.
+    shell: level === 2 ? craftMaterial('trim', DUNE.linen, { roughness: .92 })
+      : craftMaterial('trim', DUNE.shell, { roughness: .64, metalness: .05 }),
+    metal: craftMaterial('trim', DUNE.metal, { roughness: .51, metalness: .19 }),
+    tread: craftMaterial('trim', 0x9c8d78, { roughness: .91, metalness: 0 }),
+    gold: craftMaterial('trim', DUNE.champagne, { roughness: .45, metalness: .24 }),
+    amber: lamp(0xffac31, 4.5),
+    core: lamp(0xe98412, 1.55),
+    cyan: lamp(0x68dfff, 2.4),
     skin: craftMaterial('trim', GECKO_COLOURS.skin, { roughness: .64 }),
     mouth: craftMaterial('trim', 0x6a2e10, { roughness: .57 }),
     sclera: craftMaterial('trim', 0xffefd7, { roughness: level === 2 ? .21 : .16 }),
     iris: craftMaterial('trim', 0xf79923, { roughness: eyeRoughness, metalness: .12 }),
     irisRim: craftMaterial('trim', 0x45200a, { roughness: level === 2 ? .29 : eyeRoughness }),
     pupil: craftMaterial('trim', 0x110906, { roughness: level === 2 ? .13 : .10 }),
-    enamel: craftMaterial('trim', 0xffdabb, { roughness: .31, metalness: .19 }),
+    enamel: craftMaterial('trim', DUNE.enamel, { roughness: .42, metalness: .09 }),
   }
 }
 
@@ -206,13 +206,14 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   const jawSlots: [Surface, T.MeshStandardMaterial][] = level === 2 ? []
     : (['jawBlend', 'jaw'] as const).map((surface): [Surface, T.MeshStandardMaterial] =>
       [surface, craftMaterial('trim', 0xffffff, { roughness: palette.skin.roughness })])
-  // The existing throat gradient feathers the reflection into the cheeks.
-  // Vary the source colour, keeping the shared showroom pipeline unchanged.
+  // The ring always lights the lower neck. Night driving and the shield
+  // strengthen the same two interpolated skin colours without another draw.
   const setCollarLight = (strength: number) => {
     for (let i = 0; i < jawSlots.length; i++) {
-      jawSlots[i][1].emissive.copy(palette.cyan.color).multiplyScalar(strength * (i ? .16 : .055))
+      jawSlots[i][1].emissive.copy(palette.cyan.color).multiplyScalar((1 + .55 * strength) * (i ? .24 : .06))
     }
   }
+  setCollarLight(0)
   const cream = new T.Color(0xffe4b8)
   const tintJaw = () => {
     const skin = palette.skin.color
@@ -351,17 +352,13 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
     const side = i === 0 ? -1 : 1
     limbForms(at(shoulder), level, 'upperArm')
     limbForms(at(elbow), level, 'forearm')
-    const forearm = at(elbow, 'fingers', undefined, side)
-    if (!wrist || level === 2) handForms(forearm, level, side)
+    if (!wrist || level === 2) handForms(at(elbow, 'fingers', undefined, side), level, side)
     else {
-      // The authored forms use the elbow as their origin. Keep the sleeve on
-      // the forearm while the palm and all three pads turn about the cuff.
+      // The cuff stays on the forearm. All bare hand forms follow the wrist.
       const hand = at(wrist, 'fingers', undefined, side)
       const local = new T.Matrix4().makeTranslation(0, -wrist.position.y, 0)
-      handForms((surface, geometry, frame, shade, held) => {
-        if (surface === 'ceramic') forearm(surface, geometry, frame, shade)
-        else hand(surface, geometry.applyMatrix4(local), frame?.premultiply(local), shade, held?.applyMatrix4(local))
-      }, level, side)
+      handForms((surface, geometry, frame, shade, held) =>
+        hand(surface, geometry.applyMatrix4(local), frame?.premultiply(local), shade, held?.applyMatrix4(local)), level, side)
     }
   }
   const bodyIndices = bodyParts.reduce((total, part) => total + part.index!.count, 0)
@@ -391,20 +388,17 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
     head.add(headMesh)
   }
 
-  const colour = new T.Color(), ivory = new T.Color(0xf2e5cf), ceramicTint = new T.Color(0xaebfd0)
-  // The breastplate has a warm pearl finish, still tinted by custom paint.
-  const champagne = new T.Color(0xffdabb)
+  const ivory = new T.Color(DUNE.ceramic)
   const setColors = (bodyHex: string, skinHex: string, trim?: string) => {
-    palette.ceramic.color.copy(colour.set(bodyHex)).lerp(ivory, .1)
-    palette.enamel.color.copy(palette.ceramic.color).multiply(champagne)
-    // Keep the knitted pressure layer dark even with the factory ivory paint.
-    palette.suit.color.set(0x273443).lerp(colour, .014)
-    if (level === 2) palette.shell.color.copy(colour).lerp(ivory, .2)
-    else palette.shell.color.copy(palette.ceramic.color).multiply(ceramicTint)
+    const paint = palette.ceramic.color.set(bodyHex)
+    const tint = paint.equals(ivory) ? 0 : .86
+    paint.lerp(ivory, .1)
+    palette.enamel.color.set(DUNE.enamel).lerp(paint, tint)
+    palette.shell.color.set(level === 2 ? DUNE.linen : DUNE.shell).lerp(paint, level === 2 ? .20 : tint * .72)
     palette.skin.color.set(skinHex)
     tintJaw()
     palette.mouth.color.copy(palette.skin.color).multiplyScalar(.21)
-    if (trim !== undefined) palette.metal.color.copy(colour.set(trim)).lerp(ivory, .10)
+    palette.metal.color.set(trim ?? DUNE.metal)
   }
   const scale = new T.Vector3()
   let faceDepth = 1, fingerLength = 1, bootSize = 1, handGrip = 0, handGripRight = 0, heldPose = false, supportPose = 0
