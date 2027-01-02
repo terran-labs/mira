@@ -255,6 +255,7 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   }
   const arrival = materializationPointOf(sampler)
   reserve(arrival, 38)
+  for (const cap of data.fireCountry?.caps ?? []) reserve(cap, cap.radius)
   for (const base of data.spaceBases ?? []) {
     for (const d of spaceBaseDiscs(base)) reserve(d, d.r + 8)
     if (base.featured) reserve(base.featured, 38)
@@ -326,15 +327,15 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     }
     return y
   }
-  function plant(rawX: number, rawZ: number, kind: Species, tightUnderstory = false): boolean {
+  function plant(rawX: number, rawZ: number, kind: Species, tightUnderstory = false, young = false): boolean {
     const x = wrapCoord(rawX, size),
       z = wrapCoord(rawZ, size)
     const tall = tallPlant(kind)
     // Keep both tall species >= 5 m: araucaria (10.5..16 m upper canopy) and fern/palm (5.1..7 m mid canopy).
     const scale = kind === 'araucaria'
-      ? 0.90 + random() * 0.48
+      ? 0.90 + random() * (young ? 0.16 : 0.48)
       : kind === 'fern'
-        ? 0.96 + random() * 0.34
+        ? 0.96 + random() * (young ? 0.12 : 0.34)
         : (tightUnderstory ? 0.66 : 0.68) + random() * (tightUnderstory ? 0.34 : 0.48)
     const radius = fireRadius(kind, scale)
     const trunkR = trunkRadiusOf(kind, scale)
@@ -579,6 +580,34 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
       for (let retry = 0; retry < 2; retry++) {
         const r = 1.55 + random() * 2.25 // strictly 1.55..3.80 m (< 4 m from trunk)
         if (plant(p.x + r * Math.cos(a + retry * 0.4), p.z + r * Math.sin(a + retry * 0.4), 'rosette', true)) break
+      }
+    }
+  }
+  // Look above the hollow belts for a shoulder. A plane has zero
+  // prominence against the four surrounding heights, even on a steep
+  // hillside. Place a short group along the contour, leaving the
+  // downslope open. Sample last so this cannot reshuffle a mature grove.
+  if (country) {
+    const draw = rng(subSeed(data.seed, 803))
+    const count = Math.round(size / 40), step = size / count
+    for (let j = 0; j < count; j++) {
+      yield
+      for (let i = 0; i < count; i++) {
+        const x = (i + draw()) * step - size / 2, z = (j + draw()) * step - size / 2
+        if (!permitsRoot(sampler, x, z) || groveSpace.overlaps(x, z, 16)) continue
+        const west = sampler.heightAt(x - 24, z), east = sampler.heightAt(x + 24, z)
+        const north = sampler.heightAt(x, z - 24), south = sampler.heightAt(x, z + 24)
+        if (sampler.heightAt(x, z) - (west + east + north + south) * 0.25 < 2) continue
+        const dx = south - north, dz = west - east, length = length2D(dx, dz)
+        const u = length > 0 ? dx / length : 1, v = length > 0 ? dz / length : 0
+        let placed = 0
+        const wanted = 4 + Math.floor(draw() * 4)
+        for (let k = 0; k < 18 && placed < wanted; k++) {
+          const along = (draw() - 0.5) * 23, across = (draw() - 0.5) * 12
+          const kind = draw() < 0.32 ? 'araucaria' : 'fern'
+          if (plant(x + u * along - v * across, z + v * along + u * across, kind, false, true)) placed++
+        }
+        if (placed) groveSpace.register({ x, z, radius: 16, category: 'shoulder', clearance: 0 })
       }
     }
   }

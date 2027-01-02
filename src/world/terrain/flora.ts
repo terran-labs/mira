@@ -25,6 +25,10 @@
 import { fireflyGlades, wildflowers } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import { volcanicBlooms, volcanicInk, volcanicLight } from './volcanicPalette'
+import { fireLook, greenCover } from './fireLook'
+import { fireSoilGrid } from './fireSoil'
+import { touchesLaunch, type LaunchCorridor } from './launchCorridor'
+import type { HeightSampler } from './sampler'
 import { packTrackFoot } from './swish'
 import { sierraCushion, sierraFern, sierraHeathMat, sierraLitter, sierraMeadowClump, sierraRush, sierraShrub, sierraSward } from './elevationUndergrowth'
 import { seaLevel } from '../seaLevel'
@@ -151,7 +155,7 @@ export interface LayerSpec {
 }
 
 export interface Flora {
-  layers(treeLine: number, sierraShore?: boolean): LayerSpec[]
+  layers(treeLine: number, sierraShore?: boolean, sampler?: HeightSampler): LayerSpec[]
   /** The ground under dense growth is multiplied by this colour. */
   shade: number
 }
@@ -1797,7 +1801,40 @@ function ember(c: Ground, h: number, out: Plant): void {
 export const FIRE_BANK_FLOW = 0.32
 
 /** Only the flower brush can plant in cool hollows. Look 5 keeps volcanicLayers. */
-function fireLayers(): LayerSpec[] {
+// The distant tint follows the probability used here. There is no second
+// patch field, and the two layers share the same soil and slope limits.
+function fireUnderstory(sampler: HeightSampler): LayerSpec[] {
+  const { data } = sampler, country = data.fireCountry
+  if (!country) return []
+  const field = fireSoilGrid(data), look = fireLook(), normal = { x: 0, y: 1, z: 0 }
+  const lanes = country.corridors.slice()
+  for (const shelf of data.fireShelves ?? []) {
+    const lane = (shelf as typeof shelf & { corridor?: LaunchCorridor }).corridor
+    if (lane) lanes.push(lane)
+  }
+  const common = {
+    ownRockRule: true, undergrowth: true, clumps: false, patch: false, region: false, flow: false,
+    maxRoll22: greenCover(1, 1, 0, look),
+    grow(c: Ground, h: number, out: Plant) {
+      const soil = field.at(c.x, c.z)
+      if (soil <= 0) return
+      const up = sampler.normalAt(c.x, c.z, normal).y
+      if (unit(h, 22) >= greenCover(soil, up, c.y, look)) return
+      for (const lane of lanes) {
+        if (touchesLaunch(lane, c.x, c.z, 1.2, data.size)) return
+      }
+      out.scale = 0.85 + 0.6 * unit(h, 2)
+      const tint = 0.9 + 0.2 * unit(h, 12)
+      out.r = tint * 1.12; out.g = tint; out.b = tint * 0.96
+    },
+  }
+  return [
+    { ...common, n: 64, spacing: 1.6, geometry: sierraFern(), far: sierraFern(true), stands: 'leaves' },
+    { ...common, n: 64, spacing: 0.8, geometry: sierraSward(), far: sierraSward(true), stands: 'blades' },
+  ]
+}
+
+function fireLayers(_treeLine: number, _shore?: boolean, sampler?: HeightSampler): LayerSpec[] {
   return [
     {
       // Dark blades with ember tips strictly along lava banks and hot crack/flow edges (zero in moss hollows).
@@ -1842,6 +1879,7 @@ function fireLayers(): LayerSpec[] {
     },
     // Rising amber embers over lava banks and warm volcanic growth after dark.
     nightLife((c) => (c.rock > 0.9 && c.flow < 0.3 ? 0 : 0.55 * (0.03 + 0.38 * c.flow + 0.1 * smooth(0.6, 0.8, c.patch))), [...volcanicBlooms, volcanicInk.amber], true, undefined, { region: false }),
+    ...(sampler ? fireUnderstory(sampler) : []),
   ]
 }
 
