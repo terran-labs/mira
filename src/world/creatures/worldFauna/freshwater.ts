@@ -92,7 +92,7 @@ export function* riverOtterSteps(ctx: Coat, root: THREE.Group, scale = 1):
   const underfur = mix(otterMid, otterDark, .24 + ctx.random() * .34)
   const honey = mix(otterCream, otterMid, ctx.random() * .23)
   yield
-  fur.loft([
+  yield* fur.loftSteps([
     [-.843, -.015, 0, .002, .004], [-.829, -.014, 0, .01, .014],
     [-.754, -.01, 0, .016, .023], [-.66, -.008, 0, .022, .03],
     [-.54, -.004, 0, .033, .042], [-.435, 0, 0, .045, .052],

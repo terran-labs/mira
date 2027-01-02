@@ -26,6 +26,16 @@ export const tortoiseLegs: readonly LegSpec[] = [true,false].flatMap(fore => [1,
   footX:fore ? .476 : -.441, footZ:side*.351,
 })))
 
+// The shared coat has long strokes along U. Compress them into small pores
+// and cross the folds on a bias. Whole turns in V keep the loft seam closed.
+function leather(surface: THREE.BufferGeometry) {
+  const uv = surface.attributes.uv
+  for (let i=0;i<uv.count;i++) {
+    const u = uv.getX(i), v = uv.getY(i)
+    uv.setXY(i,12*u+3*v,3*v-u)
+  }
+}
+
 // Leg openings leave the old interior vertices with no triangles and
 // hence no normal. Keep the welded rim and every weight on it intact.
 function packHide(surface: THREE.BufferGeometry) {
@@ -129,7 +139,10 @@ export function* basaltTortoiseSteps(ctx: Coat, root: THREE.Group, variant = 0) 
       (p,h)=>mix(clay,sand,.73+.18*h),{rings:5,steps:1,near:'only',fixedUp:[0,1,0]})
     }
   }
-  yield* hide.finishSteps(false,packHide)
+  yield* hide.finishSteps(false, surface => {
+    packHide(surface)
+    leather(surface)
+  })
 
   const skull = fixed(root,head)
   const face = new Sculpt(ctx,head,'Beak and lids',false,skull)
@@ -148,7 +161,7 @@ export function* basaltTortoiseSteps(ctx: Coat, root: THREE.Group, variant = 0) 
     (_p,h)=>mix(pupil,umber,.73*smooth(-h,.2,.97)),{rings:8,steps:2,near:true})
     gloss.oval([.008,.008,s*.146],[.004,.004,.002],0xf4e1bc,0,5,'only')
   }
-  yield* face.finishSteps()
+  yield* face.finishSteps(false,leather)
   yield* gloss.finishSteps()
   const goal = {at:point(0),turn:new THREE.Quaternion(),pole:point(0),walk:1}
   const pad = point(0), fold = new THREE.Quaternion(), up = point(0,1), across = point(0,0,1)
