@@ -1,10 +1,19 @@
 import { Vector3 } from 'three/webgpu'
-import { wrapDelta } from '../../../../shared/wrap'
+import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
+import { ROAD_FLAT_HALF, ROAD_WIDTH } from '../../terrain/roadConstants'
+import type { Road } from '../../terrain/roads'
 import type { TownSite } from './roads'
 
 export type Bed = {
   heightAt(x:number,z:number):number
-  data?: {size:number; riftTraffic?: {points:readonly {x:number;z:number}[]}}
+  data?: {
+    size:number
+    resolution?: number
+    cell?: number
+    roads?: readonly Road[]
+    roadDist?: Float32Array
+    riftTraffic?: {points:readonly {x:number;z:number}[]}
+  }
 }
 export type Home = {p:Vector3;i:number;r:number;base:number;spire:boolean}
 type Point = (i:number,r:number,y:number)=>Vector3
@@ -22,29 +31,84 @@ type Kit = {
   ivory:Paint;amber:Paint;cream:Paint;moss:Paint;liner:Paint;litStone:Paint;cyan:Paint
 }
 
-// The approach curves away from the radial street. Reserve both truck
-// tracks past the turn, including a lane that crosses the world seam.
+// Guard ALL Rift roadways: truck/shuttle tracks (`riftTraffic`), EVERY planet road
+// polyline (`data.roads`), AND the terrain `data.roadDist` grid so no structure ever
+// sits on a planet road or its graded shoulder (#2086).
 function roadClearance(town:TownSite,data:Bed['data']){
-  const lanes:{x:number;z:number;dx:number;dz:number;lengthSq:number}[]=[]
+  const lanes:{x:number;z:number;dx:number;dz:number;lengthSq:number;pad:number}[]=[]
+  const size=data?.size??2048
+  const half=size*0.5
+  const addSegment=(ax:number,az:number,bx:number,bz:number,pad:number)=>{
+    const x=wrapDelta(town.x,ax,size),z=wrapDelta(town.z,az,size)
+    const dx=wrapDelta(ax,bx,size),dz=wrapDelta(az,bz,size)
+    const lengthSq=dx*dx+dz*dz
+    if(!(lengthSq>1e-6))return
+    // The furthest house is 188 m out with at most 36 m + road half-width clearance.
+    if(Math.abs(x)>248+Math.abs(dx)||Math.abs(z)>248+Math.abs(dz))return
+    lanes.push({x,z,dx,dz,lengthSq,pad})
+  }
   if(data?.riftTraffic){
-    const {size,riftTraffic:{points}}=data
+    const {points}=data.riftTraffic
     for(let i=1;i<points.length;i++){
-      const a=points[i-1],b=points[i]
-      const x=wrapDelta(town.x,a.x,size),z=wrapDelta(town.z,a.z,size)
-      const dx=wrapDelta(a.x,b.x,size),dz=wrapDelta(a.z,b.z,size)
-      // The furthest house is 188 m out with at most 36 m of clearance.
-      if(Math.abs(x)>224+Math.abs(dx)||Math.abs(z)>224+Math.abs(dz))continue
-      lanes.push({x,z,dx,dz,lengthSq:dx*dx+dz*dz})
+      addSegment(points[i-1].x,points[i-1].z,points[i].x,points[i].z,9)
+    }
+    if(points.length>=3){
+      const first=points[0],last=points[points.length-1]
+      const cdx=wrapDelta(last.x,first.x,size),cdz=wrapDelta(last.z,first.z,size)
+      if(cdx*cdx+cdz*cdz<=140*140)addSegment(last.x,last.z,first.x,first.z,9)
     }
   }
+  if(data?.roads){
+    for(const road of data.roads){
+      const pts=road.points
+      if(!pts||pts.length<2)continue
+      // Four metres stepped footing + flat road half-width + two metres shoulder safety margin.
+      const pad=Math.max((road.width||ROAD_WIDTH)*0.5,ROAD_FLAT_HALF)+6
+      for(let i=1;i<pts.length;i++){
+        addSegment(pts[i-1].x,pts[i-1].z,pts[i].x,pts[i].z,pad)
+      }
+      if(road.closed&&pts.length>=3){
+        addSegment(pts[pts.length-1].x,pts[pts.length-1].z,pts[0].x,pts[0].z,pad)
+      }
+    }
+  }
+  const roadDist=data?.roadDist
+  const res=data?.resolution??0
+  const cell=data?.cell??(res>1?size/(res-1):4)
+  const invCell=cell>0?1/cell:0
+  const hasRoadDist=Boolean(roadDist&&res>=2&&roadDist.length>=res*res&&invCell>0)
+  const minGridDist=(wxRaw:number,wzRaw:number)=>{
+    if(!hasRoadDist||!roadDist)return 64
+    const wx=wrapCoord(wxRaw,size),wz=wrapCoord(wzRaw,size)
+    const gx=(wx+half)*invCell,gz=(wz+half)*invCell
+    const maxIdx=res-2
+    const ix=gx<=0?0:gx>maxIdx?maxIdx:gx|0
+    const iz=gz<=0?0:gz>maxIdx?maxIdx:gz|0
+    const base=iz*res+ix
+    return Math.min(roadDist[base],roadDist[base+1],roadDist[base+res],roadDist[base+res+1])
+  }
   return (p:Vector3,r:number)=>{
-    // Four metres for the stepped footing and five for the vehicle.
-    const width=r+4+5
     for(const lane of lanes){
+      const width=r+lane.pad
       const u=p.x-lane.x,v=p.z-lane.z
-      const t=lane.lengthSq?Math.max(0,Math.min(1,(u*lane.dx+v*lane.dz)/lane.lengthSq)):0
+      const t=Math.max(0,Math.min(1,(u*lane.dx+v*lane.dz)/lane.lengthSq))
       const x=u-t*lane.dx,z=v-t*lane.dz
       if(x*x+z*z<width*width)return false
+    }
+    if(hasRoadDist){
+      const cx=town.x+p.x,cz=town.z+p.z
+      const footing=r+4
+      const threshold=ROAD_FLAT_HALF+1.5
+      if(minGridDist(cx,cz)<threshold)return false
+      const rings=Math.max(1,Math.ceil(footing/7))
+      for(let ri=1;ri<=rings;ri++){
+        const rad=footing*ri/rings
+        const samples=Math.max(8,Math.ceil(2*Math.PI*rad/6))
+        for(let k=0;k<samples;k++){
+          const a=k*2*Math.PI/samples
+          if(minGridDist(cx+Math.cos(a)*rad,cz+Math.sin(a)*rad)<threshold)return false
+        }
+      }
     }
     return true
   }
