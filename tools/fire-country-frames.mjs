@@ -8,7 +8,7 @@ if (!process.env.NEXUS_URL || !out) throw Error('Needs a Nexus capture server an
 await mkdir(out, { recursive: true })
 
 // The camera rows hold x, z, unit heading and optional vertical pitch (rise per metre).
-// Seat follows the Buggy cockpit. The road views stand on the outer paved shoulder.
+// Seat follows the Buggy cockpit. Both shores stand on dry loam, one on the large lake and one on lake D.
 const cameras = [
   {
     seed: 982014,
@@ -20,7 +20,7 @@ const cameras = [
     ford: [275.41134428, 439.47278839, 0.98320347, 0.18251286, -0.17],
     edge: [-570.51005507, 464.84057018, 0.83146961, -0.55557023, -0.15882282],
     bank: [296.22786011, 740.42903575, -0.99468762, 0.10293946, 0.08169812],
-    volcano: [126.90257572, -614.03242861, 0.62490903, -0.78069757, -0.27],
+    shore: [287.8678052, 799.82990885, 0, 1, -0.145],
   },
   {
     seed: 255104,
@@ -30,7 +30,7 @@ const cameras = [
     ford: [365.77212866, 840.73774649, 0.19157669, 0.98147765, -0.17],
     edge: [388.7969836, 854.6773115, 0, -1],
     bank: [581.34507263, -968.23329127, -0.82969989, 0.55820972, 0.08619594],
-    volcano: [279.52449498, -449.71068967, 0.87116206, 0.49099559, -0.23],
+    shore: [-896.27454184, 512.7434543, -1, 0, -0.145],
   },
 ]
 
@@ -114,7 +114,7 @@ const select = (key, values) => {
   return selected
 }
 const floorStudy = process.env.FIRE_FLOOR === '1'
-const views = select('FIRE_VIEWS', floorStudy ? ['grove','carpet'] : ['seat','beach','ridge','ford','edge','bank','volcano'])
+const views = select('FIRE_VIEWS', floorStudy ? ['grove','carpet'] : ['seat','beach','ridge','ford','edge','bank','shore'])
 const hours = select('FIRE_HOURS', floorStudy ? [12,17.6] : [12,8])
 const looks = select('FIRE_LOOKS', floorStudy ? ['B'] : ['A','B','C'])
 const seeds = select('FIRE_SEEDS', floorStudy ? [982014] : cameras.map(c => c.seed))
