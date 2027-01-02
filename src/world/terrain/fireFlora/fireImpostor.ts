@@ -229,6 +229,32 @@ function softBake(
 }
 
 /**
+ * Leaf-only coverage scale for Fire's feathery tree fern impostors (#2103).
+ * Soft 4x4 baking and multi-view blending fill narrow gaps between overlapping fern pinnae with
+ * partial alpha; scaling leaf coverage at handover (effective cutoff 0.5 / 0.78 = 0.64, while
+ * keeping trunks at 1.0 and preserving distant mip boost) keeps frond gaps open without touching
+ * conifers or cycads.
+ */
+export const FIRE_FERN_LEAF_OPEN = 0.78
+
+/** CPU mirror of the per-pixel leaf openness multiplier applied in `fireImpostorMaterial` (#2103). */
+export function fireImpostorLeafScale(leaf: number, open: number): number {
+  const clampedLeaf = Math.max(0, Math.min(1, leaf))
+  return 1 - clampedLeaf * (1 - open)
+}
+
+/**
+ * CPU mirror of the desktop 3-view cubic weight sharpening in `fireImpostorMaterial` (#2103).
+ * C1-continuous across cell edges while holding the dominant view crisp on feathery crowns.
+ */
+export function fireImpostorThreeWeights(wA: number, wB: number, wC: number): [number, number, number] {
+  const s = (x: number) => x * x * (3 - 2 * x)
+  const a = s(wA), b = s(wB), c = s(wC)
+  const sum = Math.max(1e-5, a + b + c)
+  return [a / sum, b / sum, c / sum]
+}
+
+/**
  * Material for Fire's soft-baked distant plants: divides premultiplied colour/normals/lights by coverage,
  * applies the complementary LOD dither mask (`keep`), and lights leaves & night lamps to match the 3D meshes.
  */
@@ -311,7 +337,12 @@ export function fireImpostorMaterial(
       uvA.assign(frameUV(cellA))
       uvB.assign(frameUV(cellB))
       uvC!.assign(frameUV(cellC))
-      weights.assign(vec3(wA, wB, wC))
+      // Cubic smoothstep holds the dominant view crisp on desktop feathery fronds while staying
+      // C1-continuous across hemi-octahedral seams (#2103).
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const sharp = (x: any) => x.mul(x).mul(float(3).sub(x.mul(2)))
+      const sA = sharp(wA), sB = sharp(wB), sC = sharp(wC)
+      weights.assign(vec3(sA, sB, sC).div(sA.add(sB).add(sC).max(1e-5)))
     } else {
       const dropA = wA.lessThan(wB).and(wA.lessThan(wC)), dropB = wB.lessThanEqual(wA).and(wB.lessThan(wC))
       const first = dropA.select(cellB, cellA), second = dropA.or(dropB).select(cellC, cellB)
@@ -349,10 +380,20 @@ export function fireImpostorMaterial(
   const albedo = colorTex.rgb.div(share)
   const normalTex = blend(atlas.normal).div(share)
 
+  // Per-variant leaf openness (variant.open, defaulting to 1) opens soft-baked frond gaps on
+  // feathery species like tree ferns while leaving wood/trunks (normalTex.z = 0) solid (#2103).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let leafOpen: any = float(table[0]?.open ?? 1)
+  for (let i = 1; i < table.length; i++) {
+    const o = table[i].open ?? 1
+    if (o !== (table[i - 1].open ?? 1)) leafOpen = tinted.y.greaterThan(i - 0.5).select(float(o), leafOpen)
+  }
+  const leafScale = float(1).sub(clamp(normalTex.z, 0, 1).mul(float(1).sub(leafOpen)))
+
   material.colorNode = albedo.mul(vec3(tint, tint.mul(0.98), tint.mul(0.94)))
   const shown = fade.greaterThanEqual(ditherThreshold())
   material.maskNode = keep ? keep.and(shown) : shown
-  material.opacityNode = colorTex.a.mul(coverageGain)
+  material.opacityNode = colorTex.a.mul(coverageGain).mul(leafScale)
   material.alphaTest = CONIFER_ALPHA_CUTOFF
   material.alphaToCoverage = true
   material.normalNode = Fn(() => {

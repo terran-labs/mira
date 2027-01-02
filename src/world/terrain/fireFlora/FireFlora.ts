@@ -20,12 +20,12 @@ import {
 } from '../astraFloraPhysics'
 import { clearLandChainPatch, landChainPatch, landChainPosition, showStemBend, stationaryHistory } from '../chainSlots'
 import { impostorGeometry } from '../conifers/coniferImpostor'
-import { bakeFireImpostors, fireImpostorMaterial } from './fireImpostor'
+import { bakeFireImpostors, FIRE_FERN_LEAF_OPEN, fireImpostorMaterial } from './fireImpostor'
 import type { BankSources } from '../lavaBanks'
 import type { HeightSampler } from '../sampler'
 import { rootInGround, usePlantIrradiance } from '../vegBlend'
 import { firePlantAboveSea, fireSites } from './layout'
-import { grow, seatFireTree, species, type Level } from './plants'
+import { grow, growFernCrown, growFernSpirals, seatFireTree, species, type Level } from './plants'
 import { atlas, bakedLights, FIRE_FLORA_NIGHT_BOUNCE, fireSurface } from './surface'
 
 const levels = ['hero', 'mid', 'far'] as const
@@ -40,6 +40,29 @@ const view = { detail: 1, small: false }
 
 export function fireFloraReachesFor(small: boolean, detail: number): readonly [number, number] {
   return [(small ? 1.5 : 45) * detail, (small ? 17 : 105) * detail]
+}
+
+/**
+ * Screen-scaled metric reach of the tree fern's 3D far fiddlehead spiral topper (#2103).
+ * Always well beyond the mid-to-far impostor switch so spirals stay sharp and bright through
+ * the hand-off on both phone and desktop, then dither out smoothly once sub-pixel.
+ */
+export function fireFernSpiralReach(small: boolean, detail: number): number {
+  return (small ? 90 : 210) * detail
+}
+
+/**
+ * Combine the far LOD cross-fade share (`lodFadeValue`) with the spiral topper's outer reach fade.
+ * Returns `0` when the topper has completely faded out past `reach`.
+ */
+export function fireFernSpiralShare(metric: number, reach: number, index: number, farShare: number): number {
+  const edge = lodEdge(metric, reach, index)
+  if (edge <= 0) return 0
+  if (farShare < 0) {
+    const leaving = Math.max(0, 2 + farShare)
+    return leaving <= 0 ? 0 : -1 - (1 - leaving * edge)
+  }
+  return farShare * edge
 }
 
 export function fireFloraCutoffs(small: boolean, far: number) {
@@ -170,10 +193,14 @@ interface FireKit {
   readonly surface: ReturnType<typeof fireSurface>
   /** Plant shapes by species, then level of detail. */
   readonly geometries: T.BufferGeometry[][]
+  /** Standalone 3D fiddlehead spirals for distant tree ferns (#2103). */
+  readonly fernSpiralGeometry: T.BufferGeometry
   /** How far each kind's nearest shape reaches, measured before its roots went into the soil. */
   readonly crowns: readonly T.Sphere[]
   /** Each kind's meshes while no plants stand in them. A stroke's plants take the last ones' (`takeLevels`). */
   readonly spare: (LodLevelMesh[] | undefined)[]
+  /** Reusable far fern spiral mesh between rebuilds. */
+  spareFernSpirals: LodLevelMesh | undefined
   readonly baked: ReturnType<typeof bakeFireImpostors>
   /** The size its views were baked at (`fireFarDots`). */
   readonly dots: number
@@ -195,7 +222,9 @@ function disposeKit(kit: FireKit): void {
   kit.baked.dispose()
   kit.surface.material.dispose()
   for (const levels of kit.spare) freeLevels(levels)
+  if (kit.spareFernSpirals) freeLevels([kit.spareFernSpirals])
   for (const levels of kit.geometries) for (const geometry of levels) geometry.dispose()
+  kit.fernSpiralGeometry.dispose()
   deferTextureDispose(kit.map)
 }
 
@@ -231,7 +260,12 @@ function claimKit(renderer: T.WebGPURenderer, mobile: boolean, sun: T.Vector3, s
         return geometry
       })
     })
-    const baked = bakeFireImpostors(renderer, geometries.slice(0, 3).map((levels) => levels[0]), map, dots, bakedLights(map))
+    const fernSpiralGeometry = growFernSpirals(1)
+    const fernBake = growFernCrown(802)
+    seatFireTree(fernBake)
+    const baked = bakeFireImpostors(renderer, [geometries[0][0], fernBake, geometries[2][0]], map, dots, bakedLights(map))
+    fernBake.dispose()
+    baked.variants[1].open = FIRE_FERN_LEAF_OPEN
     // Classify each root once on the CPU: a tree is a mesh, an impostor, or both while one hands
     // over to the other, and then each pixel belongs to one of the two. Keep a single night floor
     // fill inside `holdPlantAtNight` matching near meshes (0.55 warm ground bounce, 0.8 leaf fill,
@@ -246,7 +280,10 @@ function claimKit(renderer: T.WebGPURenderer, mobile: boolean, sun: T.Vector3, s
       { bounce: FIRE_FLORA_NIGHT_BOUNCE, leafFill: 0.8 },
     )
     prepare(farMaterial)
-    currentKit = kit = { renderer, mobile, sun, map, surface, geometries, crowns, spare: [], baked, dots, uniforms, farMaterial, users: 0, release: null }
+    currentKit = kit = {
+      renderer, mobile, sun, map, surface, geometries, fernSpiralGeometry, crowns, spare: [],
+      spareFernSpirals: undefined, baked, dots, uniforms, farMaterial, users: 0, release: null,
+    }
   }
   if (kit.release !== null) { clearTimeout(kit.release); kit.release = null }
   kit.uniforms.worldSize.value = size
@@ -301,6 +338,22 @@ function leaveLevels(kit: FireKit, i: number, left: LodLevelMesh[]): void {
   kit.spare[i] = left
 }
 
+function takeFernSpirals(kit: FireKit, count: number): LodLevelMesh {
+  const had = kit.spareFernSpirals
+  kit.spareFernSpirals = undefined
+  if (had && had.mesh.instanceMatrix.count >= count) return had
+  if (had) freeLevels([had])
+  return lodLevelMesh(lodWholeShape(kit.fernSpiralGeometry, 1), kit.surface.material, Math.ceil(count * 1.2), 'Fire fern spirals', { tinted: false })
+}
+
+function leaveFernSpirals(kit: FireKit, left: LodLevelMesh): void {
+  left.mesh.removeFromParent()
+  left.mesh.visible = false
+  left.mesh.count = 0
+  if (kit.spareFernSpirals) freeLevels([kit.spareFernSpirals])
+  kit.spareFernSpirals = left
+}
+
 export function createFireFlora(
   scene: T.Scene,
   renderer: T.WebGPURenderer,
@@ -323,6 +376,8 @@ export function createFireFlora(
     for (const { mesh } of level) scene.add(mesh)
     return level
   })
+  const fernSpirals = takeFernSpirals(kit, Math.max(1, sites.filter((p) => p.kind === 'fern').length))
+  scene.add(fernSpirals.mesh)
   const farGeometry = impostorGeometry(sites.length)
   const trees = farGeometry.getAttribute('tree') as T.InstancedBufferAttribute
   const forms = farGeometry.getAttribute('form') as T.InstancedBufferAttribute
@@ -388,7 +443,7 @@ export function createFireFlora(
   }
   const nearby: typeof records = []
   const distant: typeof records = []
-  const batches = tiers.flat()
+  const batches = [...tiers.flat(), fernSpirals]
   const previous = new Int32Array(sites.length).fill(-1)
   const frustum = new T.Frustum(),
     bounds = new T.Sphere()
@@ -508,7 +563,8 @@ export function createFireFlora(
       view.small = small
       view.detail = qualityBudget(resolvedQualityProfile()).detail
       const reaches = FIRE_LOD.reaches(),
-        zoom = lodViewFactor(camera.fov)
+        zoom = lodViewFactor(camera.fov),
+        spiralReach = fireFernSpiralReach(small, view.detail)
       // Every tree past this is an impostor. Add 10 m past 1.2x hysteresis so a tree receding at
       // 15 to 25 m/s always completes its 0.4 s LodField crossfade inside `nearby` (#1700).
       const cutoffs = fireFloraCutoffs(small, far.value)
@@ -560,7 +616,7 @@ export function createFireFlora(
       let count = 0,
         moved = false,
         faded = false
-      const draw = (entry: (typeof records)[number], level: number, share: number) => {
+      const draw = (entry: (typeof records)[number], level: number, share: number, metric?: number, composeMatrix = false) => {
         const { p, index, variant } = entry
         const batch = tiers[variant][level]
         stats[levels[level]]++
@@ -584,12 +640,28 @@ export function createFireFlora(
         }
         count++
         stats.triangles += 2
+        if (p.kind === 'fern' && metric !== undefined && metric < spiralReach) {
+          const spiralShare = fireFernSpiralShare(metric, spiralReach, index, share)
+          if (spiralShare !== 0) {
+            let visible = true
+            if (composeMatrix) {
+              const crown = kit.crowns[variant]
+              const drop = Math.abs(curveDrop(entry.x, entry.z))
+              bounds.center.set(entry.x, p.y + crown.center.y * p.scale - drop * 0.5, entry.z)
+              bounds.radius = (crown.radius + Math.hypot(crown.center.x, crown.center.z)) * p.scale + drop * 0.5 + 1
+              visible = frustum.intersectsSphere(bounds)
+              if (visible) composeTiltedMatrix(matrix, entry.x, p.y - 0.08 * p.scale, entry.z, p.yaw, p.scale, p.scale, p.scale)
+            }
+            if (visible) stats.triangles += putLod(fernSpirals, matrix, null, spiralShare)
+          }
+        }
       }
       field.begin()
       for (const entry of nearby) {
         const { p, index } = entry,
-          distance = Math.sqrt(entry.d)
-        const level = field.step(index, (distance * zoom) / entry.size, elapsed, reaches),
+          distance = Math.sqrt(entry.d),
+          metric = (distance * zoom) / entry.size
+        const level = field.step(index, metric, elapsed, reaches),
           mix = field.mix[index]
         const edge = fireFloraEdgeShare(p.kind, index, distance, small, cutoffs)
         composeTiltedMatrix(
@@ -604,16 +676,18 @@ export function createFireFlora(
           p.kind === 'fern' || p.kind === 'cycad' ? undefined : entry.tilt,
         )
         if (mix < 1) {
-          draw(entry, level, lodFadeValue(mix, false, edge))
-          draw(entry, field.from[index], lodFadeValue(mix, true, edge))
+          draw(entry, level, lodFadeValue(mix, false, edge), metric)
+          draw(entry, field.from[index], lodFadeValue(mix, true, edge), metric)
         } else {
-          draw(entry, level, edge)
+          draw(entry, level, edge, metric)
         }
       }
       elapsed = 0
       for (const entry of distant) {
-        const edge = fireFloraEdgeShare(entry.p.kind, entry.index, Math.sqrt(entry.d), small, cutoffs)
-        draw(entry, 2, edge)
+        const distance = Math.sqrt(entry.d)
+        const edge = fireFloraEdgeShare(entry.p.kind, entry.index, distance, small, cutoffs)
+        const metric = entry.p.kind === 'fern' ? (distance * zoom) / entry.size : undefined
+        draw(entry, 2, edge, metric, true)
       }
       farGeometry.instanceCount = count
       impostors.visible = count > 0
@@ -640,6 +714,7 @@ export function createFireFlora(
         warmImpostorGeo = null
       }
       tiers.forEach((left, i) => leaveLevels(kit, i, left))
+      leaveFernSpirals(kit, fernSpirals)
       impostors.removeFromParent()
       retire(impostors)
       farGeometry.dispose()
