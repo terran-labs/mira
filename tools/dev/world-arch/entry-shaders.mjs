@@ -5,12 +5,37 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { canonicalizeWgsl } from '../../../src/core/shaderModuleCache.ts'
 
-/** Installed before navigation. Classify at the call, even when the pipeline resolves after the first playable draw. */
+/** Installed before navigation. Classify at the call, even when the pipeline resolves after the first playable draw.
+ * On WebGL 2 a shader's source stands for a module and a program's link for a render pipeline, under the same names. */
 export function watchShaders() {
-  const proto = globalThis.GPUDevice?.prototype
-  if (!proto) return
   const calls = [], codes = [], modules = new WeakMap()
   window.__entryShaders = { calls, codes }
+  const gl = globalThis.WebGL2RenderingContext?.prototype
+  if (gl) {
+    const { shaderSource, linkProgram, getAttachedShaders, getShaderParameter } = gl
+    const row = method => {
+      const t = window.miraStartup
+      if (t?.firstPlayableFrameMs != null) return null
+      const made = { method, phase: t?.playRequestMs == null ? 'lobby' : 'entry', at: performance.now(), label: 'webgl' }
+      calls.push(made)
+      return made
+    }
+    gl.shaderSource = function (shader, code) {
+      const made = row('createShaderModule')
+      if (made) { made.index = codes.push(code) - 1; modules.set(shader, made.index) }
+      return shaderSource.call(this, shader, code)
+    }
+    gl.linkProgram = function (program) {
+      const made = row('createRenderPipeline')
+      if (made) for (const shader of getAttachedShaders.call(this, program) ?? []) {
+        const index = modules.get(shader)
+        if (index !== undefined) made[getShaderParameter.call(this, shader, this.SHADER_TYPE) === this.VERTEX_SHADER ? 'vertex' : 'fragment'] = { index, entry: '' }
+      }
+      return linkProgram.call(this, program)
+    }
+  }
+  const proto = globalThis.GPUDevice?.prototype
+  if (!proto) return
   for (const method of ['createShaderModule', 'createRenderPipeline', 'createRenderPipelineAsync', 'createComputePipeline', 'createComputePipelineAsync']) {
     const create = proto[method]
     proto[method] = function (desc) {
@@ -44,7 +69,7 @@ export async function saveShaders(page, out, run) {
   const dir = path.join(out, 'shaders')
   await mkdir(dir, { recursive: true })
   const calls = await page.evaluate(() => window.__entryShaders?.calls)
-  if (!calls?.length) throw Error('No WebGPU calls recorded')
+  if (!calls?.length) throw Error('No shader calls recorded')
   const made = calls.filter(c => c.method === 'createShaderModule'), texts = new Map()
   for (let i = 0; i < made.length;) {
     const chunk = await page.evaluate(start => {
@@ -69,7 +94,7 @@ export async function saveShaders(page, out, run) {
       call[stage].text = source.text
     }
   }
-  const name = run.recipe + '-' + run.called + '-' + run.build
+  const name = [run.recipe, run.called, run.backend, run.build].join('-')
   const report = { ...run, calls, texts: Object.fromEntries([...texts].map(([id, { key, chars }]) => [id, { key, chars }])) }
   await writeFile(path.join(dir, name + '.json'), JSON.stringify(report, null, 2))
   if (!made.some(c => c.phase === 'entry') || !calls.some(c => c.phase === 'entry' && c.vertex)) throw Error('No render work recorded during entry')
@@ -108,7 +133,7 @@ function summary({ calls, texts, name }, phase) {
 // Find a neighbour for reading the diff, never for deciding whether two texts are the same.
 function closest(source, other) {
   const lines = t => t.lines ??= new Set(t.code.split('\n').map(l => l.trim()).filter(Boolean))
-  const stage = t => t.code.match(/@(vertex|fragment|compute)\b/)?.[1]
+  const stage = t => t.code.match(/@(vertex|fragment|compute)\b/)?.[1] ?? (t.code.includes('gl_Position') ? 'vertex' : 'fragment')
   const a = lines(source)
   let best = null, score = 0
   for (const [id, t] of other) {

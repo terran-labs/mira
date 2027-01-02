@@ -15,6 +15,7 @@
 #   faces-phone   phone comparison only, including the front with shimmer off
 #   approach 12 seconds driving toward the ring with one picture and with two
 #   sky     no planet a plain disc as a cover lifts: Medium to High in play, and first entries, desktop and phone
+#   into    still crossings into Tropic and Alpine, held, in this build and in OWN_WAS: how long each held and its longest frame
 #   drives  four still crossings, held and let go, with their long frames named and the planets without a map counted
 #   pair    the Moon's sky as the picture gives way to it, night, dusk and day, desktop and phone, and a low sun in the ring: 1200 s at most
 #   ground-fire-desktop, ground-fire-phone, ground-ice-desktop, ground-ice-phone   the land as the picture gives way to it, by day, low sun and night, with its mean colours
@@ -22,7 +23,8 @@
 #   wet-day the same drive off each end in daylight only, desktop and phone
 #   film    three filmed crossings: to Fire held at desktop and phone size, and let go at desktop size
 #   entry   what the cover's last wait costs an ordinary entry: OWN_BEFORE and OWN_AFTER, two commits, by turns
-#   shaders compare WebGPU calls in Alpine and Fire at desktop and phone sizes, once per build
+#   shaders compare the shader texts of an ordinary entry, OWN_BEFORE and OWN_AFTER, at desktop and phone sizes: OWN_WORLDS
+#           (alpine,volcanic) and OWN_BACKENDS (webgpu), by commas
 #   worlds  no arch: Alpine to Fire, to Ice and back to Fire by the lobby's own tap, plates, leads and bears judged, in this
 #           checkout's build and in OWN_WAS; desktop, with OWN_GL=webgl on WebGL 2
 #
@@ -46,7 +48,7 @@ total=${OWN_SECONDS:-5200}
 export ARCH_BUILD_S="${ARCH_BUILD_S:-480}"
 groups=${*:-sky drives pair wet film entry}
 serve=no
-for group in $groups; do case $group in entry | shaders) ;; circle-desktop | circle-phone | ways | faces | faces-phone | approach | sky | drives | pair | ground-fire-desktop | ground-fire-phone | ground-ice-desktop | ground-ice-phone | wet | wet-day | film | worlds) serve=yes ;; *) echo "no such group: $group"; exit 2 ;; esac; done
+for group in $groups; do case $group in entry | shaders) ;; circle-desktop | circle-phone | ways | faces | faces-phone | approach | sky | into | drives | pair | ground-fire-desktop | ground-fire-phone | ground-ice-desktop | ground-ice-phone | wet | wet-day | film | worlds) serve=yes ;; *) echo "no such group: $group"; exit 2 ;; esac; done
 mkdir -p "$out" || exit 2
 trap arch_stop EXIT
 trap 'limit_stop; exit 130' INT TERM
@@ -89,6 +91,7 @@ for group in $groups; do
       run 600 sky volcanic phone
       ;;
     drives) for to in volcanic archipelago; do for how in held on; do run 600 drive $to $how; done; done ;;
+    into) for to in archipelago alpine; do run 660 drive $to held; run 900 drive $to held desktop "$was"; done ;;
     # The desktop's has the low sun as well, and is the one to finish.
     pair) run 660 pair desktop; run 540 pair phone ;;
     ground-fire-*) run 900 ground volcanic "${group#ground-fire-}" ;;
@@ -101,7 +104,7 @@ for group in $groups; do
       run 600 film volcanic on desktop
       ;;
     entry) for world in alpine volcanic; do run 2400 entry "$before" "$after" $world; done ;;
-    shaders) run 3500 shaders "${OWN_BEFORE:-52d336b1af18554234b7eba69cad23d0ae02debe}" "${OWN_AFTER:-cd99447e58bd3bdd33ef35e20a2eec8db13141f1}" ;;
+    shaders) run 5000 shaders "${OWN_BEFORE:-52d336b1af18554234b7eba69cad23d0ae02debe}" "${OWN_AFTER:-cd99447e58bd3bdd33ef35e20a2eec8db13141f1}" "${OWN_WORLDS:-alpine,volcanic}" "${OWN_BACKENDS:-webgpu}" ;;
     worlds) run 1860 worlds "$was" ${OWN_GL:-} ;;
   esac
 done

@@ -44,7 +44,7 @@
  *   where it stopped, and how the ground goes on from there. It fails if the wheels touch water or the car does not stand.
  *   Last through-<size>-: the same ring through Alpine's, by day. The far view gives every world the sea it opens with, so
  *   there the sea lies at 0 m, and the ring's place is handed in: by itself that world's arch stands somewhere dry.
- * drive: first-drive.mjs from Glacial to Fire or Mire to Tropic, `held` as in the game or let go behind the picture (`on`), with what the
+ * drive: first-drive.mjs from Glacial to Fire, Mire to Tropic or Tropic to Alpine (`drive alpine held desktop <commit>` drives that build instead), `held` as in the game or let go behind the picture (`on`), with what the
  *   game's trace noted in its page: whether a planet's map was painted in a frame, how often the map colours were baked,
  *   the slow pieces, and every frame over 50 ms.
  *   It also asks, at every frame drawn from control on, which planets of the sky have no map yet: the first crossing after a fresh
@@ -57,7 +57,8 @@
  *   is not counted, for the graphics driver keeps what it compiled; then `--loads` of each by turns, `--rest` seconds before each.
  *   On a phone, with NEXUS_CDP at its Chrome and two addresses it can reach, the same arguments work: it opens tabs of its own there.
  *   A phone at level 3 has no maps, so there the wait is near nothing on purpose; at 4 it has them.
- * shaders: one ordinary press per build, world and size. The shaders folder keeps device texts by hash, calls by build,
+ * shaders <before> <after> [worlds] [backends]: one ordinary press per build, world, size and backend, by commas: alpine,volcanic,ice,ares and
+ *   webgpu,webgl; Alpine and Fire on WebGPU when none is named. The shaders folder keeps device texts by hash, calls by build,
  *   counts and differences by pair. Each diff uses the nearest text in the other set, with the before build on the left.
  * worlds: a change of world with no arch anywhere: Alpine to Fire, Fire to Ice and back to Fire, picked in the lobby by the room's
  *   host, never a reload. First the build that is served here, then `before`, a commit or an address, for something to compare with. Desktop.
@@ -1000,7 +1001,7 @@ async function main() {
   const check = (ok, what) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${what}`); checks.push(!!ok) }
   if (!['sky', 'pair', 'ground', 'wet', 'ways', 'circle', 'faces', 'approach', 'worlds'].includes(kind)) {
     if (ownBuilds) await entry(out, rest, check, kind === 'shaders').catch(error => check(false, `${kind}: ${error?.message ?? error}`))
-    else await drive(base, out, rest, kind === 'film', check)
+    else await drive(base, out, rest, kind === 'film', check).finally(() => { for (const child of started) if (child.exitCode === null) child.kill() })
     return checks.every(Boolean) && checks.length ? 0 : 1
   }
   const browser = await openBrowser()
@@ -1849,14 +1850,17 @@ async function main() {
 }
 
 /** first-drive.mjs from Alpine to `to`, still or as a film, `held` or let go behind the picture (`on`); then what its page noted of the crossing. */
-async function drive(base, out, [to, how, size = 'desktop'], film, check) {
-  if (!['volcanic', 'archipelago'].includes(to) || !['held', 'on'].includes(how) || !SIZES[size] || (size === 'phone' && !film)) { check(false, `no such ${film ? 'film' : 'drive'}: ${to} ${how} ${size}`); return }
-  const name = film ? `film-${to}-${how}-${size}` : `drive-${to}-${how}`, dir = path.join(out, name), record = path.join(dir, 'work.json'), here = path.dirname(fileURLToPath(import.meta.url))
+/** `of`: a commit to drive in place of the build that is served, for the same crossing before a change. */
+async function drive(base, out, [to, how, size = 'desktop', of], film, check) {
+  const starts = { volcanic: 'ice', archipelago: 'swamp', alpine: 'archipelago' }
+  if (!starts[to] || !['held', 'on'].includes(how) || !SIZES[size] || (size === 'phone' && !film)) { check(false, `no such ${film ? 'film' : 'drive'}: ${to} ${how} ${size}`); return }
+  if (of) base = (await serveBuild('before', of)).url
+  const name = film ? `film-${to}-${how}-${size}` : `drive-${to}-${how}${of ? '-before' : ''}`, dir = path.join(out, name), record = path.join(dir, 'work.json'), here = path.dirname(fileURLToPath(import.meta.url))
   await mkdir(dir, { recursive: true })
   const before = load()
   console.log(`LOAD ${name}: ${before.toFixed(1)}`)
   const child = spawn(process.execPath, ['--import', import.meta.url, path.join(here, 'first-drive.mjs'), dir, ...(film ? ['--clip'] : []), ...(how === 'on' ? ['--drive-on'] : [])], {
-    env: { ...process.env, NEXUS_URL: base, ARCH_FROM: to === 'volcanic' ? 'ice' : 'swamp', ARCH_TO: to, ARCH_WITNESS: '0', ARCH_ENTER_LIMIT_S: '240', ARCH_TRACE: '1', OWN_AFTER_RECORD: record, OWN_AFTER_SIZE: size }, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, NEXUS_URL: base, ARCH_FROM: starts[to], ARCH_TO: to, ARCH_WITNESS: '0', ARCH_ENTER_LIMIT_S: '240', ARCH_TRACE: '1', OWN_AFTER_RECORD: record, OWN_AFTER_SIZE: size }, stdio: ['ignore', 'pipe', 'pipe'],
   })
   started.add(child)
   let log = ''
@@ -2001,13 +2005,15 @@ function entryOutcome() {
 async function entry(out, args, check, shaders = false) {
   const trace = shaders ? await import('./entry-shaders.mjs') : null
   const option = (name, usual) => { const i = args.indexOf(name); return i < 0 ? usual : Number(args.splice(i, 2)[1]) }
-  const loads = option('--loads', 3), rest = option('--rest', 5), [before, after, world = 'alpine', given = '3'] = args, level = Number(given)
-  const seeds = { alpine: 373048, volcanic: 982014 }
+  const loads = option('--loads', 3), rest = option('--rest', 5), [before, after, world = 'alpine', given = '3'] = trace ? args.slice(0, 2) : args, level = Number(given)
+  const seeds = { alpine: 373048, volcanic: 982014, ice: 526290, ares: 102488 }
+  const worlds = trace ? (args[2] ?? 'alpine,volcanic').split(',') : [world], backends = trace ? (args[3] ?? 'webgpu').split(',') : ['webgpu']
+  if (!worlds.every(w => seeds[w]) || !backends.every(b => b === 'webgpu' || b === 'webgl')) throw new Error(`no such worlds or backends: ${worlds} ${backends}`)
   if (!before || !after || !seeds[world] || !(level >= 1 && level <= 6) || !(loads >= 1) || !(rest >= 0)) throw new Error('entry wants two addresses or commits, then alpine or volcanic and a level')
   const runs = [], errors = new Set()
   let browser = null, phone = false
   const median = list => { const l = [...list].sort((a, b) => a - b), m = l.length >> 1; return l.length ? (l.length % 2 ? l[m] : (l[m - 1] + l[m]) / 2) : null }
-  const visit = async (build, called, world, level, size = 'desktop') => {
+  const visit = async (build, called, world, level, size = 'desktop', backend = 'webgpu') => {
     const seed = seeds[world]
     await sleep(rest * 1000)
     // A browser of its own for each load. One that is there already, as a phone's, is used as it is, in a new tab.
@@ -2033,7 +2039,7 @@ async function entry(out, args, check, shaders = false) {
     const diagnose = (...args) => Promise.race([page.evaluate(...args).catch(() => null), sleep(500).then(() => null)])
     try {
       if (trace) await page.addInitScript(trace.watchShaders)
-      await page.goto(`${build.url}/?${new URLSearchParams({ planet: world, seed, room: `ownentry${Date.now().toString(36)}`, vehicle: 'buggy', daydream: 0, gfx: level })}`, { timeout: 120000 })
+      await page.goto(`${build.url}/?${new URLSearchParams({ planet: world, seed, room: `ownentry${Date.now().toString(36)}`, vehicle: 'buggy', daydream: 0, gfx: level, ...(backend === 'webgl' ? { webgl: 1 } : {}) })}`, { timeout: 120000 })
       if (phone) await page.bringToFront()
       const lobby = await page.waitForFunction(benchLobby, 'entry', { timeout: 60000, polling: 200 })
         .catch(async error => {
@@ -2056,7 +2062,7 @@ async function entry(out, args, check, shaders = false) {
       console.log(`ENTRY ${world} level ${level} ${build.name} ${called} (${mode}): ${ms(run.playable)} from the choice to play to the first frame to drive in, ${ms(run.reveal)} to the world on show, covered work wait ${run.wait === null ? 'not a step of this build' : ms(run.wait)}, ${dive ? 'by the dive' : 'WITHOUT THE DIVE'}; load ${busy.toFixed(1)} before and ${run.loadAfter.toFixed(1)} after`)
       if (trace) {
         const actual = await page.evaluate(() => ({ backend: window.mira.game.backend, seed: window.mira.params.get('world.seed').value }))
-        if (actual.backend !== 'webgpu' || actual.seed !== seed || at.phone !== (size === 'phone') || at.recipe !== world ||
+        if (actual.backend !== backend || actual.seed !== seed || at.phone !== (size === 'phone') || at.recipe !== world ||
             at.level !== level || at.arch === true || typeof told.playable !== 'number') throw Error('Unexpected entry ' + JSON.stringify({ ...actual, ...at }))
         return await trace.saveShaders(page, out, { ...run, ...actual, revision: build.name === 'before' ? before : after })
       }
@@ -2074,11 +2080,11 @@ async function entry(out, args, check, shaders = false) {
   try {
     const builds = [await serveBuild('before', before), await serveBuild('after', after)]
     if (trace) {
-      for (const recipe of Object.keys(seeds)) for (const [size, tier] of [['desktop', 3], ['phone', 2]]) {
-        const name = recipe + '-' + size
+      for (const backend of backends) for (const recipe of worlds) for (const [size, tier] of [['desktop', 3], ['phone', 2]]) {
+        const name = [recipe, size, backend].join('-')
         try {
           const pair = []
-          for (const build of builds) pair.push(await visit(build, size, recipe, tier, size))
+          for (const build of builds) pair.push(await visit(build, size, recipe, tier, size, backend))
           await trace.compareShaders(out, name, ...pair)
           check(true, name + ' shader comparison recorded')
         } catch (error) { check(false, name + ' ' + error.message) }
