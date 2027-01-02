@@ -222,6 +222,38 @@ describe('reconnection as before', () => {
     c.close()
     expect(listeners.get('online')?.size).toBe(0)
   })
+
+  it('tries at once when a locked phone is unlocked, and again after half a second if that fails (#2028)', () => {
+    const page = Object.assign(new EventTarget(), { hidden: false })
+    vi.stubGlobal('window', new EventTarget())
+    vi.stubGlobal('document', page)
+    const show = (visible: boolean) => { page.hidden = !visible; page.dispatchEvent(new Event('visibilitychange')) }
+
+    const c = connected()
+    show(false)
+    sockets[0].end(1006)
+    for (const wait of [500, 1000, 2000, 4000, 5000]) {
+      vi.advanceTimersByTime(wait)
+      sockets[sockets.length - 1].end(1006)
+    }
+    expect(sockets).toHaveLength(6)
+
+    // The phone's network may need a moment more, so this first try fails as well.
+    show(true)
+    expect(sockets).toHaveLength(7)
+    sockets[6].end(1006)
+    vi.advanceTimersByTime(500)
+    expect(sockets).toHaveLength(8)
+    sockets[7].accept()
+
+    // A connection that works is left alone, and so is one that was closed on purpose.
+    show(false)
+    show(true)
+    c.close()
+    show(true)
+    vi.advanceTimersByTime(10_000)
+    expect(sockets).toHaveLength(8)
+  })
 })
 
 describe('host migration and bot authority handoff hygiene', () => {
