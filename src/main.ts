@@ -1332,6 +1332,8 @@ async function main(): Promise<void> {
     }
     // A warm-up without a pipeline batch, or one that timed out, can still settle here. lift() runs once.
     shell.onSettleLandingHour?.()
+    const portrait = game.camera.aspect < 1 && deviceClassSync() === 'phone' && !flashSwitches.riftView0
+      && normalizeCameraMode(camMode.value) === CAMERA_MODE.orbit && useCanyonStart()
     preparedArrival = true
     preparedRoom = sessionNetwork?.room
     const restored = first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)
@@ -1342,6 +1344,7 @@ async function main(): Promise<void> {
       return
     }
     sessionResume?.retire()
+    if (portrait) camera.arrivalYaw = terrain.canyonPortraitYaw?.(arrival.x, arrival.z)
     void materialize.begin(slot.current, worldEntryMaterializeOptions())
   }
   shell.onWorldArrival = (lead?: number) => materialize.revealArrival(slot.current, lead)
@@ -1650,6 +1653,7 @@ async function main(): Promise<void> {
   game.add(iceFloes, 'Ice floes')
   // The Murmur, Mars's flock people (issue 1094): drawn in a Mars world only, the same for every player.
   game.add(mountMurmur(game, {
+    light: environment,
     data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
     heightAt: (x, z) => terrain.heightAt(x, z),
     self: () => ({ id: net?.id ?? 0, vehicle: slot.current }),

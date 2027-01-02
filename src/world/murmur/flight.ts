@@ -17,7 +17,10 @@ export const RADIUS = 38
 export const MAX_SPEED = 2 * RADIUS / STEP_SECONDS
 export const MAX_ACCELERATION = 4 * RADIUS / STEP_SECONDS ** 2
 export const MIMIC_INTERVAL = 144 // knots, about eight minutes
-const ROOSTS = 6
+// Free flight clears the whole hill. Only vertical approaches and fixed
+// seats use the lower cap of the control sphere.
+export const AIR_FLOOR = -14
+export const PERCH_HEIGHT = .098 // folded tail reaches the surface
 const GROUP = 16
 
 export interface Visitor {
@@ -48,12 +51,100 @@ export function habitat(data: TerrainData, height: (x: number, z: number) => num
     const score = Math.min(gap, 300) * 10 + Math.min(relief, 35) - (centre < sea ? 40 : 0)
     if (score > best) { x = px; z = pz; best = score }
   }
-  // Include the whole flight envelope, even when the centre is over a ravine.
-  let peak = sea
-  for (let u = -40; u <= 40; u += 5) for (let v = -40; v <= 40; v += 5) {
-    peak = Math.max(peak, height(x + u, z + v))
+  // A sheer summit can have no room for a landing. Survey the nearby
+  // shelves, keeping the pad and approach clear even across the seam.
+  const cell = data.cell > 0 ? data.cell : 4, half = data.size / 2
+  const reach = RADIUS + Math.SQRT2 * cell
+  function peakAt(cx: number, cz: number) {
+    // Every triangle in the flight disc has vertices within one cell
+    // diagonal. Sample the vertices so narrow peaks cannot slip by.
+    const startCell = (p: number) => Math.floor((p - reach + half) / cell) * cell - half
+    let peak = sea
+    for (let u = startCell(cx); u <= cx + reach; u += cell) {
+      for (let v = startCell(cz); v <= cz + reach; v += cell) {
+        if ((u - cx) ** 2 + (v - cz) ** 2 <= reach ** 2) peak = Math.max(peak, height(u, v))
+      }
+    }
+    return peak
   }
-  return { seed: data.seed, x, y: peak + RADIUS + 6, z }
+  let home = { seed: data.seed, x, y: peakAt(x, z) - AIR_FLOOR + 4, z }
+  let quality = -Infinity
+  for (let u = -128; u <= 128; u += 16) for (let v = -128; v <= 128; v += 16) {
+    const distance = Math.hypot(u, v)
+    if (distance > 128) continue
+    const px = x + u, pz = z + v, ground = height(px, pz)
+    if (ground <= sea || ground + 64 - .05 * distance <= quality) continue
+    const dx = wrapDelta(origin.x, px, data.size), dz = wrapDelta(origin.z, pz, data.size)
+    const forward = -Math.sin(heading) * dx - Math.cos(heading) * dz
+    if (forward + RADIUS >= .5 * Math.hypot(dx, dz)) continue
+    if (pads.some(p => wrapDistance(p.x, p.z, px, pz, data.size) <= 150 + RADIUS)) continue
+    const candidate = { seed: data.seed, x: px, y: peakAt(px, pz) - AIR_FLOOR + 4, z: pz }
+    // Score the same seeded patches the birds will use. Favour a broad,
+    // dry crown over an isolated spike, then the nearer of equal sites.
+    const patches = ledges(candidate, height, sea)
+    if (!patches.length) continue
+    const score = ground + Math.min(64, patches[patches.length - 1].weight * .2) - .05 * distance
+    if (score > quality) { home = candidate; quality = score }
+  }
+  return home
+}
+
+type Ground = (x: number, z: number) => number
+
+function support(home: MurmurHome, height: Ground, sea: number, x: number, z: number) {
+  const u = home.x + x, v = home.z + z
+  const ground = height(u, v), y = ground + PERCH_HEIGHT - home.y
+  if (ground <= sea || x * x + y * y + z * z >= RADIUS ** 2 - .01) return NaN
+  // Reject cliff faces and the lips of drops, including a ridge edge
+  // where a centred difference alone could report a flat surface.
+  const d = .5
+  if (Math.max(Math.abs(height(u - d, v) - ground), Math.abs(height(u + d, v) - ground),
+    Math.abs(height(u, v - d) - ground), Math.abs(height(u, v + d) - ground)) > d * .55) return NaN
+  return y
+}
+
+function ledges(home: MurmurHome, height: Ground, sea: number) {
+  const random = rng(home.seed ^ 0x6c656467)
+  const patches: { x: number; z: number; radius: number; weight: number; used: number; angle: number }[] = []
+  let weight = 0
+  const wanted = 4 + Math.floor(random() * 4)
+  for (let k = 0; k < 160 && patches.length < wanted; k++) {
+    const x = random() * 52 - 26, z = random() * 52 - 26
+    const radius = 5 + 6 * random()
+    if (patches.some(p => (x - p.x) ** 2 + (z - p.z) ** 2 < (radius + p.radius) ** 2)) continue
+    if (!Number.isFinite(support(home, height, sea, x, z))) continue
+    weight += radius ** 2
+    patches.push({ x, z, radius, weight, used: 0, angle: random() * TAU })
+  }
+  return patches
+}
+
+/** Sample each bird's own spot once. Without a safe spot it stays in flight. */
+export function perches(home: MurmurHome, count: number, height: Ground, sea: number) {
+  const seats = new Float32Array(3 * count)
+  const patches = ledges(home, height, sea)
+  if (!patches.length) return seats
+  const weight = patches[patches.length - 1].weight
+  const random = rng(home.seed ^ 0x73656174)
+  for (let i = 0; i < count; i++) {
+    if (i % GROUP < 2) continue // scouts never land
+    for (let k = 0; k < 3; k++) {
+      const pick = random() * weight
+      const p = patches.find(l => l.weight > pick)!
+      // Sunflower spacing keeps the folded birds apart even when the
+      // flock fills up. Jitter the spiral and let the rock trim its edge.
+      const n = p.used++, r = .19 * Math.sqrt(n)
+      if (r > p.radius) continue
+      const a = p.angle + n * Math.PI * (3 - Math.sqrt(5))
+      const x = p.x + r * Math.cos(a) + .05 * (random() - .5)
+      const z = p.z + r * Math.sin(a) + .05 * (random() - .5)
+      const y = support(home, height, sea, x, z)
+      if (!Number.isFinite(y)) continue
+      seats[i * 3] = x; seats[i * 3 + 1] = y; seats[i * 3 + 2] = z
+      break
+    }
+  }
+  return seats
 }
 
 /** Both arrays follow the circular storage order of the four GPU buffers. */
@@ -69,7 +160,7 @@ export function basis(knot: number, t: number, position: number[], velocity: num
   velocity[(knot + 3) & 3] = .5 * t * t / STEP_SECONDS
 }
 
-export const enum Errand { Forage, Thermal, Scout, Ribbon, Visit, Wave, Mirror }
+export const enum Errand { Forage, Thermal, Scout, Ribbon, Visit, Wave, Mirror, Approach, Rest }
 
 interface Drawing {
   id: number
@@ -87,7 +178,7 @@ export class Flight {
   readonly weights = [0, 0, 0, 0]
   readonly velocity = [0, 0, 0, 0]
   private readonly traits: Float32Array
-  private readonly roosts: Float32Array
+  private readonly seats: Float32Array
   private knot: number
   private phase: number
   private observer = -1
@@ -98,22 +189,14 @@ export class Flight {
   private readonly epoch: number
 
   constructor(readonly home: MurmurHome, readonly count: number, clock: number,
-    height: (x: number, z: number) => number) {
+    height: (x: number, z: number) => number, sea = -Infinity) {
     const random = rng(home.seed ^ 0x72696674)
     this.epoch = Math.floor(random() * MIMIC_INTERVAL)
     this.controls = Array.from({ length: 4 }, () => new Float32Array(count * 4))
     this.errand = new Uint8Array(count)
     // Varying the number of birds must never consume the habitat's random stream.
     this.traits = Float32Array.from({ length: count * 4 }, rng(home.seed ^ 0x62697264))
-    this.roosts = new Float32Array(3 * ROOSTS)
-    for (let i = 0; i < ROOSTS; i++) {
-      const a = TAU * (i + random() * .35) / ROOSTS, r = 24 + random() * 7
-      const x = Math.cos(a) * r, z = Math.sin(a) * r
-      // Sheltered pockets along the rim alternate with rising columns.
-      const rise = (i % 2 ? 14 : -9) + random() * 6
-      const floor = Math.max(-11, height(home.x + x, home.z + z) - home.y + 42)
-      this.roosts.set([x, floor + rise, z], i * 3)
-    }
+    this.seats = perches(home, count, height, sea)
     const time = Number.isFinite(clock) ? clock / STEP_SECONDS : 0
     this.knot = Math.floor(time)
     this.phase = time - this.knot
@@ -167,27 +250,23 @@ export class Flight {
   }
 
   private plan(time: number, visitor: Visitor | undefined, slot = time & 3): void {
-    const out = this.controls[slot], traits = this.traits, roosts = this.roosts
+    const out = this.controls[slot], traits = this.traits, seats = this.seats
     const { seed } = this.home, drawing = this.drawing
     const beat = (time + this.epoch) % 36
     const visit = visitor && beat >= 18 && beat < 21
     const ca = Math.cos(drawing?.angle ?? 0), sa = Math.sin(drawing?.angle ?? 0)
     for (let first = 0; first < this.count; first += GROUP) {
       const end = Math.min(first + GROUP, this.count)
-      const group = first / GROUP, root = group % ROOSTS
+      const group = first / GROUP
       const turn = hash01(seed, group)
       const circuit = time * (.33 + .24 * turn) + TAU * turn
-      const roost = root * 3
-      // Most groups stay at their own ledge. Occasionally one peels off
-      // and crosses to the next updraft before easing back to its ledge.
-      const across = Math.max(0, Math.sin(circuit * .42) * 4 - 3)
-      const next = ((root + 1) % ROOSTS) * 3
-      const cx = roosts[roost] * (1 - across) + roosts[next] * across + Math.cos(circuit) * 4
-      const cy = roosts[roost + 1] * (1 - across) + roosts[next + 1] * across + Math.sin(circuit * 2) * 4
-      const cz = roosts[roost + 2] * (1 - across) + roosts[next + 2] * across + Math.sin(circuit) * 4
-      // A wave passes between adjacent ledges. Join only if enough
-      // neighbours answer the call. A few continue foraging through it.
-      const call = beat - (root >> 1)
+      // Flying groups circle independently instead of orbiting six fixed
+      // points. The travelling wave still passes between neighbours.
+      const radius = 9 + 17 * turn
+      const cx = Math.cos(circuit) * radius
+      const cy = Math.sin(circuit * 2) * 7
+      const cz = Math.sin(circuit) * radius
+      const call = beat - Math.floor(3 * turn)
       let answers = 0
       if (this.answering || (call >= 7 && call < 11)) {
         for (let i = first; i < end; i++) {
@@ -195,12 +274,15 @@ export class Flight {
         }
       }
       const wave = answers > (end - first) / 2
+      const visiting = (group + Math.floor((time + this.epoch) / 36)) % 7 === 0
       let mx = 0, my = 0, mz = 0
       for (let i = first; i < end; i++) {
         const j = i * 4
         const phase = traits[j] * TAU + time * (.6 + traits[j + 1] * .85)
         const choice = hash01(seed ^ i, Math.floor((time + traits[j + 2] * 6) / 6))
         const lag = traits[j + 3]
+        const arrival = (visiting ? 21 : 13) + Math.floor(5 * lag)
+        const departure = 36 - Math.floor(4 * traits[j])
         let x = cx, y = cy, z = cz, activity: Errand
         if (drawing && lag < .96) {
           const k = (i % (drawing.points.length / 3)) * 3, p = drawing.points, r = drawing.size / 2
@@ -215,7 +297,7 @@ export class Flight {
           z = Math.sin(a) * radius
           y = 11 * Math.sin(2 * a + beat * .46) + lag * 2
           activity = Errand.Wave
-        } else if (visit && (group + Math.floor(time / 36)) % 7 === 0) {
+        } else if (visit && visiting) {
           x = visitor.x * .62 + 5 * Math.cos(phase)
           y = Math.max(-15, Math.min(12, visitor.y * .45)) + 4 * Math.sin(phase)
           z = visitor.z * .62 + 5 * Math.sin(phase)
@@ -227,6 +309,15 @@ export class Flight {
           z = 28 * Math.sin(circuit) - side * 2
           y = 12 * Math.sin(circuit * 2 + turn * TAU) + side * 3 * Math.sin(circuit)
           activity = Errand.Scout
+        } else if (seats[i * 3 + 1] && beat >= arrival && beat < departure) {
+          // Repeated controls give a motionless landing. Two vertical
+          // approach controls at each end keep the spline above the crest
+          // until the bird is directly over its own piece of rock.
+          x = seats[i * 3]
+          z = seats[i * 3 + 2]
+          const approach = beat < arrival + 2 || beat >= departure - 2
+          y = approach ? AIR_FLOOR : seats[i * 3 + 1]
+          activity = approach ? Errand.Approach : Errand.Rest
         } else if (choice < .36) {
           x += Math.cos(phase) * 5
           z += Math.sin(phase) * 5
@@ -247,7 +338,7 @@ export class Flight {
         this.errand[i] = activity
         mx += x; my += y; mz += z
         out[j] = x; out[j + 1] = y; out[j + 2] = z
-        out[j + 3] = activity === Errand.Mirror || activity === Errand.Wave ? 1 : 0
+        out[j + 3] = activity === Errand.Rest ? -1 : activity === Errand.Mirror || activity === Errand.Wave ? 1 : 0
       }
       // Local feedback pulls foragers toward the same group decision.
       // Compute the mean first so their order cannot bias the result.
@@ -261,6 +352,7 @@ export class Flight {
           y += (my / n - y) * align
           z += (mz / n - z) * align
         }
+        if (this.errand[i] !== Errand.Rest) y = Math.max(AIR_FLOOR, y)
         const length2 = x * x + y * y + z * z
         const scale = length2 > RADIUS ** 2 ? (RADIUS - 1e-5) / Math.sqrt(length2) : 1
         out[j] = x * scale
