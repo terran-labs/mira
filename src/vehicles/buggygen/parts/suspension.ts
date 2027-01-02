@@ -13,17 +13,17 @@ import { Mesh, lensLoft, tube, helix, toOwn, type Station, type V3 } from './kit
 export const STRUT = {
   /** Span of the arm from hub to body mount (the original Axle mesh's length). */
   span: .83,
-  /** Arm sections: [span, chord, thickness] from the hub out; the root at `span`. */
-  arm: [[.02, .24, .13], [.3, .3, .12], [.6, .46, .12]] as [number, number, number][],
-  rootChord: .6, rootThick: .14,
-  /** The arm hangs this far below the span line. */
-  drop: .02,
+  /** Arm sections: [span, chord, thickness] from the hub out; tapered to clear the skid plate and steered tyre (#2110). */
+  arm: [[.02, .22, .11], [.3, .26, .11], [.6, .34, .11]] as [number, number, number][],
+  rootChord: .4, rootThick: .115,
+  /** Centered on the hub-to-mount axis so the lower face never droops into the skid plate (#2110). */
+  drop: 0,
   /** Raised rib along the top: start and end of span, chord at each, height. */
-  rib: { from: .12, to: .7, chord0: .05, chord1: .07, thick: .15, drop: .01 },
+  rib: { from: .12, to: .7, chord0: .05, chord1: .07, thick: .13, drop: -.005 },
   /** Chrome boss round the hub: span from and to, chord, thickness. */
-  boss: { from: -.04, to: .06, chord: .3, thick: .17 },
+  boss: { from: -.04, to: .06, chord: .28, thick: .155 },
   /** Shock foot: the cross pin the shock hangs from, in the working frame. */
-  foot: [0, .07, .2] as V3, pinHalf: .11, pinRadius: .04,
+  foot: [0, .07, .2] as V3, pinHalf: .11, pinRadius: .038,
 }
 
 /** Shock: a damper rod, a collar near the foot and a coil spring, foot at 0, one unit long. */

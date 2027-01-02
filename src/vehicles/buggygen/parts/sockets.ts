@@ -20,11 +20,33 @@ import { Surface, type V3 } from './surface'
  * Frame: the game's (+X right, +Y up, -Z forward).
  */
 export const SKID = {
-  /** First station (game z), spacing, and per station [half width, keel height]. */
+  /** First station (game z), spacing, and per station [half width, keel height].
+   * Front (z = -1.56, -1.32) and rear (z = +1.32, +1.56) wheel-bay shoulders narrow smoothly
+   * inboard so the upturned chrome sled clears the articulating suspension arms across full droop (#2110). */
   from: -1.8, step: .24,
-  stations: [[.48, .0825], [.628, .0158], [.638, -.025], [.643, -.0465], [.662, -.0584], [.694, -.0614], [.737, -.0586], [.78, -.0568], [.804, -.0572], [.803, -.057], [.769, -.0611], [.707, -.0677], [.649, -.0577], [.624, -.0067], [.504, .0924]],
+  stations: [[.46, .0825], [.48, .0158], [.51, -.025], [.62, -.0465], [.662, -.0584], [.694, -.0614], [.737, -.0586], [.78, -.0568], [.804, -.0572], [.803, -.057], [.769, -.0611], [.707, -.0677], [.62, -.0577], [.50, -.0067], [.46, .0924]],
   /** Belly sag below the keel line, the turn up at the edges, and how far the ends lift. */
-  sag: .03, edgeTurn: .05, endLift: .05, under: .012,
+  sag: .03, edgeTurn: .035, endLift: .05, under: .012,
+}
+
+/** Exact chrome skid-plate surface height at (x, z) in game coordinates, or null if outside its planform (#2110). */
+export function buggySkidSurfaceY(x: number, z: number): number | null {
+  const s = SKID
+  const last = s.stations.length - 1
+  const u = (z - s.from) / s.step
+  if (u < 0 || u > last) return null
+  const i0 = Math.min(last - 1, Math.floor(u))
+  const f = u - i0
+  const [w0, k0] = s.stations[i0]
+  const [w1, k1] = s.stations[i0 + 1]
+  const w = w0 + (w1 - w0) * f
+  if (Math.abs(x) > w) return null
+  const t = w > 1e-6 ? x / w : 0
+  const yAt = (idx: number, keel: number): number => {
+    const end = idx === 0 || idx === last
+    return keel - s.under - s.sag * (1 - t * t) + (end ? s.endLift : s.edgeTurn * t ** 4)
+  }
+  return yAt(i0, k0) * (1 - f) + yAt(i0 + 1, k1) * f
 }
 
 /** Historical shackle location for the fit harness and the Lab’s removal check. */

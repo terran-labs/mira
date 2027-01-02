@@ -132,6 +132,8 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
           world.free()
           throw new Error('Unable to mount Cyber for the Vehicle Lab')
         }
+      } else if (vehicle.mountsUnseen) {
+        await vehicle.waitForCoveredBody()
       } else await loaded(vehicle)
       await idle()
 
@@ -171,10 +173,30 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
       // Detail: -1 lets the lab camera's distance decide, as in the game; 0 and 1 force it.
       let forced = -1
       let special = 0, time = 0, accumulator = 0
-      const controls: LabControl[] = [{
-        kind: 'cycle', id: 'game.special', label: 'Special (wings, flight mode)', group: 'Input', options: ['Auto', 'On', 'Off'], index: 0,
-        onChange(i) { special = i },
-      }]
+      let airborne = false, manualSteer = 0
+      const AIR_LIFT = 2.0
+      const setAirborne = (on: boolean) => {
+        if (airborne === on) return
+        airborne = on
+        vehicle.teleport(new THREE.Vector3(0, rest.y + (on ? AIR_LIFT : 0), 0), 0)
+        object.position.y = on ? -AIR_LIFT : 0
+        for (let i = 0; i < 45; i++) step()
+        vehicle.update(0, 1)
+      }
+      const controls: LabControl[] = [
+        {
+          kind: 'cycle', id: 'game.special', label: 'Special (wings, flight mode)', group: 'Input', options: ['Auto', 'On', 'Off'], index: 0,
+          onChange(i) { special = i },
+        },
+        {
+          kind: 'toggle', id: 'game.airborne', label: 'Full droop (airborne)', group: 'Input', value: false,
+          onChange(on) { setAirborne(on) },
+        },
+        {
+          kind: 'slider', id: 'game.steer', label: 'Steering lock', group: 'Input', value: 0, min: -1, max: 1, step: 0.05,
+          onChange(v) { manualSteer = v },
+        },
+      ]
 
       return {
         object,
@@ -190,7 +212,7 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
         update(dt, state) {
           const input = vehicle.input
           time += state.animate ? dt : 0
-          input.x = state.animate ? state.steer : 0
+          input.x = Math.abs(manualSteer) > 1e-3 ? manualSteer : (state.animate ? state.steer : 0)
           input.y = state.animate ? state.throttle : 0
           input.z = input.y
           input.brakes = state.braking
