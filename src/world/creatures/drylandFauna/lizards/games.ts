@@ -19,6 +19,9 @@ export const chaseSeconds=11, tagRound=22, outings=4, roundSeconds=144, period=2
 export const runStart=roundSeconds+26, courtStart=roundSeconds+52, gridStart=courtStart, restStart=gridStart+gridSeconds
 export const rideEnd=outings*tagRound, leaveEarly=36, backHome=rideEnd+26
 export const circuitStart=82
+// The circuit starts with a quarter turn across the ramp. Give the
+// first runner time to swing its tail clear before the next one turns.
+const circuitGap=2.4
 const waking=22
 export const within=(t:number,from:number,to:number,soft:number)=>ease(Math.min(t-from,to-t)/soft)
 type Find='leaf'|'stone'|'stick'
@@ -530,13 +533,13 @@ export function play(s:Schedule,seconds:number,surfing:readonly number[]=[]) {
     const bed=hammock(s,i,seconds,light,beds)
     if (bed) return bed
     const rank=runners.indexOf(i), player=players.indexOf(i), clock=leg-rank*1.7
-    const lapRank=lapTeam.indexOf(i), lapTime=t-circuitStart-lapRank*1.7
+    const lapRank=lapTeam.indexOf(i), lapDelay=lapRank*circuitGap, lapTime=t-circuitStart-lapDelay
     const trip=t>=period-leaveEarly ? t-period : t
     const ride=surfing.includes(i) ? rideWalk(s,i,seconds-trip,trip) : undefined
     let m:Move
     if (ride) m=ride
     else if (circuit && lapRank>=0 && lapTime>=-26 && lapTime<chaseSeconds+17)
-      m=outingMove(s,i,lapRank,at+circuitStart+lapRank*1.7,lapTime,!reverse,true)
+      m=outingMove(s,i,lapRank,at+circuitStart+lapDelay,lapTime,!reverse,true)
     else if (runs && gather && rank===1 && clock>=chaseSeconds && clock<chaseSeconds+32) {
       const anchor=race(chaseSeconds,rank,s.pack[i].creativity,reverse)
       m=bringHome(s,i,kind,clock-chaseSeconds,at+pickup,anchor,fetch)
