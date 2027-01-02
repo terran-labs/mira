@@ -251,8 +251,17 @@ export function spillRibbon(ground: Ground, line: ReturnType<typeof lavaFallLine
   function surface(x: number, z: number) {
     const u = x - start.x, v = z - start.z
     if (u * u + v * v > reach * reach) return
-    if (u * start.dx + v * start.dz < -.001 || (x - end.x) * end.dx + (z - end.z) * end.dz > .001) return
-    return read(x, z)
+    const fromStart = u * start.dx + v * start.dz
+    const fromEnd = (end.x - x) * end.dx + (end.z - z) * end.dz
+    if (fromStart < -.001 || fromEnd < -.001) return
+    const y = read(x, z)
+    if (y > -Infinity) return y
+    // Float32 vertices can put the terminal edge a few microns inside
+    // the planned joint. Retry within the same millimetre of tolerance,
+    // along the stream only. Never fall back to the old full-width bed.
+    if (fromStart < .001) return read(x + (.001 - fromStart) * start.dx, z + (.001 - fromStart) * start.dz)
+    if (fromEnd < .001) return read(x - (.001 - fromEnd) * end.dx, z - (.001 - fromEnd) * end.dz)
+    return y
   }
   return { ribbon, surface, banks }
 }
