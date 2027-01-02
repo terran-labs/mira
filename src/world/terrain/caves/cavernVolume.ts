@@ -29,6 +29,7 @@ import {
   centreline, floorAt, hasChamber, hasLiftedRockFloor, isVolcanoChamber, magmaBasinDrop, springProfile as springBed, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
 import { deepFloors, deepHeights, deepReachBoxes } from './deep/deepPlan'
+import { deepHeat } from './deep/deepHeat'
 import { deepTop } from './deep/deepRock'
 import { growGlassBlades } from './deep/glassBlades'
 import { noise3 } from './field'
@@ -731,6 +732,8 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           vNor[v3] = nX; vNor[v3 + 1] = nY; vNor[v3 + 2] = nZ
           const rawVol = samplePatch(g, g.volcanic, cell, half, world.x, world.z, false)
           vVol[v] = isVolcano ? Math.max(rawVol, 0.85 * (1 - skin)) : rawVol
+          // Below zero on a hot world: how much of the glow its cracks go without (rockMaterial.ts). The hill's own skin keeps the land's number.
+          if (c.deep && skin < 1) { const cold = (1 - deepHeat(c.deep, s, t, y)) * (1 - smoothstep(0.2, 0.8, skin)); if (cold > 0) vVol[v] = rawVol * smoothstep(0.2, 0.8, skin) - cold }
           vSkin[v] = skin
           vAo[v] = aoBefore(world.x, world.z)
           // A cavern darkens over its first 16 m past the portal; a shallow shelter over most of its roof,

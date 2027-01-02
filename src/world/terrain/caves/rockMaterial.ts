@@ -246,8 +246,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const a0 = cavernData.x
   const light = cavernData.y
   const glow = cavernData.z
-  // Only the Yeti hall writes negative volcanic weights. Attenuate
+  // Only the Yeti hall writes negative volcanic weights on a cold world. Attenuate
   // the outside light without changing the colour of the fire at night.
+  // On a hot one only great caves do: how much of the glow their cracks go without (#1999).
   // LAND_LIP more on the stone behind a land cave's lip, twice that on all of the Yeti hall's.
   const hall = step(LAND_LIP * 1.5, cavernData.w)
   const landLip = step(LAND_LIP / 2, cavernData.w).sub(hall)
@@ -257,7 +258,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const openLip = landLip.add(hall.mul(smoothstep(0.6, 0.9, normalGeometry.y)))
   const weight = cavernData.w.sub(landLip.add(hall.mul(2)).mul(LAND_LIP))
   const volcanic = weight.max(0)
-  const dayCover = float(1).add(weight.min(0).mul(smoothstep(.001, .055, sunOnGround.g)))
+  const cold = weight.min(0)
+  const sheltered = float(1).add(cold.mul(smoothstep(.001, .055, sunOnGround.g)))
+  const dayCover = () => hot() ? float(1) : sheltered
   // Keep fill, mouth light and unsigned glow in separate channels of
   // one varying. Three scalar locations overflow Ultra's 16 input limit.
   const caveLight = varying(vec3(
@@ -451,7 +454,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       // weathering matching clipmap `weathered`, while interior rock (inside = 1) scales albedo by
       // cave depth occlusion `light` as before (#662, #762).
       const exteriorWeathered = float(1).sub(float(1).sub(light).mul(0.24))
-      outCol.assign(blended.mul(mix(exteriorWeathered, light, inside)).mul(dayCover))
+      outCol.assign(blended.mul(mix(exteriorWeathered, light, inside)).mul(dayCover()))
     })
     return outCol
   })(), vec3(0.5))
@@ -468,7 +471,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       // draws stripes across the whole vault in reflected light (#1494).
       const seepage = smoothstep(0.68, 0.86, stone.roughness.add(abs(ny).mul(0.24))).oneMinus()
       const frostGlint = biomeA.y.mul(0.42)
-      const wetW = dayCover.mul(dampFloor).mul(0.55).add(seepage.mul(0.66)).add(waterBounce.mul(0.35)).add(frostGlint).clamp(0, 1).mul(biomeB.w).mul(inside)
+      const wetW = dayCover().mul(dampFloor).mul(0.55).add(seepage.mul(0.66)).add(waterBounce.mul(0.35)).add(frostGlint).clamp(0, 1).mul(biomeB.w).mul(inside)
       baseRough.assign(mix(baseRough, float(0.19), wetW))
       // Negative cavernData.x means wet dripstone, always interior. Keep the vault finish at the root.
       baseRough.assign(mix(baseRough, float(0.21), a0.negate().clamp(0, 1)))
@@ -512,7 +515,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const glowHue = iceCave() ? mix(bounce, ice, biomeA.y) : bounce
         const tint = iceCave() ? mix(vec3(1), diffuseColor.rgb.mul(.7).add(.67), biomeA.y) : vec3(1)
         const dusk = (iceCave() ? float(1).sub(smoothstep(.02, .35, sunOnGround.g).mul(biomeA.y).mul(.75)) : float(1))
-          .add(float(1).sub(dayCover).mul(blend).mul(2.1))
+          .add(float(1).sub(dayCover()).mul(blend).mul(2.1))
         const grain = relief.mul(relief).mul(.85).add(.085)
         const jade = vec3(.31,.68,.66).mul(grain).mul(diffuseColor.rgb.mul(3.4).add(.49))
         out.assign(garden.select(jade,glowHue).mul(g).mul(pulse).mul(distFade).mul(tint).mul(dusk))
@@ -533,7 +536,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const lip = surfaceGap
         const mid = gap(joint.add(step))
         const deep = gap(joint.add(step.mul(2)))
-        const field = hotZone.mul(smoothstep(-.68, -.13, facets))
+        const field = hotZone.mul(smoothstep(-.68, -.13, facets)).mul(cold.add(1))
         const width = gapWidth
         const opening = float(1).sub(smoothstep(width, width.add(.04), lip))
         const shaft = float(1).sub(smoothstep(.05, .18, mid))
@@ -600,7 +603,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const received = light.mul(skyLum).add(sunShare.mul(sunLum))
       const target = sunLum.mul(kneeShare).max(1e-5)
       const shortfall = float(1).sub(smoothstep(0.5, 1, received.div(target)))
-      out.addAssign(rgb.mul(hue).mul(sunOnGround).mul(fill.mul(dayCover).mul(bounce).mul(floorWeight).mul(shortfall).mul(reach).mul(1 / Math.PI)))
+      out.addAssign(rgb.mul(hue).mul(sunOnGround).mul(fill.mul(dayCover()).mul(bounce).mul(floorWeight).mul(shortfall).mul(reach).mul(1 / Math.PI)))
     })
     // Daylight reflected upward off a cold water spring's sunlit mouth and water surface onto its
     // curved rock walls and overhead vault (#660). Driven strictly by `sunOnGround` (zero at night
