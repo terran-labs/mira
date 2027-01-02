@@ -2,7 +2,9 @@ import * as T from 'three/webgpu'
 import { riderContact, STRIKE } from '../../world/npcContact'
 import { WRIST_Y } from './launcher'
 import { axialGrapple } from './axialGrapple'
+import { BlasterPose } from './blasterPose'
 import { GrapplePose } from './grapplePose'
+import { laserBlaster, type BlasterMode } from './laserBlaster'
 import { retire } from '../../core/retire'
 import { DEFAULT_SKIN, DEFAULT_TRIM } from '../../../shared/protocol'
 import { SIGNATURE_TINTS } from '../tints'
@@ -96,10 +98,15 @@ export class ReyRig {
   readonly leftArm = arm(this.torso, -1)
   readonly rightArm = arm(this.torso, 1)
   private readonly launcher = axialGrapple(this.rightArm.wrist, this.pelvis)
+  private readonly blaster = laserBlaster(this.launcher.palm)
   private equipped = false
+  private blasterEquipped = false
+  private blasterMode: BlasterMode = 'beam'
   private holding = false
+  private holdingBlaster = false
   private canBrace = false
   private readonly grapple = new GrapplePose()
+  private readonly blasterPose = new BlasterPose()
   private readonly aim = new T.Vector3()
   private readonly offset = new T.Vector3()
   readonly transferJoints = [this.pelvis, this.torso, this.head,
@@ -194,7 +201,7 @@ export class ReyRig {
     this.show(this.level, false)
     this.level = next
     this.show(next, true)
-    this.seatLauncher(this.equipped)
+    this.seatTools()
     // A distance change can arrive after the pose update on the same frame.
     const { sculpt, drape } = this.views[next]
     this.skin(sculpt, this.lastPose?.boardBlend)
@@ -214,13 +221,16 @@ export class ReyRig {
   drawCoveredParts(draw: () => void): void {
     const wasVisible = this.head.visible
     const armed = this.launcher.barrel.visible
+    const blasterArmed = this.blaster.body.visible
     this.launcher.barrel.visible = true
+    this.blaster.body.visible = true
     try {
       this.head.visible = true
       for (let i = 0; i < this.views.length; i++) this.show(i, true)
       draw()
     } finally {
       this.launcher.barrel.visible = armed
+      this.blaster.body.visible = blasterArmed
       this.head.visible = wasVisible
       for (let i = 0; i < this.views.length; i++) this.show(i, i === this.level)
     }
@@ -241,6 +251,7 @@ export class ReyRig {
     this.launcher.shell.color.set(armor)
     this.launcher.core.color.set(energy)
     this.launcher.core.emissive.set(energy)
+    this.blaster.setShellColor(armor)
     return energy
   }
 
@@ -264,8 +275,9 @@ export class ReyRig {
 
   /** Hand the joints, the eyes and both hands' curl to the drawn skin. */
   private skin(sculpt: ReturnType<typeof buildSculpt>, boardBlend = 0): void {
+    const rightHolding = this.holding || this.holdingBlaster
     sculpt.update(boardBlend, this.blink, this.gaze, Math.max(this.grip, this.gripLeft), this.elevation, Math.max(this.grip, this.gripRight),
-      this.holding, this.holding ? this.grapple.supportGrip : 0)
+      rightHolding, this.holding ? this.grapple.supportGrip : 0)
   }
 
   /**
@@ -292,7 +304,7 @@ export class ReyRig {
     const p = this.lastPose
     this.skin(sculpt, p && Number.isFinite(p.boardBlend) ? p.boardBlend : 0)
     if (!p || !drape || !drape.object.visible) return
-    drape.update({ ...p, dt: 0, reset: false }, this.transferGather, this.transferTail, this.transferLift, 0, 0, this.lastFlick)
+    drape.update({ ...p, dt: 0, reset: false }, this.transferGather, this.transferTail, this.transferLift, 0, 0, this.lastFlick, this.blasterPose.weight)
   }
 
   private expression(dt: number, steer: number, p?: ReyPoseInput): void {
@@ -404,23 +416,79 @@ export class ReyRig {
     }
   }
 
-  private seatLauncher(on: boolean): void {
+  private seatTools(): void {
     const p = this.lastPose
     const { barrel, dock, palm } = this.launcher
     const overhead = p?.glider ? p.glider.swing > 0 : (p?.glideBlend ?? 0) > 0
     const busy = p?.climb || p?.waving || p?.greet || p?.hearth || p?.transferring || riderContact(this.object)
-    barrel.visible = on && this.level !== 2 && !busy
+    const showBlaster = this.blasterEquipped && !this.equipped && this.level !== 2 && !busy && !overhead && !p?.swimming
+    const showGrapple = this.equipped && !showBlaster && this.level !== 2 && !busy
+    this.blaster.body.visible = showBlaster
+    barrel.visible = showGrapple
     this.canBrace = this.level !== 2 && !busy && !overhead
-    this.holding = on && this.canBrace
+    this.holding = showGrapple && this.canBrace
+    this.holdingBlaster = showBlaster
     const socket = overhead ? dock : palm
     if (barrel.parent !== socket) socket.add(barrel)
   }
 
+  get isBlasterEquipped(): boolean { return this.blasterEquipped }
+  get isBlasterVisible(): boolean { return this.blaster.body.visible }
+  get isGrappleVisible(): boolean { return this.launcher.barrel.visible }
+  get blasterStanceWeight(): number { return this.blasterPose.weight }
+  get blasterRecoil(): number { return this.blasterPose.recoil }
+
   setGrappleEquipped(on: boolean): void {
     this.equipped = on
-    const previous = this.holding
-    this.seatLauncher(on)
-    if (previous !== this.holding) this.skin(this.views[this.level].sculpt, this.lastPose?.boardBlend)
+    if (on) {
+      this.blasterEquipped = false
+      this.blasterPose.reset()
+    }
+    const previous = this.holding || this.holdingBlaster
+    this.seatTools()
+    if (previous !== (this.holding || this.holdingBlaster)) this.skin(this.views[this.level].sculpt, this.lastPose?.boardBlend)
+  }
+
+  setBlasterEquipped(on: boolean, mode: BlasterMode = this.blasterMode): void {
+    this.blasterEquipped = on
+    this.blasterMode = mode
+    if (on) this.equipped = false
+    else this.blasterPose.reset()
+    this.blaster.setMode(mode, this.blasterPose.pulse, this.blasterPose.charge)
+    const previous = this.holding || this.holdingBlaster
+    this.seatTools()
+    if (previous !== (this.holding || this.holdingBlaster)) this.skin(this.views[this.level].sculpt, this.lastPose?.boardBlend)
+  }
+
+  setBlasterAim(aiming: boolean, dirWorld?: T.Vector3, charge = 0, mode?: BlasterMode): void {
+    if (mode) this.blasterMode = mode
+    this.blasterPose.setAim(this, aiming, dirWorld, charge, this.blasterMode)
+    this.blaster.setMode(this.blasterMode, this.blasterPose.pulse, this.blasterPose.charge)
+  }
+
+  triggerBlasterShot(dirWorld?: T.Vector3, red = false): void {
+    const mode: BlasterMode = red ? 'red' : 'beam'
+    this.setBlasterEquipped(true, mode)
+    this.blasterPose.triggerShot(this, dirWorld, red)
+    this.blaster.setMode(mode, this.blasterPose.pulse, this.blasterPose.charge)
+  }
+
+  /**
+   * World-space position of the compact Nerf blaster's glowing nozzle tip.
+   * When `dirWorld` is provided on a live shot, solves the one-handed bladed aim immediately
+   * so bolt #1 and its muzzle flash exit straight from the aimed nozzle tip.
+   */
+  getBlasterMuzzleWorld(out: T.Vector3, dirWorld?: T.Vector3, red?: boolean): boolean {
+    if (dirWorld && Number.isFinite(dirWorld.x + dirWorld.y + dirWorld.z)) {
+      this.setBlasterEquipped(true, red ? 'red' : this.blasterMode)
+      if (!this.holdingBlaster) return false
+      this.blasterPose.solveImmediate(this, this.lastPose, dirWorld)
+      this.skin(this.views[this.level].sculpt, this.lastPose?.boardBlend)
+    }
+    if (!this.holdingBlaster && !this.blaster.body.visible) return false
+    this.object.updateMatrixWorld(true)
+    this.blaster.muzzle.getWorldPosition(out)
+    return Number.isFinite(out.x + out.y + out.z)
   }
 
   /** Cord force in multiples of the effective weight. An airborne hook carries no load. */
@@ -433,7 +501,10 @@ export class ReyRig {
     if (target && Number.isFinite(target.x + target.y + target.z)) {
       // A live cord also equips a remote player. Neither a cord nor an
       // aim query can steal the hand from the overhead rail or a greeting.
-      this.seatLauncher(true)
+      this.equipped = true
+      this.blasterEquipped = false
+      this.blasterPose.reset()
+      this.seatTools()
       if (!this.holding) return this.launcher.muzzle.getWorldPosition(out)
       this.grapple.solve(this, target)
       // Bungee solves after the locomotion update. Publish those same
@@ -464,7 +535,7 @@ export class ReyRig {
     }
     this.braced = !!p.climb && p.climb.time < 1.4
     this.lastPose = p
-    this.seatLauncher(this.equipped)
+    this.seatTools()
     this.motion.update(p, this)
     const { sculpt, drape } = this.views[this.level]
     const boardBlend = Number.isFinite(p.boardBlend) ? p.boardBlend : 0
@@ -475,10 +546,11 @@ export class ReyRig {
       .applyQuaternion(this.torso.quaternion).add(this.torso.position)
       .applyQuaternion(this.pelvis.quaternion).add(this.pelvis.position)
     this.expression(p.dt, p.steer, p)
-    if (this.holding) {
+    if (this.holding || this.holdingBlaster) {
+      const carry = this.holdingBlaster ? 1 - this.blasterPose.weight : 1
       // A relaxed carry clears the recovering thigh on the backswing.
-      this.rightArm.wrist.rotation.y += 1.52
-      this.rightArm.wrist.rotation.x += .26
+      this.rightArm.wrist.rotation.y += 1.52 * carry
+      this.rightArm.wrist.rotation.x += .26 * carry
     }
     let clapFlick = 0
     const greeting = riderContact(this.object)
@@ -506,7 +578,9 @@ export class ReyRig {
       this.transferJoints.forEach((joint, i) => joint.quaternion.slerp(drop.angles[i], w))
       if (!w) this.release = undefined
     }
-    this.grapple.advance(this, p, this.canBrace)
+    this.grapple.advance(this, p, this.canBrace && !this.holdingBlaster)
+    this.blasterPose.advance(this, p, this.holdingBlaster)
+    this.blaster.setMode(this.blasterMode, this.blasterPose.pulse, this.blasterPose.charge)
     p.overlay?.()
     this.setCollarLight(p.shield ?? 0)
     this.skin(sculpt, boardBlend)
@@ -522,7 +596,7 @@ export class ReyRig {
       if (Math.abs(this.transferTail) < .005) this.transferTail = 0
     }
     this.lastFlick = this.flick + clapFlick
-    drape?.update(p, this.transferGather, this.transferTail, this.transferLift, 0, 0, this.lastFlick)
+    drape?.update(p, this.transferGather, this.transferTail, this.transferLift, 0, 0, this.lastFlick, this.blasterPose.weight)
   }
 
   /** Transfers pose the joints directly while vehicle physics stays in the active slot. */
@@ -541,7 +615,8 @@ export class ReyRig {
     this.transferGather = safeGather
     this.transferTail = safeTail
     this.transferLift = Number.isFinite(tailLift) ? T.MathUtils.clamp(tailLift, 0, 2) : 0
-    this.launcher.barrel.visible = this.holding = this.equipped = false
+    this.launcher.barrel.visible = this.blaster.body.visible = this.holding = this.holdingBlaster = this.equipped = this.blasterEquipped = false
+    this.blasterPose.reset()
     this.transferPose.dt = safeDt
     this.transferPose.reset = safeDt === 0
     this.transferPose.wind = wind
@@ -568,6 +643,7 @@ export class ReyRig {
     this.launcher.barrel.traverse(part => {
       if (part instanceof T.Mesh) { part.geometry.dispose(); part.material.dispose() }
     })
+    this.blaster.dispose()
     for (const { sculpt, drape } of this.views) {
       drape?.dispose()
       sculpt.dispose()

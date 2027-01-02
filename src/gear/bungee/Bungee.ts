@@ -64,6 +64,7 @@ export function grappleReelMultiplier(kind?: string): number {
 
 export interface BungeeVehicle {
   readonly rig?: {
+    readonly isBlasterEquipped?: boolean
     setGrappleEquipped(on: boolean): void
     setGrappleLoad?(load: number): void
     getGrappleMuzzleWorld(out: THREE.Vector3, target?: THREE.Vector3): THREE.Vector3
@@ -150,6 +151,8 @@ export interface BungeeHooks {
   now(): number
   /** True when the Bungee is the gear in hand. */
   inHand(): boolean
+  /** Optional: true when a Gravity Slingshot tool (Grapple or Yoink) is selected in hand. */
+  slingshotInHand?(): boolean
   /** Report the local player's cord. */
   send?(cord: CordWire): void
   /** A short cue for the sound lane to voice; optional. */
@@ -865,7 +868,9 @@ export class Bungee implements System {
     const needReticle = this.marker >= 0 && !this.hooks.control && bungeeAllowed.value && this.hooks.inHand() && !this.mine && !this.daydreaming()
     if (!this.hooks.control) {
       const me = this.hooks.vehicleOf(this.hooks.self())
-      const rig = me?.kind === 'rey' && !me.zorbed && (needReticle || this.mine) ? me.rig : undefined
+      const slingshotActive = this.hooks.slingshotInHand ? this.hooks.slingshotInHand() : this.hooks.inHand()
+      const wantsSlingshot = (needReticle || (slingshotActive && !this.daydreaming()) || Boolean(this.mine)) && !me?.rig?.isBlasterEquipped
+      const rig = me?.kind === 'rey' && !me.zorbed && wantsSlingshot ? me.rig : undefined
       if (this.equipped !== rig) this.equipped?.setGrappleEquipped(false)
       this.equipped = rig
       rig?.setGrappleEquipped(true)

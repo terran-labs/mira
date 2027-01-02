@@ -101,6 +101,7 @@ import {
   reyWalkSpeed,
 } from './params'
 import { ReyRig, type ReyPoseInput } from './ReyRig'
+import type { BlasterMode } from './laserBlaster'
 import {
   PersonalShieldVisual,
   deflectProjectileVelocity,
@@ -415,6 +416,25 @@ export class Rey extends Vehicle {
   /** Leave greeting or campfire circle mode smoothly back to normal idle/walking. */
   leaveSocial(): void {
     this.social.leave()
+  }
+
+  /** Equip or stow Rey's compact sci-fi Nerf laser blaster and update live aim/charge state (#2122). */
+  setBlasterGear(active: boolean, mode: BlasterMode = 'beam', aiming = false, aimDirWorld?: THREE.Vector3, charge = 0): void {
+    const canHold = active && !this.zorbed && !this.climbing && this.rig.object.parent === this.object
+    this.rig.setBlasterEquipped(canHold, mode)
+    this.rig.setBlasterAim(canHold && aiming, aimDirWorld, canHold ? charge : 0, mode)
+  }
+
+  /** Trigger a shot kick, glow pulse, and bladed tactical stance hold on Rey's blaster (#2122). */
+  onBlasterShot(dirWorld?: THREE.Vector3, red = false): void {
+    if (this.zorbed || this.climbing || this.rig.object.parent !== this.object) return
+    this.rig.triggerBlasterShot(dirWorld, red)
+  }
+
+  /** World-space position of Rey's Nerf blaster nozzle tip when Rey can fire it (#2122). */
+  getBlasterMuzzleWorld(out: THREE.Vector3, dirWorld?: THREE.Vector3, red = false): boolean {
+    if (this.zorbed || this.climbing || this.rig.object.parent !== this.object) return false
+    return this.rig.getBlasterMuzzleWorld(out, dirWorld, red)
   }
 
   /** Called by OmegaTransfer when Rey finishes stepping out of Omega. */
@@ -1803,6 +1823,7 @@ export class Rey extends Vehicle {
     resetAirGyroState(this.boardArming)
     this.resetRideFeel()
     this.gliderPose.reset()
+    this.rig.setBlasterAim(false)
     this.resetMotion = true
     this.towTimer = 0
   }
@@ -1818,6 +1839,7 @@ export class Rey extends Vehicle {
     resetAirGyroState(this.boardArming)
     this.resetRideFeel()
     this.gliderPose.reset()
+    this.rig.setBlasterAim(false)
     this.cleanLandings = this.sketchyLandings = 0
     this.resetMotion = true
     this.boardActive = false

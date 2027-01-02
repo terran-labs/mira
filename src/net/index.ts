@@ -847,6 +847,7 @@ export class NetClient implements System {
       wrapSize: () => this.wrapSize,
       now: () => this.clock.now(),
       inHand: () => this.gear.current === 'bungee',
+      slingshotInHand: () => this.gear.current === 'bungee' || this.gear.current === 'yoink',
       // Sound is cosmetic: an audio build without these cue names must never stop the Bungee.
       cue: (name, at) => { try { this.ctx.audio?.cue?.(name, at) } catch { /* no such cue yet */ } },
       // Someone else's cord on us: ask its owner, through the room, to let go.
@@ -885,6 +886,7 @@ export class NetClient implements System {
     this.bigRed = new BigRed(game, {
       body: () => this.ctx.player.body,
       object: () => this.ctx.player.object,
+      muzzle: (out) => (this.ctx.player as { getBlasterMuzzleWorld?(out: THREE.Vector3): boolean }).getBlasterMuzzleWorld?.(out) ?? false,
       inHand: () => this.gear.current === 'red',
       cue: (name, at) => this.gearCue(name, at),
       fire: (d) => this.fire(d, undefined, 'red'),
@@ -1805,7 +1807,9 @@ export class NetClient implements System {
     const t = this.ctx.game.time
     if (this.ctx.game.input.state.fire && this.gear.current === 'beam' && lasersAllowed.value && t - this.lastFire >= laserInterval.value) {
       this.lastFire = t
-      this.fire(beamAimDirection(this.ctx.game, player.body))
+      const bearer = player as { getBlasterMuzzleWorld?(out: THREE.Vector3): boolean }
+      const muzzleOrigin = bearer.getBlasterMuzzleWorld?.(this.blasterMuzzleTmp) ? this.blasterMuzzleTmp : undefined
+      this.fire(beamAimDirection(this.ctx.game, player.body, muzzleOrigin))
     }
   }
 
@@ -1849,6 +1853,43 @@ export class NetClient implements System {
     else this.ctx.audio?.play('laserShot', at)
   }
 
+  private readonly blasterMuzzleTmp = new THREE.Vector3()
+  private readonly blasterDirTmp = new THREE.Vector3()
+
+  private syncReyBlaster(): void {
+    const player = this.ctx.player as Vehicle & {
+      setBlasterGear?(active: boolean, mode?: 'beam' | 'red', aiming?: boolean, aimDirWorld?: THREE.Vector3, charge?: number): void
+      getBlasterMuzzleWorld?(out: THREE.Vector3): boolean
+    }
+    if (!player.setBlasterGear) return
+    const gear = this.gear.current
+    const active = (gear === 'beam' || gear === 'red') && !this.outsideWorld
+    if (!active) {
+      player.setBlasterGear(false)
+      return
+    }
+    const mode = gear === 'red' ? 'red' : 'beam'
+    const charging = gear === 'red' && this.bigRed.charge >= 0
+    const firingBeam = gear === 'beam' && this.ctx.game.input.state.fire && !this.ctx.game.input.suspended && !this.ctx.game.input.typing
+    const aiming = charging || firingBeam
+    const charge = charging ? this.bigRed.charge : 0
+    let aimDir: THREE.Vector3 | undefined
+    if (charging) {
+      aimDir = this.blasterDirTmp.copy(this.bigRed.aim)
+    } else if (aiming) {
+      const origin = player.getBlasterMuzzleWorld?.(this.blasterMuzzleTmp) ? this.blasterMuzzleTmp : undefined
+      const dir = beamAimDirection(this.ctx.game, player.body, origin)
+      if (dir) aimDir = this.blasterDirTmp.set(dir[0], dir[1], dir[2])
+      else {
+        const r = player.body.rotation()
+        aimDir = this.blasterDirTmp.set(0, 0, -1).applyQuaternion(this.blasterQuatTmp.set(r.x, r.y, r.z, r.w))
+      }
+    }
+    player.setBlasterGear(true, mode, aiming, aimDir, charge)
+  }
+
+  private readonly blasterQuatTmp = new THREE.Quaternion()
+
   fire(direction?: [number, number, number], target?: { x: number; y: number; z: number }, kind?: 'red'): void {
     if (materializing(this.ctx.player) || (kind === 'red' && !bigRedAllowed.value)) return
     const shot = this.lasers.aim(this.ctx.player.body, this.clock.now())
@@ -1868,6 +1909,28 @@ export class NetClient implements System {
         const invLen = 1 / Math.sqrt(lenSq)
         shot.d = [dx * invLen, dy * invLen, dz * invLen]
       }
+    }
+    const bearer = this.ctx.player as Vehicle & {
+      getBlasterMuzzleWorld?(out: THREE.Vector3, dirWorld?: THREE.Vector3, red?: boolean): boolean
+      onBlasterShot?(dirWorld?: THREE.Vector3, red?: boolean): void
+    }
+    if (bearer.getBlasterMuzzleWorld) {
+      this.blasterDirTmp.set(shot.d[0], shot.d[1], shot.d[2])
+      if (bearer.getBlasterMuzzleWorld(this.blasterMuzzleTmp, this.blasterDirTmp, kind === 'red')) {
+        shot.o = [this.blasterMuzzleTmp.x, this.blasterMuzzleTmp.y, this.blasterMuzzleTmp.z]
+        if (target && Number.isFinite(target.x) && Number.isFinite(target.y) && Number.isFinite(target.z)) {
+          const size = this.wrapSize
+          const dx = size > 0 ? wrapDelta(shot.o[0], target.x, size) : target.x - shot.o[0]
+          const dy = target.y - shot.o[1]
+          const dz = size > 0 ? wrapDelta(shot.o[2], target.z, size) : target.z - shot.o[2]
+          const lenSq = dx * dx + dy * dy + dz * dz
+          if (Number.isFinite(lenSq) && lenSq > 1e-12) {
+            const invLen = 1 / Math.sqrt(lenSq)
+            shot.d = [dx * invLen, dy * invLen, dz * invLen]
+          }
+        }
+      }
+      bearer.onBlasterShot?.(this.blasterDirTmp.set(shot.d[0], shot.d[1], shot.d[2]), kind === 'red')
     }
     this.lasers.spawn(this.id, shot)
     this.shotSound(shot.o, kind === 'red')
@@ -1926,6 +1989,7 @@ export class NetClient implements System {
       this.resetGear()
     }
     this.wasDriving = driving
+    this.syncReyBlaster()
     for (const controller of this.botGear.values()) controller.update(dt)
     this.reportCharges()
     this.remoteCharges.update(dt)
@@ -2400,6 +2464,17 @@ export class NetClient implements System {
       shot.d = aimDirection(from, to, v, kind === 'red' ? bigRedSpeed.value : laserSpeed.value, botSkill(botAimError.value, 'error'), this.botRandom)
       if (kind === 'beam') {
         if (!lasersAllowed.value) return false
+        const bearer = vehicle as Vehicle & {
+          getBlasterMuzzleWorld?(out: THREE.Vector3, dirWorld?: THREE.Vector3, red?: boolean): boolean
+          onBlasterShot?(dirWorld?: THREE.Vector3, red?: boolean): void
+        }
+        if (bearer.getBlasterMuzzleWorld) {
+          this.blasterDirTmp.set(shot.d[0], shot.d[1], shot.d[2])
+          if (bearer.getBlasterMuzzleWorld(this.blasterMuzzleTmp, this.blasterDirTmp, false)) {
+            shot.o = [this.blasterMuzzleTmp.x, this.blasterMuzzleTmp.y, this.blasterMuzzleTmp.z]
+          }
+          bearer.onBlasterShot?.(this.blasterDirTmp, false)
+        }
         this.lasers.spawn(bot, shot)
         this.shotSound(shot.o, false)
         this.send({ type: 'fire', bot, shot: { ...shot, o: this.canonical(shot.o) } })
@@ -2415,6 +2490,17 @@ export class NetClient implements System {
     } else {
       if (!bigRedAllowed.value) return false
       shot.k = 'red'
+      const bearer = vehicle as Vehicle & {
+        getBlasterMuzzleWorld?(out: THREE.Vector3, dirWorld?: THREE.Vector3, red?: boolean): boolean
+        onBlasterShot?(dirWorld?: THREE.Vector3, red?: boolean): void
+      }
+      if (bearer.getBlasterMuzzleWorld) {
+        this.blasterDirTmp.set(shot.d[0], shot.d[1], shot.d[2])
+        if (bearer.getBlasterMuzzleWorld(this.blasterMuzzleTmp, this.blasterDirTmp, true)) {
+          shot.o = [this.blasterMuzzleTmp.x, this.blasterMuzzleTmp.y, this.blasterMuzzleTmp.z]
+        }
+        bearer.onBlasterShot?.(this.blasterDirTmp, true)
+      }
       this.lasers.spawn(bot, shot)
     }
     if (shot.k === 'pester') this.ctx.audio?.play('laserShot', { x: shot.o[0], y: shot.o[1], z: shot.o[2] })
@@ -4015,7 +4101,11 @@ export class NetClient implements System {
         if (this.players.has(msg.from)) {
           const near = this.nearShot(msg.shot)
           if (msg.shot.k === 'pester') this.pesters.spawn(msg.from, near, this.clock.now() - msg.shot.t)
-          else this.lasers.spawn(msg.from, near, this.clock.now() - msg.shot.t)
+          else {
+            const shooter = this.vehicleOf(msg.from) as (Vehicle & { onBlasterShot?(dirWorld?: THREE.Vector3, red?: boolean): void }) | undefined
+            shooter?.onBlasterShot?.(this.blasterDirTmp.set(near.d[0], near.d[1], near.d[2]), msg.shot.k === 'red')
+            this.lasers.spawn(msg.from, near, this.clock.now() - msg.shot.t)
+          }
           if (msg.shot.k === 'pester') { const [x, y, z] = near.o; this.ctx.audio?.play('laserShot', { x, y, z }) }
           else this.shotSound(near.o, false)
           // The bolt is away: its charge is over, whether or not its "ended" has arrived yet.

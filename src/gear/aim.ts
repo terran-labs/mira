@@ -50,9 +50,9 @@ export function cursorAims(game: Game): boolean {
 }
 
 /** Only player input uses camera aim; scripted shots retain their explicit direction. */
-export function beamAimDirection(game: Game, body: RAPIER.RigidBody): [number, number, number] | undefined {
+export function beamAimDirection(game: Game, body: RAPIER.RigidBody, origin?: THREE.Vector3): [number, number, number] | undefined {
   if (!cursorAims(game)) return undefined
-  const d = aimFrom(game, body, laserSpeed.value * laserLifetime(laserSpeed.value)).d
+  const d = aimFrom(game, body, laserSpeed.value * laserLifetime(laserSpeed.value), 0.4, 2.4, 0, true, origin).d
   return [d.x, d.y, d.z]
 }
 

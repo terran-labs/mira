@@ -25,6 +25,8 @@ export interface BigRedHooks {
 
   body(): RAPIER.RigidBody | undefined
   object(): THREE.Object3D | undefined
+  /** Optional world-space handheld nozzle origin (Rey's compact laser blaster, #2122). */
+  muzzle?(out: THREE.Vector3): boolean
   inHand(): boolean
   /** Send a Big Red along unit `d` from the local vehicle. */
   fire(d: [number, number, number]): void
@@ -106,10 +108,10 @@ export class BigRed implements System {
   }
 
   /** Point `aim` where a shot let go now would be sent. */
-  private takeAim(body: RAPIER.RigidBody | undefined, o: THREE.Object3D): void {
+  private takeAim(body: RAPIER.RigidBody | undefined, o: THREE.Object3D, origin?: THREE.Vector3): void {
     const control = this.hooks.control?.()
     if (control) { const d = control.direction; this.aim.set(d[0], d[1], d[2]) }
-    else if (body && this.game.world) this.aim.copy(aimFrom(this.game, body, 400, 0.4, 2.4, 0, true).d)
+    else if (body && this.game.world) this.aim.copy(aimFrom(this.game, body, 400, 0.4, 2.4, 0, true, origin).d)
     else this.aim.set(0, 0, -1).applyQuaternion(o.quaternion)
     const lenSq = this.aim.lengthSq()
     if (!(lenSq > 1e-8) || !Number.isFinite(lenSq)) {
@@ -179,7 +181,8 @@ export class BigRed implements System {
       if (o) this.hooks.cue?.('bigRedFizzle', o.position)
       return false
     }
-    const aim = aimFrom(this.game, body, 400, 0.4, 2.4, 0, !this.hooks.control)
+    const muzzleOrigin = this.hooks.muzzle?.(this.offset) ? this.offset : undefined
+    const aim = aimFrom(this.game, body, 400, 0.4, 2.4, 0, !this.hooks.control, muzzleOrigin)
     if (this.hooks.control) {
       const d = this.hooks.control().direction
       const lenSq = d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
@@ -227,16 +230,19 @@ export class BigRed implements System {
     }
     this.wasCharging = true
     const o = this.hooks.object(), body = this.hooks.body()
-    if (o && body) muzzleLocal(body.handle, this.offset, 1.9, 1.2).applyQuaternion(o.quaternion).add(o.position)
-    else if (o) this.offset.set(0, 1.9, -1.2).applyQuaternion(o.quaternion).add(o.position)
-    else this.offset.set(0, 0, 0)
+    const hasCustomMuzzle = Boolean(this.hooks.muzzle?.(this.offset))
+    if (!hasCustomMuzzle) {
+      if (o && body) muzzleLocal(body.handle, this.offset, 1.9, 1.2).applyQuaternion(o.quaternion).add(o.position)
+      else if (o) this.offset.set(0, 1.9, -1.2).applyQuaternion(o.quaternion).add(o.position)
+      else this.offset.set(0, 0, 0)
+    }
     if (o) {
       if (o !== this.lastOwner) {
         this.lastOwner = o
         setCurveOwner(this.glow, o)
         setCurveOwner(this.motes.mesh, o)
       }
-      this.takeAim(body, o)
+      this.takeAim(body, o, hasCustomMuzzle ? this.offset : undefined)
     }
     // The plasma look draws the funnel along the aim and nothing else; without it, the flecks
     // and the glow as before. Both are prepared at entry, so the switch builds nothing.

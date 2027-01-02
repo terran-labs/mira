@@ -334,7 +334,7 @@ export class ReyDrape {
     return out.set(this.clothPos[idx], this.clothPos[idx + 1], this.clothPos[idx + 2]).applyMatrix4(this.torsoMatrix)
   }
 
-  update(p: ReyPoseInput, gather = 0, tailDeflection = 0, tailLift = 0, seat = 0, flight = 0, flick = 0): void {
+  update(p: ReyPoseInput, gather = 0, tailDeflection = 0, tailLift = 0, seat = 0, flight = 0, flick = 0, blasterStance = 0): void {
     const dt = bounded(p.dt, 0, 0.1)
     const forward = bounded(p.forwardSpeed, -20, 60)
     const speed = bounded(p.speed, 0, 60)
@@ -405,18 +405,19 @@ export class ReyDrape {
     const safeGather = bounded(gather, 0, 1)
     const safeTail = bounded(tailDeflection, -1.5, 1.5)
     const safeLift = bounded(tailLift, 0, 2)
+    const stance = bounded(blasterStance, 0, 1)
     const loose = p.transferring ? 0 : (1 - safeGather) * (1 - board) * (1 - glide) * (1 - this.tow)
     // Calm air lets the folds close round the back. Ease out quickly
     // on launch, but give the hem time to settle after stopping.
     const still = p.grounded && !p.swimming && !p.towed && !p.transferring
-      ? (1 - smoothstep(speed, .08, 1.45)) * (1 - smoothstep(Math.abs(steer), .05, .6)) * (1 - crouch) * (1 - hearth * 0.5) : 0
+      ? (1 - smoothstep(speed, .08, 1.45)) * (1 - smoothstep(Math.abs(steer), .05, .6)) * (1 - crouch) * (1 - hearth * 0.5) * (1 - stance) : 0
     this.rest = lerp(this.rest, still, p.reset ? 1 : 1 - Math.exp(-(still > this.rest ? 6 : 22) * dt))
     if (this.rest < .001) this.rest = 0
     const jump = p.grounded || p.swimming ? 0 : loose * (1 - .45 * Math.tanh(vertical / 5))
     this.arc.step(jump, dt, 8, !!p.reset)
     const grab = bounded(p.grab ?? 0, 0, 1)
     const free = Math.max(loose, grab)
-    const clearance = free ? this.tailChain(p, speed, bounded(flick, -1, 1), hearth) : this.sampleFallbackGround(p)
+    const clearance = free ? this.tailChain(p, speed, bounded(flick, -1, 1), hearth, stance) : this.sampleFallbackGround(p)
     this.invTorsoWorld.copy(this.torsoWorld).invert()
     // Transform ground support plane into torso space so hem pools smoothly over snow.
     this.groundPointTorso.copy(this.ground.point).applyMatrix4(this.invTorsoWorld)
@@ -1049,20 +1050,20 @@ export class ReyDrape {
 
   /** Constant length links. Integrate a travelling bend rather than moving
    * just the end point. The tip continues to move when the hips stop. */
-  private tailChain(p: ReyPoseInput, speed: number, flick: number, hearth = 0): number {
+  private tailChain(p: ReyPoseInput, speed: number, flick: number, hearth = 0, stance = 0): number {
     const run = smoothstep(speed, 1, 10)
     const brace = p.climb ? .46 * smoothstep(p.climb.time, .12, .72) * (1 - smoothstep(p.climb.time, 1, 1.56)) : 0
     const sweep = bounded(p.sweep ?? 0, -1, 1)
     const grab = bounded(p.grab ?? 0, 0, 1)
-    const arch = brace + grab * (.24 + .22 * sweep) + .63 * run + (.45 - .17 * run) * this.arc.value + .65 * this.tailRise
+    const arch = brace + grab * (.24 + .22 * sweep) + .63 * run + (.45 - .17 * run) * this.arc.value + .65 * this.tailRise + .36 * stance
     // Bury the first ring under the belt and sweep out of the hip
     // before hanging down. The cap must stay inside the suit.
-    const rest = Math.max(this.rest, hearth * 0.85)
+    const rest = Math.max(this.rest, hearth * 0.85) * (1 - stance)
     this.spine[0].set(0, -.043 + rest * .058, .115 - rest * .075)
     for (let i = 1; i <= LINKS; i++) {
       const t = (i - .5) / LINKS
       const phase = this.tailPhase - (4.5 + 1.1 * rest) * t
-      const sway = reyTailWave.value * (.23 + .44 * t) * Math.sin(phase)
+      const sway = reyTailWave.value * (.23 + .44 * t) * Math.sin(phase) * (1 - .58 * stance)
       const yaw = sway * (1 - .56 * grab) + t * (1.9 * this.tailTurn + .48 * flick - .72 * grab * sweep) - this.rig.pelvis.rotation.y
       const down = 1.28 - 1.58 * t ** 3 - arch * (1.15 - .55 * t)
         + .15 * t * Math.cos(phase) - .24 * Math.abs(flick) * t
