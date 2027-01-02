@@ -13,12 +13,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GLSLNodeBuilder, HalfFloatType, PerspectiveCamera, RGBAFormat, RenderTarget, Scene, Vector3, WGSLNodeBuilder } from 'three/webgpu'
 import { params } from '../../shared/params'
+import type { PortalPose } from '../../src/world/arch/contract'
 import { CrossingLook, archCrossingLook, type CrossingMode } from '../../src/world/arch/crossingLook'
 import { waterSortOf } from '../../src/world/water/acrossSurface'
 import { buildStages, shaderScopeErrors, wgslReservedKeywordErrors } from '../lib/shaderScope'
 
 const IMPLEMENTED_LOOKS: readonly CrossingMode[] = [1, 2, 3]
-const TEST_FACE = { p: [0, 12.5, 0] as const, n: [0, 0, 1] as const, up: [0, 1, 0] as const }
+const TEST_FACE: PortalPose = { p: [0, 12.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
 
 afterEach(() => {
   params.set(archCrossingLook.def.id, archCrossingLook.def.default)
