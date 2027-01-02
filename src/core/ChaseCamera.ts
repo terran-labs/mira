@@ -3239,17 +3239,20 @@ export class ChaseCamera implements System {
         if (aheadWanted > wanted) wanted = aheadWanted
       }
       // The lens can swing sideways while the car barely moves. Anticipate the
-      // clearance ring along the lens path as well as the arm along the car path.
-      if (!skipHistory && dt > 0 && mode === CAMERA_MODE.orbit) {
-        const dx = this.desired.x - previousLensX, dz = this.desired.z - previousLensZ
-        // Limit extrapolation to one arm length on abrupt changes of view or zoom.
-        const look = Math.min(horizon / dt, pulledDistance / Math.max(1e-6, Math.sqrt(dx * dx + dz * dz)))
-        const sx = this.desired.x + dx * look, sz = this.desired.z + dz * look
-        const sy = this.desired.y + Math.max(0, this.desired.y - previousLensY) * look
-        const ground = Math.max(
-          ringHeight(this.terrain, this.desired.x, this.desired.z, ringRadius, subLava, unified ? this.desired.y : undefined, allowUnderwater),
-          ringHeight(this.terrain, sx, sz, ringRadius, subLava, unified ? sy : undefined, allowUnderwater),
-        )
+      // clearance ring along the lens path as well as the arm along the car path
+      // (and include the static ring on reset so frame 0 starts at steady lift, #2104).
+      if (mode === CAMERA_MODE.orbit) {
+        let sx = this.desired.x, sy = this.desired.y, sz = this.desired.z
+        let ground = ringHeight(this.terrain, sx, sz, ringRadius, subLava, unified ? sy : undefined, allowUnderwater)
+        if (!skipHistory && dt > 0) {
+          const dx = this.desired.x - previousLensX, dz = this.desired.z - previousLensZ
+          // Limit extrapolation to one arm length on abrupt changes of view or zoom.
+          const look = Math.min(horizon / dt, pulledDistance / Math.max(1e-6, Math.sqrt(dx * dx + dz * dz)))
+          sx = this.desired.x + dx * look
+          sz = this.desired.z + dz * look
+          sy = this.desired.y + Math.max(0, this.desired.y - previousLensY) * look
+          ground = Math.max(ground, ringHeight(this.terrain, sx, sz, ringRadius, subLava, unified ? sy : undefined, allowUnderwater))
+        }
         let swingCap = 10
         if (unified) {
           const swingGround = this.terrain.viewHeightAt ? this.terrain.viewHeightAt(sx, sz, sy) : this.terrain.heightAt(sx, sz)
