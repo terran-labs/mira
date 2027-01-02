@@ -5,12 +5,13 @@
  *   node tools/water/falls-2094-shots.mjs BASE OUT [LABEL] [--looks 1,2,3,0] [--only tropic|alpine]
  *
  * Captures:
- *  - Owner's exact Tropic cascade (Vessaris · Tropic, Seed 585700, Player XYZ 65.5, 38.8, -589.7,
- *    Camera XYZ 59.7, 44.1, -587.5, Yaw/Pitch -1.21 / -0.15) at dusk (19.72) and midday (14.0),
- *    plus an elevated close-up of the cascade lip & shelf pool.
- *  - An Alpine plunging waterfall (alpine.7, midday 14.0) auto-framed on its tallest liquid waterfall sheet.
- *  - Switches `water.fallLook` live (uniform-only) across Variants A (1), B (2), C (3), and Legacy (0)
- *    while verifying zero shader pipeline rebuilds and zero page/console errors.
+ *  - Owner's exact Tropic shelf/cascade view (Vessaris · Tropic, Seed 585700,
+ *    Camera XYZ 59.7, 44.1, -587.5, Yaw/Pitch -1.21 / -0.15 -> Look 78.2, 41.1, -594.5)
+ *    at dusk (19.72) and midday (14.0).
+ *  - Auto-framed Tropic 585700 plunging waterfall-sheet close-up (dusk 19.72 and midday 14.0)
+ *    so Variants A (1), B (2), C (3), and Legacy (0) are compared directly on the plunging curtain.
+ *  - Auto-framed Alpine plunging waterfall-sheet (alpine.7, midday 14.0) across Variants A, B, C.
+ *  - Switches `water.fallLook` live (uniform-only) and records renderer draw/pipeline stats.
  */
 import { chromium } from 'playwright-core'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -32,30 +33,20 @@ const looks = looksArg.split(',').map(s => Number(s.trim())).filter(n => Number.
 const LOOK_TAG = { 0: 'legacy', 1: 'varA-crystal', 2: 'varB-filament', 3: 'varC-whitewater' }
 
 // Owner's exact Tropic view (Camera XYZ 59.7, 44.1, -587.5, Yaw -1.21, Pitch -0.15 -> look dir (+0.925, -0.149, -0.349)).
-const TROPIC_VIEWS = [
+const OWNER_TROPIC_VIEWS = [
   {
     name: 'tropic-owner-dusk',
     hour: 19.72,
     cam: [59.7, 44.1, -587.5],
     look: [78.2, 41.1, -594.5],
-  },
-  {
-    name: 'tropic-lip-dusk',
-    hour: 19.72,
-    cam: [67.0, 44.8, -582.0],
-    look: [78.0, 39.2, -596.0],
+    singleLook: true,
   },
   {
     name: 'tropic-owner-day',
     hour: 14.0,
     cam: [59.7, 44.1, -587.5],
     look: [78.2, 41.1, -594.5],
-  },
-  {
-    name: 'tropic-lip-day',
-    hour: 14.0,
-    cam: [67.0, 44.8, -582.0],
-    look: [78.0, 39.2, -596.0],
+    singleLook: true,
   },
 ]
 
@@ -63,39 +54,41 @@ const report = { label, looks, errors: [], consoleErrors: [], worlds: {} }
 const browser = await chromium.launch({
   channel: 'chrome',
   headless: true,
-  args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'],
+  args: [
+    '--enable-unsafe-webgpu',
+    '--use-angle=metal',
+    '--ignore-gpu-blocklist',
+    '--disable-background-timer-throttling',
+    '--disable-renderer-backgrounding',
+    '--disable-backgrounding-occluded-windows',
+  ],
 })
 
-async function openWorld(worldSlug) {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
-  page.on('pageerror', e => report.errors.push(`${worldSlug}: ${e.message}`))
-  page.on('console', msg => {
-    if (msg.type() === 'error') report.consoleErrors.push(`${worldSlug}: ${msg.text()}`)
-  })
-  await page.routeWebSocket(/\/ws/, socket => socket.close())
-  const url = new URL(base)
-  for (const [k, v] of Object.entries({ autoplay: '1', world: worldSlug, vehicle: 'buggy', quality: '4' })) {
-    url.searchParams.set(k, v)
-  }
-  await page.goto(url.href, { waitUntil: 'load', timeout: 120000 })
-  await page.waitForFunction(() => window.mira?.game.time > 3, null, { timeout: 180000 })
+async function waitForLiveRender(page) {
+  await page.waitForFunction(() => {
+    const s = window.mira
+    if (!s?.game || s.game.time < 2) return false
+    const calls = s.game.renderer?.info?.render?.drawCalls ?? s.game.renderer?.info?.render?.calls ?? 0
+    return calls > 20 && !s.game.coveredIdle
+  }, null, { timeout: 180000 })
+}
+
+async function installCameraHold(page) {
   await page.evaluate(() => {
     const s = window.mira
-    for (const [id, value] of Object.entries({
-      'bots.count': 0,
-      'sun.dayLength': 0,
-      'weather.storminess': 0,
-      'gfx.quality': 4,
-    })) {
-      s.params.set(id, value, 'local')
+    if (window.__falls2094Installed) return
+    window.__falls2094Installed = true
+    const applyCam = () => {
+      const v = window.__falls2094View
+      if (!v) return
+      s.game.camera.position.set(v.cam[0], v.cam[1], v.cam[2])
+      s.game.camera.lookAt(v.look[0], v.look[1], v.look[2])
+      s.game.camera.updateMatrixWorld(true)
+      s.terrain.volcanics?.afterCamera?.()
     }
     const held = {
-      update() {
-        const v = window.__falls2094View
-        if (!v) return
-        s.game.camera.position.set(v.cam[0], v.cam[1], v.cam[2])
-        s.game.camera.lookAt(v.look[0], v.look[1], v.look[2])
-      },
+      update() { applyCam() },
+      renderUpdate() { applyCam() },
       fixedUpdate() {
         const v = window.__falls2094View
         if (!v) return
@@ -105,9 +98,61 @@ async function openWorld(worldSlug) {
         s.player.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
       },
     }
-    s.game.systems.push(held)
+    // Splice right after ChaseCamera (before WaterEffects) so camera holds override ChaseCamera cleanly.
+    const idx = s.game.systems.findIndex(sys => sys?.underwater)
+    if (idx >= 0) s.game.systems.splice(idx, 0, held)
+    else s.game.systems.push(held)
   })
-  return page
+}
+
+async function findBestFallView(page, namePrefix, preferNear, hours) {
+  const sheet = await page.evaluate((near) => {
+    const v = window.mira.terrain.volcanics
+    const candidates = []
+    for (const { mesh } of v.meshes) {
+      if (mesh.geometry.name !== 'waterfall-sheet') continue
+      const pos = mesh.geometry.getAttribute('position')
+      const n = pos.count
+      if (n < 4) continue
+      const topX = (pos.getX(0) + pos.getX(1)) * 0.5
+      const topY = (pos.getY(0) + pos.getY(1)) * 0.5
+      const topZ = (pos.getZ(0) + pos.getZ(1)) * 0.5
+      const botX = (pos.getX(n - 2) + pos.getX(n - 1)) * 0.5
+      const botY = (pos.getY(n - 2) + pos.getY(n - 1)) * 0.5
+      const botZ = (pos.getZ(n - 2) + pos.getZ(n - 1)) * 0.5
+      const drop = topY - botY
+      const midX = (topX + botX) * 0.5, midY = (topY + botY) * 0.5, midZ = (topZ + botZ) * 0.5
+      const distNear = near ? Math.hypot(midX - near[0], midZ - near[1]) : 0
+      candidates.push({ topX, topY, topZ, botX, botY, botZ, midX, midY, midZ, drop, distNear })
+    }
+    if (!candidates.length) return null
+    if (near) candidates.sort((a, b) => a.distNear - b.distNear)
+    else candidates.sort((a, b) => b.drop - a.drop)
+    const c = candidates[0]
+    const dx = c.botX - c.topX, dz = c.botZ - c.topZ
+    const len = Math.hypot(dx, dz) || 1
+    const fx = dx / len, fz = dz / len
+    const sx = -fz, sz = fx
+    // Front 3/4 framing close enough to read the rounded crest roll, filament curtain, and plunge pool clearly.
+    const camX = c.botX + fx * 11.5 + sx * 6.5
+    const camZ = c.botZ + fz * 11.5 + sz * 6.5
+    const g = window.mira.terrain.heightAt(camX, camZ)
+    const camY = Math.max(c.midY + 2.2, g + 2.8)
+    return {
+      ...c,
+      cam: [camX, camY, camZ],
+      look: [c.midX, c.midY + 0.35, c.midZ],
+    }
+  }, preferNear)
+  if (!sheet) return []
+  return hours.map(([suffix, hour]) => ({
+    name: `${namePrefix}-${suffix}`,
+    hour,
+    cam: sheet.cam,
+    look: sheet.look,
+    drop: sheet.drop,
+    singleLook: false,
+  }))
 }
 
 async function captureViews(page, worldKey, views) {
@@ -131,18 +176,21 @@ async function captureViews(page, worldKey, views) {
       window.mira.params.set('sun.timeOfDay', v.hour, 'local')
       window.__falls2094View = v
     }, view)
-    // Wait for stream settling, reflection update, and waterfall flow motion preroll.
-    await page.waitForTimeout(2200)
-    const activeLooks = worldInfo.hasFallLookParam ? looks : [0]
+    await page.waitForTimeout(2000)
+    const activeLooks = !worldInfo.hasFallLookParam
+      ? [0]
+      : view.singleLook
+        ? [looks[0]]
+        : looks
     worldInfo.views[view.name] = {}
     for (const look of activeLooks) {
       if (worldInfo.hasFallLookParam) {
         await page.evaluate(l => { window.mira.params.set('water.fallLook', l, 'local') }, look)
-        await page.waitForTimeout(600)
+        await page.waitForTimeout(700)
       }
       const tag = LOOK_TAG[look] ?? `look${look}`
       const filename = `${label}-${view.name}-${tag}.png`
-      await page.screenshot({ path: `${out}/${filename}` })
+      await page.screenshot({ path: `${out}/${filename}`, timeout: 60000 })
       const stats = await page.evaluate(() => {
         const s = window.mira
         const info = s.game.renderer.info
@@ -151,7 +199,7 @@ async function captureViews(page, worldKey, views) {
           calls: info.render?.drawCalls ?? info.render?.calls ?? 0,
           triangles: info.render?.triangles ?? 0,
           pipelines: backend?.pipelines?.size ?? null,
-          camera: s.game.camera.position.toArray(),
+          camera: s.game.camera.position.toArray().map(v => +v.toFixed(2)),
           fallLook: s.params.get('water.fallLook')?.value ?? null,
         }
       })
@@ -162,86 +210,63 @@ async function captureViews(page, worldKey, views) {
   report.worlds[worldKey] = worldInfo
 }
 
+const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
+page.on('pageerror', e => report.errors.push(e.message))
+page.on('console', msg => {
+  if (msg.type() === 'error') report.consoleErrors.push(msg.text().slice(0, 300))
+})
+await page.routeWebSocket(/\/ws/, socket => socket.close())
+
 try {
-  if (onlyWorld === 'all' || onlyWorld === 'tropic') {
-    const page = await openWorld('archipelago.585700')
-    try {
-      // Also log the closest waterfall sheet near the owner's pose for verification.
-      const nearFall = await page.evaluate(() => {
-        const v = window.mira.terrain.volcanics
-        const sheets = []
-        for (const { mesh } of v.meshes) {
-          if (mesh.geometry.name !== 'waterfall-sheet') continue
-          mesh.geometry.computeBoundingBox()
-          const bb = mesh.geometry.boundingBox
-          const cx = (bb.min.x + bb.max.x) * 0.5
-          const cy = (bb.min.y + bb.max.y) * 0.5
-          const cz = (bb.min.z + bb.max.z) * 0.5
-          const dist = Math.hypot(cx - 65.5, cz - (-589.7))
-          sheets.push({ cx, cy, cz, minY: bb.min.y, maxY: bb.max.y, drop: bb.max.y - bb.min.y, dist })
-        }
-        sheets.sort((a, b) => a.dist - b.dist)
-        return sheets.slice(0, 4)
-      })
-      report.tropicNearSheets = nearFall
-      await captureViews(page, 'tropic', TROPIC_VIEWS)
-    } finally {
-      await page.close()
+  const startWorld = onlyWorld === 'alpine' ? 'alpine.7' : 'archipelago.585700'
+  const url = new URL(base)
+  for (const [k, v] of Object.entries({ autoplay: '1', world: startWorld, vehicle: 'buggy', quality: '4' })) {
+    url.searchParams.set(k, v)
+  }
+  await page.goto(url.href, { waitUntil: 'load', timeout: 120000 })
+  await waitForLiveRender(page)
+  await page.evaluate(() => {
+    const s = window.mira
+    for (const [id, value] of Object.entries({
+      'bots.count': 0,
+      'sun.dayLength': 0,
+      'weather.storminess': 0,
+      'gfx.auto': false,
+      'gfx.quality': 4,
+    })) {
+      s.params.set(id, value, 'local')
     }
+  })
+  await page.waitForTimeout(2500)
+  await waitForLiveRender(page)
+  await installCameraHold(page)
+
+  if (onlyWorld === 'all' || onlyWorld === 'tropic') {
+    const sheetViews = await findBestFallView(page, 'tropic-fall', [65.5, -589.7], [['day', 14.0], ['dusk', 19.72]])
+    report.tropicSheetViews = sheetViews
+    await captureViews(page, 'tropic', [...OWNER_TROPIC_VIEWS, ...sheetViews])
   }
 
   if (onlyWorld === 'all' || onlyWorld === 'alpine') {
-    const page = await openWorld('alpine.7')
-    try {
-      const alpineView = await page.evaluate(() => {
-        const v = window.mira.terrain.volcanics
-        let best = null
-        for (const { mesh } of v.meshes) {
-          if (mesh.geometry.name !== 'waterfall-sheet') continue
-          const pos = mesh.geometry.getAttribute('position')
-          const n = pos.count
-          if (n < 4) continue
-          const topX = (pos.getX(0) + pos.getX(1)) * 0.5
-          const topY = (pos.getY(0) + pos.getY(1)) * 0.5
-          const topZ = (pos.getZ(0) + pos.getZ(1)) * 0.5
-          const botX = (pos.getX(n - 2) + pos.getX(n - 1)) * 0.5
-          const botY = (pos.getY(n - 2) + pos.getY(n - 1)) * 0.5
-          const botZ = (pos.getZ(n - 2) + pos.getZ(n - 1)) * 0.5
-          const drop = topY - botY
-          if (!best || drop > best.drop) {
-            const dx = botX - topX, dz = botZ - topZ
-            const len = Math.hypot(dx, dz) || 1
-            const fx = dx / len, fz = dz / len
-            // Side-front 3/4 view showing both the rounded lip crest and the plunge pool.
-            const sx = -fz, sz = fx
-            const midX = (topX + botX) * 0.5, midY = (topY + botY) * 0.5, midZ = (topZ + botZ) * 0.5
-            const camX = botX + fx * 14 + sx * 10
-            const camZ = botZ + fz * 14 + sz * 10
-            const g = window.mira.terrain.heightAt(camX, camZ)
-            const camY = Math.max(midY + 4, g + 3.5)
-            best = {
-              name: 'alpine-fall-day',
-              hour: 14.0,
-              drop,
-              cam: [camX, camY, camZ],
-              look: [midX, midY + 1.0, midZ],
-            }
-          }
-        }
-        return best
+    if (onlyWorld === 'all') {
+      await page.evaluate(async () => {
+        window.__falls2094View = null
+        const { applyPlanet } = await import('/src/world/planets.ts')
+        applyPlanet('alpine', 7)
+        window.mira.params.set('bots.count', 0, 'local')
+        window.mira.params.set('sun.dayLength', 0, 'local')
+        window.mira.params.set('weather.storminess', 0, 'local')
       })
-      if (alpineView) {
-        report.alpineChosenFall = alpineView
-        await captureViews(page, 'alpine', [alpineView])
-      } else {
-        report.alpineChosenFall = null
-      }
-    } finally {
-      await page.close()
+      await page.waitForTimeout(4000)
+      await waitForLiveRender(page)
     }
+    const alpineViews = await findBestFallView(page, 'alpine-fall', null, [['day', 14.0]])
+    report.alpineSheetViews = alpineViews
+    if (alpineViews.length) await captureViews(page, 'alpine', alpineViews)
   }
 } finally {
   writeFileSync(`${out}/${label}-report.json`, JSON.stringify(report, null, 2))
   await browser.close()
 }
 console.log(JSON.stringify(report, null, 2))
+if (report.errors.length) process.exit(1)
