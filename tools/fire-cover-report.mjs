@@ -127,12 +127,16 @@ function checkTurns(cover, camera, layers) {
   const frustum = new THREE.Frustum(), point = new THREE.Vector3()
   let checked = 0, missing = 0, peak = 0
   const n = layer.spec.n * layer.spec.spacing / 2 * params.get('cover.reach').value
-  for (let i = 0; i <= 120; i++) {
-    const a = i * Math.PI / 60
+  let cutRoots = 0, cutMisses = 0
+  // The chase camera and link camera run after the planting update.
+  // Include an abrupt reverse on the last frame, with no settling draws.
+  for (let i = 0; i <= 121; i++) {
+    const a = i === 121 ? Math.PI : i * Math.PI / 60
+    cover.update()
     const {x,y,z} = camera.position
     camera.lookAt(x + Math.sin(a), y - .08, z + Math.cos(a))
     camera.updateMatrixWorld()
-    cover.update()
+    cover.renderUpdate()
     frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
     const submitted = new Set()
     let cost = 0
@@ -147,11 +151,57 @@ function checkTurns(cover, camera, layers) {
       const end = n * (.81 + .14 * ((layer.slotParam[s*4] * 1.37) % 1))
       if (point.distanceTo(camera.position) >= end || !frustum.containsPoint(point)) continue
       checked++
-      if (!submitted.has(point.x + '/' + point.z)) missing++
+      if (i === 121) cutRoots++
+      if (!submitted.has(point.x + '/' + point.z)) {
+        missing++
+        if (i === 121) cutMisses++
+      }
     }
   }
-  console.log(JSON.stringify({ checked, missing, peak }))
-  assert.ok(checked > 0 && missing === 0)
+  console.log(JSON.stringify({ checked, missing, peak, cutRoots, cutMisses }))
+  assert.ok(checked > 0 && missing === 0 && cutRoots > 0)
+}
+
+// Count the actual ranges offered to the merged WebGPU plant buffer,
+// before the backend combines any writes. Exclude shader uniforms and
+// the other cover layers. Use a fixed path so repeat runs agree.
+function uploads(cover, camera, layers, turn) {
+  const m = cover.mergedDraw, buffer = m.plants
+  const drift = layers.find(l => l.spec.fireFloor === 'drift')
+  const slots = drift.allBatches.map(b => m.batches.indexOf(b))
+  const starts = slots.map(i => m.plantAt[i] * 16)
+  const reusable = new Map()
+  const saved = camera.position.clone(), angle = camera.quaternion.clone()
+  const trace = { kind: turn ? 'turn360' : 'drive20m', frames: 60, changes: 0, writes: 0, bytes: 0, peakBytes: 0 }
+  for (let frame = 0; frame <= 60; frame++) {
+    buffer.clearUpdateRanges()
+    cover.update(1 / 60)
+    const a = turn ? frame * Math.PI / 30 : 0
+    const x = saved.x, z = saved.z + (turn ? 0 : frame / 3)
+    const y = sampler.heightAt(x,z) + 1.4
+    camera.position.set(x,y,z)
+    camera.lookAt(x + Math.sin(a),y - .08,z + Math.cos(a))
+    camera.updateMatrixWorld()
+    cover.renderUpdate()
+    m.layOutFor(camera)
+    if (!frame) continue
+    let bytes = 0
+    for (const range of buffer.updateRanges) {
+      if (!starts.includes(range.start)) continue
+      if (reusable.has(range.start)) assert.equal(range, reusable.get(range.start), 'Plant upload range was allocated again')
+      else reusable.set(range.start, range)
+      bytes += range.count * buffer.array.BYTES_PER_ELEMENT
+      trace.writes++
+    }
+    if (bytes) trace.changes++
+    trace.bytes += bytes
+    trace.peakBytes = Math.max(trace.peakBytes, bytes)
+  }
+  console.log(JSON.stringify(trace))
+  camera.position.copy(saved)
+  camera.quaternion.copy(angle)
+  camera.updateMatrixWorld()
+  cover.update(0)
 }
 const scene = new THREE.Scene()
 let cover
@@ -234,7 +284,11 @@ for (const [profile, level] of [['mobile', 2], ['desktop', 2], ['desktop', 3], [
       field.texture.dispose()
       console.log(JSON.stringify({ seed, profile, level, x, z, triangles, rendered, submitted12, front12, inView12, zones, shapes, shadeM2: +shadeM2.toFixed(1), ...spacing }))
       assert.equal(spacing.tooClose, 0)
-      if (profile === 'mobile' && process.env.FIRE_TURNS) checkTurns(cover, camera, layers)
+      if (profile === 'mobile' && process.env.FIRE_TURNS) {
+        checkTurns(cover, camera, layers)
+        uploads(cover, camera, layers, true)
+        uploads(cover, camera, layers, false)
+      }
     }
   }
   const peak = Math.max(...counts)

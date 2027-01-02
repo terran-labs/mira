@@ -695,6 +695,12 @@ class Batch {
   readonly tintArr: Float32Array
   readonly groundArr: Float32Array
   private readonly attrs: readonly THREE.InstancedBufferAttribute[]
+  // A phone turn can change these prefixes every frame. Keep their
+  // descriptors with the batch, even after three clears updateRanges.
+  private prefixes?: { start: number; count: number }[]
+  reusePrefixes(): void {
+    this.prefixes = this.attrs.map(() => ({ start: 0, count: 0 }))
+  }
   /** Plants written so far in this pass, and last uploaded count. */
   k = 0
   private lastCount = -1
@@ -799,7 +805,11 @@ class Batch {
     for (let i = 0; i < attrs.length; i++) {
       const a = attrs[i]
       a.clearUpdateRanges()
-      a.addUpdateRange(0, upload * a.itemSize)
+      const prefix = this.prefixes?.[i]
+      if (prefix) {
+        prefix.count = upload * a.itemSize
+        a.updateRanges.push(prefix)
+      } else a.addUpdateRange(0, upload * a.itemSize)
       a.needsUpdate = true
     }
   }
@@ -891,6 +901,7 @@ export class MergedCover {
   private readonly shapeAt: Int32Array
   private readonly reaches: Float64Array
   private readonly fireRows: Uint8Array | null
+  private readonly fireUploads?: { start: number; count: number }[]
   /** Per batch, how it leaves at the end of its reach (standing). */
   private readonly stands: Float64Array
   /** Per batch: where its plants were sorted round (the camera then), and the farthest plant from there. */
@@ -932,6 +943,7 @@ export class MergedCover {
       this.verts[i] = g.index ? g.index.count : g.getAttribute('position').count
       this.shapeAt[i] = shapeVerts; shapeVerts += this.verts[i]
     }
+    if (this.fireRows) this.fireUploads = entries.map((_, i) => ({ start: this.plantAt[i] * PLANT_FLOATS, count: 0 }))
     this.sortKey = new Uint8Array(room)
     this.scratch = new Float32Array(room * PLANT_FLOATS)
     this.plants = new THREE.StorageBufferAttribute(new Float32Array(Math.max(1, plants) * PLANT_FLOATS), 4)
@@ -1103,7 +1115,14 @@ export class MergedCover {
       P[o + 12] = G[k4]; P[o + 13] = G[k4 + 1]; P[o + 14] = G[k4 + 2]; P[o + 15] = G[k4 + 3]
     }
     if (count === 0) return
-    markRange(this.plants, at * PLANT_FLOATS, count * PLANT_FLOATS)
+    const upload = this.fireUploads?.[i]
+    if (upload) {
+      // A late camera cut may replace an earlier list before it reaches
+      // the GPU. Each batch owns a disjoint prefix. Send only the last.
+      upload.count = count * PLANT_FLOATS
+      const ranges = this.plants.updateRanges
+      if (!ranges.includes(upload)) ranges.push(upload)
+    } else markRange(this.plants, at * PLANT_FLOATS, count * PLANT_FLOATS)
     this.plants.needsUpdate = true
   }
 
@@ -1247,6 +1266,10 @@ type BurrowSites = readonly { x: number; z: number; radius: number }[]
 
 class Layer {
   private driftView?: DriftView
+  get driftMoved(): boolean { return !!this.driftView?.moved() }
+  outsideMargin(x: number, z: number): boolean {
+    return Math.abs(x - this.drawnX) > this.margin || Math.abs(z - this.drawnZ) > this.margin
+  }
   setDriftCamera(camera: THREE.Camera | undefined) {
     if (this.spec.fireFloor !== 'drift' || !!camera === !!this.driftView) return
     this.driftView = camera ? new DriftView(camera) : undefined
@@ -1431,6 +1454,7 @@ class Layer {
         invMaxScale: 1 / maxScale,
       }
     })
+    if (spec.fireFloor === 'drift') for (const b of this.allBatches) b.reusePrefixes()
     this.hasFar = this.batches.some((b) => b.far)
     this.slotShape = was?.slotShape ?? new Uint8Array(count)
     this.slotLodMul = was?.slotLodMul ?? new Float32Array(count)
@@ -3742,11 +3766,32 @@ export class GroundCover implements System {
   }
 
   prepareWorldDraw(): void {
-    if (!this.disposed) this.dispatchGpuGrass()
+    if (!this.disposed) {
+      this.finishDriftView()
+      this.dispatchGpuGrass()
+    }
   }
 
   prepareWorldCapture(): void {
-    if (!this.disposed) this.dispatchGpuGrass()
+    this.prepareWorldDraw()
+  }
+
+  // The chase and link cameras run after update(). A rear view cut
+  // needs the opposite half of the same plants before this draw.
+  private finishDriftView(): void {
+    if (!this.sampler.data.fireCountry || !this.group.visible || this.disposed) return
+    for (let i = 0; i < this.layers.length; i++) {
+      const layer = this.layers[i]
+      if (!layer.driftMoved) continue
+      const p = this.camera.position
+      // Only a jump beyond the planted margin needs new cells here.
+      // Normal turns just sort roots. Do not spend the next scroll's
+      // planting budget a second time in renderUpdate.
+      if (layer.outsideMargin(p.x, p.z)) {
+        layer.follow(p.x, p.z, this.amountOf(layer), this.treeLine, Infinity, this.seaForRivers(), this.getRiversBound)
+      } else layer.refreshDrawn(p.x, p.z)
+      this.merged?.sync()
+    }
   }
 
   private awaitingFirstDraw = false
@@ -3755,9 +3800,10 @@ export class GroundCover implements System {
   // runs before ChaseCamera.update, so even a settled layer can still be at the pad.
   // The first render update sees the actual lens. Leave later driving on its usual budget.
   renderUpdate(): void {
-    if (!this.awaitingFirstDraw) return
-    this.awaitingFirstDraw = false
-    this.finishPlanting()
+    if (this.awaitingFirstDraw) {
+      this.awaitingFirstDraw = false
+      this.finishPlanting()
+    } else this.finishDriftView()
   }
 
   private finishPlanting(): void {
