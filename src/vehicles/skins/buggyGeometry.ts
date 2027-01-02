@@ -5,6 +5,7 @@ import { WingTipAnchors } from './wingTips'
 import * as THREE from 'three/webgpu'
 import { markSharedGeometry, mergeStatic, mergedMaterial, mergedSurfaces } from './mergeStatic'
 import { setRole } from './showroom'
+import { skyAccessLight } from '../../world/terrain/caves/skyAccessNodes'
 
 import { BUGGY_TYRE_PROFILE, BUGGY_TYRE_SEGMENTS } from './buggyTread'
 
@@ -89,9 +90,8 @@ function createDistantSurfaceMaterial(kind: DistantSurfaceKind, body: THREE.Colo
   }
   if (kind === 'chrome') return setRole(new THREE.MeshStandardMaterial({ color: 0xc4ccd6 }), 'chrome')
   if (kind === 'dome') {
-    // The near energy field stays luminous when the sky reflection turns dark.
-    // The packed draw reads this same accent on every repaint.
-    const m = setRole(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .6, emissiveIntensity: .16 }), 'trim')
+    // Only the field's tint emits. Keep it linked to the player's accent.
+    const m = setRole(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .6, emissiveIntensity: .04 }), 'trim')
     m.emissive = accent
     return m
   }
@@ -224,6 +224,18 @@ export function distantBuggyBody(body: THREE.Color, accent: THREE.Color, far: bo
   const mesh = new THREE.Mesh(geometry, mergedMaterial(materials))
   mesh.name = 'Merged static surfaces'
   mesh.castShadow = mesh.receiveShadow = true
+  // The opaque proxy sees night fill over its entire surface. Through the
+  // full field the driver sees a dark cockpit in front and more rim behind.
+  // Match that coverage in the existing palette slot. Headlamps reach full
+  // strength before sunset, so follow the sky's actual dusk transition.
+  const dome = materials[tpl.surfaceKinds.indexOf('dome')].color
+  const eye = new THREE.Vector3(), axis = new THREE.Vector3()
+  mesh.onBeforeRender = (_renderer, _scene, camera) => {
+    eye.setFromMatrixPosition(camera.matrixWorld).sub(axis.setFromMatrixPosition(mesh.matrixWorld)).normalize()
+    const rear = eye.dot(axis.setFromMatrixColumn(mesh.matrixWorld, 2).normalize())
+    // Linear reflectance from the front and rear canopy samples at the switch.
+    dome.setScalar(THREE.MathUtils.lerp(.85, .23 + .15 * rear, skyAccessLight.night))
+  }
   root.add(mesh)
   root.userData.wingTips = new WingTipAnchors(mesh, tpl.wingVertices)
   const { basePositions: base, wingVertices, span } = tpl

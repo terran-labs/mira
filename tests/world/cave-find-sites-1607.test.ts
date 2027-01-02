@@ -52,4 +52,4 @@ it.each(PLANETS.map(p => p.id))('keeps distant %s finds fixed after two local ro
   expect(before.filter(far).length).toBeGreaterThan(0)
   expect(after.filter(far)).toEqual(before.filter(far))
   expect(after).not.toContainEqual(first)
-}, 30000)
+})

@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { type panels, troutUV } from './pigment'
 
 const {sin,cos,PI,max,min}=Math
@@ -73,6 +74,10 @@ export function goldenTroutRig() {
 }
 
 export function goldenTroutGeometry(rig:ReturnType<typeof goldenTroutRig>,level:0|1|2) {
+  return drain(goldenTroutGeometrySteps(rig, level))
+}
+
+export function* goldenTroutGeometrySteps(rig:ReturnType<typeof goldenTroutRig>,level:0|1|2): Generator<SliceStep, T.BufferGeometry> {
   const positions:number[]=[], colors:number[]=[], uv:number[]=[], faces:number[]=[]
   const index:number[]=[], weights:number[]=[]
   const {head,jaw,breast,back,loin,wrist,fan,dorsal,anal,paired}=rig
@@ -132,6 +137,7 @@ export function goldenTroutGeometry(rig:ReturnType<typeof goldenTroutRig>,level:
       return point([x,y,z],lower ? [jaw,head,smooth(x,3.46,5.91)] : spine(x),
         'flank',x/40,y*.1+.5,lip ? 0x5b3529 : lower ? 0xffedb0 : 0xffffff)
     })
+    if (level === 0) yield
   }
   function oval(center:Point,radii:Point,bone:number,tint:number) {
     const n=[6,4,3][level]
@@ -183,6 +189,7 @@ export function goldenTroutGeometry(rig:ReturnType<typeof goldenTroutRig>,level:
     31.87+1.98*v+u*1.38,1.72-.25*v+u*(1.11+.47*sin(PI*v)-.41*v),0],true)
   fin('dorsal',[0,0,1],loin,anal,(u,v)=>[
     26.1+4.6*v+u*(3.57-1.45*v),-2.61+.98*v-u*(3.28-1.41*v+.28*sin(PI*v)),0])
+  if (level === 0) yield
   for (const {side,gill,breastFin,bellyFin} of paired) {
     const n=[14,7,4][level]
     shell(n,n*2,(i,a)=>{
@@ -218,6 +225,7 @@ export function goldenTroutGeometry(rig:ReturnType<typeof goldenTroutRig>,level:
       19.51+2.19*v+u*(3.42-.38*v),
       -3.52+.41*v-u*(2.65-1.41*v+.16*sin(v*PI)),
       Z*(.86+.74*u)],side<0)
+    if (level === 0) yield
   }
   const mesh=new T.BufferGeometry()
   mesh.setIndex(faces)

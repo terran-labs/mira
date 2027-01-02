@@ -37,8 +37,9 @@ import { hourWhere } from '../../src/world/sky/hourWhere'
 import { sunDayLength, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
-import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
-import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import type { TerrainData } from '../../src/world/terrain/generate'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { sharedTerrain } from './sharedTerrain'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { GlacialFlora } from '../../src/world/terrain/glacialFlora/GlacialFlora'
 import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
@@ -62,9 +63,8 @@ let data: TerrainData, sampler: HeightSampler, plans: ResidentPlans, survey: Res
 
 beforeAll(() => {
   const glacial = planetById('ice')!
-  data = generateTerrain(canonicalSeed(glacial.id), settingsForRecipe(glacial))
+  data = structuredClone(sharedTerrain(canonicalSeed(glacial.id), settingsForRecipe(glacial), { sealed: true }))
   // Plan on the finished terrain. Opening caves changes which meadow is reachable.
-  sealSeam(data)
   applyRealHoleOpenings(data)
   sampler = new HeightSampler(data)
   survey = surveyResidents(data, sampler)
@@ -894,8 +894,7 @@ describe('Glacial residents (#1012)', () => {
       for (const [profile, level] of [['desktop', 3], ['desktop', 1], ['mobile', 2]] as const) {
         params.applySnapshot({ ...presetFor(level, profile), 'gfx.profile': profile === 'mobile' ? 1 : 2,
           'gfx.quality': level }, 'local')
-        const land = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
-        sealSeam(land)
+        const land = structuredClone(sharedTerrain(seed, settingsForRecipe(planetById('ice')!), { sealed: true }))
         applyRealHoleOpenings(land)
         const snow = new HeightSampler(land)
         const camera = new THREE.PerspectiveCamera()

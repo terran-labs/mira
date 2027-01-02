@@ -17,6 +17,7 @@ import {
 } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume, cavernGroundPlan } from '../../src/world/terrain/caves/cavernVolume'
 import { planCutaway } from '../../src/ui/mapCutaways'
+import { sharedTerrain } from './sharedTerrain'
 
 afterEach(() => {
   applyPlanet('volcanic', 1, { nameSeed: 0 })
@@ -29,6 +30,12 @@ function buildWorld(planet: string, seed: number) {
   const data = generateTerrain(seed, currentTerrainSettings())
   sealSeam(data)
   return data
+}
+
+function cachedWorld(planet: string, seed: number) {
+  applyPlanet(planet, seed, { nameSeed: 1 })
+  params.set(terrainCaves.def.id, 1)
+  return sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
 }
 
 describe('Deep multi-branch cavern networks, loops, cathedrals, and skylights (#805)', () => {
@@ -110,26 +117,28 @@ describe('Deep multi-branch cavern networks, loops, cathedrals, and skylights (#
     expect(planDistance(cavern, 65, -29)).toBeLessThan(0)
   })
 
-  it('generates dramatically longer multi-branch networks with loops, cathedrals, and skylights across major biomes', () => {
-    const cases: Array<{
-      id: string
-      seed: number
-      minMaxTotalLen: number
-      minMaxBranchesAndSubs: number
-      needLoop: boolean
-      needSkylight: boolean
-      needCathedral: boolean
-    }> = [
-      { id: 'alpine', seed: 4, minMaxTotalLen: 400, minMaxBranchesAndSubs: 5, needLoop: true, needSkylight: true, needCathedral: true },
-      { id: 'volcanic', seed: 1, minMaxTotalLen: 350, minMaxBranchesAndSubs: 4, needLoop: true, needSkylight: true, needCathedral: true },
-      { id: 'swamp', seed: 1, minMaxTotalLen: 500, minMaxBranchesAndSubs: 6, needLoop: true, needSkylight: true, needCathedral: true },
-      { id: 'desert', seed: 1, minMaxTotalLen: 350, minMaxBranchesAndSubs: 4, needLoop: true, needSkylight: true, needCathedral: true },
-      { id: 'archipelago', seed: 1, minMaxTotalLen: 185, minMaxBranchesAndSubs: 2, needLoop: true, needSkylight: false, needCathedral: false },
-      { id: 'ice', seed: 1, minMaxTotalLen: 400, minMaxBranchesAndSubs: 5, needLoop: true, needSkylight: true, needCathedral: true },
-    ]
+  const biomeCases: Array<{
+    id: string
+    seed: number
+    minMaxTotalLen: number
+    minMaxBranchesAndSubs: number
+    needLoop: boolean
+    needSkylight: boolean
+    needCathedral: boolean
+  }> = [
+    { id: 'alpine', seed: 4, minMaxTotalLen: 400, minMaxBranchesAndSubs: 5, needLoop: true, needSkylight: true, needCathedral: true },
+    { id: 'volcanic', seed: 1, minMaxTotalLen: 350, minMaxBranchesAndSubs: 4, needLoop: true, needSkylight: true, needCathedral: true },
+    { id: 'swamp', seed: 1, minMaxTotalLen: 500, minMaxBranchesAndSubs: 6, needLoop: true, needSkylight: true, needCathedral: true },
+    { id: 'desert', seed: 1, minMaxTotalLen: 350, minMaxBranchesAndSubs: 4, needLoop: true, needSkylight: true, needCathedral: true },
+    { id: 'archipelago', seed: 1, minMaxTotalLen: 185, minMaxBranchesAndSubs: 2, needLoop: true, needSkylight: false, needCathedral: false },
+    { id: 'ice', seed: 1, minMaxTotalLen: 400, minMaxBranchesAndSubs: 5, needLoop: true, needSkylight: true, needCathedral: true },
+  ]
 
-    for (const tc of cases) {
-      const data = buildWorld(tc.id, tc.seed)
+  // One biome per test case so heavy CPU load never stacks 12 worldgens into one 60 s timeout (#1970).
+  it.each(biomeCases)(
+    'generates deep multi-branch cavern networks with loops, cathedrals, skylights, and deterministic checksum on $id (seed $seed)',
+    (tc) => {
+      const data = cachedWorld(tc.id, tc.seed)
       const caverns = data.caverns ?? []
       expect(caverns.length, `${tc.id}.${tc.seed} cavern count`).toBeGreaterThan(0)
 
@@ -178,15 +187,16 @@ describe('Deep multi-branch cavern networks, loops, cathedrals, and skylights (#
         expect(Number.isFinite(ch.points[0].x) && Number.isFinite(ch.points[0].z)).toBe(true)
       }
 
-      // Deterministic multiplayer checksum parity on rebuild.
+      // Deterministic multiplayer checksum parity on fresh cold rebuild.
       const again = buildWorld(tc.id, tc.seed)
       expect(terrainChecksum(again), `${tc.id}.${tc.seed} determinism`).toBe(terrainChecksum(data))
       expect((again.caverns ?? []).length).toBe(caverns.length)
-    }
-  }, 60_000)
+    },
+    60_000,
+  )
 
   it('punches skylight chimneys cleanly through the surface skin with drivable clear floors underneath', () => {
-    const data = buildWorld('volcanic', 1)
+    const data = cachedWorld('volcanic', 1)
     const skyCavern = (data.caverns ?? []).find(c => (c.skylights?.length ?? 0) > 0)
     expect(skyCavern).toBeDefined()
     const sk = skyCavern!.skylights![0]

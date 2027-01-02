@@ -10,6 +10,61 @@ const MAX_CACHED_WORLDS = 24
 const worlds = new Map<string, TerrainData>()
 
 /**
+ * Copy deserialized TypedArrays and DataViews onto independent exact-length ArrayBuffers.
+ * `v8.deserialize(Buffer)` returns views aliased into the entire serialized file buffer,
+ * which makes `Buffer.from(arr.buffer)` include unrelated fields and breaks parity with
+ * fresh `generateTerrain()` (#2079).
+ */
+function detachDeserializedBuffers<T>(
+  value: T,
+  seen = new WeakSet<object>(),
+  seenBuffers = new WeakSet<ArrayBufferLike>(),
+): T {
+  if (!value || typeof value !== 'object') return value
+  if (ArrayBuffer.isView(value)) {
+    const owned = value.byteOffset === 0 && value.byteLength === value.buffer.byteLength && !seenBuffers.has(value.buffer)
+    if (owned) {
+      seenBuffers.add(value.buffer)
+      return value
+    }
+    if (value instanceof DataView) {
+      const copy = new DataView(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength))
+      seenBuffers.add(copy.buffer)
+      return copy as unknown as T
+    }
+    const copy = (value as unknown as { slice(): ArrayBufferView }).slice()
+    seenBuffers.add(copy.buffer)
+    return copy as unknown as T
+  }
+  if (seen.has(value)) return value
+  seen.add(value)
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) value[i] = detachDeserializedBuffers(value[i], seen, seenBuffers)
+    return value
+  }
+  if (value instanceof Map) {
+    for (const [k, v] of value.entries()) value.set(k, detachDeserializedBuffers(v, seen, seenBuffers))
+    return value
+  }
+  if (value instanceof Set) {
+    const entries = Array.from(value, v => detachDeserializedBuffers(v, seen, seenBuffers))
+    value.clear()
+    for (const v of entries) value.add(v)
+    return value
+  }
+  for (const k of Object.keys(value)) {
+    const obj = value as Record<string, unknown>
+    obj[k] = detachDeserializedBuffers(obj[k], seen, seenBuffers)
+  }
+  return value
+}
+
+/** Clear only the in-process cache so tests can exercise the on-disk cache path directly. */
+export function clearSharedTerrainMemoryCache(): void {
+  worlds.clear()
+}
+
+/**
  * One generated world per seed and settings, cached in memory within a file and across isolated
  * workers via a source-hashed `v8.serialize` cache in `/tmp` (initialized by Vitest globalSetup
  * in `tests/global-setup-terrain-cache.ts`, #706). Generation is a pure function of
@@ -30,7 +85,7 @@ export function sharedTerrain(
 
   if (cacheFile) {
     try {
-      world = deserialize(readFileSync(cacheFile)) as TerrainData
+      world = detachDeserializedBuffers(deserialize(readFileSync(cacheFile)) as TerrainData)
     } catch {
       /* cache miss or concurrent write */
     }

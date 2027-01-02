@@ -97,6 +97,8 @@ const BEAM = POOL_BEAM_COLOUR
 
 /** One vehicle's pool to draw this frame. */
 export interface PoolSource {
+  /** A moving lens supplies its world position directly. */
+  readonly origin?: T.Vector3
   readonly object: T.Object3D
   /** The vehicle's one lamp pose (lamps.ts), and the scale its lamp points are drawn at. */
   readonly pose: LampPose
@@ -526,9 +528,9 @@ export class GroundPools {
       const uyX = 2 * (qx * qy - qw * qz), uyY = 1 - 2 * (qx * qx + qz * qz), uyZ = 2 * (qy * qz + qw * qx)
       const uzX = 2 * (qx * qz + qw * qy), uzY = 2 * (qy * qz - qw * qx), uzZ = 1 - 2 * (qx * qx + qy * qy)
       const py = pose.y * s.size, pz = pose.z * s.size
-      const lx = o.position.x + uyX * py + uzX * pz
-      const ly = o.position.y + uyY * py + uzY * pz
-      const lz = o.position.z + uyZ * py + uzZ * pz
+      const lx = s.origin?.x ?? o.position.x + uyX * py + uzX * pz
+      const ly = s.origin?.y ?? o.position.y + uyY * py + uzY * pz
+      const lz = s.origin?.z ?? o.position.z + uyZ * py + uzZ * pz
       let scale = 1
       let submerged = 0
       if (groundAt) {

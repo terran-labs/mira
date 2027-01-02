@@ -9,7 +9,7 @@ import { DataUtils, DirectionalLight, GLSLNodeBuilder, HalfFloatType, Matrix3, M
 import { mrt, output, uniform, velocity } from 'three/tsl'
 import { tileSize } from '../../shared/protocol'
 import { roomSeconds } from '../../src/core/clock'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { curveOffsetAt, updateCurve } from '../../src/world/curve'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
@@ -177,7 +177,7 @@ describe('world arch far world', () => {
   it('is the destination\'s own ground: the same heights the world is built from', () => {
     const dest = { recipe: 'alpine', seed: 4 }
     const w = buildFarWorld(dest)
-    const real = asPlayed(generateTerrain(dest.seed, archWorldSettings(dest)))
+    const real = asPlayed(structuredClone(sharedTerrain(dest.seed, archWorldSettings(dest))))
     expect(w.size).toBe(real.size)
     const every = (real.resolution - 1) / (w.resolution - 1)
     let worst = 0
@@ -290,7 +290,7 @@ describe('world arch far world', () => {
       applyPlanet(recipe, dest.seed, { source: 'preset', fresh: true })
       params.set('world.spaceBases', 2, 'preset')
       snapSeaLevel()
-      const full = asPlayed(generateTerrain(dest.seed, currentTerrainSettings()))
+      const full = asPlayed(structuredClone(sharedTerrain(dest.seed, currentTerrainSettings())))
       const real = archSite(archGroundOf(full, { level: worldLavaAltitude.value as number, frozen: params.get('world.seaFrozen')?.value === true }), recipe, dest.seed)
       const dx = wrapCoord(real.pose.p[0] - x, w.size), dz = wrapCoord(real.pose.p[2] - z, w.size)
       const turn = Math.acos(Math.max(-1, Math.min(1, real.pose.n[0] * w.site.pose.n[0] + real.pose.n[2] * w.site.pose.n[2]))) * 180 / Math.PI
@@ -832,7 +832,7 @@ describe('world arch far ground', () => {
       applyPlanet(dest.recipe, dest.seed, { source: 'preset', fresh: true })
       params.set('world.spaceBases', 2, 'preset')
       snapSeaLevel()
-      const real = asPlayed(generateTerrain(dest.seed, currentTerrainSettings())), land = { size: real.size, heightAt: (x: number, z: number) => farHeightAt(real, x, z), onRegenerate: () => () => {} }
+      const real = asPlayed(structuredClone(sharedTerrain(dest.seed, currentTerrainSettings()))), land = { size: real.size, heightAt: (x: number, z: number) => farHeightAt(real, x, z), onRegenerate: () => () => {} }
       updateCurve(new Vector3(), real.size)
       const own = createTerrainShade(land), ground = sampleShadeGround(land)
       for (const degrees of [22, 8]) {
