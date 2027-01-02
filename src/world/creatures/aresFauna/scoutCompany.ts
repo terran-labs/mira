@@ -180,7 +180,7 @@ class Course {
   at: ScoutState
   clock: number
   private readonly known: { from: ScoutState; to: Spot; steep: number; path?: Trail }[] = []
-  constructor(private readonly aresPlan: AresPlan, private readonly world: ScoutWorld, from: ScoutState, start: number, private readonly rey: Spot) {
+  constructor(private readonly aresPlan: AresPlan, private readonly world: ScoutWorld, from: ScoutState, start: number, readonly rey: Spot) {
     this.at = { ...from }
     this.clock = start
   }
@@ -254,13 +254,21 @@ export function atHome(aresPlan: AresPlan, t: number, spare: number): boolean {
     at - leg.start >= spare && leg.start + leg.duration - at >= spare
 }
 
+/** Metres from a place to the line of a leg. */
+function apart(p: Spot, { ax, az, bx, bz }: Leg) {
+  const dx = bx - ax, dz = bz - az, u = clamp01(((p.x - ax) * dx + (p.z - az) * dz) / (dx * dx + dz * dz || 1))
+  return hypot(ax + dx * u - p.x, az + dz * u - p.z)
+}
+
 const still = newTumblerState()
 const JOIN = .9
 
 /** Home again: over the lip of its dune when the time allows and it was asked to, else straight to where its round has it then. */
 function wayHome(aresPlan: AresPlan, world: ScoutWorld, course: Course, end: number, overDune: boolean): Part[] | undefined {
   const { at, clock } = course, before = course.parts.length
-  const dune = overDune ? duneLegs(aresPlan) : undefined
+  const own = overDune ? duneLegs(aresPlan) : undefined
+  // Somebody who stands on the slope has it to themselves.
+  const dune = own && apart(course.rey, own.down) > SCOUT.room + .3 ? own : undefined
   tumblerPose(aresPlan, 0, end, world.ground, still)
   const to: ScoutState = { ...still, tuck: 0 }
   for (const over of dune ? [dune, undefined] : [undefined]) {
@@ -505,19 +513,25 @@ export class ScoutCompany {
     }
     const first = outbound(aresPlan, world, e, prior)
     if (!first) return
+    // The soonest it can be home. At goodbye it takes the time for its dune, when that is free.
+    let best: ScoutLeg | undefined
+    const overDune = (leg: ScoutLeg) => leg.parts.some(part => part.kind === 'dune')
     for (let seconds = ceil(first.leave - start) + 1; seconds <= 60; seconds++) {
-      e.end = start + seconds
-      if (prior && e.end - prior.since > COMPANY_SECONDS) return
-      const leg = homeward(aresPlan, world, e, first, prior)
-      if (!leg) continue
-      if (!this.stillGood(leg.parts) || !this.free(leg, rey, start, parked)) return
-      if (room) room.send(e)
-      else this.pending = leg
-      if (!prior) this.invite = t + SCOUT.invite
-      this.calm = this.aside = 0
-      this.next = t + .5
-      return
+      const end = start + seconds
+      if (prior && end - prior.since > COMPANY_SECONDS) break
+      const leg = homeward(aresPlan, world, { ...e, end }, first, prior)
+      if (!leg || (best && !overDune(leg))) continue
+      const good = this.stillGood(leg.parts) && this.free(leg, rey, start, parked)
+      if (good) best = leg
+      if (cue !== COMPANY.goodbye || overDune(leg)) break
+      if (!good) return
     }
+    if (!best) return
+    if (room) room.send(best.event)
+    else this.pending = best
+    if (!prior) this.invite = t + SCOUT.invite
+    this.calm = this.aside = 0
+    this.next = t + .5
   }
 
   /** Nobody has built in the way, or shaped the ground there so that it could not roll, since the world was made. */
@@ -542,12 +556,14 @@ export class ScoutCompany {
   private free(leg: ScoutLeg, rey: WorldPerson, start: number, parked: readonly Parked[]): boolean {
     const { aresPlan, world, then: s, other } = this, { site } = aresPlan, pos = near(rey, this.here, world.size)
     const vx = rey.vx ?? 0, vz = rey.vz ?? 0, stands = hypot(vx, vz) < .45
+    // Somebody who came closer than that by themselves is only not rolled at.
+    const room = min(SCOUT.room - .1, gap(pos, this.here) - .05)
     for (let t = start + .1; t < leg.event.end - JOIN; t += .12) {
       samplePart(aresPlan, leg.parts[partAt(leg.parts, t)], t, world, s)
       const ahead = t - start + CREATURE_EVENT_LEAD
       // A walk is only guessed a moment ahead. After that Rey is on other ground.
-      if (stands ? ahead < 20 && hypot(pos.x - s.x, pos.z - s.z) < SCOUT.room - .1
-        : ahead < 2 && hypot(pos.x + vx * ahead - s.x, pos.z + vz * ahead - s.z) < SCOUT.room) return false
+      if (stands ? ahead < 20 && hypot(pos.x - s.x, pos.z - s.z) < room
+        : ahead < 2 && hypot(pos.x + vx * ahead - s.x, pos.z + vz * ahead - s.z) < room) return false
       for (const car of parked) if (hypot(car.x - s.x, car.z - s.z) < car.radius + SCOUT.parked - .1) return false
       if (gap(s, site) < site.radius) for (let i = 1; i < TUMBLERS; i++) {
         tumblerPose(aresPlan, i, t, world.ground, other)
