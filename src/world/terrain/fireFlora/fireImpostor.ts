@@ -37,13 +37,10 @@ export const FIRE_SOFT_READS = 4
 const SOFT_ROWS = 2
 const softRowsFor = (frame: number) => (frame > 80 ? 1 : SOFT_ROWS)
 
-// The first species in FireFlora is the araucaria. From the seat at the Medium handover
-// its crown is about 7.25 m above the eye and 16.5 m away. A level bake shows six shelves.
-// Project depth onto the upright card so the near ends rise without shortening the trunk.
-const CROWN_SLOPE = 0.44
-// The view lookup uses the centre of the whole tree, lower than the crown. Keep the
-// low view through the fade, then blend back to level as the tree recedes.
-const LOW_VIEW_SINE = 0.17
+// A level bake sees the araucaria's boughs edge on. Lift the nearer boughs
+// in the rim views without foreshortening the trunk or changing the sky views.
+const CROWN_SLOPE = 0.36
+const viewAt = (i: number) => i / (IMPOSTOR_GRID - 1)
 
 /** Octahedral encoding of a unit normal into two channels, y up (bake). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -118,7 +115,7 @@ export function bakeFireImpostors(
     const box = geometry.boundingBox!
     const centerY = (box.min.y + box.max.y) / 2
     const pos = geometry.getAttribute('position')
-    const araucaria = i === 0
+    const araucaria = i === 0 // First in FireFlora’s species order.
     let radius = 0, halfWidth = 0
     for (let k = 0; k < pos.count; k++) {
       const x = pos.getX(k), y = pos.getY(k) - centerY, z = pos.getZ(k)
@@ -132,13 +129,9 @@ export function bakeFireImpostors(
     for (let from = 0; from < n; from += softRows) {
       const mesh = new THREE.InstancedMesh(geometry, colour, n * softRows)
       for (let fy = from; fy < from + softRows; fy++) for (let fx = 0; fx < n; fx++) {
-        // The inner square still covers the entire upper hemisphere, including the horizon.
-        const low = araucaria && (fx === 0 || fy === 0 || fx === n - 1 || fy === n - 1)
-        const inset = araucaria && !low ? 1 : 0
-        const span = n - 1 - 2 * inset
-        const d = hemiOctDecode((fx - inset) / span, (fy - inset) / span)
+        const d = hemiOctDecode(viewAt(fx), viewAt(fy))
         const { right, up } = frameBasis(d)
-        if (low) up.addScaledVector(d, CROWN_SLOPE)
+        if (araucaria && (fx === 0 || fy === 0 || fx === n - 1 || fy === n - 1)) up.addScaledVector(d, CROWN_SLOPE)
         basis.set(right.x, right.y, right.z, 0, up.x, up.y, up.z, 0, d.x, d.y, d.z, 0, 0, 0, 0, 1)
         shift.makeTranslation(0, -centerY, 0)
         const cell = frame / (2 * radius)
@@ -298,13 +291,7 @@ export function fireImpostorMaterial(
     const c = cos(yaw), s = sin(yaw)
     const local = vec3(c.mul(toCam.x).sub(s.mul(toCam.z)), toCam.y, s.mul(toCam.x).add(c.mul(toCam.z)))
     const d = normalize(local.div(vec3(girth, height, girth))).toVar()
-    // Invert the one-cell inset above. At the horizon the octahedral radius is
-    // (n - 3) / (n - 1). Below it we expand continuously out to the low ring.
-    const horizontal = abs(d.x).add(abs(d.z))
-    const inset = 2 / (n - 3)
-    const horizon = d.y.div(LOW_VIEW_SINE).add(1).clamp(0, 1)
-    const pineY = max(d.y, 0).mul(1 + inset).add(horizontal.mul(inset).mul(horizon))
-    d.y.assign(form.z.lessThan(0.5).select(pineY, max(d.y, 0.02)))
+    d.y.assign(max(d.y, 0.02))
     const sum = abs(d.x).add(d.y).add(abs(d.z))
     const px = d.x.div(sum), pz = d.z.div(sum)
     // Soft atlas places outer views right on the rim (0..n-1).
