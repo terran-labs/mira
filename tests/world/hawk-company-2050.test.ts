@@ -30,8 +30,8 @@ import { WATER } from './sierraWorlds'
 const HAWK = ALPINE_SKY_CAST.findIndex(k => k.name === 'Red-tailed hawk'), kind = ALPINE_SKY_CAST[HAWK]
 const REPORT = !!process.env.HAWK_REPORT
 const WORLDS = [373048, 894493, 90210]
-/** Looked through in this order for somebody's way past a base, an arch or the monument, until four worlds have one. */
-const BUILT_WORLDS = [...WORLDS, 8526, 4242, 42, 1234, 777, 31337, 2027]
+/** Worlds with something built within a walk of one of its seats: a base in the first three, a ramp in the others. */
+const BUILT_WORLDS = [42, 894493, 7, 373048, 31337]
 /** Metres from everything the world has built that the hawk has to keep. */
 const APART = 3
 const DT = 1 / 60
@@ -180,13 +180,19 @@ const course = (angle: number, speed: number, stop = 8, length = 300) => {
     return { vx: Math.cos(a) * speed, vz: Math.sin(a) * speed }
   }
 }
+/** The same stops and no turns: as far as somebody gets in 300 metres. */
+const straight = (angle: number, speed: number) => {
+  const walk = course(0, speed)
+  return (since: number, walked: number) => { const v = walk(since, walked), go = v.vx || v.vz ? speed : 0; return { ...v, vx: Math.cos(angle) * go, vz: Math.sin(angle) * go } }
+}
 /** A slow walk, Rey's walk, their swim and their run with a key held down (`rey.walkSpeed`, `rey.runSpeed`), metres a second. */
 const SPEEDS = [3.5, 7.5, 8.6, 14]
 /** The way with the most open ground, as somebody on foot would pick. With `past`, the one that goes closest by something built. */
 function openWay({ land, bare, near }: Valley, seat: { x: number; z: number }, make: (angle: number) => ReturnType<typeof course>, past?: { by: number }): number {
+  const turns = past ? 72 : 16
   let best = 0, least = Infinity
-  for (let k = 0; k < 16; k++) {
-    const angle = k * Math.PI / 8, walk = make(angle)
+  for (let k = 0; k < turns; k++) {
+    const angle = k * 2 * Math.PI / turns, walk = make(angle)
     let { x, z } = seat, walked = 0, cost = 0, by = 12, y = bare(x, z)
     while (walked < 300) {
       const v = walk(0, walked)
@@ -236,14 +242,14 @@ describe('the hawk in company', () => {
     let found = 0
     for (const seed of BUILT_WORLDS) {
       const v = valley(seed), past = { by: 12 }
-      let seat = seats(v.round)[0], angle = 0, by = 12
-      for (const one of seats(v.round)) {
-        const a = openWay(v, one, k => course(k, 7.5), past)
-        if (past.by < by) { by = past.by; seat = one; angle = a }
+      let seat = seats(v.round)[0], angle = 0, by = 12, way = course
+      for (const one of seats(v.round)) for (const kind of [course, straight]) {
+        const a = openWay(v, one, k => kind(k, 7.5), past)
+        if (past.by < by) { by = past.by; seat = one; angle = a; way = kind }
       }
       if (by > 8) { say(`\nBUILT ${seed}: nothing stands on a way from any of its ${seats(v.round).length} seats`); continue }
       for (const speed of [3.5, 7.5, 14]) {
-        const trip = outing(v, seat, course(angle, speed), 20)
+        const trip = outing(v, seat, way(angle, speed), 20)
         say(`\nBUILT ${seed} at ${speed} m/s, its guest ${by} m from it: together for ${trip.together.toFixed(0)} m, hawk never nearer than ${trip.near} m, lowest ${trip.lowest.toFixed(1)}, widest gap ${trip.gone.toFixed(0)}, second client apart ${trip.apart}`,
           ...trip.rows.map(r => '  ' + r), ...trip.refused.map(r => '  REFUSED ' + r))
         expect(trip.records.length, `${seed} at ${speed}`).toBeGreaterThan(0)
@@ -251,9 +257,9 @@ describe('the hawk in company', () => {
         expect(trip.near, `${seed} at ${speed}: metres from anything built`).toBeGreaterThanOrEqual(APART)
         expect(trip.apart, `${seed} at ${speed}: one hawk on both screens`).toBeLessThan(.01)
       }
-      if (++found === 4) break
+      found++
     }
-    expect(found, 'worlds with something built on the way').toBe(4)
+    expect(found, 'worlds with something built on the way').toBeGreaterThanOrEqual(4)
   }, 300_000)
 
   it('flies home the same way for both when its guest leaves the game', () => {

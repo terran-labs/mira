@@ -381,9 +381,9 @@ function* layLeg(round: FlightPath, land: HawkLand, e: CreatureEvent, prior: Haw
     depart = k.t
   }
   const first = from.still ? knots.length - 1 : 2
-  const angle = (e.heading ?? 0) * Math.PI / 180, dx = -Math.sin(angle), dz = -Math.cos(angle)
+  const angle = e.heading * Math.PI / 180, dx = -Math.sin(angle), dz = -Math.cos(angle)
   const guest = { x: nearestImage(e.x / 4, a.x, land.size), z: nearestImage(e.z / 4, a.z, land.size) }
-  const far = reach(e.cue)
+  const far = reach(e.cue ?? COMPANY.greet)
   const hang: Way = { x: guest.x + dx * far, z: guest.z + dz * far, y: 0, dx, dz }
   let arrive = e.start, free = knots.length
   if (leaving || gap(off, hang) < 6) {
@@ -663,6 +663,8 @@ export class HawkCompany {
   private building?: Trial
   private restUntil = 0
   private lastWho = -1
+  /** A place with no clear way out of it for company, under trees say. It invites nobody until it sits or hangs elsewhere. */
+  private shut?: Point
   private readonly here = newFlightPose()
   private readonly look = { yaw: 0, weight: 0 }
   private readonly before = { yaw: 0, weight: 0 }
@@ -781,6 +783,8 @@ export class HawkCompany {
     const near = perched && d <= C.near && under <= C.below && under > -C.below
     const called = (perched || hanging) && d <= C.wave && under <= C.waveBelow && under > -C.below
     if (!rey.onFoot || speed > 3 || !called || (this.lastWho === rey.id && t < this.restUntil)) { this.calm = this.tries = 0; return }
+    if (this.shut && gap(this.shut, f) < 2) return
+    this.shut = undefined
     this.inviting = true
     this.calm = near ? this.calm + Math.min(dt, .25) : 0
     if (this.calm < C.patience && !rey.waving) return
@@ -923,7 +927,7 @@ export class HawkCompany {
     const lap = Math.floor(tried / ways.length)
     const join = joins[leaving ? tried : lap]
     // Nothing found in the whole fan: it stays where it is, and goes home by the way it already has.
-    if (tried >= (leaving ? 12 : ways.length * 4)) { this.tries = 0; this.next = t + (Math.hypot(rey.vx ?? 0, rey.vz ?? 0) > C.brisk ? .3 : 1.5) }
+    if (tried >= (leaving ? 12 : ways.length * 4)) { if (!prior) this.shut = { x: a.x, z: a.z }; this.tries = 0; this.next = t + (Math.hypot(rey.vx ?? 0, rey.vz ?? 0) > C.brisk ? .3 : 1.5) }
     if (!join) return
     e.end = join.end
     // As every client will read it, so the leg found is the leg flown.
