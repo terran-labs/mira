@@ -1046,10 +1046,11 @@ export class ReyDrape {
     const brace = p.climb ? .46 * smoothstep(p.climb.time, .12, .72) * (1 - smoothstep(p.climb.time, 1, 1.56)) : 0
     const sweep = bounded(p.sweep ?? 0, -1, 1)
     const grab = bounded(p.grab ?? 0, 0, 1)
-    const press = p.press?.blend ?? 0
-    const arch = lerp(brace + grab * (.24 + .22 * sweep) + .63 * run + (.45 - .17 * run) * this.arc.value + .65 * this.tailRise, .36, press)
+    const arch = brace + grab * (.24 + .22 * sweep) + .63 * run + (.45 - .17 * run) * this.arc.value + .65 * this.tailRise
     // Bury the first ring under the belt and sweep out of the hip
     // before hanging down. The cap must stay inside the suit.
+    const press = p.press?.blend ?? 0
+    const tailArch = lerp(arch, .36, press)
     const rest = Math.max(this.rest, hearth * 0.85) * (1 - press)
     this.spine[0].set(0, -.043 + rest * .058, .115 - rest * .075)
     for (let i = 1; i <= LINKS; i++) {
@@ -1057,7 +1058,7 @@ export class ReyDrape {
       const phase = this.tailPhase - (4.5 + 1.1 * rest) * t
       const sway = reyTailWave.value * (.23 + .44 * t) * Math.sin(phase)
       const yaw = (sway * (1 - .56 * grab) + t * (1.9 * this.tailTurn + .48 * flick - .72 * grab * sweep) - this.rig.pelvis.rotation.y) * (1 - .8 * press)
-      const down = 1.28 - 1.58 * t ** 3 - arch * (1.15 - .55 * t)
+      const down = 1.28 - 1.58 * t ** 3 - tailArch * (1.15 - .55 * t)
         + .15 * t * Math.cos(phase) - .24 * Math.abs(flick) * t
       const back = Math.cos(down)
       const link = this.spine[i].set(back * Math.sin(yaw), -Math.sin(down), back * Math.cos(yaw))
