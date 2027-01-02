@@ -1,4 +1,4 @@
-import type * as THREE from 'three/webgpu'
+import * as THREE from 'three/webgpu'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
 import { defineParam } from '../../../../shared/params'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
@@ -157,7 +157,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   const guards = guardResidents(game, residents, data.size, mobile, looks)
   const drawOrder = residents.slice() // Guards index the original array by actor.
   markStaticCurveTree(top)
-  let disposed = false, last = 0, shown = NaN
+  let disposed = false, last = 0, shown = NaN, covered = false
   function* warm(): Iterable<THREE.Mesh> {
     if (disposed) return
     yield* batch.warmMeshes(camera)
@@ -191,6 +191,8 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     }
     const range = faunaRange.value
     top.visible = range > 0
+    // Metres of an animal to a pixel, a metre from the eye: a feeler is three millimetres thick.
+    const pixel = 2 / ((camera.projectionMatrix?.elements[5] || 1) * (game.renderer?.domElement?.height || 900))
     if (!frozen) for (let i = 0; i < families.length; i++) {
       const { member, model, frame, moths, visitor } = families[i]
       notice(frame, visitor, vehicles, data.size, shown, dt, room)
@@ -201,6 +203,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
         const p = wing.pose
         wing.root.position.set(p.x, p.y, p.z)
         wing.root.rotation.set(p.bank, p.yaw, 0, 'YXZ')
+        p.wings.far = THREE.MathUtils.smoothstep(Math.sqrt(wing.root.userData.distance ?? 0) * pixel, .005, .01)
         wing.model.pose(p.wings)
       }
     }
@@ -211,6 +214,10 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       root.visible = range > 0 && d < Math.max((mobile ? 85 : 145) * range * (moth ? .36 : 1), moth ? 0 : firstSight) ** 2
     }
     volcanicLevels(drawOrder, mobile, range, faunaDetail.value)
+    // Under the cover, and in the first frame after it, the camera may not have come to them yet: the near shells are ready (#2119).
+    const cover = game.worldInView === false
+    if (cover || covered) for (const { root } of families) root.userData.level = 0
+    covered = cover
     if (top.visible) for (const family of families) {
       if (family.root.visible) family.light(dt)
       for (const wing of family.moths) if (wing.root.visible) wing.light(dt)

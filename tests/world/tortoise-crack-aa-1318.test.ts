@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { float } from 'three/tsl'
+import { float, vec3 } from 'three/tsl'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { joint, randomStream, type Coat } from '../../src/world/creatures/worldFauna/sculpt'
 import { basaltTortoise, cinderMoth, volcanicMaterials } from '../../src/world/creatures/volcanicFauna/models'
-import { seamLight } from '../../src/world/creatures/volcanicFauna/models/parts'
+import { seamLight, seamPaint } from '../../src/world/creatures/volcanicFauna/models/parts'
 import { pillowBasalt, PLATE_U } from '../../src/world/creatures/volcanicFauna/models/pillowBasalt'
 import { buildStages, countVertexBuffers, shaderScopeErrors } from '../lib/shaderScope'
 import { sumOf } from '../lib/shaderSum'
@@ -102,6 +102,20 @@ describe('lava tortoise shell crack AA and emissive pre-filtering (#1318)', () =
     // The moth's comb is sculpted in millimetres. Even a short shaft
     // passes through this positive U range before its tip.
     expect(at(100,.03)).toBeCloseTo(.74)
+  })
+
+  // By day the painted lip was hit by one pixel and missed by the next (#2119).
+  it('gives a distant pixel on a seam one colour, whether it hits the painted lip or not', () => {
+    const hot = [.92,.2,.02], cold = [.04,.034,.037], width = .005
+    const at = (paint: number[],pixel: number,d: number) =>
+      sumOf(seamPaint(vec3(...paint as [number,number,number]),float(pixel)),new Map([['uv',[PLATE_U+d,width]]]))
+    for (const pixel of [.02,.03]) for (const d of [0,pixel*.5]) {
+      const hit = at(hot,pixel,d), missed = at(cold,pixel,d)
+      hit.forEach((v,i)=>expect(v).toBeCloseTo(missed[i],2))
+      expect(missed[0]).toBeGreaterThan(2*cold[0])
+    }
+    expect(at(hot,.004,0)).toEqual(hot)
+    expect(at(cold,.03,.3)[0]).toBeCloseTo(cold[0],3)
   })
 
   it('compiles the coat in WGSL and GLSL', () => {

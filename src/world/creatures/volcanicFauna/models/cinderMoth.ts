@@ -15,6 +15,8 @@ export interface MothPose {
   /** The same sweep a little earlier, sampled from the family clock. */
   feelerTips?: number
   glow: number
+  /** 0 near by, 1 where a feeler is far thinner than a pixel. It would come and go in dots, so it draws in to nothing on the way. */
+  far?: number
 }
 
 const V = T.Vector3
@@ -143,6 +145,7 @@ export function cinderMoth(ctx: Coat, root: T.Group, variant = 0) {
 
 export function* cinderMothSteps(ctx: Coat, root: T.Group, variant = 0) {
   const thorax = joint(root,'Thorax')
+  thorax.userData.moth = true // for the coat (volcanicMaterials)
   const abdomen = joint(thorax,'Abdomen',-.012)
   const head = joint(thorax,'Face',.024,.003)
   const eyes = joint(head,'Eyes',.006,.001)
@@ -287,6 +290,7 @@ export function* cinderMothSteps(ctx: Coat, root: T.Group, variant = 0) {
         // trailing angle, including the small flick on each wing reversal.
         const lag = (p.feelerTips ?? p.feelers)-p.feelers+.012*sweep-.048*beat
         base.rotation.set(0,side*.24*twitch,.28*twitch)
+        base.scale.setScalar(1-.999*(p.far ?? 0))
         tip.rotation.set(0,side*.24*lag,.28*lag)
       }
     },
