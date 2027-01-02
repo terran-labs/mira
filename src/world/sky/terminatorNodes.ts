@@ -16,7 +16,7 @@
  */
 import { DirectionalLight, DirectionalLightNode, HemisphereLight, HemisphereLightNode, Matrix3, type Matrix4, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, Node as ThreeNode, Vector3, Vector4, type Node, type NodeBuilder } from 'three/webgpu'
 import {
-  Fn, If, abs, acos, cameraViewMatrix, normalize, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, nodeObject, normalView, positionViewDirection, positionWorld, renderGroup, select, sin,
+  Fn, If, abs, acos, cameraViewMatrix, normalize, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, nodeObject, normalView, normalWorld, positionViewDirection, positionWorld, renderGroup, select, sin,
   smoothstep, sqrt, uniform, uniformArray, vec2, vec3, vec4, length,
 } from 'three/tsl'
 import { MOON_RISE } from './skyMath'
@@ -605,7 +605,7 @@ class TerminatorSunLightNode extends DirectionalLightNode {
  * The sky's light, dimmed to each place's own share of it. The share goes onto the lighting
  * context's occlusion, which three multiplies into every indirect term when the lights are
  * summed: this light, and the sky's reflection with it, so a sea in the planet's night does not
- * mirror the camera's day. With the gate off the share is 1 and it is three's HemisphereLight.
+ * mirror the camera's day. With the gate off the share is 1.
  */
 export class TerminatorSkyLight extends HemisphereLight {
   /** Whether hills shade this light. Environment.ts multiplies its colour by landSkylightHere; the node below does the same for the light from below. */
@@ -628,12 +628,14 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     })
   }
   override setup(builder: NodeBuilder) {
-    const self = this as unknown as { groundColorNode: N; light: TerminatorSkyLight | null }, whole = self.groundColorNode
-    // Three writes the ground's colour into its own uniform, so the share goes on only while the light is set up (#1842).
-    if (self.light?.land) self.groundColorNode = whole.mul(landGroundlightHere)
-    ;(HemisphereLightNode.prototype.setup as unknown as (this: unknown, builder: NodeBuilder) => void).call(this, builder)
-    self.groundColorNode = whole
-    const { ambientOcclusion: occlusion, irradiance } = builder.context as { ambientOcclusion?: N; irradiance?: N }
+    // SkyEnvironmentMap already supplies the reflection. Since r188 the base
+    // setup also reflects the hemisphere, even at zero map strength (#1897).
+    // Keep its diffuse blend and the inherited colour updates only, applying land groundlight share (#1842).
+    const { ambientOcclusion: occlusion, irradiance } = builder.context as { ambientOcclusion?: N; irradiance: N }
+    const { colorNode, groundColorNode, light } = this as unknown as { colorNode: Node<'vec3'>; groundColorNode: Node<'vec3'>; light: TerminatorSkyLight | null }
+    const skyWeight = normalWorld.dot(this.lightDirectionNode as Node<'vec3'>).mul(0.5).add(0.5)
+    const ground = light?.land ? (groundColorNode.mul(landGroundlightHere) as unknown as Node<'vec3'>) : groundColorNode
+    irradiance.addAssign(mix(ground, colorNode, skyWeight))
     if (!occlusion) return undefined as never
     // The place's share of the sky light, and inside a cave its sky access (#715): both are on the
     // occlusion, which three multiplies into the sky light and the sky reflection alike. three also multiplies
@@ -644,7 +646,7 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     // So is the dim-light rule (#1156), and with it the night's minimum light for what stands on the ground.
     if (followsDimLight(builder.material)) {
       const land = (this as unknown as { light: TerminatorSkyLight | null }).light?.land
-      const least = irradiance && builder.material ? dimMinimumLight(builder.material, land ? landSkylightHere : null, land ? landSunlightHere : null) : null
+      const least = builder.material ? dimMinimumLight(builder.material, land ? landSkylightHere : null, land ? landSunlightHere : null) : null
       if (least) irradiance.addAssign(least)
       occlusion.mulAssign(dimGainHere(builder))
     }

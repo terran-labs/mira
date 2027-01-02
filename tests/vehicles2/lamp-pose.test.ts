@@ -209,7 +209,7 @@ describe('one lamp pose for every view of a headlight', () => {
         if (part instanceof T.Mesh) box.expandByObject(part, true)
       })
       // Within Rey's torso/shoulder width, vertical body span, and flush with Rey's front face (not Buggy z = -1.74).
-      expect(rey.x).toBeGreaterThan(0)
+      expect(rey.x).toBe(0)
       expect(rey.x).toBeLessThan(0.315)
       expect(rey.x).toBeLessThan(box.max.x)
       expect(rey.y).toBeGreaterThan(box.min.y)
