@@ -280,10 +280,10 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
   const m = (texture(emptyMap()) as N).sample(vec2(positionWorld.x, positionWorld.z).mul(haze.bankInvSize).add(0.5)).level(float(0))
   haze.bankMaps.push(m)
   // Per-instance colour * CONE_GAIN and inverse cone-normal length (1/sqrt(1+eye.w^2)) are constant across the cone: evaluate once per vertex.
-  // positionLocal includes the instance transform. Sweep the cone across
-  // the strip in the vehicle's right direction, retaining the soft radial rim.
+  // The cylinder normals keep the angle around the rim even at the collapsed
+  // end. Stretch each cross section into an ellipse, starting with a line.
   const bar = attribute('lampBar', 'vec3')
-  material.positionNode = positionLocal.add(bar.mul(clamp(normalGeometry.x.mul(8), -1, 1)))
+  material.positionNode = positionLocal.add(bar.mul(normalGeometry.x))
   const eye = attribute('lampEye', 'vec4')
   const water = attribute('lampWater', 'vec4') as N
   // Under water the shaft is its own, much dimmer control (#732); in air the beam is as tuned.
@@ -293,6 +293,7 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
   // A tenth of the light survives each clarity length of water (water.clarity), out to the eye.
   const absorbPerMetre = uniform(0.15).onRenderUpdate(() => 2.3 / Math.max(1, waterClarity.value))
   const coneMetres = colourIn.w.toVarying('vConeMetres')
+  const strip = vec3(normalGeometry.xy, bar.length().div(max(colourIn.w, .001))).toVarying('vLampStrip')
   // The cone's colour is applied here once (coneColour; #728). Where the froxel volume draws a dry
   // lamp's beam, that lamp's cone carries only the rest of it, weighted on the CPU per lamp
   // (writeVehicleCones, coneHandoff): a submerged lamp's cone stays whole (#732).
@@ -321,8 +322,18 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
       // depth buffer, and fog-bank map, skipping all of them on grazing rims and faded cone ends.
       const along = clamp(positionGeometry.z.negate(), 0, 1).toVar() as N
       const radial = positionGeometry.xy.mul(inverseSqrt(max(dot(positionGeometry.xy, positionGeometry.xy), float(1e-12)))).toVar()
-      const surfaceNormal = vec3(radial, eye.w).mul(vCone.w)
-      const toEye = eye.xyz.sub(positionGeometry).mul(vec3(eye.w, eye.w, 1))
+      const surfaceNormal = vec3(radial, eye.w).mul(vCone.w).toVar()
+      const toEye = eye.xyz.sub(positionGeometry).mul(vec3(eye.w, eye.w, 1)).toVar()
+      If(strip.z.greaterThan(0), () => {
+        // Account for the extra horizontal radius in the normal and view
+        // vector. A circular cone's normal lights the two ends like bulbs.
+        radial.assign(normalize(strip.xy))
+        const radius = max(along.mul(eye.w), 1e-6)
+        const nx = radial.x.mul(radius.div(radius.add(strip.z)))
+        const slope = eye.w.mul(nx.mul(radial.x).add(radial.y.mul(radial.y)))
+        surfaceNormal.assign(normalize(vec3(nx, radial.y, slope)))
+        toEye.x.subAssign(strip.x.mul(strip.z))
+      })
       const facing = abs(dot(surfaceNormal, normalize(toEye))).toVar() as N
       const up = float(0).toVar()
       // Lower 40% of cone (radial.y <= -0.2) has up == 0: skip Hermite.

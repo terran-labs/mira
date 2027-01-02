@@ -56,6 +56,19 @@ const saved = [P.postBeamSum, P.postFroxelFog, P.postFroxelSun, P.postFroxelSlic
 afterEach(() => { for (const [id, value] of saved) params.set(id, value); updateCurve(new THREE.Vector3(), 0); cameraInWater.value = 0; vi.restoreAllMocks() })
 
 describe('the sum of one beam (#860)', () => {
+  it('keeps the middle of a truck strip lit at a front three-quarter angle (#2036)', () => {
+    const eye: V = [4, 2.7, 3.7]
+    const bar = new THREE.Vector3(0, 0, 1)
+    const lamp = { ...place([0, 1.05, 0], eye), bar, soft: 0.04 + bar.lengthSq() / 3 }
+    const glow = (z: number) => {
+      const ray = toward(eye, [.5, 1.05 - .5 * Math.tan(PITCH), z])
+      return beamAlong(lamp, ...ray, ground(eye, ray))
+    }
+    const edge = Math.max(glow(-1), glow(1))
+    expect(edge).toBeGreaterThan(0)
+    for (const z of [-.5, 0, .5]) expect(glow(z)).toBeGreaterThan(edge * .5)
+  })
+
   it('is the light found by walking the line of sight', () => {
     for (const x of [0.5, 1, 2, 4, 8, 14]) expect(Math.abs(seen(SIDE, [x, 0.6, 0]) - stepped(SIDE, [x, 0.6, 0]))).toBeLessThan(0.05 * peak)
     for (const degrees of [5, 10, 20, 30]) expect(Math.abs(seen(ONCOMING, off(degrees)) - stepped(ONCOMING, off(degrees)))).toBeLessThan(0.05 * peak)
