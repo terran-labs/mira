@@ -2,6 +2,24 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Friday 1 January 2027 (7:09 to 7:17 PM PST): 9-Point Velocity and QA Operating Standard
+
+**Decided** by the owner across the evening ops review (7:09 to 7:17 PM PST): adopt a 9-point operating standard to eliminate queue bottlenecks, cut wasted compute, speed up the playtest feedback loop, and institutionalize daily continuous improvement without weakening player invariants.
+
+1. **Merge-queue batch full suites (Wave 1):** Low/medium-risk PRs (UI, copy, styling, single-module graphics/FX/tools) graduate to `ready-to-merge` on `npm run typecheck`, `npm run check:rules`, affected focused tests, and verified visual proof when visually relevant, relying on the beta train's single combined full 18,000-test suite (bisecting only if red). Individual pre-merge full suites remain required only for high-risk shared-core, physics, networking/server, or worldgen changes.
+2. **Auto-supersede stale waiting jobs (Wave 1 + Wave 2):** `tools/nexus/nexus-queue.py add` automatically drops any unstarted waiting job on the exact same branch, job kind (`run`, `suite`, `capture`, `film`), and matching tag/script from an older commit, while never dropping `--base` baseline jobs, running jobs, quiet/alone/night scheduled slots, or jobs queued with `--keep-older`.
+3. **Unlock M5 Max throughput (Wave 1):** Use M5 Max proactively for portable full suites whenever it is unpaused (`draining: false`) and above the `>= 130 GB` free disk floor.
+4. **Fast-track suite speedup and slow-test pruning (Wave 1):** Continuously drive full-suite runtime toward `< 5 min` by pruning non-invariant and tuning tests and requiring justification for any blocking test taking `> 10 s`.
+5. **Raise non-quiet parallelism on 32-core Nexus (Wave 2):** Raise concurrent lightweight focused `run` slots in `tools/nexus/nexus-queue.py` to 4 to 6 parallel runs (up to 4 fast-lane and 6 combined across ordinary and fast lanes) alongside captures whenever no quiet timing slot or quiet browser gate is active, preserving load and memory safety guards.
+6. **Narrow full-queue freezes strictly to quiet timing and the ~20-minute browser gate (Wave 2):** Full-queue `away:true` holds apply strictly during frame-time/FPS quiet timing measurements and the ~20-minute 10-browser release gate, never freezing ordinary work for 60 to 90 minutes during non-timing build, smoke, or prep steps.
+7. **Shared per-release baseline capture cache and logic-only capture exemption (Wave 2):** Pure logic, net, tooling, and test-only PRs skip browser captures; rendering and UI builders reuse shared per-release cached `origin/beta` baseline captures when available instead of re-capturing identical `"before"` scenes in every thread.
+8. **Co-pilot rolling local Tailscale previews (7:15 PM PST standing order):** Roll the owner's local Tailscale playtest preview (`mira-live`) forward frequently as features compile and become playable without waiting hours for full unit test suites. In playtest feedback replies, the Coordinator and agents must explicitly flag when an area already has built, in-progress, or planned improvements not yet in the owner's current preview build.
+9. **Daily 6:30 AM PST ops retrospective and Kaizen Question Card (7:09 PM PST standing order):** Run a recurring daily 6:30 AM PST schedule (`Mira Daily Morning Ops Retrospective & Kaizen Card`) that audits the prior 24 hours and leaves one multi-select owner Question Card with recommended continuous improvements, never editing standing rules without explicit owner approval.
+
+**Why.** Individual pre-merge full suites on low-risk PRs, redundant stale waiting jobs, narrow 2-slot fast-lane caps, broad 60 to 90 minute queue freezes, repeated baseline captures, and waiting hours for full suites before refreshing `mira-live` were burning queue latency without adding player-facing safety.
+
+**What it changes.** Updates `AGENTS.md`, `ops/PROTOCOL.md` (sections 4, 5, 6, 8, and new section 9), `ops/RELEASE.md`, `tools/nexus/nexus-queue.py`, `tools/nexus/nexus-lanes.sh`, `tools/nexus/nexus-queue.test.py`, and `tools/run-tool-tests.mjs`.
+
 ## Thursday 31 December 2026 at 5:24 PM PST. Cyber and the Class-A model budget (#1833)
 
 The owner approved Cyber alongside Omega under #1025. Meshopt GLBs may cost up to 250 KiB gzip and 400 KiB raw each. The fleet keeps its 1.2 MiB aggregate limit. Ask first with reasons for any higher ceiling. The owner puts rendering cost, triangle counts and draw calls ahead of file size. Keep discrete LODs and load only under cover, never on first load or in the lobby.

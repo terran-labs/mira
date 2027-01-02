@@ -9,9 +9,12 @@
   add rest <commit>
         prints the job id. `add --by <thread id> ...` records which Vorteo thread queued it, so that its result
         can find its way back. The commit must already be on Nexus (nexus-fetch.sh). A suite, capture,
-        film or run replaces an older waiting one of the same branch and name; on a branch that came only in a
-        bundle, one of the same thread. `add --base ...` says that an
-        older commit is meant, the "before" of a comparison, so the job is never skipped as stale. An issue may
+        film or run auto-supersedes any unstarted waiting job on the exact same branch, kind and tag/script from
+        an older commit (never dropping --base baselines, running jobs, quiet/alone/night scheduled slots, or jobs
+        queued with --keep-older). On a branch that came only in a bundle, only jobs of the same thread are
+        superseded. `add --base ...` says that an older commit is meant, the "before" of a comparison, so the job
+        is never skipped as stale or auto-superseded. `add --keep-older ...` opts out of auto-superseding older
+        waiting jobs (and protects the queued job from being auto-superseded later). An issue may
         have 8 jobs waiting, short runs not counted: put several captures into one job. `add --here ...` keeps a
         capture or a run on Nexus; otherwise another Mac may take it (nexus-away.py) and send the result back here.
         A run can go only when it is typechecks and named tests, joined with && and nothing else. `add --away` is
@@ -83,7 +86,9 @@ holds the line and since when. The fast lane is the other exception: a `run`
 that asks for 900 s or less (--limit, default 900) may start while the cores are busy, as long as the load is at or
 below its limit and no cost run is waiting for the box. There it is held to 300 s, and one that needs longer goes
 back to its place in the line. Join your checks with && in one job, as long as the whole stays under 300 s: each job
-sets up its own worktree, and the lane takes two jobs at a time. A run that starts several programs side by side, with
+sets up its own worktree, and non-quiet focused runs scale to 4 to 6 in parallel (up to 4 in the fast lane and 6
+combined across ordinary + fast lanes) alongside captures whenever no quiet timing slot or release quiet hold is active,
+subject to load and memory safety guards. A run that starts several programs side by side, with
 a lone & in its command or in a shell script it calls, does not enter: it holds too much memory.
 One file per job moves through ~/mira-queue/waiting, running and done. The result of job X is
 ~/mira-queue/results/X.txt (the last lines) and X.tgz (everything it kept, for one transfer to the host)."""
@@ -110,7 +115,7 @@ SCRIPT = {'suite': 'nexus-suite.sh', 'capture': 'nexus-capture.sh', 'film': 'nex
 # Four captures: measured on 23 December 2026 (nexus-ladder.mjs) at Cinematic, 1920 x 1080. One or two run at 60
 # frames a second, four at 47 to 57 with pictures no further apart than two single captures are. At six the game
 # starts to lower its own quality, which would change what a capture shows. Four already fill the GPU.
-MOST = {'suite': 1, 'capture': 4, 'film': 1, 'run': 4, 'rest': 1, 'cost': 1}
+MOST = {'suite': 1, 'capture': 4, 'film': 1, 'run': int(os.environ.get('NEXUS_RUN_SLOTS') or 6), 'rest': 1, 'cost': 1}
 CORES = {'suite': 5, 'capture': 2, 'film': 3, 'run': 2, 'fast': 2, 'rest': 3, 'cost': 2}
 # A run, measured on 24 December 2026 from 15:36 to 16:11, the whole process tree every three seconds, at a load of 36
 # to 57: 29 in the fast lane held 2.2 GiB in the middle and 3.6 at most, leaving out one that starts several programs at
@@ -131,10 +136,9 @@ BESIDE_FILM = 2  # captures beside a film
 # none took over 300 s, so that is who may enter. The lane holds each to FAST_LIMIT_S itself: one that is still
 # going then goes back to its place in the ordinary line, with its own limit, and does not enter again.
 # It keeps to the load limit below, gives way to a frame cost run, and its test runs use four workers.
-# Two at once since the evening of 24 December 2026: in the half hour from 15:00 that day 100 short runs came, the one
-# slot was busy 96 percent of the time and took 47 of them, and 31 waited. The second one starts only while the load is
-# at or below the number of cores: above that the machine has more to do than it can, and it is not ours alone.
-FAST_SLOTS = int(os.environ.get('NEXUS_FAST_SLOTS') or 2)
+# Up to 4 parallel focused fast-lane runs (and 6 combined with the ordinary line) while the load is at or below the
+# core count and no quiet timing slot or release quiet hold is active; above the core count, throttles back to 1.
+FAST_SLOTS = int(os.environ.get('NEXUS_FAST_SLOTS') or 4)
 FAST_MORE_LOAD = os.cpu_count()
 FAST_ASKS_S = 900
 FAST_LIMIT_S = float(os.environ.get('NEXUS_FAST_LIMIT_S') or 300)
@@ -543,7 +547,43 @@ def needs_of(job, said):
     return sorted({*(said or ()), *named} - {i for i in named if not there(i) and not comes(i)})
 
 
-def add(kind, args, by=None, base=False, here=False, away=False, night=False, lone=False, replaces=None, needs=None):
+def is_quiet_slot(job):
+    """Whether a job holds or waits for a quiet/exclusive or scheduled overnight slot."""
+    return alone(job) or bool(job.get('night')) or for_night(job) or waits_for_night(job)
+
+
+def same_tag_or_script(job, old):
+    """Whether two waiting jobs of the same kind and branch target the same tag or script."""
+    old_name, new_name = old.get('name', ''), job.get('name', '')
+    if old_name == new_name:
+        return True
+    if old['args'][0] == job['args'][0]:
+        return False
+    old_tag, new_tag = VERSION.sub('', old_name), VERSION.sub('', new_name)
+    if old_tag and old_tag == new_tag:
+        return True
+    return job['type'] in ('capture', 'film', 'run') and old['args'][-1] == job['args'][-1]
+
+
+def can_supersede(job, old, keep_older=False, base=False):
+    """Whether queueing `job` should auto-supersede unstarted waiting job `old`.
+    Never drops --base baselines, quiet/scheduled slots, or jobs opted out with --keep-older."""
+    if keep_older or base or old.get('keep_older') or is_base(old) or is_quiet_slot(old):
+        return False
+    if job['type'] not in ('capture', 'film', 'run', 'suite') or old.get('type') != job['type']:
+        return False
+    if not job.get('branch') or old.get('branch') != job['branch'] or not one_owner(job, old):
+        return False
+    if not same_tag_or_script(job, old):
+        return False
+    old_commit, new_commit = old['args'][0], job['args'][0]
+    if old_commit != new_commit:
+        if subprocess.run(['git', '-C', str(HOME / 'mira'), 'merge-base', '--is-ancestor', new_commit, old_commit], capture_output=True).returncode == 0:
+            return False
+    return True
+
+
+def add(kind, args, by=None, base=False, here=False, away=False, night=False, lone=False, replaces=None, needs=None, keep_older=False):
     commits = 2 if kind == 'cost' else 1
     if kind not in SCRIPT or len(args) < commits:
         sys.exit(__doc__)
@@ -574,7 +614,7 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, lo
     while any((d / f'{jid}.json').exists() for d in (WAITING, RUNNING, DONE)):
         n += 1
         jid = re.sub(r'(~\d+)?$', f'~{n}', jid, count=1)
-    job = describe({'id': jid, 'kind': 'v2', 'type': kind, 'args': args, 'added': time.time(), 'by': by, **({'base': True} if base else {}), **({'here': True} if here else {}), **({'away': True} if away else {}), **({'night': True} if night else {}), **({'alone': True} if lone else {})})
+    job = describe({'id': jid, 'kind': 'v2', 'type': kind, 'args': args, 'added': time.time(), 'by': by, **({'base': True} if base else {}), **({'here': True} if here else {}), **({'away': True} if away else {}), **({'night': True} if night else {}), **({'alone': True} if lone else {}), **({'keep_older': True} if keep_older else {})})
     job['needs'] = needs_of(job, needs)
     if away and (here or not may_be_lent(job)):
         sys.exit('--away is for one capture that another Mac can make, so nothing was added. It cannot go with --here, with something that measures time, or with a path that only this machine has')
@@ -585,7 +625,7 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, lo
         take_place(job, old)
     if lone and kind != 'cost' and not operators(job):
         tonight = night_hours()[0] if night_left() else time.time()
-        others = [j for d in (WAITING, RUNNING) for j in jobs(d) if not (j['id'] == replaces or d == WAITING and (j.get('type'), j.get('name')) == (kind, job['name']) and (j['args'] == args or job['branch'] and j.get('branch') == job['branch']))]
+        others = [j for d in (WAITING, RUNNING) for j in jobs(d) if not (j['id'] == replaces or d == WAITING and (j.get('type'), j.get('name')) == (kind, job['name']) and j['args'] == args)]
         others = [j for j in others + [j for j in ended(DAY_S / 2) if j.get('started', 0) >= tonight] if j.get('alone') and j['type'] != 'cost' and not operators(j)]
         if len(others) >= ALONE_MOST:
             sys.exit(f"{others[0]['id']} has the place of this night, and there is one job a night with --alone, so nothing was added. It can go in with --night, beside other jobs, or with --alone once this night has ended, or the coordinator allows one more: then add it with NEXUS_ALONE_MOST={len(others) + 1} in front")
@@ -593,11 +633,9 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, lo
     for old in jobs(WAITING):
         if old['id'] == replaces and old['args'] != args:
             continue
-        if old.get('type') != kind or not old.get('name', '') == job['name']:
-            continue
-        if old['args'] == args:
-            more = {word: True for word, on in (('here', here), ('away', away), ('night', night), ('alone', lone)) if on and not old.get(word)}
-            said = f", from now on with --{next(iter(more))}" if more else ''
+        if old.get('type') == kind and old.get('name', '') == job['name'] and old['args'] == args:
+            more = {word: True for word, on in (('here', here), ('away', away), ('night', night), ('alone', lone), ('keep_older', keep_older)) if on and not old.get(word)}
+            said = f", from now on with --{next(iter(more)).replace('_', '-')}" if more else ''
             if by in listed('operator') and old.get('by') not in listed('operator') and not old.get('fresh'):
                 more['fresh'] = True  # the release will read this one, whoever added it: no kept checkout
             # Where it may be made is news about the same job, unless it starts at this very moment.
@@ -606,7 +644,7 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, lo
                 continue  # it started just now, in whatever checkout it got: the release gets one of its own
             print(f"the same job {'is waiting' if waits else 'has started'} already: {old['id']}{said if waits else ''}", file=sys.stderr)
             return print(old['id'])
-        if kind in ('capture', 'film', 'run', 'suite') and job['branch'] and old.get('branch') == job['branch'] and one_owner(job, old):
+        if can_supersede(job, old, keep_older=keep_older, base=base):
             older.append(old)
     # The cap. A short run does not count and is not refused: the fast lane takes it past the captures anyway.
     if (job['issues'] or job['branch']) and not may_be_fast(job) and rank(job, set())[1] != 'release':
@@ -1328,6 +1366,14 @@ def say_release_waits(jid):
     sys.exit(3)
 
 
+def fast_slots_now(load):
+    """Concurrent fast-lane focused `run` slots permitted at `load`: up to FAST_SLOTS while load <= cores,
+    falling back to at most 1 above cores and 0 above LOAD_LIMIT."""
+    if load > LOAD_LIMIT:
+        return 0
+    return FAST_SLOTS if load <= FAST_MORE_LOAD else min(FAST_SLOTS, 1)
+
+
 def room(kind, live, fresh, box, memory, film=False):
     """'yes' when one more job of this kind fits now beside the kinds in `live`, 'enough' when there are as many
     of its kind as may run together, 'full' when the box has too little left. `fresh` are those started so
@@ -1341,7 +1387,8 @@ def room(kind, live, fresh, box, memory, film=False):
     if kind == 'film' and (n('capture') > BESIDE_FILM or box.gpu >= 40):
         return 'enough'
     most = min(captures, BESIDE_FILM) if kind == 'capture' and (film or n('film')) else captures if kind == 'capture' else MOST[kind]
-    if n(kind) >= most:
+    active = n('run') + n('fast') if kind == 'run' else n(kind)
+    if active >= most:
         return 'enough'
     if sum(GIB[k] for k in live) + GIB[kind] > memory:
         return 'full'
@@ -1636,7 +1683,8 @@ def work(hours, memory):
                     fits = room(kind, kinds, fresh, box, memory, film)
                     if kind == 'film' and fits != 'yes' and (job.get('first') or job.get('next')):
                         film = True
-                    if fits == 'full' and rank(job, accept)[0][0] == 0 and kinds.count(kind) < MOST[kind]:
+                    active_kind = kinds.count('run') + kinds.count('fast') if kind == 'run' else kinds.count(kind)
+                    if fits == 'full' and rank(job, accept)[0][0] == 0 and active_kind < MOST[kind]:
                         fits = 'yes'  # a release does not wait for idle cores
                     if fits == 'full' and time.time() - job['added'] > 600:
                         held = kind != 'run'  # it has waited long enough: only a `run` slips in front of it now
@@ -1656,12 +1704,14 @@ def work(hours, memory):
                 if alone(job):
                     break
             # The fast lane, after the ordinary line had its turn. `line` is the whole line: `order` is empty while the
-            # gate holds. Nothing starts here while a cost run runs or waits for the box to empty.
-            if not cost_next and 'cost' not in kinds and load_now() <= LOAD_LIMIT:
+            # gate holds. Nothing starts here while a cost run runs or waits for the box to empty, or during a release quiet hold.
+            fast_cap = fast_slots_now(load_now())
+            run_cap = max(MOST['run'], fast_cap)
+            if not cost_next and 'cost' not in kinds and not quiet and fast_cap > 0:
                 for job in line:
                     if (short or nexus_space.stops(kinds)) and not job.get('space'):
                         continue
-                    if kinds.count('fast') >= (FAST_SLOTS if load_now() <= FAST_MORE_LOAD else min(FAST_SLOTS, 1)) or sum(GIB[k] for k in kinds) + GIB['fast'] > memory:
+                    if kinds.count('fast') >= fast_cap or kinds.count('run') + kinds.count('fast') >= run_cap or sum(GIB[k] for k in kinds) + GIB['fast'] > memory:
                         break
                     if may_be_fast(job):
                         start(job, accept, kinds, fresh, fast=True)
@@ -1676,124 +1726,130 @@ def work(hours, memory):
         GATE.unlink(missing_ok=True)  # the next worker writes its own
 
 
-for folder in (WAITING, RUNNING, DONE, RESULTS):
-    folder.mkdir(parents=True, exist_ok=True)
-what, rest = (sys.argv[1] if len(sys.argv) > 1 else ''), sys.argv[2:]
-who = rest[1] if what in ('drop', 'next') and rest[:1] == ['--by'] and len(rest) > 2 else None
-if who:
-    rest = rest[2:]
-if what in ('wait', 'drop', 'first', 'next', 'release', 'returned', 'lend', 'lent', 'beat') and rest and not PLAIN.fullmatch(rest[0]):
-    sys.exit(f'{rest[0]!r} is not the id of a job or the name of a machine')
-if what == 'add' and rest:
-    by, said, replaces, needs = None, set(), None, None
-    while len(rest) > 2 and rest[0] in ('--by', '--base', '--here', '--away', '--night', '--alone', '--replaces', '--needs'):  # before the kind of job, so a job's own arguments are never read
-        if rest[0] == '--by':
-            by, rest = rest[1], rest[2:]
-        elif rest[0] == '--replaces':
-            replaces, rest = rest[1], rest[2:]
-            if not PLAIN.fullmatch(replaces):
-                sys.exit(f'{replaces!r} is not the id of a job')
-        elif rest[0] == '--needs':
-            needs, rest = (needs or []) + ([] if rest[1] == 'none' else [i.removesuffix('.tgz') for i in rest[1].split(',')]), rest[2:]
-            if not all(re.fullmatch(nexus_keep.RESULT, i) for i in needs):
-                sys.exit(f"--needs takes the ids of jobs with commas between them, or none, and not {' '.join(needs)}")
-        else:
-            said.add(rest[0])
-            rest = rest[1:]
-    if not by:
-        print('no --by <thread id>: nobody can be told when this job ends', file=sys.stderr)
-    with nexus_keep.locked():  # no archive loses its pictures between the look at what this job needs and the moment it stands in the line
-        add(rest[0], rest[1:], by=by, base='--base' in said, here='--here' in said, away='--away' in said, night='--night' in said, lone='--alone' in said, replaces=replaces, needs=needs)
-elif what == 'list':
-    show()
-elif what == 'ended' and (not rest or rest[0] == '--since' and len(rest) == 2 and rest[1].isdigit()):
-    tell_ended(int(rest[1]) if rest else None)
-elif what == 'stale':
-    stale(rest[0] if rest else None)
-elif what == 'wait' and rest:
-    if not all(PLAIN.fullmatch(i) for i in rest):
-        sys.exit(f'one of these is not the id of a job: {" ".join(rest)}')
-    wait(list(dict.fromkeys(rest)))
-elif what == 'drop' and rest:
-    job = waiting_job(rest[0])
-    try:  # as a replaced one goes: it leaves a result, so whoever added it can find out
-        os.rename(WAITING / f'{rest[0]}.json', RUNNING / f'{rest[0]}.json')
-    except FileNotFoundError:
-        waiting_job(rest[0])  # it has just started, and this says so and ends
-    finish(job, None, 'dropped', f"NEXUS DROPPED {rest[0]}: withdrawn before it started, {'because ' + ' '.join(rest[1:]) if rest[1:] else 'no reason given'}", who)
-    print(f'{rest[0]} withdrawn')
-elif what in ('first', 'next') and rest:
-    job = waiting_job(rest[0])
-    if what == 'first' and job.get('by') not in listed('operator'):  # on 24 December 2026 ten lanes had marked their own work so
-        sys.exit(f"`first` is for the release operator's jobs, and {rest[0]} was added {'by ' + job['by'] if job.get('by') else 'without --by'}. Nothing was changed.\n"
-                 f'To go right behind the release, on the coordinator\'s word: python3 ~/mira-runner/nexus-queue.py next --by <your thread id> {rest[0]} <whose word>\nWhat cannot wait for that is a question for the coordinator.')
-    if what == 'next' and not (who and rest[1:]):  # eight of eleven marks that evening could not be traced to anybody's word
-        sys.exit(f'a mark says who set it and on whose word, so nothing was changed: python3 ~/mira-runner/nexus-queue.py next --by <your thread id> {rest[0]} <whose word>')
-    if not change(rest[0], **{what: True}, **({'marked': {'by': who, 'at': time.time(), 'word': ' '.join(rest[1:])}} if what == 'next' else {})):
-        waiting_job(rest[0])  # it has started or ended, and this says so and ends
-        sys.exit(f'somebody else was changing {rest[0]} at that moment, so nothing was changed. Try again')
-    print(f'{rest[0]} goes {what}')
-elif what == 'release' and rest:
-    state = next((d for d in (WAITING, RUNNING, DONE) if (d / f'{rest[0]}.json').exists()), None)
-    if state is None:
-        sys.exit(f'no job {rest[0]}')
-    if state != WAITING:  # on a quiet box it starts within seconds of `add`
-        print(f"{rest[0]} {'is running already' if state == RUNNING else 'has ended already'}, so there is nothing to speed up. Go on with: wait {rest[0]}")
-        sys.exit(0)
-    job = waiting_job(rest[0])
-    if not release_suite(job):
-        sys.exit(f"{rest[0]} is not the suite of a release branch ({job.get('type')}, {job.get('branch') or 'no branch'}), so it waits at the gate like every other job")
-    if not change(rest[0], release=True):
-        waiting_job(rest[0])  # it has started or ended, and this says so and ends
-        sys.exit(f'somebody else was changing {rest[0]} at that moment, so nothing was changed. Try again')
-    print(f'{rest[0]} is a release\'s: it starts at {time.strftime("%H:%M", time.localtime(job["added"] + RELEASE_WAITS_S))} at the latest, or when no other suite runs after that')
-elif what == 'keep':
-    nexus_keep.main(rest)
-elif what == 'space' and rest[:1] == ['pass']:
-    if not rest[2:]:
-        sys.exit('say which job, and on whose word: space pass <job id> <whose word>')
-    waiting_job(rest[1])
-    if not change(rest[1], space=' '.join(rest[2:])):
-        waiting_job(rest[1])  # it has started or ended, and this says so and ends
-        sys.exit(f'somebody else was changing {rest[1]} at that moment, so nothing was changed. Try again')
-    print(f'{rest[1]} starts however short the disk is, when its turn comes')
-elif what == 'space':
-    nexus_space.main(rest, [slot_kind(j) for j in jobs(RUNNING) if 'type' in j])
-elif what in ('accept', 'urgent', 'away', 'operator', 'closed'):
-    if rest:  # by name, so that nobody clears the coordinator's list while adding to it
-        if rest[0] not in ('add', 'remove') or len(rest) < 2:
-            sys.exit(f'the coordinator keeps this list: {what} add <...>, {what} remove <...>, or {what} alone to see it')
-        given = {r.lstrip('#') for r in rest[1:]}
-        if what == 'closed':  # a wrong name would close nothing and say nothing
-            given = {g.lower() for g in given}
-            unknown = given - set(hosts()) - listed(what)
-            if unknown:
-                sys.exit(f"no machine here is called {' or '.join(sorted(unknown))}, so nothing was changed. Known: {' '.join(sorted(hosts())) or 'none'}")
-        now = listed(what) | given if rest[0] == 'add' else listed(what) - given
-        (ROOT / what).write_text(' '.join(sorted(now)) + '\n')
-    print(f'{what}:', ' '.join(sorted(listed(what))) or 'none')
-elif what == 'adopt':  # once: hand the jobs a worker of the first version has not started to this one
-    for j in jobs(WAITING):
-        if 'type' not in j:
-            kind = kind_of(j['kind'], j['args'])
-            put(WAITING / f"{j['id']}.json", describe({**j, 'kind': 'v2', 'type': kind}))
-elif what == 'quiet':
-    if rest and rest != ['off']:
-        sys.exit('there are no quiet times any more: a cost run takes its turn like any other job and has the box to itself only while it runs')
-    (ROOT / 'quiet').unlink(missing_ok=True)  # one left by an older version
-    print('no quiet time is set, and none can be')
-elif what == 'lend' and len(rest) == 2:  # these three are nexus-away.py's
-    lend(*rest)
-elif what == 'lent' and len(rest) == 3:  # asked before a result is sent once more
-    sys.exit(0 if is_lent(*rest) else NOT_YOURS)
-elif what == 'beat' and rest:
-    beat(rest[0], say=' '.join(rest[1:]))
-elif what == 'returned' and (len(rest) == 2 and rest[1] == 'again' or len(rest) == 4 and re.fullmatch(r'\d+\.\d+', rest[3])):
-    returned(*rest)
-elif what == 'drain':
-    (ROOT / f"drain-{(ROOT / 'worker-3.lock').read_text().strip()}").touch()
-elif what == 'work':
-    opts = dict(zip(rest[::2], rest[1::2]))
-    work(float(opts.get('--hours', 10)), float(opts.get('--memory', 32)))
-else:
-    sys.exit(__doc__)
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    for folder in (WAITING, RUNNING, DONE, RESULTS):
+        folder.mkdir(parents=True, exist_ok=True)
+    what, rest = (argv[0] if argv else ''), argv[1:]
+    who = rest[1] if what in ('drop', 'next') and rest[:1] == ['--by'] and len(rest) > 2 else None
+    if who:
+        rest = rest[2:]
+    if what in ('wait', 'drop', 'first', 'next', 'release', 'returned', 'lend', 'lent', 'beat') and rest and not PLAIN.fullmatch(rest[0]):
+        sys.exit(f'{rest[0]!r} is not the id of a job or the name of a machine')
+    if what == 'add' and rest:
+        by, said, replaces, needs = None, set(), None, None
+        while len(rest) > 2 and rest[0] in ('--by', '--base', '--here', '--away', '--night', '--alone', '--keep-older', '--replaces', '--needs'):  # before the kind of job, so a job's own arguments are never read
+            if rest[0] == '--by':
+                by, rest = rest[1], rest[2:]
+            elif rest[0] == '--replaces':
+                replaces, rest = rest[1], rest[2:]
+                if not PLAIN.fullmatch(replaces):
+                    sys.exit(f'{replaces!r} is not the id of a job')
+            elif rest[0] == '--needs':
+                needs, rest = (needs or []) + ([] if rest[1] == 'none' else [i.removesuffix('.tgz') for i in rest[1].split(',')]), rest[2:]
+                if not all(re.fullmatch(nexus_keep.RESULT, i) for i in needs):
+                    sys.exit(f"--needs takes the ids of jobs with commas between them, or none, and not {' '.join(needs)}")
+            else:
+                said.add(rest[0])
+                rest = rest[1:]
+        if not by:
+            print('no --by <thread id>: nobody can be told when this job ends', file=sys.stderr)
+        with nexus_keep.locked():  # no archive loses its pictures between the look at what this job needs and the moment it stands in the line
+            add(rest[0], rest[1:], by=by, base='--base' in said, here='--here' in said, away='--away' in said, night='--night' in said, lone='--alone' in said, replaces=replaces, needs=needs, keep_older='--keep-older' in said)
+    elif what == 'list':
+        show()
+    elif what == 'ended' and (not rest or rest[0] == '--since' and len(rest) == 2 and rest[1].isdigit()):
+        tell_ended(int(rest[1]) if rest else None)
+    elif what == 'stale':
+        stale(rest[0] if rest else None)
+    elif what == 'wait' and rest:
+        if not all(PLAIN.fullmatch(i) for i in rest):
+            sys.exit(f'one of these is not the id of a job: {" ".join(rest)}')
+        wait(list(dict.fromkeys(rest)))
+    elif what == 'drop' and rest:
+        job = waiting_job(rest[0])
+        try:  # as a replaced one goes: it leaves a result, so whoever added it can find out
+            os.rename(WAITING / f'{rest[0]}.json', RUNNING / f'{rest[0]}.json')
+        except FileNotFoundError:
+            waiting_job(rest[0])  # it has just started, and this says so and ends
+        finish(job, None, 'dropped', f"NEXUS DROPPED {rest[0]}: withdrawn before it started, {'because ' + ' '.join(rest[1:]) if rest[1:] else 'no reason given'}", who)
+        print(f'{rest[0]} withdrawn')
+    elif what in ('first', 'next') and rest:
+        job = waiting_job(rest[0])
+        if what == 'first' and job.get('by') not in listed('operator'):  # on 24 December 2026 ten lanes had marked their own work so
+            sys.exit(f"`first` is for the release operator's jobs, and {rest[0]} was added {'by ' + job['by'] if job.get('by') else 'without --by'}. Nothing was changed.\n"
+                     f'To go right behind the release, on the coordinator\'s word: python3 ~/mira-runner/nexus-queue.py next --by <your thread id> {rest[0]} <whose word>\nWhat cannot wait for that is a question for the coordinator.')
+        if what == 'next' and not (who and rest[1:]):  # eight of eleven marks that evening could not be traced to anybody's word
+            sys.exit(f'a mark says who set it and on whose word, so nothing was changed: python3 ~/mira-runner/nexus-queue.py next --by <your thread id> {rest[0]} <whose word>')
+        if not change(rest[0], **{what: True}, **({'marked': {'by': who, 'at': time.time(), 'word': ' '.join(rest[1:])}} if what == 'next' else {})):
+            waiting_job(rest[0])  # it has started or ended, and this says so and ends
+            sys.exit(f'somebody else was changing {rest[0]} at that moment, so nothing was changed. Try again')
+        print(f'{rest[0]} goes {what}')
+    elif what == 'release' and rest:
+        state = next((d for d in (WAITING, RUNNING, DONE) if (d / f'{rest[0]}.json').exists()), None)
+        if state is None:
+            sys.exit(f'no job {rest[0]}')
+        if state != WAITING:  # on a quiet box it starts within seconds of `add`
+            print(f"{rest[0]} {'is running already' if state == RUNNING else 'has ended already'}, so there is nothing to speed up. Go on with: wait {rest[0]}")
+            sys.exit(0)
+        job = waiting_job(rest[0])
+        if not release_suite(job):
+            sys.exit(f"{rest[0]} is not the suite of a release branch ({job.get('type')}, {job.get('branch') or 'no branch'}), so it waits at the gate like every other job")
+        if not change(rest[0], release=True):
+            waiting_job(rest[0])  # it has started or ended, and this says so and ends
+            sys.exit(f'somebody else was changing {rest[0]} at that moment, so nothing was changed. Try again')
+        print(f'{rest[0]} is a release\'s: it starts at {time.strftime("%H:%M", time.localtime(job["added"] + RELEASE_WAITS_S))} at the latest, or when no other suite runs after that')
+    elif what == 'keep':
+        nexus_keep.main(rest)
+    elif what == 'space' and rest[:1] == ['pass']:
+        if not rest[2:]:
+            sys.exit('say which job, and on whose word: space pass <job id> <whose word>')
+        waiting_job(rest[1])
+        if not change(rest[1], space=' '.join(rest[2:])):
+            waiting_job(rest[1])  # it has started or ended, and this says so and ends
+            sys.exit(f'somebody else was changing {rest[1]} at that moment, so nothing was changed. Try again')
+        print(f'{rest[1]} starts however short the disk is, when its turn comes')
+    elif what == 'space':
+        nexus_space.main(rest, [slot_kind(j) for j in jobs(RUNNING) if 'type' in j])
+    elif what in ('accept', 'urgent', 'away', 'operator', 'closed'):
+        if rest:  # by name, so that nobody clears the coordinator's list while adding to it
+            if rest[0] not in ('add', 'remove') or len(rest) < 2:
+                sys.exit(f'the coordinator keeps this list: {what} add <...>, {what} remove <...>, or {what} alone to see it')
+            given = {r.lstrip('#') for r in rest[1:]}
+            if what == 'closed':  # a wrong name would close nothing and say nothing
+                given = {g.lower() for g in given}
+                unknown = given - set(hosts()) - listed(what)
+                if unknown:
+                    sys.exit(f"no machine here is called {' or '.join(sorted(unknown))}, so nothing was changed. Known: {' '.join(sorted(hosts())) or 'none'}")
+            now = listed(what) | given if rest[0] == 'add' else listed(what) - given
+            (ROOT / what).write_text(' '.join(sorted(now)) + '\n')
+        print(f'{what}:', ' '.join(sorted(listed(what))) or 'none')
+    elif what == 'adopt':  # once: hand the jobs a worker of the first version has not started to this one
+        for j in jobs(WAITING):
+            if 'type' not in j:
+                kind = kind_of(j['kind'], j['args'])
+                put(WAITING / f"{j['id']}.json", describe({**j, 'kind': 'v2', 'type': kind}))
+    elif what == 'quiet':
+        if rest and rest != ['off']:
+            sys.exit('there are no quiet times any more: a cost run takes its turn like any other job and has the box to itself only while it runs')
+        (ROOT / 'quiet').unlink(missing_ok=True)  # one left by an older version
+        print('no quiet time is set, and none can be')
+    elif what == 'lend' and len(rest) == 2:  # these three are nexus-away.py's
+        lend(*rest)
+    elif what == 'lent' and len(rest) == 3:  # asked before a result is sent once more
+        sys.exit(0 if is_lent(*rest) else NOT_YOURS)
+    elif what == 'beat' and rest:
+        beat(rest[0], say=' '.join(rest[1:]))
+    elif what == 'returned' and (len(rest) == 2 and rest[1] == 'again' or len(rest) == 4 and re.fullmatch(r'\d+\.\d+', rest[3])):
+        returned(*rest)
+    elif what == 'drain':
+        (ROOT / f"drain-{(ROOT / 'worker-3.lock').read_text().strip()}").touch()
+    elif what == 'work':
+        opts = dict(zip(rest[::2], rest[1::2]))
+        work(float(opts.get('--hours', 10)), float(opts.get('--memory', 32)))
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == '__main__':
+    main()
