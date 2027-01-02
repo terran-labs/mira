@@ -68,34 +68,38 @@ export function deepSystem(part: 'water' | 'whole' = 'whole'): DeepPlan {
   if (part === 'water') return { ways, ledges, halls, pools, falls, shafts, gardens }
 
   ways.push(
-    way('glass passage', 'tube', [[134, 0, -56, 7, 10], [119, 6, -56, 7, 10, -0.06], [98, 11, -55.6, 6.5, 10.5, -0.08], [78, 22, -55, 6.5, 11, -0.12], [70, 41, -55, 6.5, 11, -0.14], [79, 59, -55.8, 6.5, 11, -0.12], [98, 67, -56.6, 6.5, 10.5, -0.06], [124, 67, -57.4, 6.5, 10.5], [158, 65, -58, 7, 10.5]]),
-    way('ramp of fire', 'ramp', [[158, 74, -58, 5, 9], [164, 83, -58, 5, 9], [178, 90.5, -60, 5, 9], [198, 94.5, -62.8, 5, 9], [218, 93.5, -65.6, 5, 9], [236, 87.5, -68.2, 5, 9], [249, 77, -70.4, 5, 9], [256, 66, -72, 5, 9]], { left: 13 }),
+    // Its last bend hides the fall and the magma: a driver sees their glow on the glass, and then, out on the ledge, all of it at once.
+    way('glass passage', 'tube', [[134, 0, -56, 7, 10], [119, 6, -56, 7, 10, -0.06], [98, 11, -55.6, 6.5, 10.5, -0.08], [78, 22, -55, 6.5, 11, -0.12], [70, 41, -55, 6.5, 11, -0.14], [79, 59, -55.8, 6.5, 11, -0.12], [98, 67, -56.6, 6.5, 10.5, -0.06], [118, 65.5, -57.3, 6.5, 10.5], [130, 66, -57.7, 6.5, 10.5], [140, 72.5, -58, 6.5, 10.5], [150, 79, -58, 6.5, 10.5], [162, 81.5, -58, 7, 10.5]]),
+    way('ramp of fire', 'ramp', [[158, 89, -58, 5, 9], [164, 97, -58, 5, 9], [178, 101.5, -60, 5, 9], [198, 103, -62.8, 5, 9], [219, 102.5, -65.6, 5, 9], [237, 97.5, -68.2, 5, 9], [249, 87, -70.4, 5, 9], [256.5, 76.5, -72, 5, 9]], { left: 13 }),
     way('round of fire', 'lane', [
-      [180, 65, 0, ROUND_HALF, 9, -LEAN], [185, 78, 0, ROUND_HALF, 9, -LEAN], [201, 84.5, 0, ROUND_HALF, 9, -LEAN], [222, 82, 0, ROUND_HALF, 9, -LEAN], [240, 71, 0, ROUND_HALF, 9, -LEAN],
-      [244, 58, 0, ROUND_HALF, 9, -LEAN], [235, 44, 0, ROUND_HALF, 9, -LEAN], [217, 36.5, 0, ROUND_HALF, 9, -LEAN], [198, 36.5, 0, ROUND_HALF, 9, -LEAN], [184, 48, 0, ROUND_HALF, 9, -LEAN],
+      // Level where cars come down from the ledge: its lean there steered them into the magma.
+      [181, 62, 0, ROUND_HALF, 9, -LEAN], [187, 75, 0, ROUND_HALF, 9], [200, 81.5, 0, ROUND_HALF, 9], [218, 83.5, 0, ROUND_HALF, 9], [235, 81, 0, ROUND_HALF, 9], [245, 73, 0, ROUND_HALF, 9, -LEAN],
+      [250.5, 61, 0, ROUND_HALF, 9, -LEAN], [250, 47, 0, ROUND_HALF, 9, -LEAN], [244, 35.5, 0, ROUND_HALF, 9, -LEAN], [231, 30.5, 0, ROUND_HALF, 9, -LEAN], [213, 31.5, 0, ROUND_HALF, 9, -LEAN], [198, 38, 0, ROUND_HALF, 9, -LEAN], [186.5, 48, 0, ROUND_HALF, 9, -LEAN],
     ], { soft: 7 }, true),
-    way('lava tube up', 'tube', [[240, 42, -71.4, 7, 10], [262, 35, -69.6, 6.5, 9.5, 0.06], [288, 36, -66, 6.5, 9.5, 0.08], [314, 42, -62.2, 6.5, 9.5, -0.08], [342, 36, -58.1, 6.5, 9.5, -0.1], [366, 20, -54, 6.5, 9.5, -0.06], [388, 6, -50.3, 6.5, 9.5, 0.06], [410, 0, -47.1, 7, 10], [428, 0, -46, 8, 11], [450, 0, -46, 8, 11]]),
-    way('root gallery', 'tube', [[224, -72, -59, 6.5, 9], [248, -76, -56.6, 6.5, 9, 0.06], [276, -73, -52.8, 6, 9, 0.06], [304, -62, -48.6, 6.5, 10], [322, -58, -46.6, 6.5, 10], [344, -42, -46.8, 6, 9, 0.06], [358, -18, -49.6, 6, 9, 0.06], [368, 6, -52.6, 6, 9], [373, 15, -52.9, 6, 9]]),
-    way('door of the animals', 'tube', [[257, 58, -72, 3.2, 6], [268, 62, -72, 3.2, 6], [279, 64, -72, 3.2, 6]]),
+    way('lava tube up', 'tube', [[248, 40, -72, 10.5, 12], [262, 40, -71.5, 11, 12.5], [275, 40, -70.1, 10.5, 12], [291, 40.5, -67.7, 7, 10], [316, 48, -64.1, 6.5, 9.5, -0.06], [342, 44, -60.3, 6.5, 9.5, -0.1], [366, 26, -56.1, 6.5, 9.5, -0.06], [387, 7, -52.1, 6.5, 9.5, 0.06], [408, 0, -48.9, 7, 10], [428, 0, -46.1, 8, 11], [450, 0, -46, 8, 11]]),
+    way('root gallery', 'tube', [[224, -72, -59, 6.5, 9], [248, -76, -56.6, 6.5, 9, 0.06], [276, -73, -52.8, 6, 9, 0.06], [304, -62, -48.6, 6.5, 10], [322, -58, -46.6, 6.5, 10], [344, -42, -46.8, 6, 9, 0.06], [358, -18, -50.2, 6, 9, 0.06], [368, 6, -53.7, 6, 9], [374, 17, -54.5, 6, 9]]),
+    way('door of the animals', 'tube', [[257, 64, -72, 3.2, 6], [268, 68, -72, 3.2, 6], [279, 70, -72, 3.2, 6]]),
   )
-  ledges.push({ name: 'ledge of fire', s: 158, t: 65, long: 11, wide: 15, y: -58 })
+  ledges.push({ name: 'ledge of fire', s: 158, t: 80, long: 11, wide: 13, y: -58 })
   halls.push({
     name: 'hall of fire', floor: -72,
     vaults: [
-      { s: 208, t: 64, long: 54, wide: 37, base: -72, top: -33, square: 2.6 },
-      { s: 176, t: 65, long: 28, wide: 30, base: -72, top: -37, square: 2.5 },
-      { s: 236, t: 60, long: 27, wide: 27, base: -72, top: -30, square: 2.3 },
-      { s: 214, t: 95, long: 22, wide: 13, base: -72, top: -50, square: 2.3 },
+      { s: 208, t: 65, long: 54, wide: 42, base: -72, top: -33, square: 2.6 },
+      { s: 179, t: 68, long: 29, wide: 43, base: -72, top: -37, square: 2.6 },
+      { s: 236, t: 62, long: 27, wide: 32, base: -72, top: -30, square: 2.3 },
+      { s: 212, t: 100, long: 34, wide: 13, base: -72, top: -50, square: 2.3 },
     ],
-    levels: [{ s: 158, t: 64, long: 14, wide: 46, y: -68.5, edge: 32 }],
-    columns: [{ s: 203, t: 50.5, radius: 2.6 }],
+    levels: [{ s: 158, t: 66, long: 14, wide: 50, y: -68.5, edge: 32 }],
+    columns: [{ s: 195, t: 55, radius: 2.6 }],
   }, {
     name: 'chamber of roots', floor: -46.6, vaults: [{ s: 318, t: -58, long: 16, wide: 13, base: -46.6, top: -14, square: 2.3 }], levels: [], columns: [],
   }, {
-    name: "animals' hall", floor: -72, vaults: [{ s: 286.5, t: 64, long: 10, wide: 8, base: -72, top: -65.5, square: 2.8 }], levels: [], columns: [],
+    name: "animals' hall", floor: -72, vaults: [{ s: 286.5, t: 70, long: 10, wide: 8, base: -72, top: -65.5, square: 2.8 }], levels: [], columns: [],
   })
-  pools.push({ name: 'magma pool', liquid: 'lava', s: 222, t: 62, dirS: 1, dirT: 0, long: 15, wide: 11, surface: -72.3, depth: 1.2, beach: 0.15, bank: 0.3 })
-  falls.push({ name: 'the lava fall', liquid: 'lava', s: 236, t: 61, dirS: 0, dirT: 1, width: 7, lip: -40, foot: -72.3 })
+  pools.push({ name: 'magma pool', liquid: 'lava', s: 231, t: 53.4, dirS: 0, dirT: 1, long: 15, wide: 11, surface: -72.3, depth: 1.2, beach: 0.15, bank: 0.3 })
+  falls.push({ name: 'the lava fall', liquid: 'lava', s: 239, t: 57, dirS: 0, dirT: 1, width: 7, lip: -40, foot: -72.3 })
+  // Over the narrow end of the magma and on into the lava tube: a car too fast for the hall has the whole tube to slow down in.
+  const spurs: DeepPlan['spurs'] = [{ name: 'magma jump', s: 226, t: 40, dirS: 1, dirT: 0, half: 3, lip: -69.8, rise: 2.2, grade: 0.22, even: 8, clear: 60, land: 45 }]
   layRounds(ways, halls)
-  return { ways, ledges, halls, pools, falls, shafts, gardens, exit: 450 }
+  return { ways, ledges, halls, pools, falls, shafts, gardens, spurs, exit: 450 }
 }

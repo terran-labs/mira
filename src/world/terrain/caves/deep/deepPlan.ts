@@ -35,11 +35,17 @@ export interface DeepHall { name: string; floor: number; vaults: DeepVault[]; le
 export interface DeepPool { name: string; liquid: 'water' | 'lava'; s: number; t: number; dirS: number; dirT: number; long: number; wide: number; surface: number; depth: number; beach: number; bank: number }
 /** A fall, `width` metres along (dirS, dirT), from `lip` down to `foot`. `shelves` are ledges in the wall behind it, at these heights, for what nests there. */
 export interface DeepFall { name: string; liquid: 'water' | 'lava'; s: number; t: number; dirS: number; dirT: number; width: number; lip: number; foot: number; shelves?: number[] }
+/**
+ * A launch of solid rock: its lip's middle at (s, t), the way off it, half its width, and how high the lip stands. It climbs to the
+ * lip at `grade`, evenly over the last `even` metres and in one smooth curve before. `clear` metres before the lip and `land` metres
+ * beyond it nothing may stand (launchCorridor.ts gives the land the same rule, #2008).
+ */
+export interface DeepSpur { name: string; s: number; t: number; dirS: number; dirT: number; half: number; lip: number; rise: number; grade: number; even: number; clear: number; land: number }
 /** A bank of soil in daylight, `long` by `wide` metres to each side of its middle: the one green place in a cave. No way crosses it. */
 export interface DeepGarden { name: string; s: number; t: number; long: number; wide: number }
 /** A shaft up to the open sky. `flare` metres wider where it enters the vault. */
 export interface DeepShaft { s: number; t: number; radius: number; flare: number; from: number }
-export interface DeepPlan { ways: DeepWay[]; ledges: DeepLedge[]; halls: DeepHall[]; pools: DeepPool[]; falls: DeepFall[]; shafts: DeepShaft[]; gardens?: DeepGarden[]; /** Where its far mouth has its toe, if it has one. */ exit?: number; /** Where it comes near the land (nearLand), in a cave that has its place. */ near?: { s: number; t: number; radius: number }[] }
+export interface DeepPlan { ways: DeepWay[]; ledges: DeepLedge[]; halls: DeepHall[]; pools: DeepPool[]; falls: DeepFall[]; shafts: DeepShaft[]; gardens?: DeepGarden[]; spurs?: DeepSpur[]; /** Where its far mouth has its toe, if it has one. */ exit?: number; /** Where it comes near the land (nearLand), in a cave that has its place. */ near?: { s: number; t: number; radius: number }[] }
 
 /** What a plan says about one place. Distances in plan, below zero inside. */
 export interface DeepPlace {
@@ -151,6 +157,19 @@ export function hallFloor(h: DeepHall, s: number, t: number): number {
   return y
 }
 
+/** Metres from a spur's lip back to where it begins. */
+export function spurRun(k: DeepSpur): number { return k.even + 2 * (k.rise - k.grade * k.even) / k.grade }
+/** How far a spur's top lies under its lip, `back` metres before it. */
+export function spurDrop(k: DeepSpur, back: number): number {
+  const curve = spurRun(k) - k.even, left = Math.max(0, spurRun(k) - back)
+  return back <= k.even ? k.grade * Math.max(0, back) : k.rise - k.grade * left * left / (2 * curve)
+}
+/** Plan distance to the box from `back` metres before a spur's lip to `on` metres beyond it, `half` to each side, below zero inside. */
+function spurBox(k: DeepSpur, back: number, on: number, half: number, s: number, t: number): number {
+  const ds = s - k.s, dt = t - k.t, u = ds * k.dirS + dt * k.dirT, v = Math.abs(dt * k.dirS - ds * k.dirT) - half, w = Math.max(-back - u, u - on)
+  return v > 0 && w > 0 ? Math.sqrt(v * v + w * w) : Math.max(v, w)
+}
+
 /** A lane or a passage that begins or ends on a hall's floor takes this many metres to run out into it. */
 const SOFT = 3
 /** A hall's floor goes on this far into the passages that open from it, metres. */
@@ -195,6 +214,10 @@ export function deepPlace(plan: DeepPlan, s: number, t: number, out: DeepPlace):
   for (const l of plan.ledges) {
     const d = boxDistance(l, s, t, 2)
     if (d < out.rockEdge && !(out.rockEdge < 0 && out.rock > l.y) || d < 0 && l.y > out.rock) { out.rock = l.y; out.rockEdge = d }
+  }
+  for (const k of plan.spurs ?? []) {
+    const d = spurBox(k, spurRun(k), 0, k.half, s, t)
+    if (d < out.rockEdge && !(out.rockEdge < 0 && out.rock > k.lip)) { out.rock = k.lip - spurDrop(k, (k.s - s) * k.dirS + (k.t - t) * k.dirT); out.rockEdge = d }
   }
   const open = hall ? smooth(DOOR, 0, out.hall) : 0
   let y = open > 0 ? hallFloor(hall!, s, t) : way
@@ -245,6 +268,7 @@ export function deepLaneDistance(plan: DeepPlan, s: number, t: number, lane: num
     best = Math.min(best, onWay.off - Math.max(0, free - lane))
   }
   for (const l of plan.ledges) best = Math.min(best, boxDistance(l, s, t, 2) + lane)
+  for (const k of plan.spurs ?? []) best = Math.min(best, spurBox(k, k.clear, k.land, k.half + 1, s, t) + lane)
   return best
 }
 
@@ -301,7 +325,7 @@ export function raisePlan(plan: DeepPlan, up: number): DeepPlan {
   return {
     ways: plan.ways.map(w => ({ ...w, nodes: w.nodes.map(n => ({ ...n, y: n.y + up })) })), ledges: plan.ledges.map(l => ({ ...l, y: l.y + up })),
     halls: plan.halls.map(h => ({ ...h, floor: h.floor + up, vaults: h.vaults.map(v => ({ ...v, base: v.base + up, top: v.top + up })), levels: h.levels.map(l => ({ ...l, y: l.y + up })) })),
-    pools: plan.pools.map(p => ({ ...p, surface: p.surface + up })), falls: plan.falls.map(f => ({ ...f, lip: f.lip + up, foot: f.foot + up, shelves: f.shelves?.map(y => y + up) })), shafts: plan.shafts.map(s => ({ ...s, from: s.from + up })), gardens: plan.gardens, exit: plan.exit,
+    pools: plan.pools.map(p => ({ ...p, surface: p.surface + up })), falls: plan.falls.map(f => ({ ...f, lip: f.lip + up, foot: f.foot + up, shelves: f.shelves?.map(y => y + up) })), shafts: plan.shafts.map(s => ({ ...s, from: s.from + up })), spurs: plan.spurs?.map(k => ({ ...k, lip: k.lip + up })), gardens: plan.gardens, exit: plan.exit,
   }
 }
 
