@@ -951,17 +951,16 @@ The Mire's tidal stage (#1581, 29 December 2026) uses the coastal cave survey an
 
 ## 5. Transparency
 
-Glacial tyre spray and moving hover cushions (`src/vehicles/effects/snowSpray.ts`) share
-the existing dust ring, its covered warmup and both water halves. Each contact emits at
-most 12 samples per update. Overlapping samples cost fill and can displace older dust
-sooner in a crowd. The existing birth size carries a sign bit for powder. Multi-octave
-dust adds one procedural value noise sample for nearby snow, fading the detail out by
-50 m. One shared uniform supplies exposure-adjusted sky fill and headlight bounce
-for powder at dusk. Lamp bounce fades with particle age. Daylight skips both terms.
-Glacial tyres sample local time once per moving vehicle to temper the powder tint
-at dusk. Hover cushions keep their original tint.
-The effect adds no texture, material, draw batch or pass. Frame cost on desktop
-and phone has not been measured.
+Glacial tyres sweep snow, windblown powder on ice and packed tracks into the existing
+dust ring (`src/vehicles/effects/snowSpray.ts`, #2047). Moving hover cushions emit
+the low sheet alone. Each contact can insert at most 12 records per update including
+the falling spray. `fx.snowWakeDensity` lowers the sample count and stretches the
+sheet at lower presets. Overlapping samples cost fill and can displace older dust in
+a crowd. The signs of birth size and growth distinguish the sheet and spray without
+enlarging the records. A curl field warps two layers of value noise. A third fades
+out by 45 m on higher presets. The existing dust batch supplies covered warmup,
+shared depth and air, the directional key and both water halves. There is no new
+texture, material, draw batch or pass. Desktop and phone cost are unmeasured.
 
 Blowing snow on Glacial and snowy Alpine ground (#1291, `weather.spindrift`) uses one
 single-pass batch of ground strips and one instanced batch of ice crystals. Desktop High

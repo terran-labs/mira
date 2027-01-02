@@ -569,6 +569,10 @@ Daytime haze should leave mid-distance terrain readable. At night, mist is warm 
 
 ## 7. Photorealistic FX, Fire, Smoke, Energy, and Geometry-Matched Glows
 
+Glacial tyre spray (#2047, 1 January 2027) should read as one turbulent wake across
+snow and packed tracks. Keep the low sheet attached to the tyre path, with fine
+crystals arcing above it. A line of separate round puffs fails the look.
+
 **A vehicle arrives as light, and stays light a while (owner, 8 December 2026, `#423`; `materialize.arrivalLead` and `materialize.xrayShare`).** "Also have the player's vehicle start materializing sooner while the camera is still transitioning towards the launch site, and have the vehicle be in an X-ray state longer while it is materializing. It looks super cool, and I want to play into it."
 
 - On entering a world the vehicle's arrival starts while the camera is still on its way down, `materialize.arrivalLead` seconds before it lands, so the glowing silhouette forms in the world as the camera glides in.
