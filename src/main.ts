@@ -1844,6 +1844,7 @@ async function main(): Promise<void> {
     liquidHeightAt: (x, z) => terrain.liquidHeightAt?.(x, z) ?? -Infinity,
     groundHeld: (x, z) => { const data = (terrain as { data?: TerrainData }).data; return !!data && groundIsHeld(data, x, z) },
     arch: () => (terrain as { worldArchSite?: () => ArchSite | null }).worldArchSite?.() ?? null,
+    spaceport: () => (terrain as { data?: TerrainData }).data?.riftTraffic ?? null,
     liquidKindAt: terrain.liquidKindAt ? (x, z) => terrain.liquidKindAt!(x, z) : undefined,
     liquidLevelAt: terrain.liquidLevelAt ? (x, z) => terrain.liquidLevelAt!(x, z) : undefined,
     liquidCrestAt: terrain.liquidCrestAt ? (x, z) => terrain.liquidCrestAt!(x, z) : undefined,
