@@ -1,9 +1,9 @@
 /**
  * Matched before/after WebGPU desktop Cinematic captures for issue #2108:
  *  1. Fenmoena Mire night (planet=swamp, seed=462129, solar hour 2.91, gfx.quality=4 Cinematic)
- *     from two deterministic hilltop viewpoints overlooking distant hilltops (250 to 620 m).
+ *     from two deterministic elevated hilltop viewpoints overlooking distant hilltops (240 to 580 m).
  *  2. Alpine daytime hilltop (planet=alpine, seed=373048, solar hour 10.5, gfx.quality=4 Cinematic)
- *     overlooking distant conifer ridges and meadow groundcover.
+ *     with an unobstructed valley view over distant conifer ridges and meadow groundcover.
  *
  * Usage:
  *   node tools/vegetation-reach-2108-shots.mjs <outDir> --tag=before|after
@@ -38,22 +38,39 @@ const ticks = async (page, n) => {
   await page.waitForFunction(({ from, n }) => window.mira.game.tick >= from + n, { from, n }, { timeout: 240000 })
 }
 
-const sampleMetrics = async (page, frames = 45) => {
+const waitReadyRender = async (page, level) => {
+  await page.waitForFunction(
+    lvl => {
+      const g = window.mira?.game
+      if (!g) return false
+      const calls = g.performance?.drawCalls || g.renderer?.info?.render?.drawCalls || 0
+      return g.quality.governor.level === lvl && !document.querySelector('.quality-change-veil') && calls > 10
+    },
+    level,
+    { timeout: 240000 },
+  )
+}
+
+const sampleMetrics = async (page, frames = 40) => {
   return page.evaluate(async count => {
     const samples = []
     let lastTick = window.mira.game.tick
     const start = performance.now()
-    while (samples.length < count && performance.now() - start < 15000) {
+    while (samples.length < count && performance.now() - start < 25000) {
       await new Promise(r => requestAnimationFrame(r))
       const t = window.mira.game.tick
       if (t === lastTick) continue
       lastTick = t
-      const p = window.mira.game.performance
+      const g = window.mira.game
+      const p = g.performance
+      const calls = p.drawCalls || g.renderer?.info?.render?.drawCalls || 0
+      const tris = p.triangles || g.renderer?.info?.render?.triangles || 0
+      if (calls <= 0) continue
       samples.push({
         frameMs: p.frameMs,
         fps: p.fps,
-        drawCalls: p.drawCalls,
-        triangles: p.triangles,
+        drawCalls: calls,
+        triangles: tris,
       })
     }
     const median = key => {
@@ -63,13 +80,20 @@ const sampleMetrics = async (page, frames = 45) => {
     let mireInstances = 0
     let mireFarInstances = 0
     let bloomInstances = 0
+    let coniferInstances = 0
+    let coniferImpostors = 0
     window.mira.game.scene.traverseVisible(o => {
-      if (!o.isInstancedMesh) return
-      if (o.name?.startsWith('Mire flora ')) {
-        mireInstances += o.count
-        if (o.name.endsWith(' far') || o.name.endsWith(' far edge')) mireFarInstances += o.count
-      } else if (o.name?.startsWith('Mire star-bloom ')) {
+      if (!o.isInstancedMesh || !(o.count > 0)) return
+      const name = `${o.name || ''} ${o.material?.name || ''}`
+      if (name.includes('Mire star-bloom')) {
         bloomInstances += o.count
+      } else if (name.includes('Mire foliage') || name.includes('Mire floating foliage') || name.includes('Mire rain cups') || name.includes('Mire flora')) {
+        mireInstances += o.count
+        if (name.includes(' far') || name.includes('Mire rain cups')) mireFarInstances += o.count
+      } else if (name.includes('Conifer impostors')) {
+        coniferImpostors += o.count
+      } else if (name.includes('Conifer')) {
+        coniferInstances += o.count
       }
     })
     return {
@@ -81,6 +105,8 @@ const sampleMetrics = async (page, frames = 45) => {
       mireInstances,
       mireFarInstances,
       bloomInstances,
+      coniferInstances,
+      coniferImpostors,
     }
   }, frames)
 }
@@ -88,14 +114,18 @@ const sampleMetrics = async (page, frames = 45) => {
 const setupScene = async (page, { planet, seed, hour, level = 4 }) => {
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
-  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
+  page.on('console', m => {
+    if (m.type() === 'error' && !/WebSocket connection to .* failed/.test(m.text())) errors.push(m.text())
+  })
   const url = `${base}?planet=${planet}&seed=${seed}&autoplay=1&vehicle=buggy&daydream=0&room=veg2108-${tag}-${planet}-${Date.now().toString(36)}`
   await page.goto(url)
   await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 300000 })
   await page.evaluate(({ hour, level }) => {
     const { params, game } = window.mira
     game.quality.setAuto(false)
+    game.quality.manualChange = (_level, apply) => apply()
     game.quality.setLevel(level)
+    params.set('gfx.auto', false)
     params.set('sun.dayLength', 0)
     params.set('sun.spatialScale', 0)
     params.set('sun.timeOfDay', hour)
@@ -107,46 +137,73 @@ const setupScene = async (page, { planet, seed, hour, level = 4 }) => {
       if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
     }
   }, { hour, level })
+  await waitReadyRender(page, level)
   await ticks(page, 180)
   return errors
 }
 
 /**
- * Deterministically find elevated hilltop poses from the terrain heightfield alone so
- * before and after builds shoot from identical world coordinates and view directions.
+ * Deterministically find open elevated hilltop viewpoints from the terrain heightfield alone so
+ * before and after builds shoot from identical world coordinates and view directions with zero
+ * foreground terrain wall blocking the +/- 35 degree horizontal view cone.
  */
-const findHilltopPoses = async (page, { minEyeY = 12, targetMinD = 260, targetMaxD = 560 }) => {
-  return page.evaluate(({ minEyeY, targetMinD, targetMaxD }) => {
+const findHilltopPoses = async (page, opts) => {
+  return page.evaluate(({ minEyeY, maxEyeY, targetMinD, targetMaxD, targetMinY, targetMaxY, maxSlope }) => {
     const { terrain } = window.mira
     const spawn = terrain.data.layout.spawns[0] ?? { x: 0, z: 0 }
+    const slopeAt = (x, z) => {
+      const h = 4
+      const dx = (terrain.heightAt(x + h, z) - terrain.heightAt(x - h, z)) / (2 * h)
+      const dz = (terrain.heightAt(x, z + h) - terrain.heightAt(x, z - h)) / (2 * h)
+      return Math.hypot(dx, dz)
+    }
     const candidates = []
-    for (let dx = -380; dx <= 380; dx += 40) {
-      for (let dz = -380; dz <= 380; dz += 40) {
+    for (let dx = -440; dx <= 440; dx += 40) {
+      for (let dz = -440; dz <= 440; dz += 40) {
         const x = spawn.x + dx
         const z = spawn.z + dz
         const y = terrain.heightAt(x, z)
-        if (!(y >= minEyeY)) continue
+        if (!(y >= minEyeY && y <= maxEyeY)) continue
+        if (slopeAt(x, z) > 0.35) continue
+        const eyeY = y + 5.5
         let bestDir = null
         let bestScore = -Infinity
-        for (let k = 0; k < 12; k++) {
-          const ang = (k / 12) * Math.PI * 2
-          const fx = Math.cos(ang), fz = Math.sin(ang)
+        for (let k = 0; k < 16; k++) {
+          const baseAng = (k / 16) * Math.PI * 2
+          const fx = Math.cos(baseAng), fz = Math.sin(baseAng)
+          // Verify an unobstructed +/- 35 deg foreground cone out to 160 m.
           let blocked = false
-          for (let d = 25; d <= 160; d += 25) {
-            if (terrain.heightAt(x + fx * d, z + fz * d) > y + 2.5) { blocked = true; break }
+          for (const deg of [-35, -18, 0, 18, 35]) {
+            const ang = baseAng + (deg * Math.PI) / 180
+            const rx = Math.cos(ang), rz = Math.sin(ang)
+            for (let d = 15; d <= 160; d += 20) {
+              const hy = terrain.heightAt(x + rx * d, z + rz * d)
+              if (hy > eyeY - 1.5) { blocked = true; break }
+            }
+            if (blocked) break
           }
           if (blocked) continue
-          let ridgeHills = 0
-          let maxHillY = -Infinity
-          for (let d = targetMinD; d <= targetMaxD; d += 40) {
-            const hy = terrain.heightAt(x + fx * d, z + fz * d)
-            if (hy > 2.5) ridgeHills += hy
-            if (hy > maxHillY) maxHillY = hy
+          // Reward broad views across rolling distant hills where vegetation actually grows.
+          let score = 0
+          let farHills = 0
+          for (const deg of [-20, -10, 0, 10, 20]) {
+            const ang = baseAng + (deg * Math.PI) / 180
+            const rx = Math.cos(ang), rz = Math.sin(ang)
+            for (let d = targetMinD; d <= targetMaxD; d += 40) {
+              const px = x + rx * d, pz = z + rz * d
+              const hy = terrain.heightAt(px, pz)
+              if (hy >= targetMinY && hy <= targetMaxY && slopeAt(px, pz) <= maxSlope) {
+                score += hy + (d >= 260 ? 12 : 4)
+                if (d >= 260) farHills++
+              }
+            }
           }
-          const score = ridgeHills + maxHillY * 3
-          if (score > bestScore) {
+          // Prefer a valley dip in the 60..180 m midrange so distant hilltops stand out cleanly.
+          const midY = terrain.heightAt(x + fx * 120, z + fz * 120)
+          if (midY < y - 3) score += 80
+          if (farHills >= 8 && score > bestScore) {
             bestScore = score
-            bestDir = { fx, fz, maxHillY }
+            bestDir = { fx, fz, farHills }
           }
         }
         if (bestDir) candidates.push({ x, y, z, fx: bestDir.fx, fz: bestDir.fz, score: bestScore })
@@ -154,25 +211,34 @@ const findHilltopPoses = async (page, { minEyeY = 12, targetMinD = 260, targetMa
     }
     candidates.sort((a, b) => b.score - a.score)
     const primary = candidates[0] ?? { x: spawn.x, y: terrain.heightAt(spawn.x, spawn.z), z: spawn.z, fx: 1, fz: 0, score: 0 }
-    const secondary = candidates.find(c => Math.hypot(c.x - primary.x, c.z - primary.z) > 180) ?? primary
+    const secondary = candidates.find(c => Math.hypot(c.x - primary.x, c.z - primary.z) > 220) ?? primary
     return { primary, secondary }
-  }, { minEyeY, targetMinD, targetMaxD })
+  }, opts)
 }
 
-const placeAndShoot = async (page, errors, name, pose, meta) => {
-  await page.evaluate(({ pose }) => {
+const placeAndShoot = async (page, errors, name, pose, meta, level = 4) => {
+  await page.evaluate(({ pose, level }) => {
     const s = window.mira
     const V = s.game.camera.position.constructor
-    const eyeY = pose.y + 4.5
-    s.player.teleport(new V(pose.x - pose.fx * 10, s.terrain.heightAt(pose.x - pose.fx * 10, pose.z - pose.fz * 10) + 1.2, pose.z - pose.fz * 10), Math.atan2(pose.fx, pose.fz))
+    if (s.game.quality.governor.level !== level) {
+      s.game.quality.setAuto(false)
+      s.game.quality.manualChange = (_level, apply) => apply()
+      s.game.quality.setLevel(level)
+    }
+    const eyeY = pose.y + 5.5
+    const backX = pose.x - pose.fx * 12
+    const backZ = pose.z - pose.fz * 12
+    s.player.teleport(new V(backX, s.terrain.heightAt(backX, backZ) + 1.2, backZ), Math.atan2(pose.fx, pose.fz))
     s.camera.setCinematicPose(
       new V(pose.x, eyeY, pose.z),
-      new V(pose.x + pose.fx * 360, pose.y - 6, pose.z + pose.fz * 360),
-      72,
+      new V(pose.x + pose.fx * 380, pose.y - 4, pose.z + pose.fz * 380),
+      70,
     )
-  }, { pose })
+  }, { pose, level })
+  await waitReadyRender(page, level)
   await ticks(page, 210)
-  const metrics = await sampleMetrics(page, 45)
+  await waitReadyRender(page, level)
+  const metrics = await sampleMetrics(page, 40)
   const info = await page.evaluate(() => ({
     backend: window.mira.game.backend,
     level: window.mira.game.quality.governor.level,
@@ -182,6 +248,9 @@ const placeAndShoot = async (page, errors, name, pose, meta) => {
     coverReach: window.mira.params.get('cover.reach')?.value ?? null,
     coniferMidReach: window.mira.params.get('trees.coniferMidReach')?.value ?? null,
   }))
+  if (info.level !== level || !(metrics.drawCallsMedian > 10)) {
+    throw new Error(`Invalid capture frame ${name}: level=${info.level} (want ${level}), drawCalls=${metrics.drawCallsMedian}`)
+  }
   const file = `${tag}-${name}.png`
   await page.screenshot({ path: `${out}/${file}` })
   const row = { file, tag, name, ...meta, pose, ...info, ...metrics, errors: errors.splice(0) }
@@ -201,9 +270,17 @@ try {
   {
     const page = await browser.newPage({ viewport: VIEW, deviceScaleFactor: 1 })
     const errors = await setupScene(page, { planet: 'swamp', seed: 462129, hour: 2.91, level: 4 })
-    const { primary, secondary } = await findHilltopPoses(page, { minEyeY: 6, targetMinD: 260, targetMaxD: 600 })
-    report.push(await placeAndShoot(page, errors, 'mire-hilltop-1', primary, { planet: 'swamp', seed: 462129, hour: 2.91 }))
-    report.push(await placeAndShoot(page, errors, 'mire-hilltop-2', secondary, { planet: 'swamp', seed: 462129, hour: 2.91 }))
+    const { primary, secondary } = await findHilltopPoses(page, {
+      minEyeY: 10,
+      maxEyeY: 60,
+      targetMinD: 220,
+      targetMaxD: 560,
+      targetMinY: 4,
+      targetMaxY: 60,
+      maxSlope: 0.38,
+    })
+    report.push(await placeAndShoot(page, errors, 'mire-hilltop-1', primary, { planet: 'swamp', seed: 462129, hour: 2.91 }, 4))
+    report.push(await placeAndShoot(page, errors, 'mire-hilltop-2', secondary, { planet: 'swamp', seed: 462129, hour: 2.91 }, 4))
     await page.close()
   }
 
@@ -211,8 +288,16 @@ try {
   {
     const page = await browser.newPage({ viewport: VIEW, deviceScaleFactor: 1 })
     const errors = await setupScene(page, { planet: 'alpine', seed: 373048, hour: 10.5, level: 4 })
-    const { primary } = await findHilltopPoses(page, { minEyeY: 16, targetMinD: 220, targetMaxD: 560 })
-    report.push(await placeAndShoot(page, errors, 'alpine-hilltop-day', primary, { planet: 'alpine', seed: 373048, hour: 10.5 }))
+    const { primary } = await findHilltopPoses(page, {
+      minEyeY: 18,
+      maxEyeY: 75,
+      targetMinD: 180,
+      targetMaxD: 500,
+      targetMinY: 8,
+      targetMaxY: 95,
+      maxSlope: 0.42,
+    })
+    report.push(await placeAndShoot(page, errors, 'alpine-hilltop-day', primary, { planet: 'alpine', seed: 373048, hour: 10.5 }, 4))
     await page.close()
   }
 } finally {
