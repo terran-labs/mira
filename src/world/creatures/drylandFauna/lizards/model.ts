@@ -230,6 +230,12 @@ export function basilisk(root: T.Group, rider=false) {
       // Follow the taper of the tail to keep the tip on the stone.
       const low=i===0 ? .17-pitch : i===1 ? -.087 : i===2 ? -.029 : i===3 ? -.011 : 0
       b.rotation.z+=(low-b.rotation.z)*rest
+      // As she folds, the straight tip has to clear the high end
+      // of the sling before it comes round to her chin.
+      if (p.inBed || p.grips) {
+        const lift=p.inBed ? 1-ease(curl/.7) : rest
+        b.rotation.z-=lift*(i<2 ? .065 : i<4 ? .06 : .095)
+      }
       const turn=nap.trail[i]-(i ? nap.trail[i-1] : .14)
       b.rotation.y = turn*bend+.25*p.flick*Math.sin(phase*.47-i*.63)+(1-p.curl)*(.065+.21*run+.19*joy)*(Math.sin(phase-i*.86)*run+Math.sin(p.restPhase-i*.86)*(1-run))
     }
@@ -252,8 +258,12 @@ export function basilisk(root: T.Group, rider=false) {
       let pole=l.fore ? .92+.08*rise : .92, under=(l.fore ? .27 : .24)*rest
       if (p.grips) {
         const g=p.grips.grip(l.side,l.fore), k=p.climb
+        // Bend in the frame of the climbing body. A horizontal pole
+        // can line up with a steep reach and flip the elbow over.
+        const spread=1.45/Math.max(.35,Math.cos(pitch))
+        const along=(l.fore ? 1 : -1)*Math.tan(pitch)
         l.plant(x+(g.x-x)*k,y+(g.y-y)*k,z+(g.z-z)*k,wrist+(g.slope-wrist)*k,
-          yaw+(g.yaw-yaw)*k,pole,under)
+          yaw+(g.yaw-yaw)*k,pole+(spread-pole)*k,under+(along-under)*k)
       } else if (curl) {
         // Fold from the splayed resting feet, including the knees and
         // soles. The outside hind foot drapes over the high strand.

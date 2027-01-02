@@ -95,7 +95,7 @@ export function* hammockSteps(plan: SlabPlan, fine: boolean, mobile: boolean, he
           const b=2*PI*k/around+t*PI*count
           const x=-sin(pitch)*r*sin(b),z=r*cos(b)
           stitch(a.u+du*x-dv*z,a.h+r*sin(b)*cos(pitch),a.v+dv*x+du*z,
-            a.drop,shade*(.94+.12*sin(b)),a.give)
+            a.drop,shade*(.94+.12*sin(b)),hand*a.give)
           if(j>start) {
             const l=j+k,m=j+(k+1)%around
             indices.push(l-around,m-around,l,l,m-around,m)
@@ -182,16 +182,20 @@ export function* hammockSteps(plan: SlabPlan, fine: boolean, mobile: boolean, he
   geometry.setAttribute('color',new T.Float32BufferAttribute(c,3))
   geometry.setIndex(indices)
   geometry.computeVertexNormals()
-  const last = [0,0,0,0], pull=[0,0,0,0]
-  function settle(load?: readonly number[], moves?:readonly {grips?:{tug:number}}[]) {
+  const last = [0,0,0,0], left=[0,0,0,0], right=[0,0,0,0]
+  function settle(load?: readonly number[], moves?:readonly {grips?:{leftPull:number;rightPull:number}}[]) {
     let changed=false
     for (let i=0;i<4;i++) {
       const w=load?.[i] ?? 0
-      const tug=moves?.[i].grips?.tug??0
-      if (w===last[i] && tug===pull[i]) continue
+      const {leftPull=0,rightPull=0}=moves?.[i].grips??{}
+      if (w===last[i] && leftPull===left[i] && rightPull===right[i]) continue
       last[i]=w
-      pull[i]=tug
-      for (let j=first[i];j<first[i+1];j++) positions.setY(j,p[j*3+1]-weight[j]*w-give[j]*tug)
+      left[i]=leftPull
+      right[i]=rightPull
+      for (let j=first[i];j<first[i+1];j++) {
+        const shift=give[j]<0 ? -give[j]*leftPull : give[j]*rightPull
+        positions.setY(j,p[j*3+1]-weight[j]*w-shift)
+      }
       changed=true
     }
     if(changed) positions.needsUpdate=true

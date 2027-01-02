@@ -1,4 +1,4 @@
-import { climb, footOfClimb } from './climb'
+import { climb, footOfClimb, landing } from './climb'
 import { cairnPiece } from './stones'
 import { sunSpatialScale } from '../../../../../shared/params'
 import { CREATURE_SOUND_CLATTER, CREATURE_SOUND_GIGGLE } from '../../../creatureSounds'
@@ -464,8 +464,8 @@ function hammock(s:Schedule,i:number,seconds:number,light:ReturnType<typeof ligh
   const centre=sit(bed.u,bed.v,bed.heading)
   centre.stage='sleep'
   centre.bed=i
-  centre.h=bed.h-load*bed.sag+.009*load
   centre.curl=1-ease(clock/4)
+  centre.h=bed.h-load*bed.sag+landing-(landing-.009)*centre.curl
   centre.rest=1-stretch
   centre.stretch=stretch
   centre.nod=.32*stretch

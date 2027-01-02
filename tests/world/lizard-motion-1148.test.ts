@@ -149,7 +149,7 @@ it('holds the same knots going up to bed and down to the deck',()=>{
           if(knot<0) continue
           held[j].add(knot)
           const a=cord.strand(side,knot/cord.count)
-          at.set(a.u,a.h-a.drop*match.beds[id]-a.give*p.grips.tug,a.v)
+          at.set(a.u,a.h-a.drop*match.beds[id]-a.give*(side<0 ? p.grips.leftPull : p.grips.rightPull),a.v)
           const pad=.0125
           at.x-=Math.sin(cord.pitch)*Math.cos(cord.heading)*pad
           at.z-=Math.sin(cord.pitch)*Math.sin(cord.heading)*pad
