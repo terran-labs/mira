@@ -109,6 +109,7 @@ export class ColdGas {
     const g = this.geometry
     g.setAttribute('position', new T.Float32BufferAttribute([-1,-1,0, 1,-1,0, 1,1,0, -1,1,0], 3))
     g.setIndex([0,1,2, 0,2,3])
+    g.computeVertexNormals()
     g.setAttribute('gasBall', this.balls)
     g.setAttribute('gasState', this.states)
     g.boundingSphere = new T.Sphere(new T.Vector3(), 24)
