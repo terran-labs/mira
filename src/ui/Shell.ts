@@ -432,6 +432,7 @@ export class Shell implements System {
   /** A planet changed in this session without going through a first join or a public room switch. */
   onNewWorld?: () => void
   onLeaveWorld?: () => void
+  onSwitchSavedWorld?: (room: string, restore: () => void) => boolean
   onSwitchPublicWorld?: (recipeId: string, address?: string, preset?: { seed: number; nameSeed: number }, currentGround?: boolean) => boolean
   onPrivateTwin?: (recipeId: string, worldCode: string) => void
   private readonly twins = lobbyTwinsEnabled()
@@ -4487,20 +4488,29 @@ export class Shell implements System {
       if (!this.started) recordStartupPlayRequest()
       this.stopAttract()
       this.suspendCustomRefresh = true; clearTimeout(this.customMapTimer)
+      // After Exit the old socket belongs to Return to Game. Give a local save its own
+      // room as on first entry, before any settings can queue for the previous host.
+      const room = this.leftWorld ? parallelRoomName() : undefined
+      const restore = () => { params.applySnapshot(plan, 'local'); applied = true }
       const apply = () => {
         if (!allowed()) throw new Error('The room no longer allows changing this world.')
-        params.applySnapshot(plan, 'local'); applied = true
+        if (room) {
+          if (!this.onSwitchSavedWorld?.(room, restore)) throw new Error('This session cannot switch rooms.')
+          this.roomInput.value = room
+          return
+        }
+        restore()
         if (!this.started) { this.begin(); this.onPlay?.() }
       }
       this.requestEntryCursor()
       if (!this.started) this.unlockAudio()
       let arrival: Promise<void>
       if (!flight) {
-        apply(); arrival = this.enterWithoutFlight()
+        apply(); arrival = this.enterWithoutFlight(undefined, !!room)
       } else {
         release = this.galaxy!.savedWorldTarget(latest.recipeId, latest.seed, plan, latest.id)
         await this.panels.show('index', true); this.galaxyFor('index')
-        arrival = this.descent(latest.recipeId, apply)
+        arrival = this.descent(latest.recipeId, apply, room ? latest.seed : undefined)
       }
       // Both entry paths now hold their own gate through the visible arrival.
       releaseAudio?.(); releaseAudio = undefined
