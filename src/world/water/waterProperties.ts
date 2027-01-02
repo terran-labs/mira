@@ -86,7 +86,7 @@ export interface WaterProbe { body: LiquidBody | null; level: number; depth?: nu
 
 /** The ice can have open leads even before the local water field is ready. */
 export const coldOceanLook = (look: number): boolean => Boolean(biomeCanonForLook(look)?.liquids.coldOcean)
-/** The Mire's water is murky by nature (palettes.ts: "round murky green-brown water"). */
+/** The Mire's water is murky by nature. */
 const LOOK_MIRE = 8
 
 /** Depth, metres, from which whales sing (UnderwaterAmbience.ts: the whale layer ramps 12 to 24 m). */

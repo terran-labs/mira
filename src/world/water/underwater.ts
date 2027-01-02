@@ -57,7 +57,7 @@ import { resetWaterSplitSurface, setWaterSplitSurface } from './sideOfSurface'
 import { waterField } from '../weather/waterLevelMap'
 import { resetWaterSight, waterSight } from './sight'
 import { CAUSTIC_FACE_FROM, CAUSTIC_FACE_TO, CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, CAUSTIC_NO_LEVEL, CAUSTIC_RIVER_SLOTS, CAUSTIC_SKY_FROM, CAUSTIC_SKY_TO, CAUSTIC_WATERFALL_MAX_SLOPE, UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterExposureScale, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
-import { type WaterBody, primaryWaterBody, waterBodyAt } from './waterBody'
+import { type WaterBody, marineScatter, primaryWaterBody, waterBodyAt } from './waterBody'
 import type { TerrainData } from '../terrain/generate'
 import { riverCaustics, riverCausticScale, waterCausticRefine, waterCausticSky, waterCausticSpeed } from './caustics'
 import { wetShare } from './projectedLight'
@@ -1150,7 +1150,7 @@ export class Underwater {
     const palette = paletteFor(look)
     this.settings.shallow = fresh && body ? [...body.shallowColor] : srgbToLinear(palette.seaShallow)
     this.settings.deep = fresh && body ? [...body.deepColor] : srgbToLinear(palette.seaDeep)
-    this.settings.scatter = fresh && body ? body.underwaterScatter : undefined
+    this.settings.scatter = fresh && body ? body.underwaterScatter : marineScatter(look)
   }
   private fresh = false
   private body: WaterBody | null = null
@@ -1318,7 +1318,8 @@ export class Underwater {
     }
     this.planetColours()
     this.settings.brightness = waterUnderBrightness.value
-    this.settings.visibility = waterUnderVisibility.value
+    // Surface clarity controls refraction separately from the submerged sight line.
+    this.settings.visibility = waterUnderVisibility.value * (this.look === MIRE_LOOK && !this.fresh ? 1.1 : 1)
     this.settings.daylight = lighting.ambient
     liquidDaylight.value = this.settings.daylight
     const lavaActive = kind === 'lava' && (wet || inSurfaceBand)
