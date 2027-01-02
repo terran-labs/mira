@@ -128,6 +128,7 @@ it('pushes a rolling Buggy through contact alone with both pads against the draw
     const p = buggy.body.translation(), v = buggy.body.linvel()
     peak = Math.max(peak, p.y)
     expect(Number.isFinite(v.x + v.y + v.z + p.x + p.y + p.z)).toBe(true)
+    expect(buggy.wheelsGrounded).toBeGreaterThan(0)
     if (rey.pushBlend < .99) continue
     planted++
     buggy.object.updateWorldMatrix(true, true)
@@ -141,7 +142,7 @@ it('pushes a rolling Buggy through contact alone with both pads against the draw
       worstGap = Math.max(worstGap, point.distanceTo(hit!.point))
     }
   }
-  expect(planted).toBeGreaterThan(1)
+  expect(planted, 'Rey should keep both hands on the rolling shell').toBeGreaterThan(1)
   expect(worstGap).toBeLessThan(.015)
   expect(buggy.body.translation().z).toBeLessThan(start.z)
   expect(peak - start.y).toBeLessThan(buggy.restHeight())

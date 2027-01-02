@@ -65,6 +65,7 @@ import {
   ridgeLift, stepGliderDeploy, type GliderAeroInput, type GliderDeployInput,
 } from './boardGlider'
 import {
+  REY_CAPSULE_RADIUS as CAPSULE_RADIUS,
   REY_REST_HEIGHT,
   reyCarveKeep,
   reyGlideLift,
@@ -123,7 +124,6 @@ const REY_INERTIA_X = 6.5
 const REY_INERTIA_Y = 4.0
 const REY_INERTIA_Z = 6.5
 const CAPSULE_HALF_HEIGHT = 0.56
-const CAPSULE_RADIUS = 0.36
 const MASS_CENTRE_Y = -0.05
 
 /** Nimble speeder-bike tuning for Rey's energy hoverboard on Stage 3's shared ChassisStability primitives (#570 Stage 4). */

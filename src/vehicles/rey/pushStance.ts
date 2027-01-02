@@ -6,13 +6,17 @@ import type { Rey } from './Rey'
 import type { ReyPoseInput } from './ReyRig'
 import type { ReyMotionRig } from './motion'
 import { parkourFor } from './parkour'
-import { REY_SHOULDER_Y } from './params'
+import { REY_CAPSULE_RADIUS, REY_SHOULDER_Y } from './params'
 
 const SOLIDS = groups(GROUP_WALKER | GROUP_VEHICLE, GROUP_TERRAIN | GROUP_VEHICLE)
 const UP = new Vector3(0, 1, 0)
 const LEAN = .56
 const HIP_PITCH = .16
 const HALF_SPAN = .235
+const HIP_TO_PALM = .645
+// The Buggy's collider bridges its wide fenders. Between them the paint
+// can sit much farther in. Keep the hips within one capsule radius of centre.
+const PANEL_REACH = HIP_TO_PALM + REY_CAPSULE_RADIUS
 
 /** A planted pad follows the same point on the bodywork until the rider steps sideways. */
 class Palm {
@@ -84,7 +88,7 @@ export class PushStance {
     }
     this.cast.set(this.origin, this.axis)
     this.cast.ray.applyMatrix4(this.toMesh)
-    this.cast.far = .76
+    this.cast.far = PANEL_REACH
     this.hits.length = 0
     const hit = this.cast.intersectObjects(this.meshes, false, this.hits)[0]
     if (!hit?.face) return false
@@ -149,10 +153,10 @@ export class PushStance {
       near = Math.min(near, depth)
       far = Math.max(far, depth)
     }
-    if (!(near > .1 && far < .76 && far - near < .21)) return false
+    if (!(near > .1 && far < PANEL_REACH && far - near < .21)) return false
     this.forward.copy(this.axis)
     // Leave about 40 cm between each shoulder and cuff, with room for the head.
-    this.setback = .645 - far
+    this.setback = HIP_TO_PALM - far
     this.left.point.copy(this.leftSample.point)
     this.left.normal.copy(this.leftSample.normal)
     this.right.point.copy(this.rightSample.point)
