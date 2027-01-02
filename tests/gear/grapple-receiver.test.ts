@@ -1,6 +1,9 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
+import { flashSwitches } from '../../src/core/flashSwitches'
+import { buildTree } from '../../src/ui/inspector/model'
+import { canShowProjectSetting } from '../../src/vehicles/available'
 import type { Game } from '../../src/core/Game'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { Bungee, type BungeeVehicle, type CordWire } from '../../src/gear/bungee/Bungee'
@@ -36,6 +39,7 @@ function setup(ownerKind: string, targetKind: string, targetYaw = 0, ownerYaw = 
   const game = { world, camera, scene: new THREE.Scene(), canvas: {}, time: 0, input: { state: { fire: false } } } as unknown as Game
   const sent: CordWire[] = []
   const grapple = new Bungee(game, {
+    vehicleIds: () => [1, 2],
     self: () => 1, vehicleOf: id => id === 1 ? owner : id === 2 ? target : undefined,
     idOfBody: handle => handle === target.body.handle ? 2 : handle === owner.body.handle ? 1 : null,
     owns: () => true, lagOf: () => 0, wrapSize: () => 0, now: () => game.time,
@@ -269,4 +273,72 @@ describe('vehicle tow receivers', () => {
       } finally { fixture.close() }
     }
   })
+})
+
+it('tracks a moving hitch with the wrist, hides the ring for filming and catches the tracked receiver', ({ onTestFinished }) => {
+  const f = setup('rey', 'hovercraft')
+  const capture = flashSwitches.capture
+  onTestFinished(() => { flashSwitches.capture = capture; f.close() })
+  const { target, owner, grapple, world } = f
+  const pointed = new THREE.Vector3()
+  Object.assign(owner, { rig: {
+    setGrappleEquipped() {},
+    getGrappleMuzzleWorld(out: THREE.Vector3, at?: THREE.Vector3) {
+      if (at) pointed.copy(at)
+      return noseWorld(owner, out)
+    },
+  } })
+  target.body.setTranslation({ x: 3, y: 5, z: -30 }, true)
+  target.body.setLinvel({ x: 25, y: 0, z: 0 }, true)
+  const shown = () => (grapple as unknown as { look: { markerShown: boolean[] } }).look.markerShown.some(Boolean)
+  for (const filming of [false, true]) {
+    flashSwitches.capture = filming
+    world.step()
+    grapple.update(.02)
+    expect(pointed.distanceTo(towHitchWorld(target, new THREE.Vector3()))).toBeLessThan(.001)
+    expect(shown()).toBe(!filming)
+  }
+  expect(grapple.launch()).toBe(true)
+  for (let i = 0; i < 30 && !grapple.attached; i++) { world.step(); f.step() }
+  expect(grapple.mine?.to).toBe(2)
+  expect(grapple.mine?.toEnd).toBe('hitch')
+})
+
+it('does not lock through a solid wall or pull the hook through one that enters the line', () => {
+  const f = setup('rey', 'hovercraft')
+  try {
+    f.target.body.setTranslation({ x: 3, y: 5, z: -30 }, true)
+    f.world.step()
+    expect(f.grapple.launch()).toBe(true)
+    expect(f.grapple.mine?.hook?.vel.x).toBeGreaterThan(0)
+    f.world.createCollider(RAPIER.ColliderDesc.cuboid(8, 8, 1).setTranslation(0, 5, -14))
+    f.world.step()
+    for (let i = 0; i < 20 && !f.grapple.attached; i++) f.step()
+    expect(f.grapple.attached).toBe(true)
+    expect(f.grapple.mine?.to).toBeNull()
+    f.grapple.reset()
+    expect(f.grapple.launch()).toBe(true)
+    expect(f.grapple.mine?.hook?.vel.x).toBeCloseTo(0)
+  } finally { f.close() }
+})
+
+it('puts the default-on switch in personal Controls and keeps manual, out of cone and distant shots raw', ({ onTestFinished }) => {
+  const id = 'input.reyVehicleAimAssist'
+  expect(canShowProjectSetting(id)).toBe(true)
+  const control = params.get(id)!
+  const before = control.value
+  onTestFinished(() => { params.set(id, before) })
+  const settings = buildTree([control.def]).find(c => c.id === 'performance')
+  expect(settings?.parts.find(p => p.title === 'Controls')?.groups.flatMap(g => g.properties)).toContain(control.def)
+  expect(control.def.default).toBe(true)
+  for (const [enabled, x, z] of [[false, 3, -30], [true, 30, -10], [true, 10, -400]] as const) {
+    params.set(id, enabled)
+    const f = setup('rey', 'buggy')
+    try {
+      f.target.body.setTranslation({ x, y: 5, z }, true)
+      f.world.step()
+      expect(f.grapple.launch()).toBe(true)
+      expect(f.grapple.mine?.hook?.vel.x).toBeCloseTo(0)
+    } finally { f.close() }
+  }
 })

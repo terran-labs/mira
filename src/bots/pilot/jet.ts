@@ -320,7 +320,8 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const altitude = goal.altitude ?? tune.cruiseAltitude
     // A filmed timeline's height rule (DriveGoal.heightRule) sets the height to fly at outright.
     const rule = goal.heightRule
-    const flightAltitude = rule ? rule.clearance : Math.max(altitude, tune.flightAltitude) + (goal.tow ? jetTowClearance.value : 0)
+    const flightAltitude = rule ? rule.clearance : Math.max(altitude, goal.lowPass ? jetTerrainClearance.value : tune.flightAltitude) + (goal.tow ? jetTowClearance.value : 0)
+    const launchHeight = flightAltitude + (goal.lowPass ? 5 : 0)
     const keepWings = Boolean(goal.keepWings && goal.stopWithin === undefined)
     const far = keepWings || dist > Math.max(tune.returnDistance, speedNow * 4)
     let noseClearanceCached = Number.NaN
@@ -355,12 +356,15 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
       const hs = Math.sqrt(vel.x * vel.x + vel.z * vel.z)
       const turn = hs > 1 && dist > 0 ? Math.abs(headingError(vel.x, vel.z, dx, dz)) : Math.PI
       const launchTurn = keepWings ? .55 : .3
-      const launchFloor = keepWings ? .55 : .7
+      // A low tow must already clear the loaded flight floor before
+      // opening the wings, or the crest scan immediately orders a climb.
+      const launchFloor = goal.lowPass ? flightAltitude - 1 : flightAltitude * (keepWings ? .55 : .7)
       const maxTurnDeg = keepWings ? 115 : tune.flightMaxTurn
       const minSpeed = keepWings ? 20 : 21
       const minHeight = rule ? Math.max(gearHeight * 2, rule.clearance * .5) : keepWings ? 8 : 10
       const minUp = keepWings ? .25 : .3
-      if (mode === 'launch' && hs > 17 && turn < launchTurn && height > flightAltitude * launchFloor && up.y > .8) { mode = 'flight'; gammaIntegral = 0; trackHx = NaN; trackTurn = 0 }
+      const takeoffSpeed = goal.lowPass ? (forward.y < -.12 ? Infinity : minSpeed) : 17
+      if (mode === 'launch' && hs > takeoffSpeed && turn < launchTurn && height > launchFloor && up.y > .8) { mode = 'flight'; gammaIntegral = 0; trackHx = NaN; trackTurn = 0 }
       else if (mode === 'flight' && (speedNow < minSpeed || height < minHeight || up.y < minUp || turn > maxTurnDeg * DEG)) mode = 'launch'
     }
     input.special = mode === 'flight'
@@ -368,9 +372,13 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     if (mode === 'flight') flightControl(goal, input, dt, dist, flightAltitude, keepWings, groundHere, speedNow)
     else if (mode === 'launch') {
       // Hover flat out toward the goal and climb, so the wings open above stall speed.
-      hoverGoal.x = goal.x; hoverGoal.z = goal.z; hoverGoal.speed = 30; hoverGoal.altitude = flightAltitude; hoverGoal.stopWithin = undefined; hoverGoal.tow = goal.tow
+      hoverGoal.x = goal.x; hoverGoal.z = goal.z; hoverGoal.speed = 30; hoverGoal.altitude = launchHeight; hoverGoal.stopWithin = undefined; hoverGoal.tow = goal.tow
       hoverGoal.heightRule = rule
+      hoverGoal.lowPass = goal.lowPass
       hoverControl(hoverGoal, input, dt, dist, height, groundHere, true)
+      // Unload the forward tilt before transferring lift to the wings.
+      // Opening them nose down drives the loaded jet into its safety floor.
+      if (goal.lowPass && Math.hypot(vel.x, vel.z) > 21 && height >= flightAltitude - 1 && forward.y < -.12) input.y = -1
     } else if (escaping) {
       const edx = escapeGoal.x - pos.x, edz = escapeGoal.z - pos.z
       hoverControl(escapeGoal, input, dt, Math.sqrt(edx * edx + edz * edz), height, groundHere)
@@ -488,7 +496,9 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
       cachedMaxTilt = tune.maxTilt
       cachedMaxTiltTan = Math.tan(cachedMaxTilt * DEG)
     }
-    const maxTiltTan = braking && tune.brakeTilt > tune.maxTilt ? Math.tan(tune.brakeTilt * DEG) : cachedMaxTiltTan
+    // A normal 22 degree hover lean balances drag below winged flight speed.
+    const launchTilt = launching && goal.lowPass ? Math.tan(32 * DEG) : cachedMaxTiltTan
+    const maxTiltTan = braking && tune.brakeTilt > tune.maxTilt ? Math.tan(tune.brakeTilt * DEG) : launchTilt
     const aMax = g * maxTiltTan * (recovering ? 0 : lowFactor)
     const aSq = ax * ax + az * az
     if (aSq > aMax * aMax) { const s = aMax / Math.max(Math.sqrt(aSq), 1e-6); ax *= s; az *= s }
@@ -640,7 +650,9 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
         break
       }
     }
-    const ground = Math.max(centerPeak, leftPeak, rightPeak)
+    // A valley wall on an unused escape heading is not a ridge across the
+    // tow path. Keep the climb and turn guards above, follow the actual bank.
+    const ground = goal.lowPass ? centerPeak : Math.max(centerPeak, leftPeak, rightPeak)
     // Hold the heading while the side it would turn toward is too high: climb first, turn after.
     if (turnBlocked) { ux = hx; uz = hz }
     if (!below && centerPeak - Math.min(leftPeak, rightPeak) > 8 && centerPeak - pos.y > -10) {

@@ -31,6 +31,11 @@ export class WakeGrab {
 }
 
 export interface WakeSample {
+  /** Signed gap to the nearest lip. Negative between the two crests. */
+  readonly gap: number
+  readonly across: number
+  readonly rightX: number
+  readonly rightZ: number
   /** Additional water surface elevation (m) from the towing craft's V-shaped stern wake crest. */
   readonly height: number
   /** Local upward slope along Rey's velocity crossing the wake crest (radians-equivalent tan). */
@@ -39,6 +44,11 @@ export interface WakeSample {
   readonly inWake: boolean
   /** Signed lateral offset from the tow craft's centerline (m, +right, -left). */
   readonly lateralOffset: number
+}
+
+// WakeEdge checks inWake before reading the lip gap, so no sentinel is needed.
+function inactiveWake(lateralOffset = 0): WakeSample {
+  return { gap: 0, across: 0, rightX: 0, rightZ: 0, height: 0, rampBoost: 0, inWake: false, lateralOffset }
 }
 
 /**
@@ -54,11 +64,11 @@ export function sampleCraftWake(
 ): WakeSample {
   if (!Number.isFinite(reyX) || !Number.isFinite(reyZ) || !Number.isFinite(towX) || !Number.isFinite(towZ)
     || !Number.isFinite(towVx) || !Number.isFinite(towVz)) {
-    return { height: 0, rampBoost: 0, inWake: false, lateralOffset: 0 }
+    return inactiveWake()
   }
   const towSpeedSq = towVx * towVx + towVz * towVz
   if (!(towSpeedSq >= 4.0) || !Number.isFinite(towSpeedSq)) {
-    return { height: 0, rampBoost: 0, inWake: false, lateralOffset: 0 }
+    return inactiveWake()
   }
   const safeReyVx = Number.isFinite(reyVx) ? reyVx : 0
   const safeReyVz = Number.isFinite(reyVz) ? reyVz : 0
@@ -76,9 +86,8 @@ export function sampleCraftWake(
   const astern = -(dx * fx + dz * fz)
   const lateral = dx * rx + dz * rz
 
-  if (astern < 2.2 || astern > 48) {
-    return { height: 0, rampBoost: 0, inWake: false, lateralOffset: lateral }
-  }
+  if (!Number.isFinite(astern) || !Number.isFinite(lateral)) return inactiveWake()
+  if (astern < 2.2 || astern > 48) return inactiveWake(lateral)
 
   // Kelvin wake half-angle ~19.5 deg (tan ~ 0.35), widening smoothly behind the stern.
   const crestHalfSpan = 1.6 + astern * 0.33
@@ -93,14 +102,40 @@ export function sampleCraftWake(
   const height = Math.max(0, (crestBell * 0.68 + trough) * asternFade * speedScale)
 
   // Cutting laterally across a wake crest generates upward ramp launch velocity for flips!
-  const reyLatVel = Math.abs(safeReyVx * rx + safeReyVz * rz)
+  const across = safeReyVx * rx + safeReyVz * rz
+  if (!Number.isFinite(across)) return inactiveWake(lateral)
+  const reyLatVel = Math.abs(across)
   const rampBoost = crestBell * asternFade * speedScale * Math.min(1.5, reyLatVel / 7.0)
 
   return {
+    gap: Math.abs(lateral) - crestHalfSpan, across, rightX: rx, rightZ: rz,
     height,
     rampBoost,
     inWake: Math.abs(lateral) <= crestHalfSpan + crestWidth * 1.6,
     lateralOffset: lateral,
+  }
+}
+
+/** Apply edge drag in the craft's frame. Crossing either lip in either
+ * direction can launch once. Riding parallel or landing on it cannot. */
+export class WakeEdge {
+  private previous = Infinity
+  dragX = 0
+  dragZ = 0
+  pop = 0
+
+  step(wake: WakeSample | undefined, supported: boolean, boost: number, ollie: number) {
+    this.dragX = this.dragZ = this.pop = 0
+    if (!wake?.inWake || !supported) { this.previous = Infinity; return }
+    const { gap, across, height, rampBoost } = wake
+    const resistance = -across * height * 1.8
+    this.dragX = resistance * wake.rightX
+    this.dragZ = resistance * wake.rightZ
+    if (Number.isFinite(this.previous) && this.previous * gap <= 0 && this.previous !== 0 &&
+        Math.abs(across) > 4 && rampBoost > .25) {
+      this.pop = ollie * Math.min(1.6, Math.sqrt(rampBoost * boost))
+    }
+    this.previous = gap
   }
 }
 

@@ -840,6 +840,7 @@ export class NetClient implements System {
       terrain: () => this.ctx.terrain,
       // Whale sharks (#717): adults hook and tow, young are passed through.
       movers: whaleSharkMovers,
+      vehicleIds: () => this.vehicleIds(),
       self: () => this.id,
       vehicleOf: (id) => this.vehicleOf(id),
       idOfBody: (h) => this.vehicleIdOfBody(h),

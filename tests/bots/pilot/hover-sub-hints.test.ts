@@ -62,6 +62,13 @@ describe('the depth a bot cruises at', () => {
 })
 
 describe('a bot under water', () => {
+  it('stays on top in deep water and surfaces for a new rider', () => {
+    params.set(hoverSubMode.def.id, 1)
+    const surface = world(() => 30, false)
+    expect(surface.drive({ tow: true }, 0).special).toBe(false)
+    expect(world(() => 30, true).drive({ tow: true }, 4).z).toBeGreaterThan(0)
+  })
+
   it('climbs for a reef ahead before it arrives', () => {
     params.set(hoverSubMode.def.id, 1)
     // Deep here, a reef 5 m under the surface starting 6 m ahead: at 10 m/s that is inside its look ahead.

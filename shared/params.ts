@@ -137,6 +137,16 @@ export function defineParam<T extends ParamValue>(def: ParamDef<T>): Param<T> {
   return param
 }
 
+export const reyVehicleAimAssist = defineParam<boolean>({
+  id: 'input.reyVehicleAimAssist', label: 'Rey vehicle grapple aim assist', group: 'Input', scope: 'client', default: true,
+})
+
+/** Upward speed ratio for the elastic rebound of a loaded grapple. Zero disables the lift. */
+export const whaleSharkBreachLift = defineParam<number>({
+  id: 'water.whaleSharkBreachLift', label: 'Whale shark breach lift (speed ratio)', group: 'Water: Whale sharks', scope: 'world',
+  default: 1.5, min: 0, max: 2, step: 0.05,
+})
+
 export const waterRippleIsotropic = defineParam<boolean>({
   id: 'water.rippleIsotropic', label: 'Round splash waves', group: 'Water', scope: 'client', default: false,
 })
