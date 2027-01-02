@@ -152,7 +152,9 @@ export class GeckoConcert {
   lastHorn = -Infinity
   honk() {
     if (this.distance >= 42) return
-    this.lastHorn = this.roomTime()
+    const now = this.roomTime()
+    if (now >= this.lastHorn && now - this.lastHorn < 5) return
+    this.lastHorn = now
     this.pendingDrop = true
     this.band?.cheer()
   }
