@@ -1,5 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { uniform } from 'three/tsl'
+import { whaleLevel } from '../../src/world/creatures/seaFauna/whales'
 import { tropicWhaleGlow, tropicWhaleLength } from '../../shared/faunaParams'
 import { validateShaderMesh } from '../lib/shaderScope'
 import { whaleIntensity, whaleMask } from '../../src/world/creatures/seaFauna/models/tropicWhaleLight'
@@ -44,9 +46,16 @@ it('keeps the whale recognisable when a visitor returns at night', () => {
   }
 })
 
-it('builds the light on the same coat at all distances on both renderers', () => {
-  const top = new THREE.Group(), batch = new FaunaBatch(), palette = seaSkin(true)
-  const { root, pose } = buildTropicWhale({ mobile: true, batch, palette, random: randomStream(1) })
+it('keeps the adult and calf in their near shapes throughout the 25 m visit even at reduced range', () => {
+  for (const scale of [.25, .75, 1, 1.4]) for (const range of [.5, .75, 1]) {
+    expect(whaleLevel(25, scale, range)).toBe(0)
+  }
+})
+
+it.each([true, false])('builds the whale coat on both renderers at all distances (mobile %s)', mobile => {
+  const top = new THREE.Group(), batch = new FaunaBatch(), palette = seaSkin(mobile)
+  const water = { height: uniform(1), sun: uniform(new THREE.Vector3(0, 1, 0)), song: uniform(0), runoff: uniform(0) }
+  const { root, pose } = buildTropicWhale({ mobile, batch, palette, random: randomStream(1) }, 1089, 'adult', water)
   top.add(root)
   batch.build(top, palette.fur, palette.polished, false)
   pose(1_800_000_000, undefined, 1, 0)
@@ -128,26 +137,33 @@ function checkBend(mesh: THREE.SkinnedMesh, shell: THREE.BufferGeometry) {
 // A second patch of iris used to appear through the lower fold on a
 // high glance. The whole cheek outside the lid rolls must clear the
 // globe, including the space between the vertices of a coarse triangle.
-function checkLids(mesh: THREE.SkinnedMesh, shell: THREE.BufferGeometry, iris: THREE.Object3D) {
+function checkLids(mesh: THREE.SkinnedMesh, shell: THREE.BufferGeometry, iris: THREE.Object3D, closed?: boolean) {
   const place = skinPlacer(mesh, iris.matrixWorld.clone().invert())
   const position = shell.attributes.position, index = shell.index!.array
   const triangle = new THREE.Triangle(), nearest = new THREE.Vector3(), origin = new THREE.Vector3()
-  let clearance = Infinity
+  let clearance = Infinity, aperture = Infinity
   for (let f = 0; f < index.length; f += 3) {
     const i = index[f], j = index[f + 1], k = index[f + 2]
     if (position.getZ(i) > 0 || Math.abs(position.getX(i) - socket.x) > socket.radius * 1.5) continue
     const a = position.getY(i) - socket.y
     const b = position.getY(j) - socket.y
     const c = position.getY(k) - socket.y
-    if (Math.min(a,b,c) < socket.radius / 2 && Math.max(a,b,c) > -socket.radius / 2) continue
+    const inside = Math.min(a,b,c) < socket.radius / 2 && Math.max(a,b,c) > -socket.radius / 2
     place(i, triangle.a)
     place(j, triangle.b)
     place(k, triangle.c)
     triangle.closestPointToPoint(origin, nearest)
-    clearance = Math.min(clearance, nearest.length() - socket.radius)
+    const gap = nearest.length() - socket.radius
+    if (inside) aperture = Math.min(aperture, gap)
+    else clearance = Math.min(clearance, gap)
   }
   expect(Number.isFinite(clearance)).toBe(true)
   expect(clearance).toBeGreaterThan(0)
+  // Only an open lid lets the cornea through the continuous skin.
+  if (closed !== undefined) {
+    expect(Number.isFinite(aperture)).toBe(true)
+    expect(aperture > 0).toBe(closed)
+  }
 }
 
 it.each([false, true])('keeps the whale welded and the eye on its visitor through the night rise (mobile %s)', mobile => {
@@ -199,12 +215,14 @@ it.each([false, true])('keeps the whale welded and the eye on its visitor throug
   // blink in the actual stroke instead of prescribing their timing.
   const vent = root.getObjectByName('Blowhole')!, lids = root.getObjectByName('Lids')!
   let inhale = time, rest = time, blink = time, most = -Infinity, least = Infinity, shut = Infinity
+  let awake = time, widest = -Infinity
   for (let i = 0; i < 240; i++) {
     const t = time + i / 8
     pose(t)
     if (vent.scale.y > most) { most = vent.scale.y; inhale = t }
     if (vent.scale.y < least) { least = vent.scale.y; rest = t }
     if (lids.scale.y < shut) { shut = lids.scale.y; blink = t }
+    if (lids.scale.y > widest) { widest = lids.scale.y; awake = t }
   }
   root.userData.level = 0
   batch.sync()
@@ -235,14 +253,15 @@ it.each([false, true])('keeps the whale welded and the eye on its visitor throug
   for (const level of [0, 1]) {
     root.userData.level = level
     batch.sync()
-    checkLids(draws.find(m => m.visible && m.material === palette.fur)!, batch.shells[level], iris)
+    checkLids(draws.find(m => m.visible && m.material === palette.fur)!, batch.shells[level], iris, true)
   }
-  pose(time + 1)
-  top.updateMatrixWorld(true)
   for (const level of [0, 1]) {
+    pose(awake)
+    top.updateMatrixWorld(true)
     root.userData.level = level
     batch.sync()
     const coat = draws.find(m => m.visible && m.material === palette.fur)!
+    checkLids(coat, batch.shells[level], iris, false)
     for (const height of [-3, 0, 3]) {
       for (const x of [-2, 0, 2]) {
         const visitor = eye.localToWorld(new THREE.Vector3(x, height, 4))

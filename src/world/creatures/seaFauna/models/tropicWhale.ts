@@ -43,9 +43,13 @@ function sections(brow: number): Parameters<typeof swimBodySteps>[2] {
     [4.8, -.068, 2.728, 3.15], [5.7, -.026, 2.686, 3.178], [6.58, .065, 2.585, 3.146],
     [7.34, .110, 2.514, 3.045], [8.12, .157, 2.446, 2.89], [8.94, .154, 2.418, 2.67],
     [CROWN, .133, 2.397, 2.46], [10.45, .126, 2.366, 2.355], [11.04, .039, 2.164, 2.277],
-    [11.57, -.151, 1.88, 2.18], [11.94, -.335, 1.654, 2.074], [12.18, -.461, 1.476, 1.968],
+    [11.31, -.046, 2.029, 2.23], [11.57, -.151, 1.88, 2.18], [11.77, -.245, 1.764, 2.13],
+    [11.94, -.335, 1.654, 2.074], [12.18, -.461, 1.476, 1.968],
     [12.38, -.534, 1.344, 1.856], [12.62, -.581, 1.21, 1.736], [13.02, -.604, 1.087, 1.513],
-    [13.42, -.634, .98, 1.19], [13.73, -.683, .764, .836], [13.94, -.748, .394, .401],
+    // Round the nose in the middle shape too. At 27 m this is the skyline.
+    [13.24, -.618, 1.04, 1.354], [13.42, -.634, .98, 1.19], [13.59, -.656, .89, 1.013],
+    [13.73, -.683, .764, .836], [13.84, -.712, .619, .647], [13.94, -.748, .394, .401],
+    [13.976, -.755, .254, .26], [13.994, -.759, .136, .147],
     [14, -.76, .047, .077],
   ]
   // More sections at the canthi and mouth corner, without adding rows
@@ -142,26 +146,30 @@ export function* tropicWhaleSteps(ctx: Coat, seed: number, age: WhaleAge, water?
   const flukes = [-1, 1].map(s => ({ s, ...swimArm(stock, 0, .06, s * .46, -.32, -.17, s * 2.42) }))
   function pectoral({ s, arm, tip }: typeof hands[number]): Fin {
     return {
-      from: 17, to: 21, angle: s * 1.94, spread: .209, arm, tip, paint: blade,
+      from: 17, to: 21, angle: s * 1.94, spread: .209, nearRadius: 4, arm, tip, paint: blade,
+      // Spend the last three spans turning through the tip. The chord
+      // closes faster than the centre moves, so both edges round the pole.
       sections: [
-        [5.67, -1.012, s * 3.012, 1.68, .607], [5.54, -1.265, s * 3.548, 1.52, .484],
-        [5.13, -1.585, s * 3.98, 1.419, .429], [4.48, -2.065, s * 4.72, 1.492, .381],
-        [3.55, -2.606, s * 5.54, 1.56, .319], [2.4, -3.106, s * 6.31, 1.36, .244],
-        [1.65, -3.403, s * 6.77, 1.14, .191], [.91, -3.786, s * 7.19, 1.195, .207],
-        [.19, -4.2, s * 7.6, 1.164, .177], [-.62, -4.464, s * 8.06, .774, .131],
-        [-1.235, -4.478, s * 8.31, .418, .076], [-1.61, -4.437, s * 8.43, 0, 0],
+        [5.67, -1.012, s * 3.012, 1.68, .607], [5.54, -1.265, s * 3.548, 1.55, .495],
+        [5.05, -1.65, s * 4.08, 1.46, .431], [4.17, -2.27, s * 5.02, 1.52, .364],
+        [2.78, -2.948, s * 6.08, 1.429, .269], [1.39, -3.548, s * 6.928, 1.251, .215],
+        [.34, -4.09, s * 7.515, 1.101, .179], [-.446, -4.387, s * 7.96, .84, .146],
+        [-.991, -4.462, s * 8.223, .586, .111], [-1.338, -4.456, s * 8.357, .37, .078],
+        [-1.513, -4.442, s * 8.414, .177, .041], [-1.56, -4.437, s * 8.43, 0, 0],
       ],
     }
   }
   function fluke({ s, arm, tip }: typeof flukes[number]): Fin {
-    const nick = .06 + .17 * random()
+    // Ease the small nick into both adjacent chords. The leading edge stays put.
+    const nick = .04 + .08 * random()
     return {
       from: 1, to: 6, angle: s * Math.PI / 2, spread: .214, arm, tip, paint: tailMark(random() * 2 * PI),
       sections: [
         [-12.55, .06, s * .42, 1.45, .153], [-12.813, .045, s * .859, 1.528, .238],
         [-13.12, .025, s * 1.35, 1.746, .277], [-13.236, -.04, s * 2.1, 1.585, .245],
-        [-13.219, -.095, s * 2.88, 1.217, .216], [-13.296 + nick, -.107, s * 3.24, 1.087 - nick, .201],
-        [-13.47, -.11, s * 3.62, .958, .174],
+        [-13.219 + nick * .24, -.095, s * 2.88, 1.217 - nick * .24, .216],
+        [-13.296 + nick, -.107, s * 3.24, 1.087 - nick, .201],
+        [-13.47 + nick * .24, -.11, s * 3.62, .958 - nick * .24, .174],
         [-13.96, -.035, s * 4.29, .771, .14], [-14.59, .139, s * 4.86, .483, .098],
         [-15.075, .318, s * 5.223, .249, .06], [-15.38, .412, s * 5.4, 0, 0],
       ],
@@ -172,9 +180,18 @@ export function* tropicWhaleSteps(ctx: Coat, seed: number, age: WhaleAge, water?
   const blink = joint(body.spine[0], 'Lids', eye.x - body.stations[0], eye.y)
   yield* swimBodySteps(ctx, body, profile, skin(random()), [...hands.map(pectoral), ...flukes.map(fluke)], {
     latitude, contour: headSurface(profile), flex: { bone: blink, weight: blinkWeight },
-    // Move triangles from the flat spans of the fins and the dense eye
-    // rings into the tight turn around the forehead and chin.
-    detail: [ctx.mobile ? [72, 2, 13] : [72, 3, 15], [32, 1, 9], [12, 1, 5]],
+    // Trade intermediate rows on the long flanks for narrower spans round
+    // the fin tips. The swimmer keeps the full rim of each socket.
+    keepRow(level, row, steps) {
+      if (level || row % steps === 0) return true
+      const x = profile[Math.floor(row / steps)][0]
+      // Pay for the rounder shoulder from the smooth spans either side of the eye.
+      if (x >= 7.34 && (x <= 8.94 || x === 10.45) && row % steps === 1) {
+        return ctx.mobile && x === 8.12
+      }
+      return x >= 3.9 && (x < 11.04 || row % steps === 1)
+    },
+    detail: [ctx.mobile ? [72, 2, 18] : [72, 3, 22], [32, 1, 15], [12, 1, 5]],
   })
 
   yield
@@ -182,7 +199,7 @@ export function* tropicWhaleSteps(ctx: Coat, seed: number, age: WhaleAge, water?
   const valve = joint(body.spine[0], 'Blowhole', CROWN - body.stations[0], forehead[1] + forehead[2] + guard(CROWN, 0))
   const look = whaleFace(ctx, root, body.spine[0], body.stations[0], offset, blink)
   yield
-  const light = lit ?? whaleLight(ctx.palette.fur, ctx.palette.polished, seed, age, water)
+  const light = lit ?? whaleLight(ctx.palette.fur, ctx.palette.polished, seed, age, ctx.mobile, water)
 
   // Both landmarks follow the skull, including its independent turn and lift.
   const skull = body.spine[0]

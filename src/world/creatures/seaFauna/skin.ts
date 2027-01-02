@@ -16,7 +16,7 @@
 import type { MeshStandardNodeMaterial, Node } from 'three/webgpu'
 import { float, materialColor } from 'three/tsl'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
-import { buildDermalDetail } from '../dermalDetail'
+import { buildDermalDetail, type DermalDetailOptions } from '../dermalDetail'
 import { materials } from '../worldFauna/sculpt'
 
 /** Each painter supplies an RGB multiplier, white outside its own UV patch.
@@ -29,13 +29,15 @@ export function tintSeaSkin(material: MeshStandardNodeMaterial, tint: Node<'vec3
 /** How rough wet marine mammal skin is: satin-matte weathered hide, never glossy plastic clay (#1738). */
 export const SEA_SKIN_ROUGHNESS = 0.68
 
-function makeSeaDermal(mobile: boolean) {
+/** A whale can use broader folds while sharing the sea mammals' finish. */
+export function makeSeaDermal(mobile: boolean, options?: Partial<Omit<DermalDetailOptions, 'mobile'>>) {
   const dermal = buildDermalDetail({
     mobile,
     hideBump: 0.12,
     grainBump: 0.048,
     hideFreq: 1.05,
     grainFreq: 1.05,
+    ...options,
   })
   const ao = dermal.leather.negate().max(0).mul(.04)
   const mottle = dermal.mottle.mul(.042).add(dermal.leather.mul(.028)).add(dermal.grain.mul(.014))
@@ -44,7 +46,7 @@ function makeSeaDermal(mobile: boolean) {
     float(SEA_SKIN_ROUGHNESS).add(dermal.leather.mul(.05)).add(dermal.mottle.mul(.035)).clamp(.60, .80),
     float(SEA_SKIN_ROUGHNESS),
   )
-  return { normal: dermal.normal, roughness, color }
+  return { ...dermal, roughness, color }
 }
 
 type SharedSeaDermal = ReturnType<typeof makeSeaDermal>

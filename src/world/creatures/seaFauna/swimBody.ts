@@ -17,6 +17,8 @@ export interface Fin {
   angle: number
   sections: Blade[]
   spread?: number
+  /** Extra samples round a broad shoulder on the nearest skin. */
+  nearRadius?: number
   paint: Paint
   arm?: THREE.Group
   tip?: THREE.Group
@@ -221,7 +223,7 @@ export function* swimBodySteps(ctx: Coat, body: Swimmer, profile: Section[], pai
     }
     const holes = fins.map(fin => {
       const centre = Math.round(fin.angle * around / (2*Math.PI))
-      const radius = around >= 28 ? 2 : 1
+      const radius = level === 0 && fin.nearRadius ? fin.nearRadius : around >= 28 ? 2 : 1
       return { fin, low: centre-radius, high: centre+radius, start: fin.from*steps, end: fin.to*steps }
     })
     const quad = (a: number,b: number,c: number,d: number) => indices.push(a,b,c, a,c,d)
