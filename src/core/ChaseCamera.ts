@@ -126,6 +126,14 @@ export const cockpitZoomDial = defineParam({ id: 'camera.cockpitZoomDial', label
 const referenceTangent = Math.tan(35 * Math.PI / 180)
 export const opticalZoom = (fov: number) => referenceTangent / Math.tan(fov * Math.PI / 360)
 export const opticalFov = (zoom: number) => Math.atan(referenceTangent / zoom) * 360 / Math.PI
+/** Maximum optical zoom preserved when transitioning into ride camera (#2096). */
+export const RIDE_ENTRY_MAX_ZOOM = 2
+export const RIDE_ENTRY_MIN_FOV = opticalFov(RIDE_ENTRY_MAX_ZOOM)
+let rideEntrySeq = 0
+/** Cap stored ride FOV at 2x when entering ride camera from another view, preserving zoom <= 2x (#2096). */
+export function clampRideEntryFov(): void {
+  if (camRideFov.value < RIDE_ENTRY_MIN_FOV) params.set(camRideFov.def.id, RIDE_ENTRY_MIN_FOV)
+}
 export const camRotationClose = number('rotationClose', 'Near rotation smoothing', 10, 0.1, 30)
 export const camRotationFar = number('rotationFar', 'Far rotation smoothing', 5, 0.1, 30)
 export const camAutoRotation = number('autoRotation', 'Travel direction smoothing', 3, 0.1, 20)
@@ -167,6 +175,12 @@ rememberSettings([
   camRotationFar, camAutoRotation, camRideRotation, camDistanceSmoothing, camVelocitySmoothing, camFovSmoothing,
   camHorizonSmoothing, camSpeedDistance, camSpeedMultiplier, camRideHeight,
 ])
+params.onChange(id => {
+  if (id === camMode.def.id && normalizeCameraMode(camMode.value) === CAMERA_MODE.ride) {
+    clampRideEntryFov()
+    rideEntrySeq++
+  }
+})
 
 export interface CameraVehicle extends Vehicle {
   readonly onLoop?: boolean
@@ -1126,6 +1140,7 @@ export class ChaseCamera implements System {
   private dragging = false
   private scopeHeld = false
   get isScopeHeld(): boolean { return this.scopeHeld }
+  private seenRideEntrySeq = rideEntrySeq
   private snapped = false
   private lastTeleportVehicle: CameraVehicle | null = null
   private lastTeleportSeq = 0
@@ -1179,7 +1194,11 @@ export class ChaseCamera implements System {
         params.set(camMode.def.id, nextMode); event.preventDefault()
         if (this.director.active) this.yieldDirector(nextMode !== CAMERA_MODE.ride)
       }
-      if (event.code === 'KeyT' && !event.ctrlKey && !event.metaKey && !event.altKey) { this.scopeHeld = true; if (this.director.active) this.yieldDirector(false) }
+      if (event.code === 'KeyT' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (!this.scopeHeld && normalizeCameraMode(camMode.value) !== CAMERA_MODE.ride) clampRideEntryFov()
+        this.scopeHeld = true
+        if (this.director.active) this.yieldDirector(false)
+      }
       if (event.code === 'Equal' || event.code === 'Minus') {
         if (this.director.active) this.yieldDirector(true)
         params.set(camDistance.def.id, camDistance.value + (event.code === 'Minus' ? 1 : -1) * 2 * camZoomSpeed.value)
@@ -1237,7 +1256,13 @@ export class ChaseCamera implements System {
     })
     listen(window, 'mira:zoom', ((event: CustomEvent<{ deltaY: number }>) => { if (!this.game.input.suspended && !this.game.input.typing) this.zoom(event.detail.deltaY, 0, 'pinch') }) as EventListener)
     const unlistenCamMode = params.onChange(id => {
-      if (id === camMode.def.id) this.lookingUp = false
+      if (id === camMode.def.id) {
+        this.lookingUp = false
+        if (normalizeCameraMode(camMode.value) === CAMERA_MODE.ride && !this.scopeHeld && camRideFov.value >= RIDE_ENTRY_MIN_FOV && this.game.camera && this.game.camera.fov < RIDE_ENTRY_MIN_FOV) {
+          this.game.camera.fov = camRideFov.value
+          this.lastProjFov = Number.NaN
+        }
+      }
       if (id === camMode.def.id && this.director.active) this.yieldDirector(normalizeCameraMode(camMode.value) !== CAMERA_MODE.ride)
     })
     this.unbind.push(unlistenCamMode)
@@ -3206,10 +3231,18 @@ export class ChaseCamera implements System {
           this.direction.set(dz / arc, 0, -dx / arc), arc / armRadius))
       }
     }
+    const enteredRide = this.seenRideEntrySeq !== rideEntrySeq
+    if (enteredRide) this.seenRideEntrySeq = rideEntrySeq
     // CoreCamera.cs:409,525,529,773: fixed mode FOV, no speed-based FOV change.
     const fov = first ? (this.scopeHeld ? opticalFov(opticalZoom(camRideFov.value) * camScope.value) : camRideFov.value) : camFov.value
     if (reset) camera.fov = fov
-    else if (camera.fov !== fov) camera.fov = THREE.MathUtils.lerp(camera.fov, fov, ease(dt, camFovSmoothing.value))
+    else {
+      // Prevent a 1-frame >2x flash if the camera re-enters ride before smoothing out of a prior deep zoom (#2096).
+      if (enteredRide && mode === CAMERA_MODE.ride && !this.scopeHeld && fov >= RIDE_ENTRY_MIN_FOV && camera.fov < RIDE_ENTRY_MIN_FOV) {
+        camera.fov = fov
+      }
+      if (camera.fov !== fov) camera.fov = THREE.MathUtils.lerp(camera.fov, fov, ease(dt, camFovSmoothing.value))
+    }
     camera.near = first ? 0.1 : Math.min(0.5, camClearance.value / 2)
     if (close > 0 && !through && !(corridor && this.tunnel)) {
       // Sample the actual near plane after pitch, zoom and aspect have been applied.
