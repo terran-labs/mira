@@ -173,7 +173,7 @@ export function dolphinLeg(w: DolphinWater, e: CreatureEvent, prior?: DolphinLeg
   for (let k = 0; k < n && start + k * STEP < end; k++) {
     const t = start + k * STEP, on = t - start, moving = on < onward
     const px = gx + ux * pace * Math.min(on, onward), pz = gz + uz * pace * Math.min(on, onward), dx = x - px, dz = z - pz, off = Math.hypot(dx, dz)
-    let vx: number, vz: number, deep = off < C.passing + 2.5 && !leaving ? C.under : C.down, top: number = C.fastest
+    let vx: number, vz: number, deep: number = off < C.passing + 2.5 && !leaving ? C.under : C.down, top: number = C.fastest
     const way = chart.way(x, z), back = way / C.homeward + C.margin + C.settle
     if (leave === Infinity && (leaving ? on >= .4 : on >= onward + C.stay || t + back >= until)) leave = t
     if (t >= leave) {
