@@ -56,6 +56,7 @@ import {
   runDrift,
   type DriftResult,
 } from '../tests/vehicles2/driftScenarios'
+import { SPIN_BUILDS, brakeSpin } from '../tests/vehicles2/brakeSpinScenarios'
 
 /** One measured figure. `null` means the event never happened in the scenario's window. */
 export interface Figure { label: string; unit: string; value: number | null }
@@ -103,6 +104,22 @@ export async function omegaDriftFigures(): Promise<Figure[]> {
   for (const b of OMEGA_DRIFT_BUILDS) {
     const r = await at(() => runDrift(b.build, DRIFT_CRUISE_SPEED, DRIFT_HOLD_SEC))
     out.push(...driftFigures(`${b.name}, e-brake drift at ${DRIFT_CRUISE_SPEED} m/s (${DRIFT_HOLD_SEC} s hold)`, r))
+  }
+  return out
+}
+
+/** Brake and steer spins, and straight stops, by vehicle and surface (#2059). */
+async function brakeSpinFigures(): Promise<Figure[]> {
+  const out: Figure[] = []
+  for (const b of SPIN_BUILDS) {
+    for (const [surface, name] of [['seaIce', 'frozen sea'], ['ice', 'Glacial snow'], ['dry', 'dry ground']] as const) {
+      for (const [throttle, how] of [[0, 'brake and steer'], [1, 'brake, steer and throttle']] as const) {
+        const r = await at(() => brakeSpin(b, { surface, speed: 20, steer: 1, throttle }))
+        out.push(fig(`${b.name}, ${name}, ${how}: turned`, 'deg', r.turned), fig(`${b.name}, ${name}, ${how}: first full turn`, 's', r.fullTurn), fig(`${b.name}, ${name}, ${how}: slid`, 'm', r.distance))
+      }
+      const stop = await at(() => brakeSpin(b, { surface, speed: 20, steer: 0 }))
+      out.push(fig(`${b.name}, ${name}, straight stop: turned`, 'deg', stop.turned), fig(`${b.name}, ${name}, straight stop: distance`, 'm', stop.distance))
+    }
   }
   return out
 }
@@ -1079,6 +1096,10 @@ const vehicles: Record<string, { run: () => Promise<VehicleReport>; presets: rea
   cyber: {
     run: cyberReport, presets: TRUCK_DEFAULT_PRESET,
     how: 'Cyber Standard 4x4 (plus cold-gas launch height on Space, Leviathan 6x6 top speed, and 28 m/s e-brake drift across Standard, Behemoth, Tracks and Leviathan 6x6 via tests/vehicles2/driftScenarios.ts). Top speed: full throttle on the flat. Braking: from 25 m/s. Turn radius: full lock at 15 m/s.',
+  },
+  'brake and steer spins': {
+    run: async () => ({ summary: NO_SUMMARY, detail: await brakeSpinFigures() }), presets: [{ name: 'default', description: '', values: {} }],
+    how: 'Each vehicle slides forward at 20 m/s on level ground, then holds the brake with full steering or none until it is under 3.5 m/s or 12 s have passed (tests/vehicles2/brakeSpinScenarios.ts). Tune with the vehicle.spin settings.',
   },
   omega: {
     run: omegaReport, presets: TRUCK_DEFAULT_PRESET,

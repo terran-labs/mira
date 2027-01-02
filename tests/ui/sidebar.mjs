@@ -118,11 +118,21 @@ for (const mode of ['desktop', 'phone']) {
     assert.equal(await cards.count(), 0, `${mode}: categories replace sidebar cards`)
     assert.ok(!meets(await header.evaluate(el => el.getBoundingClientRect().toJSON()),
       await finder.evaluate(el => el.getBoundingClientRect().toJSON())), `${mode}: Search stays clear of categories`)
+    // A kind opens its own list over the categories, and Back returns to them (#1706).
     const peaks = finder.getByRole('button', { name: 'Peaks', exact: true })
+    const back = finder.getByRole('button', { name: 'Back to In this world', exact: true })
     await press(peaks)
-    assert.equal(await peaks.getAttribute('aria-pressed'), 'true')
+    await back.waitFor({ state: 'visible' })
+    assert.equal((await back.textContent()).trim(), 'Peaks', `${mode}: the list names its kind`)
+    assert.equal(await peaks.count(), 0, `${mode}: the list replaces the categories`)
     assert.ok(await finder.locator('.finder-row:visible, .finder-note:visible').count(), `${mode}: category answers`)
     assert.equal(await cards.count(), 0)
+    await press(back)
+    await peaks.waitFor({ state: 'visible' })
+    assert.equal(await back.count(), 0, `${mode}: Back returns to the categories`)
+    assert.equal(await cards.count(), 0)
+    // The card holds itself open for 120 ms after a finger lifts, so that scrolling never closes it.
+    if (touch) await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 200)))
     await search.focus()
     await search.blur()
     await finder.waitFor({ state: 'hidden' })

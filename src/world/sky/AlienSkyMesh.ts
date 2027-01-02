@@ -26,6 +26,7 @@ import { DataTexture, LinearFilter, RepeatWrapping, SRGBColorSpace } from 'three
 import { texture } from 'three/tsl'
 import type { Terrain } from '../Terrain'
 import { MAX_CELESTIAL_BODIES } from './ephemeris'
+import { glacialLight, iceLight, polarRibbon } from './glacialOrbitNodes'
 import { glacialSkyRingNode } from './glacialSkyRing'
 import { SKY_ATLAS_COLS, SKY_ATLAS_ROWS, SkyPlanetAtlas, skyBodyStyleForId, skyPlanetMapsDrawn, skyTexturedPlanets, skyTexturedPlanetsActive } from './skyPlanetAtlas'
 import {
@@ -50,6 +51,7 @@ import { params, volcanicSkyRegime, worldSeed } from '../../../shared/params'
 import { volcanicSky, type VolcanicSky } from '../weather/volcanicSky'
 import { volcanicDeck } from './volcanicNodes'
 import { FIRE_COSMIC_VAULT } from '../weather/volcanicSky'
+import { fireGalaxyNode } from './fireGalaxy'
 import { seaLeadsWanted } from '../../../shared/seaLeadParams'
 import { autoQuality, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { enableF16, fastNoise2, useShaderF16 } from '../../core/shaderF16'
@@ -266,22 +268,22 @@ fn celestialBodyDiscF16(
         let invR = 1.0 / max(disk.w, 1e-5);
         let rNorm = length(rel) * invR;
         let aaRing = aa * invR * 2.6;
-        let edgeMask = smoothstep(1.28 - aaRing, 1.28 + aaRing, rNorm) * (1.0 - smoothstep(2.28 - aaRing, 2.28 + aaRing, rNorm));
+        let edgeMask = smoothstep(1.62 - aaRing, 1.62 + aaRing, rNorm) * (1.0 - smoothstep(2.68 - aaRing, 2.68 + aaRing, rNorm));
         if (edgeMask > 0.001) {
-          let innerVeil = smoothstep(1.28, 1.50, rNorm);
+          let innerVeil = smoothstep(1.62, 1.88, rNorm);
           let ringlets = 0.72 + 0.20 * sin(rNorm * 46.0) * cos(rNorm * 24.0 + 0.8) + 0.08 * sin(rNorm * 95.0);
           let bBand = 0.22 + 0.66 * innerVeil * ringlets;
-          let aFade = 1.0 - 0.34 * smoothstep(1.94, 2.28, rNorm);
-          let cassiniD = (rNorm - 1.91) * (1.0 / 0.032);
+          let aFade = 1.0 - 0.34 * smoothstep(2.31, 2.68, rNorm);
+          let cassiniD = (rNorm - 2.28) * (1.0 / 0.032);
           let cassini = 1.0 - 0.90 * exp(-min(cassiniD * cassiniD, 16.0));
-          let enckeD = (rNorm - 2.15) * (1.0 / 0.014);
+          let enckeD = (rNorm - 2.53) * (1.0 / 0.014);
           let encke = 1.0 - 0.48 * exp(-min(enckeD * enckeD, 16.0));
           let density = clamp(bBand * aFade * cassini * encke, 0.0, 1.0);
           let alongL = dot(rel, light);
           let perpL = length(rel - light * alongL) * invR;
           let shadow = select(1.0, smoothstep(0.93, 1.06, perpL), alongL < 0.0);
           let sunOnRing = 0.34 + 0.66 * (0.45 + 0.55 * abs(dot(ringN, light)));
-          let ringTint = mix(vec3<f16>(0.93h, 0.96h, 1.00h), vec3<f16>(0.72h, 0.89h, 1.00h), f16(smoothstep(1.28, 2.28, rNorm)));
+          let ringTint = mix(vec3<f16>(0.93h, 0.96h, 1.00h), vec3<f16>(0.72h, 0.89h, 1.00h), f16(smoothstep(1.62, 2.68, rNorm)));
           let ringLit = ringTint * f16((0.04 + 0.96 * shadow) * sunOnRing * 0.78);
           ringThroughAir = vec3<f32>(bgH + (ringLit - behindH) * airFex);
           let aTotal = clamp(edgeMask * density * ringStrength * 0.84, 0.0, 0.88);
@@ -472,23 +474,23 @@ const celestialBodyDiscFp32Fn = Fn(([curCol, direction, disk, color, light, phas
           const invR = float(1).div(max(disk.w, 1e-5)).toVar()
           const rNorm = length(rel).mul(invR).toVar()
           const aaRing = aa.mul(invR).mul(2.6).toVar()
-          const edgeMask = smoothstep(float(1.28).sub(aaRing), float(1.28).add(aaRing), rNorm)
-            .mul(float(1).sub(smoothstep(float(2.28).sub(aaRing), float(2.28).add(aaRing), rNorm))).toVar()
+          const edgeMask = smoothstep(float(1.62).sub(aaRing), float(1.62).add(aaRing), rNorm)
+            .mul(float(1).sub(smoothstep(float(2.68).sub(aaRing), float(2.68).add(aaRing), rNorm))).toVar()
           If(edgeMask.greaterThan(0.001), () => {
-            const innerVeil = smoothstep(1.28, 1.50, rNorm)
+            const innerVeil = smoothstep(1.62, 1.88, rNorm)
             const ringlets = float(0.72).add(sin(rNorm.mul(46.0)).mul(cos(rNorm.mul(24.0).add(0.8))).mul(0.20)).add(sin(rNorm.mul(95.0)).mul(0.08))
             const bBand = float(0.22).add(innerVeil.mul(0.66).mul(ringlets))
-            const aFade = float(1).sub(smoothstep(1.94, 2.28, rNorm).mul(0.34))
-            const cassiniD = rNorm.sub(1.91).mul(1 / 0.032).toVar()
+            const aFade = float(1).sub(smoothstep(2.31, 2.68, rNorm).mul(0.34))
+            const cassiniD = rNorm.sub(2.28).mul(1 / 0.032).toVar()
             const cassini = float(1).sub(exp(min(cassiniD.mul(cassiniD), 16.0).negate()).mul(0.90))
-            const enckeD = rNorm.sub(2.15).mul(1 / 0.014).toVar()
+            const enckeD = rNorm.sub(2.53).mul(1 / 0.014).toVar()
             const encke = float(1).sub(exp(min(enckeD.mul(enckeD), 16.0).negate()).mul(0.48))
             const density = clamp(bBand.mul(aFade).mul(cassini).mul(encke), 0, 1)
             const alongL = dot(rel, light).toVar()
             const perpL = length(rel.sub(light.mul(alongL))).mul(invR)
             const shadow = select(alongL.lessThan(0), smoothstep(0.93, 1.06, perpL), float(1.0))
             const sunOnRing = float(0.34).add(float(0.45).add(abs(dot(ringN, light)).mul(0.55)).mul(0.66))
-            const ringTint = mix(vec3(0.93, 0.96, 1.00), vec3(0.72, 0.89, 1.00), smoothstep(1.28, 2.28, rNorm))
+            const ringTint = mix(vec3(0.93, 0.96, 1.00), vec3(0.72, 0.89, 1.00), smoothstep(1.62, 2.68, rNorm))
             const ringLit = ringTint.mul(float(0.04).add(shadow.mul(0.96)).mul(sunOnRing).mul(0.78))
             ringThroughAir.assign(front.add(ringLit.sub(behind).mul(airFex)))
             const aTotal = clamp(edgeMask.mul(density).mul(ringStrength).mul(0.84), 0, 0.88).toVar()
@@ -2130,9 +2132,16 @@ export class AlienSkyMesh extends Mesh {
               .mul(smoothstep(V.rimLo, V.rimHi, skyY))
             const cSpace = vec3(...V.spaceColor).mul(cUpper).mul(float(1).sub(cStorm.mul(V.spaceStormDamp)))
             const cAmt = (this.volcanicVent as N).w.mul(open).mul(float(1).sub(keep)).mul(cosmic.x).toVar()
-            const cVault = graded.mul(cTint).add(cRim).add(cSpace)
+            const cPlain = vec3(dot(graded, vec3(0.2126, 0.7152, 0.0722)))
+            const cVault = mix(cPlain, graded, cStorm).mul(cTint).add(cRim).add(cSpace).toVar() as N
+            // Violet galactic clouds over the dark dome, gone behind storm ash (#1813).
+            const cGalaxy = smoothstep(V.nebulaLo, V.nebulaHi, skyY).mul(float(1).sub(cStorm)).toVar() as N
+            If(cGalaxy.mul(cAmt).greaterThan(0.001), () => {
+              const late = mix(float(V.nebulaNight), float(1), smoothstep(-0.22, 0.1, sunDir.y))
+              cVault.addAssign(fireGalaxyNode(noise, direction, leanMilkyWay).mul(late).mul(cGalaxy))
+            })
             graded.assign(mix(graded, cVault, cAmt))
-            const cClear = mix(vec3(1), vec3(0.24, 0.10, 0.32), cAmt.mul(cUpper))
+            const cClear = mix(vec3(1), vec3(...V.sunClear), cAmt.mul(cUpper))
             night.mulAssign(mix(vec3(1), vec3(0.84, 0.56, 1.12), cAmt.mul(cUpper)))
             sundiscColor.mulAssign(cClear)
             sunItself.mulAssign(cClear)
@@ -2162,7 +2171,11 @@ export class AlienSkyMesh extends Mesh {
           const surface = orbitTexture.sample(uv).level(float(0)).rgb
           const daylight = max(0, dot(normal, sunDir)).mul(0.96).add(0.04)
           const blend = atmoU.derived3.w as N
-          texColor.addAssign(mix(atmoU.ground, surface.mul(daylight), blend).mul(Fex))
+          const ground = mix(atmoU.ground, surface.mul(daylight), blend).toVar()
+          If(iceLight.x.greaterThan(0), () => {
+            ground.assign(glacialLight(ground, tile.xy.add(offset)))
+          })
+          texColor.addAssign(ground.mul(Fex))
         })
 
         // Cheap sun rays, before the clouds so a cloud covers them. With no march toward the sun,
@@ -2242,8 +2255,8 @@ export class AlienSkyMesh extends Mesh {
             const cStar = (this.volcanicCosmic as N).w
             If(cStar.greaterThan(0.001), () => {
               const sunMask = float(1).sub(smoothstep(0.96, 0.996, cosTheta))
-              // Start midday stars well above the bright rose-pink horizon and fade strictly with sky brightness.
-              const dayVaultDark = invHermite(skyLumG, 0.020, 1 / 0.26).mul(smoothstep(0.18, 0.44, skyY)).mul(sunMask).mul(cStar).mul(0.88)
+              // Midday stars start just above the blue horizon glow and fade strictly with the sky's brightness.
+              const dayVaultDark = invHermite(skyLumG, 0.020, 1 / 0.26).mul(smoothstep(FIRE_COSMIC_VAULT.starLo, FIRE_COSMIC_VAULT.starHi, skyY)).mul(sunMask).mul(cStar)
               dark.assign(max(dark, dayVaultDark))
             })
           }
@@ -2349,7 +2362,7 @@ export class AlienSkyMesh extends Mesh {
         })
         // Glacial's own canonical translucent icy planetary ring arch sweeps above Glacial's air
         // and sun glare, in front of stars and distant neighbour planets (uniform + skyNeed guarded).
-        glacialSkyRingNode(texColor, direction, sunDir, this.glacialRingAxis, Fex, bodyBg, bodyGlare, night, open, bodyVis, skyNeed)
+        glacialSkyRingNode(texColor, direction, sunDir, this.glacialRingAxis, Fex, bodyBg, bodyGlare, night, open, bodyVis, skyNeed, this.starExposure, hash3)
       })
 
       const celestial = texColor.sub(beforeBodies).toVar()
@@ -2455,7 +2468,7 @@ export class AlienSkyMesh extends Mesh {
             // cream body or white sheet, and at a low sun that bare colour is darker than the sky behind it:
             // the dome's clouds arrived as dark shapes and turned pale as the fade went on.
             const own = field.opacity
-            const alpha = own.mul(this.cloudVisibility).toVar()
+            const alpha = own.mul(this.cloudVisibility).mul(iceLight.x.oneMinus()).toVar()
             // Skip cloud lighting, Beer-Lambert exp, and silver-lining scatter on clear sky pixels.
             If(alpha.greaterThan(0.001), () => {
               const cloudNoise = field.noise, threshold = field.threshold, cloudMask = field.mask
@@ -2680,6 +2693,9 @@ export class AlienSkyMesh extends Mesh {
 
         // The ionosphere's near stretch: above the clouds and the haze band, so over them.
         if (auroraFront) texColor.addAssign(auroraFront)
+        if (includeIono || domeAuroraMask) {
+          polarRibbon(direction, atmoU.derived.y.mul(atmoU.derived3.z), this.glacialRingAxis.xyz, sunDir, texColor)
+        }
 
         // Distant open-sky fog banks painted in the sky pass before transparents (headlight beams,
         // flames, sparks) so near beams crossing open sky are never dimmed by a 1200 m post pass (#1048).

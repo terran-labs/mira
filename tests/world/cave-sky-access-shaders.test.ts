@@ -18,6 +18,7 @@ function builder(Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilder, l
   const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
   Object.assign(renderer, { _bindings: undefined })
   Object.assign(renderer.backend, { renderer })
+  renderer.shadowMap.enabled = light.castShadow
   renderer.hasFeature = () => false
   ;(renderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => false
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
@@ -52,10 +53,17 @@ it('uses the camera and ray length for haze while sharing the wall lookup (#1360
   }
 })
 
-it('takes the sun off a surface deep in a cave that gets no shadow of the hill (#1028)', () => {
+it.each([false, true])('limits deep cave sun by opening distance with shadow maps set to %s (#1028, #1456)', shadowed => {
   const g = new T.PlaneGeometry()
   for (const B of [T.WGSLNodeBuilder, T.GLSLNodeBuilder]) {
-    const { fragment } = builder(B, new TerminatorSunLight(0xffffff, 1))(new T.Mesh(g, new T.MeshStandardNodeMaterial()))
+    const sun = new TerminatorSunLight(0xffffff, 1)
+    const mesh = new T.Mesh(g, new T.MeshStandardNodeMaterial())
+    sun.castShadow = mesh.receiveShadow = shadowed
+    // A partial shadow must still be applied at an opening. Give it a distinct
+    // input so the test also catches a receiver that silently drops the map.
+    Object.assign(sun.shadow, { shadowNode: uniform(new T.Vector4()).setName('roofShadow') })
+    const { fragment } = builder(B, sun)(mesh)
+    expect(fragment.includes('roofShadow')).toBe(shadowed)
     expect(fragment.replace(/\s/g, '')).toContain(`smoothstep(${CAVE_SUN_GONE},${CAVE_SUN_FULL},`)
   }
 })

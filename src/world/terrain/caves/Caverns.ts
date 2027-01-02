@@ -24,7 +24,7 @@ import { longFrames } from '../../../core/longFrames'
 import { drain, type SliceStep } from '../../../core/sliced'
 import type { RAPIER } from '../../../core/physics'
 import { registerPrePassSkip } from '../../../core/prePassSkip'
-import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
+import { qualityLevel, resolvedQualityProfile, useLateShaders } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { horizonState, markStaticCurveTree } from '../../curve'
 import { wrapDelta } from '../../../../shared/wrap'
@@ -465,6 +465,8 @@ function shadeEntrance(geo: THREE.BufferGeometry, c: CavernPlacement): void {
     // driveable threshold begins out on the exposed apron at s = 0.
     const distance = c.through ? Math.min(local.s, c.length - local.s) : local.s
     if (distance >= 14) continue
+    // The floor in front of the mouth lies in the open: none of the cave's baked darkness there.
+    if (home && distance < 6 && geo.getAttribute('normal').getY(i) > 0.7) attr.setY(i, attr.getY(i) + (1 - attr.getY(i)) * (1 - Math.max(0, distance) / 6))
     const ground = 1 - Math.max(0, distance) / 14
     attr.setX(i, Math.max(attr.getX(i), ground * OUTER_ROCK_ISO))
   }
@@ -1208,7 +1210,12 @@ export class Caverns implements System {
     if (placement.realHole && !submerged && (!meshGround || placement.yetiSanctuary)) {
       shadeEntrance(rockGeo, placement)
     }
-    if (placement.yetiSanctuary) shapeYetiVault(rockGeo, placement)
+    if (placement.yetiSanctuary) {
+      shapeYetiVault(rockGeo, placement)
+      // Marks the hall's stone, whose floor is open ground in front of the mouth (rockMaterial.ts, #1844).
+      const light = rockGeo.getAttribute('cavernData')
+      if (placement.realHole && !submerged) for (let i = 0; i < light.count; i++) light.setW(i, light.getW(i) + 2 * LAND_LIP)
+    }
     if (finds?.length) raiseCrystalBeds(rockGeo, finds)
     const rock = new THREE.Mesh(rockGeo, this.caveRock.material)
     if (outerGeo && meshGround) {
@@ -1237,7 +1244,7 @@ export class Caverns implements System {
     for (const mesh of [ground, rock]) {
       const usesClipmap = mesh === ground && Boolean(meshGround)
       // The hill casts through terrainShade. Keep local rock shadows for the desktop interior.
-      mesh.castShadow = mesh === rock ? receiveShadow && voxel === 1 : !usesClipmap
+      mesh.castShadow = mesh === rock ? receiveShadow && voxel === nearVoxel(placement) : !usesClipmap
       if (mesh === rock && mesh.castShadow && lipShadow?.length) castAlso(rock, lipShadow)
       mesh.receiveShadow = usesClipmap ? true : receiveShadow
       mesh.visible = visible
@@ -2453,9 +2460,9 @@ export class Caverns implements System {
       yield entry.far.rock
       yield* outerOf(entry.far.rock)
     }
-    // Only the 1 m rock casts a shadow. A distant landing has just the 2 m rock,
-    // so the first cave on the drive would build both sun depth graphs in view.
-    if (resolvedQualityProfile() === 'desktop' && this.sampler.data.caverns?.some(c => nearVoxel(c) === 1)
+    // The near rock casts, including the coarser Yeti vault (#1857). A distant
+    // landing has only the far rock, so prepare the near depth draws under cover.
+    if (resolvedQualityProfile() === 'desktop' && this.sampler.data.caverns?.length
       && !this.entries.some(e => e.near?.rock.castShadow)) yield this.shadowWarmMesh()
     // The caller has new targets to draw on: what it is not given here has to be asked for again.
     this.lateOwed = true
@@ -2463,7 +2470,7 @@ export class Caverns implements System {
     this.findsEntered = leave ? NaN : qualityLevel.value
     if (!leave && this.hasFinds()) yield this.findWarmMesh()
     // A pool beside the landing is in the first picture: left for later, its shader was built in sight (#1477).
-    const pool = this.poolByLanding()
+    const pool = this.poolByLanding() || (!useLateShaders() && this.sampler.data.caverns?.some(c => c.mineralPool))
     this.poolEntered = pool ? qualityLevel.value : NaN
     if (pool) yield this.springWarmMesh()
   }
@@ -2539,7 +2546,7 @@ export class Caverns implements System {
     this.lateWait = 0
     const meshes: THREE.Mesh[] = []
     if (this.findsLeftOut() && this.findsEntered !== qualityLevel.value && this.hasFinds()) meshes.push(this.findWarmMesh())
-    // An entry prepares it only beside a pool, on any level: it shows from near by alone.
+    // A deferred entry prepares only pools beside the landing.
     if (this.poolEntered !== qualityLevel.value && this.sampler.data.caverns?.some(c => c.mineralPool)) meshes.push(this.springWarmMesh())
     this.cancelLate?.()
     // With them goes how far a driver is from seeing the first find or pool: what is reached soonest is prepared first (#1477).

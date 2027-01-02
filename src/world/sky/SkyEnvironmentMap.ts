@@ -1,11 +1,12 @@
 import * as THREE from 'three/webgpu'
-import { Fn, If, Loop, cubeTexture, float, max, mix, positionWorldDirection, smoothstep, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
+import { Fn, If, Loop, cubeTexture, float, positionWorldDirection, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
 import { flashSwitches } from '../../core/flashSwitches'
 import { longFrames } from '../../core/longFrames'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { postCloudHandover } from '../../fx/post/params'
 import type { AlienSkyMesh } from './AlienSkyMesh'
 import { evenClouds, paintedCloudsHidden } from './evenClouds'
+import { foldGround } from './skyGroundFold'
 import { SkyComputePmrem, isWebGpuComputeCapable } from './skyComputePmrem'
 
 /** Lower-hemisphere terrain ground bounce gain folded into SkyEnvironmentMap IBL (#549 Option B, calibrated for #659). */
@@ -69,6 +70,15 @@ export function skyRefreshDue(dot: number, sunY: number, elapsed: number, qualit
 }
 
 /**
+ * Whether Fire's sky has moved on from the captured one while the sun hardly did (#1813): its storm
+ * (AlienSkyMesh.volcanicCosmic.y), which takes the blue rim away and raises a red plume, or the dip of the horizon as
+ * the player climbs. Both are 0 on every other world.
+ */
+export function fireRefreshDue(capturedStorm: number, storm: number, capturedDip: number, dip: number, elapsed: number): boolean {
+  return (Math.abs(storm - capturedStorm) > 0.04 || Math.abs(dip - capturedDip) > 0.04) && elapsed >= 2
+}
+
+/**
  * How long the reflections take to follow the clouds from painted to volume and back where the clouds themselves swap
  * at once (post.cloudHandover at 0). Where the clouds fade, the reflections take as long as they do.
  */
@@ -109,6 +119,7 @@ function skyFilter(
   groundBounce: ReturnType<typeof uniform<'vec3'>>,
   groundBounceGain: ReturnType<typeof uniform<'float'>>,
   groundBounceReplace: ReturnType<typeof uniform<'float'>>,
+  groundDip: ReturnType<typeof uniform<'float'>>,
 ) {
   const radiance = cubeTexture(source)
   const material = new THREE.NodeMaterial()
@@ -128,14 +139,7 @@ function skyFilter(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const sampleEnv = (dir: any, lod: any) => {
       const skyCol = radiance.sample(dir).level(lod).rgb
-      const groundMask = float(1).sub(smoothstep(float(-0.22), float(0.16), dir.y))
-      const groundCol = groundBounce.mul(groundBounceGain)
-      // At dusk/night `max` lifts dark shadow sides (#549); on sunlit Mars (`groundBounceReplace > 0`)
-      // the lower hemisphere blends directly toward warm sunlit rust terrain so stainless steel
-      // reflects a crisp rust ground vs dusty sky horizon line instead of pale below-horizon haze.
-      const nadirShade = float(0.72).add(dir.y.negate().clamp(0, 1).mul(0.38))
-      const bounced = mix(max(skyCol, groundCol), groundCol.mul(nadirShade), groundBounceReplace)
-      return mix(skyCol, bounced, groundMask)
+      return foldGround(skyCol, dir.y, groundBounce, groundBounceGain, groundBounceReplace, groundDip)
     }
     If(sharp.greaterThan(0), () => {
       color.assign(sampleEnv(n, float(0)))
@@ -178,6 +182,7 @@ export class SkyEnvironmentMap {
   private readonly groundBounce = uniform(new THREE.Vector3())
   private readonly groundBounceGain = uniform(0)
   private readonly groundBounceReplace = uniform(0)
+  private readonly groundDip = uniform(0)
   private readonly filter: THREE.Mesh<THREE.BoxGeometry, THREE.NodeMaterial> | null = null
   private readonly computePmrem: SkyComputePmrem | null = null
   private readonly capturedSun = new THREE.Vector3()
@@ -185,6 +190,8 @@ export class SkyEnvironmentMap {
   private capturedBounceGain = 0
   private capturedBounceReplace = 0
   private capturedEven = false
+  private capturedStorm = 0
+  private capturedDip = 0
   private easeLeft = 0
   private sinceRound = 0
   private readonly previous: THREE.Texture | null
@@ -232,19 +239,22 @@ export class SkyEnvironmentMap {
         groundBounce: this.groundBounce,
         groundBounceGain: this.groundBounceGain,
         groundBounceReplace: this.groundBounceReplace,
+        groundDip: this.groundDip,
       })
       this.stats.mode = 'compute'
     } else {
       this.filter = new THREE.Mesh(
         new THREE.BoxGeometry(5, 5, 5),
-        skyFilter(this.source.texture, this.taps, this.sharp, this.share, this.invWeight, this.groundBounce, this.groundBounceGain, this.groundBounceReplace),
+        skyFilter(this.source.texture, this.taps, this.sharp, this.share, this.invWeight, this.groundBounce, this.groundBounceGain, this.groundBounceReplace, this.groundDip),
       )
     }
     scene.userData.skyEnvironment = this.stats
   }
 
   invalidate() { this.dirty = true }
-  setGroundBounce(color: THREE.Color, gain = 0, replace = 0) {
+  /** `dip`: for a ground that replaces the sky's lower half, the sine of how far its horizon lies under level (skyGroundFold.ts). */
+  setGroundBounce(color: THREE.Color, gain = 0, replace = 0, dip = 0) {
+    this.groundDip.value = Number.isFinite(dip) ? Math.max(0, Math.min(0.9, dip)) : 0
     const r = Number.isFinite(color.r) ? Math.max(0, color.r) : 0
     const cg = Number.isFinite(color.g) ? Math.max(0, color.g) : 0
     const b = Number.isFinite(color.b) ? Math.max(0, color.b) : 0
@@ -355,7 +365,7 @@ export class SkyEnvironmentMap {
       if (computeCaptureCooling) return
       if (!this.dirty) {
         const sun = this.sky.sunDirection.value
-        if (!skyRefreshDue(this.capturedSun.dot(sun), sun.y, this.elapsed, quality)) return
+        if (!skyRefreshDue(this.capturedSun.dot(sun), sun.y, this.elapsed, quality) && !fireRefreshDue(this.capturedStorm, this.sky.volcanicCosmic?.value.y ?? 0, this.capturedDip, this.groundDip.value as number, this.elapsed)) return
       }
     }
 
@@ -391,6 +401,8 @@ export class SkyEnvironmentMap {
         if (even) restoreClouds = evenClouds(this.sky)
         this.skyCamera.update(renderer, this.capture)
         this.capturedEven = even
+        this.capturedStorm = this.sky.volcanicCosmic?.value.y ?? 0
+        this.capturedDip = this.groundDip.value as number
         this.capturedSun.copy(this.sky.sunDirection.value)
         this.capturedBounce.copy(this.groundBounce.value as THREE.Vector3)
         this.capturedBounceGain = this.groundBounceGain.value as number

@@ -34,7 +34,7 @@ import { localTerrainCeiling, updateGroundClearance } from './limbEase'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import { geographyOf, type GeographyPlace } from '../guide/geography'
 import { isHotSpringExposed, resolveBiomeContext, riverDropExposure, worldHasMoltenLava } from '../biomeCanon'
-import type { FloraPick, MeetSoFar, MeetStart, RailLine, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
+import type { FloraPick, GatheringSite, MeetSoFar, MeetStart, RailLine, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { BUILT_BASE_COLOR, LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { recipeIdForLook } from '../../../shared/recipes'
 import { archClearingDiscs, withoutArchPlants } from '../arch/archClearing'
@@ -59,7 +59,7 @@ import { RIVER_WIDEN } from './riverConstants'
 import { lavaSurfaceAt, liquidFlowAt, riverProfileAt, riverStripAt, riverSurfaceRevision } from './lava'
 import { magmaGeyserForce } from './geysers'
 import { chimePlates } from '../chime/params'
-import { chimeObstacles, chimeSearchSteps, singerClearings } from '../chime/sites'
+import { chimeObstacles, chimeSearchSteps, chimeSites, singerClearings, singerPlace } from '../chime/sites'
 import { slabObstacles } from '../creatures/drylandFauna/lizards/slab'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
@@ -67,6 +67,7 @@ import { type BaseDisc, spaceBaseOverhangs, spaceBaseSolids, spaceBaseSteerSolid
 import { SpaceBaseSystem, type BaseArrivalCue, type Occupant } from '../architecture/SpaceBaseSystem'
 import { jumps, loopRows } from '../architecture/lunarCircuit'
 import { periluneSite } from '../architecture/perilune'
+import { cueSpaceportJump, reanchorSpaceportJump, spaceportJumpStart } from '../spaceport/jumpSpawn'
 import { builtSolidAt } from '../../build/builtSolid'
 import { builtPassage, type Passage } from '../../build/builtPassage'
 import type { SpaceBasePlacement } from '../architecture/spaceBaseLayout'
@@ -137,10 +138,11 @@ const NO_RAILS: readonly RailLine[] = []
 const DRIVE_UNDER = 6
 import { paletteFor } from './palettes'
 import { bakeMapColours, mapColourSteps, MAP_GRID, type MapSurface } from './mapColours'
-import { type SurfaceInput, type SurfaceKind, classifySurface, volcanicSoilShareAt } from './surface'
+import { type SurfaceInput, type SurfaceKind, classifySurface, fireSoilAt, volcanicSoilShareAt } from './surface'
 import { faunaGround } from './faunaGround'
 import { LOOK_KALRAITH, LOOK_OBSIDIAN } from './regionalGeology'
 import { arrivalPlacesOf, materializationPointOf, spawnPointAt } from './spawn'
+import { riftPortraitYaw } from './arrivalView'
 import { GroundCover, coverMergeSupported } from './groundcover'
 import { carrySeamShift, resetSeamShift, seamShift } from './seamShift'
 import { Grottos } from './Grottos'
@@ -431,6 +433,7 @@ export class ProceduralTerrain implements Terrain {
     this.colony?.draw(this.colonyFrame)
     this.colonyFrame = 0
     this.goatTrails?.update(this.fauna?.goats?.bands(), this.game.camera, this.game.worldInView)
+    this.goatTrails?.wearSeams?.(this.fauna?.goats)
   }
   private fauna?: CastHandle
   private snowFamily?: CastHandle['glacial']
@@ -813,14 +816,94 @@ export class ProceduralTerrain implements Terrain {
   private moonMarker!: MoonMarker
   alienBase?: MoonAlienBase
   private colony?: import('../riftTraffic/colony').ColonyPart
+  private stagedColony?: import('../riftTraffic/colony').ColonyPart
+  private colonySwept = false
+  private colonyFailure?: string
+  private cancelColonyRetry?: () => void
+  private cancelColonyWarm?: () => void
   private colonyFrame = 0
   private colonyReady?: Promise<void>
+  private colonyCover?: Promise<void>
   private colonyLifetime?: System
+
+  get spoketownStatus(): string | undefined {
+    if (!this.data?.riftTraffic) {
+      if (this.data?.timings?.riftTraffic !== undefined) return 'failed (no safe town and port route)'
+      return
+    }
+    if (this.colonyFailure) return 'failed (' + this.colonyFailure + ')'
+    return this.colony && !this.colony.waiting ? 'ready' : this.colonyReady ? 'building' : undefined
+  }
 
   private dropColony() {
     this.colonyReady = undefined
+    this.colonyCover = undefined
+    this.cancelColonyRetry?.()
+    this.cancelColonyRetry = undefined
+    this.colonyFailure = undefined
+    this.landmarksVer = -1
+    this.cancelColonyWarm?.()
+    this.cancelColonyWarm = undefined
+    this.stagedColony?.dispose()
+    this.stagedColony = undefined
+    this.colonySwept = false
     this.colony?.dispose()
     this.colony = undefined
+  }
+
+  private standColony(late = false) {
+    const built = this.stagedColony
+    if (!built) return
+    this.cancelColonyWarm?.()
+    this.cancelColonyWarm = undefined
+    this.stagedColony = undefined
+    this.colony = built
+    built.stand?.(late)
+    built.fixedUpdate(0)
+    built.draw(0)
+  }
+
+  private warmLateColony() {
+    const staged = this.stagedColony
+    if (!staged || this.cancelColonyWarm) return
+    const data = this.data
+    this.cancelColonyWarm = this.game.warmHiddenMeshes([...staged.meshes()], () => {
+      if (!this.disposed && this.data === data && this.stagedColony === staged) this.standColony(true)
+    })
+  }
+
+  private loadColony(previous?: unknown) {
+    // A browser can cache a failed fetch by URL. Only vary the query
+    // for this origin's own hashed colony chunk.
+    const address = previous && /https?:\/\/[^\s"']+/.exec(String(previous))?.[0]
+    if (typeof address === 'string' && typeof location !== 'undefined' && URL.canParse(address)) {
+      const url = new URL(address)
+      if (url.origin === location.origin && /^\/assets\/colony-[\w-]+\.js$/.test(url.pathname)) {
+        url.search = '?retry=' + Date.now()
+        return import(/* @vite-ignore */ url.href) as Promise<typeof import('../riftTraffic/colony')>
+      }
+    }
+    return import('../riftTraffic/colony')
+  }
+
+  private async fetchColony(stale: () => boolean, releaseCover: () => void) {
+    let failure: unknown
+    try { return await this.loadColony() } catch (error) { failure = error }
+    const start = performance.now()
+    for (const at of [600, 3000, 10000, 30000]) {
+      if (stale()) return
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, Math.max(0, at - (performance.now() - start)))
+        this.cancelColonyRetry = () => { clearTimeout(timer); resolve() }
+      })
+      if (stale()) return
+      this.cancelColonyRetry = undefined
+      try { return await this.loadColony(failure) } catch (error) { failure = error }
+      // Only the first retry belongs to the covered scenery sweep.
+      // A longer outage must leave time for the rest of the world.
+      if (at === 600) releaseCover()
+    }
+    throw failure
   }
 
   private prepareColony() {
@@ -829,20 +912,40 @@ export class ProceduralTerrain implements Terrain {
     // Game releases systems in reverse order. Drop the borrowed meshes
     // before the base releases either material, even during a partial boot.
     if (plan && !this.colonyLifetime) {
+      let checkIn = 0
       this.colonyLifetime = this.game.add({
-        farGroups: () => this.colony?.farGroups?.() ?? [],
+        farGroups: () => (this.colony ?? this.stagedColony)?.farGroups?.() ?? [],
+        // A cover can also expire before its sweep ever reaches this system.
+        update: dt => {
+          if (this.stagedColony && this.game.worldInView && !this.game.isPreEntry?.()) this.warmLateColony()
+          if (this.colony?.waiting && (checkIn -= dt) <= 0) {
+            checkIn = .2
+            this.colony.stand?.(true)
+          }
+        },
         warmAfterScenery: async warm => {
-          // A cancelled entry can return to the same ground without a rebuild.
+          // A new entry can reuse the same ground after a failed load.
           if (!this.colonyReady && this.data.riftTraffic && !this.disposed) this.prepareColony()
           const ready = this.colonyReady
           if (!ready) return
           try {
-            await (warm.wait ? warm.wait(ready) : ready)
+            const cover = this.colonyCover ?? ready
+            await (warm.wait ? warm.wait(cover) : cover)
+            if (ready !== this.colonyReady) return
+            const built = this.colony ?? this.stagedColony
+            if (!built) return
+            if (built.warm) await built.warm(warm)
+            if (ready !== this.colonyReady || !this.stagedColony) return
+            if (!this.colonySwept) warm.draw()
+            this.standColony()
           } catch (error) {
-            if (ready === this.colonyReady) this.dropColony()
+            // The deadline belongs to the cover, not the build. A new world
+            // cancels it through dropColony, even if the data is reused.
+            void ready.then(() => {
+              if (ready === this.colonyReady) this.warmLateColony()
+            })
             throw error
           }
-          if (ready === this.colonyReady) await this.colony?.warm?.(warm)
         },
         dispose: () => {
           this.colonyLifetime = undefined
@@ -853,13 +956,22 @@ export class ProceduralTerrain implements Terrain {
     if (!plan) return
     // A second visit can reuse the same data and lifetime. Only this build owns its result.
     const stale = (): boolean => this.disposed || this.data !== data || this.colonyReady !== ready
-    const ready: Promise<void> = import('../riftTraffic/colony').then(async ({ makeColony }) => {
+    let releaseCover!: () => void
+    const offline = new Promise<void>(resolve => { releaseCover = resolve })
+    const ready: Promise<void> = this.fetchColony(stale, releaseCover).then(async mod => {
+      if (!mod || stale()) return
+      const colony = await mod.makeColony({ game: this.game, ground: this.sampler, plan, materials: this.spaceBases.colonyMaterials, staged: true }, stale)
+      if (stale()) { colony?.dispose(); return }
+      if (!colony) throw Error('incomplete build')
+      this.stagedColony = colony
+    }).catch(error => {
       if (stale()) return
-      const colony = await makeColony({ game: this.game, ground: this.sampler, plan, materials: this.spaceBases.colonyMaterials }, stale)
-      if (stale()) colony?.dispose()
-      else this.colony = colony
+      this.colonyFailure = String(error).replace(/https?:\/\/\S+/g, 'module').replace(/\s+/g, ' ').slice(0, 160) || 'unknown error'
+      this.colonyReady = undefined
+      this.landmarksVer = -1
     })
     this.colonyReady = ready
+    this.colonyCover = Promise.race([ready, offline])
   }
 
   /** `changed`: the ground a stroke moved. The base stays where it would be the same one (#1557). */
@@ -1101,7 +1213,11 @@ export class ProceduralTerrain implements Terrain {
       })
     }
     const warmTerrainMeshes = function* (this: ProceduralTerrain): Iterable<THREE.Mesh> {
-      if (this.colony) yield* this.colony.meshes()
+      const town = this.colony ?? this.stagedColony
+      if (town) {
+        yield* town.meshes()
+        this.colonySwept = true
+      }
       if (this.clip) yield* (this.meshes.group.children as THREE.Mesh[])
       if (this.starBlooms) yield* this.starBlooms.precompileMeshes(game.camera)
       if (this.fireFlora) {
@@ -1717,7 +1833,13 @@ export class ProceduralTerrain implements Terrain {
 
   prepareArrivalColliders(x: number, z: number): void {
     // If shader preparation timed out, finish the remaining slices before the cover lifts.
-    this.goatTrails?.finishEntry()
+    const goats = this.fauna?.goats
+    if (this.goatTrails) goats?.prepareSeam(x, z)
+    this.goatTrails?.finishEntry({ x, z }, goats)
+    if (goats && this.goatTrails) {
+      this.goatTrails.wearSeams(goats)
+      if (goats.seams.size && this.goatTrails.map) this.cover.clearTread(this.goatTrails.map)
+    }
     for (const { member } of this.fauna?.living ?? []) member.finishEntry?.()
     this.caverns.prepareArrival(x, z)
   }
@@ -1948,7 +2070,9 @@ export class ProceduralTerrain implements Terrain {
   }
   /** Keep the ice with the heightfield's window and the sea level, or remove it. */
   private syncIce(): void {
-    if (this.awaitsGround) return
+    // The lobby can request Glacial while a vehicle is still in the previous sea.
+    // Swap ice with the heightfield, before the rebuild listeners seat vehicles (#1903).
+    if (this.groundPending) return
     const frozen = this.seaIsIce()
     this.syncLeads(frozen)
     const sea = frozen ? seaLevel() : NaN
@@ -2053,9 +2177,11 @@ export class ProceduralTerrain implements Terrain {
     return hasGlacialBasin(this.data)
   }
 
-  /** Signed hollow under a wheel, using the same bake as Fire's surface. */
-  fireCavityAt(x: number, z: number): number {
-    return (this.clip?.field.cavity.value ?? 0) > 0.5 ? bakedCavityAt(this.data, x, z) : 0
+  /** Loose cover at a contact, including exposed glass inside a broader soil region. */
+  fireSoilCoverAt(x: number, y: number, z: number, useF16: boolean): number {
+    const cavity = (this.clip?.field.cavity.value ?? 0) > 0.5 ? bakedCavityAt(this.data, x, z) : 0
+    const shift = seamShift.value
+    return fireSoilAt(this.sampler, x, z, useF16, y, shift.x, shift.y, cavity)
   }
 
   /**
@@ -4013,6 +4139,8 @@ export class ProceduralTerrain implements Terrain {
 
   arrivalPlaces() { return arrivalPlacesOf(this.sampler) }
 
+  canyonPortraitYaw(x: number, z: number) { return riftPortraitYaw(this.sampler, x, z) }
+
   spawnPoint(index: number): SpawnPoint {
     const s = spawnPointAt(this.sampler, index)
     return { position: new THREE.Vector3(s.x, s.y, s.z), heading: s.heading }
@@ -4034,9 +4162,33 @@ export class ProceduralTerrain implements Terrain {
       home: site.x, hour: 10, beside: [], note: 'Perilune ' + (line ?? 'loop') }
   }
 
+  /** Cue imminent solo/room-opener Spaceport launch countdown, or clear any local cue when joining an occupied room (#2154). */
+  cueSpaceportLaunch(opens: boolean): void {
+    cueSpaceportJump(this.data.seed, dayNow(), opens)
+  }
+
+  /** Re-anchor a solo `/spaceport` countdown once when the arrival cover lifts so liftoff happens right in front of the player (#2154). */
+  reanchorSpaceportLaunch(): void {
+    reanchorSpaceportJump(this.data.seed, dayNow())
+  }
+
+  /** Safe viewing-apron start beside the Rift Spaceport active launch mount, before or after colony meshes build (#2154). */
+  private spaceportStart(others?: readonly { x: number; y: number; z: number }[], slot?: number): MeetStart | undefined {
+    const plan = this.data.riftTraffic
+    if (!plan || !this.sampler) return undefined
+    return spaceportJumpStart(plan, {
+      size: this.data.size,
+      seed: this.data.seed,
+      heightAt: (x, z) => this.sampler.heightAt(x, z),
+      liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
+      clear: (x, z, r) => this.meetClear(x, z, r),
+    }, { now: dayNow(), others, slot })
+  }
+
   /** A start beside a Yeti or a polar bear, for `?meet=` (creatures/meet.ts). They are met where they are; nothing is moved. */
   meetStart(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): MeetReply | undefined {
     if (animal.startsWith('perilune')) return this.runwayStart(animal, others)
+    if (animal === 'spaceport') return this.spaceportStart(others, slot)
     this.fireRefresh?.now()
     return meetReply(animal, (t, name = animal) => this.whereabouts(name, t), dayNow(), this.meetGround(), aspect, others, slot, mine)
   }
@@ -4044,6 +4196,7 @@ export class ProceduralTerrain implements Terrain {
   /** The same, a view at a time: for a look that no frame waits for. One that the land changes under begins again on the new. */
   *meetSteps(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }, soFar?: (one: MeetSoFar) => void): Generator<SliceStep, MeetReply | undefined> {
     if (animal.startsWith('perilune')) return this.runwayStart(animal, others)
+    if (animal === 'spaceport') return this.spaceportStart(others, slot)
     for (;;) {
       // Fire's animals can be planned anew a piece at a time. Meanwhile there are none to ask, and a link would end at the pad.
       if (this.fireRefresh) yield* this.fireRefresh.steps()
@@ -4056,6 +4209,7 @@ export class ProceduralTerrain implements Terrain {
 
   meetPlain(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number): MeetStart | undefined {
     if (animal.startsWith('perilune')) return this.runwayStart(animal, others)
+    if (animal === 'spaceport') return this.spaceportStart(others, slot)
     this.fireRefresh?.now()
     return meetPlain(animal, (t, name = animal) => this.whereabouts(name, t), dayNow(), this.meetGround(), aspect, others, slot)
   }
@@ -4348,6 +4502,21 @@ export class ProceduralTerrain implements Terrain {
     this.skyFloorMark = at && { x: at.x, z: at.z, kind: 'skyfloor', color: LANDMARK_DEFAULT_COLORS.skyfloor }
   }
 
+  gatheringSites(): GatheringSite[] {
+    const sites: GatheringSite[] = []
+    const { caverns, riftTraffic } = this.data
+    const hearth = caverns?.find(c => c.yetiSanctuary)?.yetiSanctuary
+    if (hearth) sites.push({ kind: 'hearth', x: hearth.hearthX, y: hearth.hearthY, z: hearth.hearthZ })
+    if (riftTraffic) {
+      const { town, port } = riftTraffic
+      sites.push({ kind: 'town', x: town.x, y: town.y, z: town.z }, { kind: 'port', x: port.x, y: port.y, z: port.z })
+    }
+    const singer = singerPlace(this.data)
+    const court = singer && chimeSites(this.data)[singer.site]
+    if (court?.sanctuary) sites.push({ kind: 'choir', x: court.x, y: court.y, z: court.z })
+    return sites
+  }
+
   yetiHarp() { return this.fauna?.glacial?.plans.harp ?? null }
 
   landmarks(): readonly TerrainLandmark[] {
@@ -4377,7 +4546,7 @@ export class ProceduralTerrain implements Terrain {
     ) return this.landmarksCache
     const out: TerrainLandmark[] = []
     if (this.alienBase) out.push(this.alienBase.mark)
-    if (this.data.riftTraffic) {
+    if (this.data.riftTraffic && this.colonyReady) {
       const { x, z } = this.data.riftTraffic.town
       out.push({ x, z, kind: 'base', baseKind: 'spoketown', color: LANDMARK_DEFAULT_COLORS.base })
     }

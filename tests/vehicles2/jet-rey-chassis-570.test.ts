@@ -349,20 +349,19 @@ describe('#570 Stage 4: Rey on shared WheelContact & ChassisStability speeder ma
     }
   })
 
-  it('stays isolated when zorbed, clears transient state on resetForWorld, and survives deep water/lava with zero resets', () => {
+  it('ignores a legacy Zorb bit, clears transient state on resetForWorld, and survives deep water/lava with zero resets', () => {
     const h = harness(9.81, true)
     const rey = new Rey(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0)
     rey.isLocal = false
     try {
-      // Zorb isolation: hoverboard disengages and upright stabilizer stops fighting ball roll.
+      // A stale remote bit must not replace a live hoverboard with a ball.
       rey.input.special = true
       h.step(rey, 30)
       expect(rey.isHoverboarding).toBe(true)
       rey.input.zorb = true
       h.step(rey, 20)
-      expect(rey.zorbed).toBe(true)
-      expect(rey.isHoverboarding).toBe(false)
-      expect(rey.wheelsGrounded).toBe(0)
+      expect(rey.zorbed).toBe(false)
+      expect(rey.isHoverboarding).toBe(true)
 
       // resetForWorld clears hoverboard, bank, pitch, and tow timers cleanly.
       rey.input.zorb = false

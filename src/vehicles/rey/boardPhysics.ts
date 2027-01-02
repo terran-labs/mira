@@ -28,8 +28,17 @@ export const LANDING_CLEAN_RAD = 22 * Math.PI / 180
 export const LANDING_SKETCHY_RAD = 55 * Math.PI / 180
 /** Levelling help starts this many seconds before touchdown, hands off the spin keys. */
 export const LEVEL_ASSIST_WINDOW = 0.45
+/**
+ * Fastest the levelling turns the deck, rad/s. A rider upside down is given the time this needs
+ * on top of the window, so he is level before the ground and not at it.
+ */
+export const LEVEL_RATE = 7.5
 /** Spin rate gain while tucked into a grab. */
-export const GRAB_SPIN_BOOST = 1.22
+export const GRAB_SPIN_BOOST = 1.3
+/** How fast the air spin follows the stick, 1/s. */
+export const AIR_SPIN_RESPONSE = 9
+/** Share of the spin rate a held grab and steer turn into a roll about the board: a corkscrew. */
+export const CORKSCREW_SHARE = 0.8
 /** Share of each push cycle spent driving. The rest is the recovery. */
 const PUSH_DUTY = 0.55
 
@@ -275,16 +284,38 @@ export function timeToImpact(clearance: number, vy: number, gravity: number): nu
   return (vy + Math.sqrt(vy * vy + 2 * gravity * c)) / gravity
 }
 
+/** Seconds before touchdown at which the levelling starts for a deck tilted by `tiltRad`. */
+export function levelLead(tiltRad: number): number {
+  return LEVEL_ASSIST_WINDOW + clamp(finite(tiltRad), 0, Math.PI) / LEVEL_RATE
+}
+
 /**
  * How strongly to square the board to the surface before touchdown, 0 to 1. Hands off the spin
- * keys it builds over the last `LEVEL_ASSIST_WINDOW`. A rider still spinning gets only a weak
- * pull in the last moment, so a held spin lands crooked and is judged as such.
+ * keys it builds over `LEVEL_ASSIST_WINDOW`, and it starts earlier the further the deck is from
+ * level (`tiltRad`, the angle between the deck and the surface), so that it is at full strength
+ * while there is still time to turn that far at `LEVEL_RATE`: out of a flip he comes down on the
+ * board and not on his head (the owner, 31 December 2026). A rider still holding a spin gets
+ * only a weak pull in the last moment, so a held spin lands crooked and is judged as such.
  */
-export function levelAssist(secondsToImpact: number, spinInput: number): number {
-  if (!Number.isFinite(secondsToImpact) || secondsToImpact >= LEVEL_ASSIST_WINDOW) return 0
+export function levelAssist(secondsToImpact: number, spinInput: number, tiltRad = 0): number {
+  const turning = clamp(finite(tiltRad), 0, Math.PI) / LEVEL_RATE
+  if (!Number.isFinite(secondsToImpact) || secondsToImpact >= LEVEL_ASSIST_WINDOW + turning) return 0
   const t = Math.max(0, secondsToImpact)
   if (Math.abs(finite(spinInput)) > 0.15) return 0.3 * Math.max(0, 1 - t / 0.18)
-  return 1 - t / LEVEL_ASSIST_WINDOW
+  return clamp(1 - (t - turning) / LEVEL_ASSIST_WINDOW, 0, 1)
+}
+
+/**
+ * How tightly he tucks in the air, 0 to 1: knees to the chest while the board is turning fast or
+ * a grab is held, open again as the spin dies and for the landing. `spinRate` is the turning
+ * speed in rad/s and `fullRate` the rate the stick asks for at full deflection.
+ */
+export function airTuck(spinRate: number, fullRate: number, grab: number, secondsToImpact: number): number {
+  if (!Number.isFinite(spinRate + fullRate + grab) || !(fullRate > 0)) return 0
+  const turning = clamp((Math.abs(spinRate) / fullRate - 0.25) / 0.45, 0, 1)
+  // Legs come down to meet the ground over the last moments.
+  const open = Number.isFinite(secondsToImpact) ? clamp(secondsToImpact / 0.22, 0, 1) : 1
+  return Math.max(turning, clamp(grab, 0, 1) * 0.6) * open
 }
 
 export type LandingGrade = 'clean' | 'sketchy' | 'slam'

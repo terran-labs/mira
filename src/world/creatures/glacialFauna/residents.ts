@@ -369,7 +369,7 @@ export class Residents {
     if (plans.gathering) this.passage = campPassage(plans.gathering, this.yeti, wrapSize)
     if (plans.gathering) this.welcome = hearthWelcome(plans.gathering, this.yeti, wrapSize, plans.harp?.player.index)
     if (plans.gathering && plans.harp) {
-      this.harp = new HarpTurn(plans.harp, plans.yetiPlan.groups[0], plans.gathering.seed, plans.gathering.phase)
+      this.harp = new HarpTurn(plans.harp, plans.yetiPlan.groups[0], plans.gathering.seed)
     }
     for (let g = 0; g < plans.bearPlan.groups.length; g++) add('bear', plans.bearPlan, CREATURE_PLANS.glacialBears, g, ice, g === 0 ? 1 : -1)
     if (plans.yetiPlan.groups[0].members.length > YETI_WALKERS || plans.bearPlan.groups.some((group, g) => group.members.length > (BEAR_GROUPS[g] ?? 0))) {

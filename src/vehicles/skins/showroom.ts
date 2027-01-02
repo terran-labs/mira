@@ -2412,7 +2412,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         )
         if (singlePalette) ensureZeroSurfaceId(e.mesh.geometry)
         const shared = instanced ? instancedCache : singlePalette ? paletteCache : cache
-        const delegatedToSharedPalette = sharePlainPacked && !stator && Boolean(packedSource) && packedSource!.length <= PLAIN_PALETTE_SLOTS && !e.source.transparent && !e.source.flatShading
+        const delegatedToSharedPalette = sharePlainPacked && !e.source.vertexColors && !stator && Boolean(packedSource) && packedSource!.length <= PLAIN_PALETTE_SLOTS && !e.source.transparent && !e.source.flatShading
         const poolPlain = stator || (sharePlainPacked && !delegatedToSharedPalette && Boolean(packedSource) && standardEmission.has(own))
         const plainSplit = tier === 0 && e.source.transparent && splitParts.has(e.mesh)
         let variant = tier === 0 && !poolPlain && !plainSplit ? e.source : shared.get(e.source)
@@ -2436,13 +2436,17 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
           const useMerged = Boolean(packed) || singlePalette
           const program = tier === 0 ? 0 : programTier(tier as 1 | 2 | 3)
           const interpolatePackedColor = Boolean(packed) && e.source.userData.interpolatePackedColor === true
-          const key = signature(sources, useMerged, program, e.mesh.name, own, accent, instanced, decorate, heated, stator, interpolatePackedColor)
+          const graph = signature(sources, useMerged, program, e.mesh.name, own, accent, instanced, decorate, heated, stator, interpolatePackedColor)
+          // The packed palette key usually omits the vertex layout. A mesh with
+          // baked micro-AO needs Three's COLOR_0 multiply at every quality tier.
+          const key = graph !== null && e.source.vertexColors ? graph + '|vertexColors' : graph
           const found = key === null ? undefined : pool.get(key)
           if (found) { variant = found.material; if (!taken.has(variant)) { taken.add(variant); found.users++; showroomShare.users++; showroomShare.reused++ } }
           else {
             variant = tier === 0
               ? plainPacked(e.source, sources, stator)
               : build(sources, useMerged, program as 1 | 2 | 3, e.mesh.name, own && standardEmission.has(own) ? null : own, accent, instanced, stator, interpolatePackedColor)
+            if (e.source.vertexColors) (variant as Standard).vertexColors = true
             // Split at the waterline per pixel (issue 507): before it is first drawn or warmed.
             if (splitParts.has(e.mesh)) weighWaterHalf(variant)
             // Only initialize new showroom materials. Parked users must preserve a live sky binding.

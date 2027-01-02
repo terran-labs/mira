@@ -101,7 +101,7 @@ export function* divingLoonSteps(ctx: Coat, root: T.Group): Generator<SliceStep,
     link(nape,[.211,.264,0],[.24,1,0],.045), link(skull,[.245,.306,0],[.67,1,0],.047),
   ])
   body.over(neck)
-  body.limb(throat,[
+  yield* body.limbSteps(throat,[
     [.202,.168,0,.069,.074],[.201,.19,0,.066,.068],[.2,.211,0,.063,.063],
     [.199,.232,0,.061,.061],[.201,.24,0,.06,.06],[.204,.263,0,.059,.058],
     [.207,.27,0,.06,.058],[.214,.29,0,.063,.058],[.226,.312,0,.064,.059],
@@ -113,16 +113,19 @@ export function* divingLoonSteps(ctx: Coat, root: T.Group): Generator<SliceStep,
     const collar=span(t,.214,.289,.35,.425)*smooth(Math.abs(side),.04,.4)
     return mix(throatColor,milk,Math.max(white,collar*.16))
   },{rings:18,nearRings:ctx.mobile ? 22 : 27,farRings:10,steps:3})
+  yield
   // Narrow, slightly slanted white bars at the sides of the neck.
   const stripes = ctx.mobile ? 10 : 13
-  for(const s of sides) for (let i=0; i<stripes; i++) {
-    const a = -1.17+i*2.22/(stripes-1), dx = Math.sin(a), dz = Math.cos(a)*s
-    const bar = (y:number, r:number, width:number) => [.203+dx*r+(y-.25)*.12,y-.004*dx,r*dz,width]
-    const len=.011+.007*(1-dx)*.5
-    body.loft([bar(.251-len,.06,.0027),bar(.251,.06,.0037),bar(.251+len,.059,.0026)],milk,
-      {rings:5,steps:1,near:true})
+  for(const s of sides) {
+    for (let i=0; i<stripes; i++) {
+      const a = -1.17+i*2.22/(stripes-1), dx = Math.sin(a), dz = Math.cos(a)*s
+      const bar = (y:number, r:number, width:number) => [.203+dx*r+(y-.25)*.12,y-.004*dx,r*dz,width]
+      const len=.011+.007*(1-dx)*.5
+      body.loft([bar(.251-len,.06,.0027),bar(.251,.06,.0037),bar(.251+len,.059,.0026)],milk,
+        {rings:5,steps:1,near:true})
+    }
+    yield
   }
-  yield
   const face = new Sculpt(ctx, root, 'Loon eyes and bill', true, fixed(root,skull))
   for (const s of sides) {
     face.oval([.306,.349,.049*s],[.0125,.012,.005],0x721b1d,0,9)

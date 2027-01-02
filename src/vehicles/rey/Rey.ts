@@ -3,11 +3,11 @@
  *
  * Modes & Capabilities:
  *   1. On Foot (`!boardActive`): Camera-relative walk and run, turn toward travel, jump
- *      (`Shift` or `R`), slopes, realistic articulated gait with swishing 5-segment tail & flowing
+ *      (`Space` or `R`), slopes, realistic articulated gait with swishing 5-segment tail & flowing
  *      tunic, and natural swimming/wading out of deep water or lava (no-reset compliant).
- *   2. Energy Hoverboard (`Space` toggle): Snowboard-style glowing energy force field with a
+ *   2. Energy Hoverboard (`Z` toggle): Snowboard-style glowing energy force field with a
  *      single unbroken travelling maglev wave underneath. Pure glide physics on land (no engine),
- *      carving edge grip & turn banking, ollie pops (`Shift`/`R`), mid-air spins & flips, and
+ *      carving edge grip & turn banking, ollie pops (`Space`/`R`), mid-air spins & flips, and
  *      energy grapple acceleration!
  *   3. Hovercraft Wakeboarding: Attaching the Energy Grapple/Winch to a moving Hovercraft (or any
  *      vehicle/bot) engages smooth carving edge control, board bank-into-turn physics, physical
@@ -28,6 +28,7 @@ import * as THREE from 'three/webgpu'
 import { parkourFor } from './parkour'
 import { ReySwim, WATERLINE } from './swim'
 import { registerDiver } from '../buoyancy'
+import { wildlifeWave } from '../../world/creatureSounds'
 import { worldGravity } from '../../../shared/params'
 import { wrapDelta } from '../../../shared/wrap'
 import type { Game } from '../../core/Game'
@@ -46,19 +47,21 @@ import {
   type MaglevPadBiasOut,
   type MaglevRollTorqueInput,
 } from '../chassis/ChassisStability'
+import { setRole } from '../skins/showroom'
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
 import { detailLevel, registerVehicleDetail } from '../skins/mergeStatic'
 import { REY_BOARD_Y, REY_BOARD_SUPPORTS, REY_BOARD_PAD_Z, REY_BOARD_PAD_X } from './boardContact'
 import type { ReyGroundContact } from './motion'
 import { LedgeCatch } from './ledge'
+import { Traversal } from './traversal'
 import { ReyAttention } from './attention'
-import { ReySocial, type ReyHearthSpec, type ReySocialSnapshot } from './social'
+import { ReySocial, type ReyGreetingCue, type ReyHearthSpec, type ReySocialSnapshot } from './social'
 import { reyDetailLevel } from './detail'
 import { EnergyHoverboard } from './hoverboard'
 import { newGrindState, stepGrind, type GrindInput, type GrindStance } from './railGrind'
 import {
-  BOARD_FLOW_CAP, GRAB_SPIN_BOOST, TrickGrab, carveAccel, gradeLanding, landingError, landingSpeedChange,
-  levelAssist, lipBoost, newOllieState, newPumpState, newPushState, olliePop, resetOllie, resetPump,
+  AIR_SPIN_RESPONSE, BOARD_FLOW_CAP, CORKSCREW_SHARE, GRAB_SPIN_BOOST, LEVEL_RATE, TrickGrab, airTuck, carveAccel,
+  gradeLanding, landingError, landingSpeedChange, levelAssist, lipBoost, newOllieState, newPumpState, newPushState, olliePop, resetOllie, resetPump,
   spendOllie, stepOllie, stepPump, stepPush, timeToImpact, type CarveOut, type LandingGrade, type OllieOut,
 } from './boardPhysics'
 import {
@@ -167,6 +170,7 @@ function wrapAngle(a: number): number {
 export class Rey extends Vehicle {
   readonly kind = 'rey' as const
   readonly rig: ReyRig
+  override readonly headlightAnchor: THREE.Object3D
   readonly hoverboard: EnergyHoverboard
   readonly shieldVisual: PersonalShieldVisual
   override readonly ridePosition = new THREE.Object3D()
@@ -174,6 +178,7 @@ export class Rey extends Vehicle {
   private readonly collider: RAPIER.Collider
   private readonly ray = new RayCaster(2)
   private readonly ledge: LedgeCatch
+  readonly traversal: Traversal
   get climbing(): boolean { return this.ledge.active }
   parkedSupport?: readonly RAPIER.Collider[]
   onBoardingReset?: () => void
@@ -209,11 +214,19 @@ export class Rey extends Vehicle {
   private boardActive = false
   /** Seconds of the local rider's wave still to run (#889). */
   private waveTimer = 0
+  private wasWaving = false
   private readonly attention = new ReyAttention()
   private readonly social = new ReySocial()
   /** Monotonic counters so a cue survives multiple physics steps in one frame. */
   greetings = 0
   jumps = 0
+  // Belongs to the rider, not the current mode. Stowing a board never refills it.
+  airJumpReady = false
+  get sprinting() { return this.isLocal ? !!this.game.input.state.sprint : Math.abs(this.input.y) > .65 }
+  private readonly bootLight = setRole(new THREE.MeshStandardMaterial({
+    color: 0x62efff, emissive: 0x29dfff, emissiveIntensity: 2,
+  }), 'glow')
+  private readonly jets: THREE.Mesh[] = []
   landings = 0
   private autoBoardTimer = 0
   private jumpCooldown = 0
@@ -305,11 +318,35 @@ export class Rey extends Vehicle {
    */
   private readonly poseOverlay = (): void => {
     this.gliderPose.apply(this.rig, this.gliderPitch)
-    parkourFor.get(this)?.layer(this)
+    if (this.traversal.active) this.traversal.pose(this)
+    else parkourFor.get(this)?.layer(this)
   }
   /** The wing as the cape sees it. One object, rewritten each frame. */
   private readonly gliderCloth = { deployed: false, swing: 0, bankRad: 0, pitchRad: 0 }
   private crouchPulse = 0
+  /** What the ray under him last met: a place on it and its normal. For the glow on a bridge or ramp. */
+  private readonly glowDeck = { x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, solid: false }
+  private glowOnDeck = false
+  /** The land or the liquid over it at a place. */
+  private glowLand(x: number, z: number): number {
+    const land = this.terrain.heightAt?.(x, z) ?? -Infinity
+    const liquid = this.terrain.liquidHeightAt?.(x, z) ?? -Infinity
+    return liquid > land ? liquid : land
+  }
+  /**
+   * The surface the board's glow is cast on at a place: the land, the liquid over it, or the
+   * face of a bridge or ramp he is riding, which the land's heights do not know.
+   */
+  private readonly glowGround = (x: number, z: number): number => {
+    const land = this.glowLand(x, z)
+    if (!this.glowOnDeck) return land
+    const d = this.glowDeck
+    const face = d.y - (d.nx * (x - d.x) + d.nz * (z - d.z)) / d.ny
+    return face > land ? face : land
+  }
+  /** Knees to the chest while the board turns fast in the air, 0 to 1 (#1753). */
+  private airTuckWeight = 0
+  get airTucked(): number { return this.airTuckWeight }
   private maglevFlare = 0
   private shieldReachVisual = 1
   private energyHex = '#49e6ff'
@@ -336,6 +373,30 @@ export class Rey extends Vehicle {
   private readonly tmpAng = { x: 0, y: 0, z: 0 }
   private readonly rayOrigin = { x: 0, y: 0, z: 0 }
   private readonly rayDir = { x: 0, y: -1, z: 0 }
+  private readonly flashlightForward = new THREE.Vector3()
+  private flashlightBlocked = false
+
+  /** One walker ray along the chest heading. A rope swing alone is not face contact. */
+  flashlightClearance(origin: THREE.Vector3): number {
+    // The cliff traversal module supplies crawl, sprint and rappel alongside the ledge catch.
+    const { traversal } = this as Rey & { traversal?: { cliff: { mode?: string } } }
+    if (this.climbing || this.ledge.parkour.state === 'wallrun' || traversal?.cliff.mode) {
+      this.flashlightBlocked = true
+      return 0
+    }
+    const forward = this.flashlightForward.set(0, 0, -1).applyQuaternion(this.object.quaternion)
+    // Start slightly behind the lens so a bob through a thin face still hits its front.
+    const inset = .25, clear = 2
+    this.rayOrigin.x = origin.x - inset * forward.x
+    this.rayOrigin.y = origin.y - inset * forward.y
+    this.rayOrigin.z = origin.z - inset * forward.z
+    const hit = this.ray.cast(this.game.world, this.rayOrigin, forward, clear + inset, true,
+      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WALKER_WALL_GROUPS, this.body)
+    const distance = hit ? hit.timeOfImpact - inset : Infinity
+    // Stay dark through the first 20 cm of sway after touching the wall.
+    this.flashlightBlocked = distance <= (this.flashlightBlocked ? 1.4 : 1.2)
+    return this.flashlightBlocked ? 0 : THREE.MathUtils.smoothstep(distance, 1.2, clear)
+  }
 
   protected override bodyMass(): number {
     return REY_MASS
@@ -405,9 +466,14 @@ export class Rey extends Vehicle {
     return this.social.snapshot
   }
 
-  /** Walk smoothly up to nearby Yeti(s) to greet them face to face (#1672). */
-  greetYeti(hearthOverride?: ReyHearthSpec): void {
-    this.social.startGreeting(hearthOverride)
+  /** Read by the camp each frame without allocating a social snapshot. */
+  get inYetiReunion(): boolean {
+    return this.social.mode !== 'none'
+  }
+
+  /** Walk to the greeter. Set skipHighFive for a direct embrace on contact. */
+  greetYeti(cue?: ReyGreetingCue): void {
+    this.social.startGreeting(cue)
   }
 
   /** Walk smoothly into an open spot inside the Yeti campfire circle and warm hands (#1673). */
@@ -428,6 +494,7 @@ export class Rey extends Vehicle {
   constructor(game: Game, terrain: Terrain, position: THREE.Vector3, heading = 0) {
     super(game, terrain, position, heading)
     this.ledge = new LedgeCatch(game.world, terrain, this.ray)
+    this.traversal = new Traversal(game.world, this.ray)
 
     // Smooth capsule collider: radius 0.36 m, halfHeight 0.56 m -> bottom sits at -0.92 m (matches REY_REST_HEIGHT).
     this.collider = game.world.createCollider(
@@ -450,9 +517,20 @@ export class Rey extends Vehicle {
     this.body.setAngularDamping(2.0)
 
     this.rig = new ReyRig()
+    this.headlightAnchor = this.rig.chestLight
     this.object.add(this.rig.object)
+    const jet = new THREE.CylinderGeometry(.068, .008, 1, 8)
+    jet.translate(0, -.5, 0)
+    for (const { ankle } of [this.rig.leftLeg, this.rig.rightLeg]) {
+      const plume = new THREE.Mesh(jet, this.bootLight)
+      plume.name = 'rey-boot-pulse'
+      plume.position.set(0, -.11, .015)
+      plume.visible = false
+      ankle.add(plume)
+      this.jets.push(plume)
+    }
     this.hoverboard = new EnergyHoverboard(this.energyHex)
-    this.shieldVisual = new PersonalShieldVisual(this.energyHex)
+    this.shieldVisual = new PersonalShieldVisual(this.energyHex, () => this.inYetiReunion)
     this.detachDetail = registerVehicleDetail(this.object, (distance, remote) => {
       // Compile-ahead calls this callback with synthetic distances to warm each tier.
       const next = this.liveDetail
@@ -493,6 +571,8 @@ export class Rey extends Vehicle {
 
   /** Reveal hidden hoverboard and Dune shield meshes during covered boot warm-up (zero mid-play GPU builds). */
   drawCoveredParts(draw: () => void): void {
+    const prevPulse = this.jets[0].visible
+    for (const plume of this.jets) plume.visible = true
     const prevBoard = this.hoverboard.object.visible
     const prevDetail = this.hoverboard.detail
     this.hoverboard.setDetail(0)
@@ -502,10 +582,22 @@ export class Rey extends Vehicle {
     try {
       this.rig.drawCoveredParts(draw)
     } finally {
+      for (const plume of this.jets) plume.visible = prevPulse
       this.hoverboard.setDetail(prevDetail)
       this.hoverboard.object.visible = prevBoard
       this.shieldVisual.mesh.visible = prevShield
     }
+  }
+
+  /** Latch the same control as a manual mount, leaving the next press free to dismount. */
+  onVehicleGrapple(anchor: THREE.Vector3, velocity: THREE.Vector3): void {
+    const controls = this.game.input
+    if (!this.isLocal || this.zorbed || controls.state.zorb) return
+    if (!controls.state.special) controls.pressSpecial()
+    // The first pull comes a step later. Keep a midair mount from opening the
+    // glider in that gap and let the normal pose blend swing it down to his boots.
+    this.gliderOpen = false
+    this.onWakeboardTow(anchor.x, anchor.y, anchor.z, velocity.x, velocity.y, velocity.z, 0, true)
   }
 
   /**
@@ -640,7 +732,10 @@ export class Rey extends Vehicle {
       else this.waveTimer = Math.max(0, this.waveTimer - dt)
       this.waving = this.waveTimer > 0
     }
+    // Distant remote riders are kinematic, but their tow still expires on release.
+    if (this.towTimer > 0) this.towTimer = Math.max(0, this.towTimer - dt)
     if (kinematic || this.zorbed) {
+      this.traversal.reset()
       this.ledge.reset()
       this.grab.reset()
       this.resetGrind()
@@ -681,15 +776,19 @@ export class Rey extends Vehicle {
     const m = REY_MASS
 
     if (this.jumpCooldown > 0) this.jumpCooldown = Math.max(0, this.jumpCooldown - dt)
-    if (this.towTimer > 0) this.towTimer = Math.max(0, this.towTimer - dt)
     if (this.autoBoardTimer > 0) this.autoBoardTimer = Math.max(0, this.autoBoardTimer - dt)
     if (this.wasGlidingTimer > 0) this.wasGlidingTimer = Math.max(0, this.wasGlidingTimer - dt)
     if (this.crouchPulse > 0) this.crouchPulse = Math.max(0, this.crouchPulse - dt * 3.5)
     if (this.gliderRecent > 0) this.gliderRecent = Math.max(0, this.gliderRecent - dt)
     if (this.wobble > 0) this.wobble = Math.max(0, this.wobble - dt / 0.7)
 
-    // Manual toggle (`Space` -> input.special) OR temporary auto-deploy for maglev cliff landings.
+    // Manual toggle (`Z` -> input.special) OR temporary auto-deploy for maglev cliff landings.
     // A board held overhead carries nothing: its pads and the rail guide wait until it comes down.
+    const switched = this.gliderDeploy.special !== null && this.input.special !== this.gliderDeploy.special
+    if (switched) {
+      this.autoBoardTimer = 0
+      this.gliderOpen = false
+    }
     const wantBoard = this.input.special || this.autoBoardTimer > 0
     this.boardActive = wantBoard && !this.gliderOpen
     // The open wing reads as `wingsOpen`: wind pushes it, thermals lift it and the audio cues it.
@@ -697,6 +796,10 @@ export class Rey extends Vehicle {
 
     const gnd = this.sampleGround(p.x, p.y, p.z)
     let surfaceY = gnd.surfaceY
+    const deck = this.glowDeck
+    deck.x = p.x; deck.y = gnd.surfaceY; deck.z = p.z
+    deck.nx = gnd.nx; deck.ny = gnd.ny; deck.nz = gnd.nz
+    deck.solid = !gnd.isLiquid && gnd.ny > 0.2
 
     // Physical Hovercraft stern-wake crest sampling when riding over water near a moving towing craft!
     let wakeRamp = 0
@@ -728,7 +831,10 @@ export class Rey extends Vehicle {
     this.lastClearance = Math.max(0, clearance)
 
     const wasGrounded = this.groundedNow
-    this.groundedNow = this.boardActive ? supportCount > 0 : clearance <= 0.24 && v.y < 6.5
+    const parkour = this.ledge.parkour
+    const soleGap = clearance + parkour.coilLift
+    this.groundedNow = this.boardActive ? supportCount > 0 : soleGap <= .24 && v.y < 6.5
+    if (this.groundedNow) this.airJumpReady = true
     this.wheelsGrounded = this.boardActive ? Math.min(2, supportCount) : this.groundedNow ? 2 : 0
     this.grab.step(dt, this.isWakeboarding && !this.groundedNow && this.tmpUp.y > .45,
       clearance - reyHoverHeight.value - .55, v.y - surfaceVy, g)
@@ -737,16 +843,45 @@ export class Rey extends Vehicle {
     // rest, the way every vehicle holds its brake, would hop him up and fly him away (#1019).
     if (!jumpHeld) this.footJumpHeld = false
     else if (this.groundedNow && !this.boardActive) this.footJumpHeld = true
+    const move = this.traversal
+    const eligible = this.isLocal && !this.object.userData.autopilot && !this.boardActive && !this.gliderOpen &&
+      !this.ledge.active && this.ledge.parkour.state !== 'vault' &&
+      this.rig.object.parent === this.object && this.tmpUp.y > .78 && this.towTimer <= 0 &&
+      !(isLiquid && liquidY > footY - .12)
+    // A steep face may lie directly below the capsule on an incline.
+    // Only walkable ground under the feet ends a descent.
+    const floorGap = ny > .706 ? soleGap : Infinity
+    if (move.step(this, p, v, dt, g, fx, fz, floorGap, jumpPressed, eligible)) {
+      this.ledge.reset()
+      this.airJumpReady = true
+      if (move.kicked) parkour.kick(move.kickNormal)
+      if (move.jumped) {
+        this.jumps++
+        this.jumpCooldown = .28
+        this.footJumpHeld = false
+      }
+      if (move.attached) this.towDir.subVectors(move.swing.anchor, p).normalize()
+      const f = move.forward
+      this.stabilizeUpright(dt, (fz * f.x - fx * f.z) * 9, 14)
+      // Support Rey throughout Rapier's substeps. Cancelling gravity with
+      // one impulse at the start of a tick inches him up a stationary hold.
+      if (move.cliff.mode) this.writer.addForce(this.supportOffset.set(0, m * g, 0))
+      this.writer.applyImpulse(move.delta.multiplyScalar(m), true)
+      this.groundedNow = false
+      this.wheelsGrounded = 0
+      this.updateWaterWheelContract(Math.hypot(v.x, v.z))
+      return
+    }
     // Jump again or pull back to let go. Preserve the on-foot camera
     // heading and turn the body to the wall underneath it.
     const cancel = this.boardActive || this.gliderOpen || this.towTimer > 0 || this.rig.object.parent !== this.object ||
-      this.input.y < -.25 || this.tmpUp.y < .8 || jumpPressed || isLiquid
-    if (this.ledge.step(dt, this.body, p, v, fx, fz, g, m, cancel, this.groundedNow)) {
+      this.tmpUp.y < .8 || isLiquid
+    if (this.ledge.step(dt, this.body, p, v, fx, fz, g, m, cancel, this.groundedNow, jumpPressed)) {
       const f = this.ledge.forward
       this.stabilizeUpright(dt, (fz * f.x - fx * f.z) * 9, 14)
       this.writer.applyImpulse(this.ledge.impulse, true)
       this.glideBlend = this.wasGlidingTimer = 0
-      this.gliderOpen = this.gliderDeploy.open = this.gliderDeploy.auto = this.gliderDeploy.latch = this.gliderDeploy.dropped = false
+      this.gliderOpen = this.gliderDeploy.open = this.gliderDeploy.auto = this.gliderDeploy.dropped = false
       this.wingsOpen = false
       this.groundedNow = false
       this.wheelsGrounded = 0
@@ -757,7 +892,8 @@ export class Rey extends Vehicle {
       this.landedThisStep = true
       this.landingImpact = Math.max(0, -v.y)
       if (this.landingImpact > 2 && !isLiquid) this.landings++
-      this.crouchPulse = Math.min(1, 0.35 + this.landingImpact * 0.08)
+      // A long flight is taken deep in the knees: the landing tuck.
+      this.crouchPulse = Math.min(1, 0.35 + this.landingImpact * 0.08 + Math.min(0.35, this.airTime * 0.3))
       if (this.boardActive && !this.railGrinding && !this.isWakeboarding) this.judgeLanding(m, v, fx, fz, nx, ny, nz)
     }
     this.airTime = this.groundedNow ? 0 : this.airTime + dt
@@ -767,7 +903,7 @@ export class Rey extends Vehicle {
     // The glider rounds out its own landing. Straight after its handoff the cushion would lift
     // him off the ground he has just reached, unless he let go high up (`wasGlidingTimer`).
     const gliderLanded = this.gliderRecent > 0 && this.wasGlidingTimer <= 0
-    const cushion = !isLiquid && !this.railGrinding && !this.gliderOpen && !gliderLanded
+    const cushion = !parkour.coilLift && !isLiquid && !this.railGrinding && !this.gliderOpen && !gliderLanded
       ? computeMaglevLandingCushion(clearance, v.y, g, reyMaglevCushion.value, fromGlide)
       : { active: false, upwardAccel: 0, flare: 0 }
     if (cushion.active) {
@@ -794,7 +930,7 @@ export class Rey extends Vehicle {
     // --- 2. The hoverboard held overhead as a glider (#1753) ---
     const airAltitude = Math.max(0, footY - Math.max(surfaceY, Number.isFinite(liquidY) ? liquidY : -Infinity))
     const ask = this.gliderQuery
-    ask.eligible = !this.groundedNow && !this.railGrinding && this.towTimer <= 0 && !inDeepLiquid
+    ask.eligible = !parkour.coilLift && !this.groundedNow && !this.railGrinding && this.towTimer <= 0 && !inDeepLiquid
       && this.tmpUp.y > 0.35 && reyGlideLift.value > 0 && this.rig.object.parent === this.object
     ask.altitude = airAltitude
     ask.vy = v.y
@@ -928,7 +1064,15 @@ export class Rey extends Vehicle {
       forwardVel = v.x * fx + v.z * fz
       lateralVel = v.x * rx + v.z * rz
     }
-    this.stabilizeUpright(dt, yawRate, 14, 0, 1, 0, 0, camera ? 34 : 10)
+    // A straight 180 has zero cross product. Use the signed angle so the
+    // turn completes even with the camera still aimed at the launch wall.
+    const crossing = this.traversal.chaining && this.input.y >= 0 && Math.abs(this.input.x + this.input.w) < .25
+    if (crossing) {
+      const n = this.traversal.kickNormal
+      const error = Math.atan2(this.tmpFwd.z * n.x - this.tmpFwd.x * n.z, this.tmpFwd.x * n.x + this.tmpFwd.z * n.z)
+      yawRate = THREE.MathUtils.clamp(error * 13, -12, 12)
+    }
+    this.stabilizeUpright(dt, yawRate, 14, 0, 1, 0, 0, camera || crossing ? 34 : 10)
     this.bankRad *= Math.exp(-10 * dt)
     this.pitchRad *= Math.exp(-10 * dt)
 
@@ -982,15 +1126,17 @@ export class Rey extends Vehicle {
       return
     }
 
-    const effort = Math.hypot(moveFwd, strafe)
-    const baseSpeed = camera
-      ? THREE.MathUtils.lerp(reyWalkSpeed.value, reyRunSpeed.value, THREE.MathUtils.smoothstep(effort, .55, 1))
-      : Math.abs(moveFwd) > .65 ? reyRunSpeed.value : reyWalkSpeed.value
+    if (crossing) return
+    const baseSpeed = this.ledge.parkour.crouching ? reyWalkSpeed.value * .5 :
+      this.sprinting ? reyRunSpeed.value : reyWalkSpeed.value
     const wantFwd = moveFwd * baseSpeed
     const wantLat = strafe * (camera ? baseSpeed : reyStrafeSpeed.value)
     // Preserve ballistic horizontal momentum in mid-air when hands are off; brake smoothly on touchdown.
     const coastingFast = !camera && Math.abs(moveFwd) < 0.05 && Math.abs(strafe) < 0.05 && Math.abs(forwardVel) > 4.5
-    const accelGain = coastingFast ? 1.8 : walkGain
+    // At walking pace ground friction eats a large fraction of each stride.
+    // Track that lower target more closely without sharpening the sprint.
+    const walking = !this.sprinting && Math.hypot(moveFwd, strafe) > .05
+    const accelGain = coastingFast ? 1.8 : walking ? 24 : walkGain
     const dvFwd = this.groundedNow
       ? (wantFwd - forwardVel) * Math.min(1, accelGain * dt)
       : Math.abs(moveFwd) > 0.05 ? (wantFwd - forwardVel) * Math.min(1, 2.2 * dt) : 0
@@ -1028,10 +1174,10 @@ export class Rey extends Vehicle {
     resetPump(this.pump)
     this.push.phase = this.push.pulse = 0
     this.trick.reset()
-    this.slide = this.wobble = this.wobbleClock = this.airTime = 0
+    this.slide = this.wobble = this.wobbleClock = this.airTime = this.airTuckWeight = 0
     this.carve.forward = this.carve.lateral = this.carve.slip = 0
     this.lastLanding = null
-    this.gliderOpen = this.gliderDeploy.open = this.gliderDeploy.auto = this.gliderDeploy.latch = this.gliderDeploy.dropped = false
+    this.gliderOpen = this.gliderDeploy.open = this.gliderDeploy.auto = this.gliderDeploy.dropped = false
     this.gliderDeploy.special = this.input.special
     this.gliderBank = this.gliderPitch = this.gliderRecent = 0
     this.gliderOut.flare = 0
@@ -1299,6 +1445,7 @@ export class Rey extends Vehicle {
     // Free riding: slopes, the push, pumping, carving, the ollie and air stunts.
     if (this.groundedNow) {
       this.trick.step(dt, false, 0)
+      this.airTuckWeight *= Math.exp(-14 * dt)
       // Legacy mode uses steering alone. Q/E is a physical edge load in maglev mode.
       const edge = Math.max(-1, Math.min(1, steer + (reyMaglevFeel.value > 0 ? edgeCut * 0.45 : 0)))
       // Braking or crouching through a hard turn breaks the edge loose into a power slide.
@@ -1386,25 +1533,31 @@ export class Rey extends Vehicle {
       // Square the deck to the ground over the last moments, for a rider who has let go of the
       // spin. One who holds it lands as he is and the landing is judged.
       const sinking = v.y - surfVy
-      // It trims a deck that is nearly level. It cannot right one that is on its side or upside
-      // down: that rider comes down as he is, and it is a slam (and a crash, #851).
-      const upright = Math.max(0, Math.min(1, (this.tmpUp.y - 0.2) / 0.4))
-      const assist = sinking < -0.5 ? upright * levelAssist(timeToImpact(clearance - reyHoverHeight.value, sinking, g), spinInput) : 0
+      // The surface he will meet, and how far the deck is from lying on it. From any attitude,
+      // upside down included, the levelling starts early enough to turn that far (the owner,
+      // 31 December 2026: "some kind of leveling system so he automatically levels ... before he
+      // intersects the terrain"). A rider who holds the spin still comes down as he is.
+      const slope = isLiquid || surfNy > 0.5
+      const wantX = slope ? surfNx : 0, wantY = slope ? surfNy : 1, wantZ = slope ? surfNz : 0
+      const up = this.tmpUp
+      const tilt = Math.acos(Math.max(-1, Math.min(1, up.x * wantX + up.y * wantY + up.z * wantZ)))
+      const impact = timeToImpact(clearance - reyHoverHeight.value, sinking, g)
+      const assist = sinking < -0.5 ? levelAssist(impact, spinInput, tilt) : 0
+      this.airTuckWeight += (airTuck(Math.hypot(w.x, w.y, w.z), spinRad, this.trick.weight, sinking < 0 ? impact : Infinity) - this.airTuckWeight) * (1 - Math.exp(-12 * dt))
       if (assist > 0.02) {
-        const slope = isLiquid || surfNy > 0.5
-        this.stabilizeUpright(dt, -steer * 1.8, 12 * assist,
-          slope ? surfNx : 0, slope ? surfNy : 1, slope ? surfNz : 0, 0, 10 * assist)
+        this.levelToward(dt, assist, wantX, wantY, wantZ, -steer * 1.8, w)
       } else {
         // Pitch about the board's right axis, whichever way the rider is facing.
-        const pitch = flipArmed ? -pitchIn * spinRad * 0.65 * tuck : 0
-        const right = this.tmpRight
-        const ty = -steer * spinRad * 0.85 * tuck
-        // The grab tweaks the deck a little toward the reaching hand.
-        const tz = -edgeCut * spinRad * 0.12
-        const mix = 1 - Math.exp(-5.5 * dt)
-        this.tmpAng.x = w.x + (right.x * pitch - w.x) * mix
-        this.tmpAng.y = w.y + (right.y * pitch + ty - w.y) * mix
-        this.tmpAng.z = w.z + (right.z * pitch + tz - w.z) * mix
+        const pitch = flipArmed ? -pitchIn * spinRad * 0.8 * tuck : 0
+        const right = this.tmpRight, fwd = this.tmpFwd
+        const ty = -steer * spinRad * 0.9 * tuck
+        // The grab tweaks the deck a little toward the reaching hand. Held with the steer it
+        // rolls the board about its own length as well: a corkscrew.
+        const roll = -edgeCut * spinRad * (0.12 + CORKSCREW_SHARE * Math.abs(steer) * this.trick.weight)
+        const mix = 1 - Math.exp(-AIR_SPIN_RESPONSE * dt)
+        this.tmpAng.x = w.x + (right.x * pitch + fwd.x * roll - w.x) * mix
+        this.tmpAng.y = w.y + (right.y * pitch + fwd.y * roll + ty - w.y) * mix
+        this.tmpAng.z = w.z + (right.z * pitch + fwd.z * roll - w.z) * mix
         this.writer.setAngvel(this.tmpAng, true)
       }
       this.bankRad *= Math.exp(-4 * dt)
@@ -1523,6 +1676,28 @@ export class Rey extends Vehicle {
   }
 
   /** Keep Rey upright on foot, squared up before landing, or at legacy scripted bank when rey.maglevFeel is 0. */
+  /**
+   * Turn the deck onto the surface `(nx, ny, nz)` by the shortest way, at up to `LEVEL_RATE`,
+   * from any attitude. An angular velocity only: the body is never placed (root rule 3).
+   */
+  private levelToward(
+    dt: number, assist: number, nx: number, ny: number, nz: number, yawRate: number,
+    w: { x: number; y: number; z: number },
+  ): void {
+    const up = this.tmpUp
+    let ax = up.y * nz - up.z * ny, ay = up.z * nx - up.x * nz, az = up.x * ny - up.y * nx
+    let s = Math.hypot(ax, ay, az)
+    const c = up.x * nx + up.y * ny + up.z * nz
+    // Exactly upside down there is no shortest way: come round nose first.
+    if (s < 1e-3) { ax = this.tmpRight.x; ay = this.tmpRight.y; az = this.tmpRight.z; s = Math.hypot(ax, ay, az) || 1 }
+    const rate = Math.min(LEVEL_RATE, Math.atan2(s, c) * 10) / s
+    const k = 1 - Math.exp(-14 * Math.max(0, Math.min(1, assist)) * dt)
+    this.tmpAng.x = w.x + (ax * rate + nx * yawRate - w.x) * k
+    this.tmpAng.y = w.y + (ay * rate + ny * yawRate - w.y) * k
+    this.tmpAng.z = w.z + (az * rate + nz * yawRate - w.z) * k
+    if (Number.isFinite(this.tmpAng.x + this.tmpAng.y + this.tmpAng.z)) this.writer.setAngvel(this.tmpAng, true)
+  }
+
   private stabilizeUpright(
     dt: number, targetYawRate: number, stiffness: number,
     baseNx = 0, baseNy = 1, baseNz = 0, targetBank = 0, yawGain = 10,
@@ -1639,6 +1814,7 @@ export class Rey extends Vehicle {
 
   /** A remote copy is gliding when its rider holds jump while sinking well clear of the surface. */
   private remoteGliding(x: number, y: number, z: number, vy: number): boolean {
+    if (this.towTimer > 0 && this.towIsVehicle) return false
     if (!(this.input.brakes || this.input.z > 0.25) || !(vy < -0.4)) return false
     const ground = this.terrain.heightAt?.(x, z) ?? 0
     const liquid = this.terrain.liquidHeightAt?.(x, z, y) ?? -Infinity
@@ -1696,6 +1872,8 @@ export class Rey extends Vehicle {
     const latSpd = v.x * this.tmpRight.x + v.z * this.tmpRight.z
     const horizSpd = Math.hypot(v.x, v.z)
 
+    // Local and replicated hands share this edge, after blocked requests have been consumed.
+    this.wasWaving = wildlifeWave(this.object.position, this.waving && !this.zorbed, this.wasWaving)
     // The board overhead. A remote copy has only the replicated keys and its own motion to go by.
     const { x, y, z } = this.object.position
     const gliding = !this.zorbed && this.rig.object.parent === this.object
@@ -1703,6 +1881,11 @@ export class Rey extends Vehicle {
     const swing = this.gliderPose.step(dt, gliding)
     const overhead = swing * swing * (3 - 2 * swing)
     // Remote Rey copies derive hoverboard state cleanly from replicated `input.special`.
+    const pulse = this.isLocal && !gliding && !this.boardActive ? this.ledge.parkour.bootPulse : 0
+    for (const plume of this.jets) {
+      plume.visible = pulse > .01
+      plume.scale.set(pulse, .31 * pulse, pulse)
+    }
     const showBoard = !this.zorbed && ((this.isLocal ? this.boardActive : this.input.special || this.maglevFlare > 0.05) || swing > 0.02)
     // Load the knees and counterbalance with the arms via the existing board pose.
     const grinding = showBoard && this.isLocal && this.railGrinding
@@ -1736,11 +1919,14 @@ export class Rey extends Vehicle {
       look: this.climbing ? undefined : look,
       wind: this.wind,
       hearth: sc.hearthBlend,
+      cushion: this.social.cushion,
+      greeting: this.social.mode === 'greet-walk' || this.social.mode === 'greet-face',
       greet: sc.greetWeight,
       socialClock: sc.socialClock,
       climb: this.climbing ? this.ledge : undefined,
       nearWall: this.ledge.nearWall,
       grab: Math.max(this.grab.weight, this.trick.weight),
+      tuck: this.boardActive && !this.gliderOpen ? this.airTuckWeight : 0,
       sweep: this.grab.sweep,
       busy: this.zorbed || this.input.brakes || this.input.fire ||
         Math.max(Math.abs(this.input.x), Math.abs(this.input.y), Math.abs(this.input.z), Math.abs(this.input.w)) > .01,
@@ -1749,7 +1935,9 @@ export class Rey extends Vehicle {
       speed: horizSpd,
       forwardSpeed: fwdSpd,
       lateralSpeed: latSpd,
-      verticalSpeed: v.y,
+      // Close to a wall the cape is sheltered from the updraft. Keep
+      // the hem below the shoulder during a controlled descent.
+      verticalSpeed: this.traversal.cliff.mode === 'rappel' ? Math.max(-1.2, v.y) : v.y,
       steer: showBoard ? this.input.x : THREE.MathUtils.clamp(-this.body.angvel().y / 6, -1, 1),
       grounded: this.isLocal
         ? this.groundedNow
@@ -1758,7 +1946,7 @@ export class Rey extends Vehicle {
       boardBlend: this.hoverboard.deployed * (1 - overhead),
       bankRad: this.isLocal ? this.bankRad : renderedBank,
       glideBlend: swing * (0.2 + 0.25 * Math.min(1, horizSpd / 20)),
-      towed: this.towTimer > 0,
+      towed: this.towTimer > 0 || this.traversal.attached,
       towDirection: this.towDir,
       waving: this.waving && !this.zorbed,
       crouch: showBoard
@@ -1783,11 +1971,25 @@ export class Rey extends Vehicle {
     // The fingers close as the palms arrive on the rails.
     this.rig.setGrip(this.gliderPose.grip, this.gliderPose.grip)
     this.rig.update(pose)
+    // The glow is cast on the surface under the board. Only the near board draws it, and overhead
+    // as a wing its underside lights nothing. A rail is too thin to take it: the land below does.
+    const glow = near && showBoard && swing < 0.5
+    if (glow) {
+      const d = this.glowDeck
+      // A face well above the land under him, sampled where he still is, is a bridge or a ramp.
+      this.glowOnDeck = d.solid && !this.railGrinding && Math.hypot(x - d.x, z - d.z) < 1.5
+        && d.y < y && d.y > this.glowLand(d.x, d.z) + 0.3
+    }
+    this.hoverboard.conformGlow(glow ? this.glowGround : undefined)
     this.ridePosition.position.copy(this.rig.rideEye)
     this.resetMotion = false
   }
 
   protected override onShiftBy(dx: number, dz: number): void {
+    if (this.traversal.attached) {
+      this.traversal.swing.anchor.x += dx
+      this.traversal.swing.anchor.z += dz
+    }
     if (this.climbing) { this.ledge.lip.x += dx; this.ledge.lip.z += dz }
     if (this.railGrinding) { this.grindPoint.x += dx; this.grindPoint.z += dz }
     if (this.towTimer > 0) {
@@ -1799,6 +2001,7 @@ export class Rey extends Vehicle {
   }
 
   protected override onTeleportPose(_linvel: THREE.Vector3): void {
+    this.traversal.reset()
     this.ledge.reset()
     this.grab.reset()
     this.social.reset()
@@ -1813,8 +2016,10 @@ export class Rey extends Vehicle {
   }
 
   override resetForWorld(): void {
+    this.airJumpReady = false
     this.onBoardingReset?.()
     super.resetForWorld()
+    this.traversal.reset()
     this.ledge.reset()
     this.grab.reset()
     this.social.reset()
@@ -1856,11 +2061,14 @@ export class Rey extends Vehicle {
     this.onParkedShift = undefined
     this.detachShowroom?.()
     this.detachShowroom = undefined
+    this.traversal.reset()
     this.ledge.reset()
     this.grab.reset()
     this.social.reset()
     this.ray.dispose()
     this.detachDetail()
+    this.jets[0].geometry.dispose()
+    this.bootLight.dispose()
     this.hoverboard.dispose()
     this.shieldVisual.dispose()
     this.rig.dispose()

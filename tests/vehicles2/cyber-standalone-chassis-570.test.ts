@@ -22,7 +22,7 @@ import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 import { Vehicle } from '../../src/vehicles/Vehicle'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
-import { Cyber, CYBER_COCKPIT, LEVIATHAN_COCKPIT } from '../../src/vehicles/cyber/Cyber'
+import { Cyber, CYBER_COCKPIT, LEVIATHAN_COCKPIT, OFFROAD_COCKPIT } from '../../src/vehicles/cyber/Cyber'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { AIR_GYRO_GRACE } from '../../src/vehicles/chassis/BrushDrivetrain'
 import { armAirControl } from './harness'
@@ -127,10 +127,14 @@ describe('#570 Stage 2: standalone Cyber extends Vehicle on shared chassis', () 
       expect(nose.z).toBeCloseTo(-3.02, 2)
       expect(hitch.z).toBeCloseTo(3.88, 2)
       expect(cyber.cockpitCutout()).toEqual(LEVIATHAN_COCKPIT)
+    } else if (cfg === CYBER_CONFIG.standard) {
+      expect(nose.z).toBeCloseTo(-2.84145, 4)
+      expect(hitch.z).toBeCloseTo(2.82945, 4)
+      expect(cyber.cockpitCutout()).toEqual(CYBER_COCKPIT)
     } else {
       expect(nose.z).toBeCloseTo(-2.80, 2)
       expect(hitch.z).toBeCloseTo(2.75, 2)
-      expect(cyber.cockpitCutout()).toEqual(CYBER_COCKPIT)
+      expect(cyber.cockpitCutout()).toEqual(OFFROAD_COCKPIT)
     }
     expect(cyber.ridePosition.parent).toBe(cyber.object)
 

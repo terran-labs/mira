@@ -8,7 +8,7 @@
  *   2. Total deployed size, not counting biome ground packs, exceeds `maxTotalRawBytes` or
  *      `maxTotalGzipBytes`.
  *   3. Any stray, uncompressed, Draco, or textured GLB ships, any compressed vehicle GLB
- *      under `assets/vehicles/` exceeds `maxVehicleGlbBytes`, or all vehicle GLBs together
+ *      under `assets/vehicles/` exceeds its raw or gzip limit, or all vehicle GLBs together
  *      exceed `maxTotalVehicleGlbBytes`.
  *   4. Any stray, unhashed, or malformed `.ktx2` ships, any mobile (<= 512 px) terrain KTX2
  *      pack exceeds `maxTerrainKtx2MobileBytes`, or any desktop (<= 1024 px) terrain KTX2 pack
@@ -32,7 +32,7 @@ import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import {
-  GLB, TERRAIN_BASIS, TERRAIN_KTX2, VEHICLE_GLB, inspectTerrainKtx2, inspectVehicleGlb,
+  GLB, TERRAIN_BASIS, TERRAIN_KTX2, VEHICLE_GLB, VEHICLE_LIMITS, inspectTerrainKtx2, inspectVehicleGlb,
 } from './check-shipped-assets.mjs'
 
 const KiB = 1024
@@ -55,7 +55,7 @@ export const LIMITS = {
   maxTotalGzipBytes: Math.round(10.0 * MiB),
   maxShareCardBytes: 320 * KiB,
   maxImageBytes: 250 * KiB,
-  maxVehicleGlbBytes: 250 * KiB,
+  ...VEHICLE_LIMITS,
   maxTotalVehicleGlbBytes: Math.round(1.2 * MiB),
   maxTerrainKtx2MobileBytes: 600 * KiB,
   maxTerrainKtx2DesktopBytes: Math.round(1.5 * MiB),
@@ -67,7 +67,8 @@ export const LIMITS = {
  * the model it loads. tools/build-size-check.test.mjs fails when any other file under src/ imports one.
  */
 export const MODEL_LOADERS = [
-  'src/vehicles/omega/stockBase.ts', // Omega, #783, 19 December 2026
+  'src/vehicles/omega/stockBase.ts', // Omega, #783
+  'src/vehicles/cyber/stockBase.ts', // Cyber Standard, #1834
 ]
 
 /** What each limit covers, in the order the documents list them. A limit with no entry here fails limitsTable(). */
@@ -76,7 +77,8 @@ const LIMIT_LABELS = {
   maxTotalGzipBytes: 'Everything deployed except biome ground packs, gzip',
   maxShareCardBytes: 'The generated share card',
   maxImageBytes: 'Any other image',
-  maxVehicleGlbBytes: 'One vehicle GLB under `assets/vehicles/`',
+  maxVehicleGlbBytes: 'One vehicle GLB under `assets/vehicles/`, raw',
+  maxVehicleGlbGzipBytes: 'One vehicle GLB under `assets/vehicles/`, gzip',
   maxTotalVehicleGlbBytes: 'All vehicle GLBs together',
   maxTerrainKtx2MobileBytes: 'One mobile (512 px) terrain KTX2 pack (one world entry)',
   maxTerrainKtx2DesktopBytes: 'One desktop (1024 px) terrain KTX2 pack (one world entry)',
@@ -200,11 +202,8 @@ export function checkBuildSize(distDir, limits = LIMITS) {
         violations.push(`forbidden GLB in dist/: ${rel} (${fmtBytes(raw)})`)
       } else {
         totalVehicleGlbRaw += raw
-        for (const problem of inspectVehicleGlb(buf)) {
+        for (const problem of inspectVehicleGlb(buf, limits, gzip)) {
           violations.push(`invalid vehicle GLB in dist/: ${rel} (${problem})`)
-        }
-        if (raw > limits.maxVehicleGlbBytes) {
-          violations.push(`vehicle GLB exceeds ${fmtBytes(limits.maxVehicleGlbBytes)} ceiling: ${rel} (${fmtBytes(raw)})`)
         }
       }
     } else if (KTX2_RE.test(rel)) {

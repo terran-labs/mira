@@ -2,15 +2,18 @@ import * as THREE from 'three/webgpu'
 import { Fn, If, attribute, color, float, max, min, mix, normalView, positionGeometry, positionView, referenceAttribute, smoothstep, vec3, vec4 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
+import { glacialLeadMask } from '../../sky/glacialOrbitNodes'
 import { SHORE_ROUGHNESS, SHORE_SNOW } from '../iceShore'
 import { SEA_ICE } from '../palettes'
 import { ICE_SHARE, SNOW_TINT, useSubsurfaceLighting } from '../surfaceLook'
+import { CRACK, LIP } from './geometry'
 import { FLOE_FREEBOARD, FLOE_THICKNESS } from './plan'
 
 /** One opaque surface. The ice and all its marks move with the original, untransformed slab. */
 export function floeMaterial(): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.5, metalness: 0 })
   mat.name = 'ice-floes'
+  mat.maskNode = glacialLeadMask()
   const band = attribute('floeBand', 'vec2').toVarying('vFloeBand')
   const seed = band.x, rim = band.y
   const g = positionGeometry.xz, depth = positionGeometry.y.negate()
@@ -57,7 +60,9 @@ export function floeMaterial(): THREE.MeshStandardNodeMaterial {
   const right = across.add(0.31).abs().add(g.x.sub(0.62).abs().mul(0.19))
   const middle = across.abs().add(g.x.sub(0.04).abs().mul(0.23)).add(0.058)
   const cut = min(left, min(right, middle)).add(scourWidth).sub(rim.mul(0.022))
-  const bare = smoothstep(0.081, 0.173, cut).oneMinus()
+  // Along a crack the wind has taken the snow as well. Nothing else on top passes 1.
+  const lip = smoothstep(0, LIP, rim.sub(1).mul(drift.mul(0.4).add(1)))
+  const bare = max(smoothstep(0.081, 0.173, cut).oneMinus(), lip)
   const crust = mix(snow, blue, bare).mul(bank.mul(0.19).add(grain.mul(0.12)).add(0.94))
   const top = mix(crust, deep, split)
 
@@ -78,7 +83,8 @@ export function floeMaterial(): THREE.MeshStandardNodeMaterial {
   const shade = smoothstep(0.05, 0.35, bed).mul(smoothstep(0.35, 1.1, bed).oneMinus()).mul(undercut)
   const flank = mix(face, snow, layer.mul(foot.oneMinus()).mul(0.2)).mul(grain.mul(0.28).add(drift.mul(0.12))
     .sub(shade.mul(0.2)).add(1.03))
-  mat.colorNode = mix(flank, top, cap)
+  // Between the plates of a tongue it is dark from the lip down: at a driver's height that is all there is to see of a crack.
+  mat.colorNode = mix(mix(flank, top, cap), deep, smoothstep(1.1, 1.1 + CRACK / 4, rim))
   // A few exposed crystals catch glancing sunlight. All light comes from the scene.
   const frost = smoothstep(0.62, 0.74, grain)
   mat.roughnessNode = mix(shelf.mul(-0.16).add(0.36), mix(SHORE_ROUGHNESS, 0.17, max(frost, bare)), cap)

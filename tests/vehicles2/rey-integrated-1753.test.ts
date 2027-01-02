@@ -276,15 +276,15 @@ describe('the help rows name the keys as they act (#1753, #1755, #1756)', () => 
 
   it('lists the ride on the board and the run on foot', () => {
     // On the board, the jump key crouches and the ollie comes on release.
-    expect(text(true)).toMatch(/Hold Shift: Crouch, let go to ollie/)
+    expect(text(true)).toMatch(/Hold Space: Crouch, let go to ollie/)
     expect(text(true)).toMatch(/S A D: .*power slide/)
     expect(text(true)).toMatch(/Q E: Grab in the air, switch stance on a rail/)
     expect(text(true)).not.toMatch(/vault|wall run/)
     // On foot the same key jumps, and the board tricks are not offered.
-    expect(text(false)).toMatch(/Shift: Jump, vault and wall run/)
+    expect(text(false)).toMatch(/Space: Jump, tap again to flip/)
     expect(text(false)).not.toMatch(/ollie|power slide|Grab/)
     for (const flight of [true, false]) {
-      expect(text(flight)).toMatch(/Hold Shift: Overhead glider while falling/)
+      expect(text(flight)).toMatch(/Hold Space: Overhead glider while falling/)
       expect(text(flight)).toMatch(/A D W S: Glider: bank, dive, flare/)
       expect(rows(flight)[0].text).toMatch(/Grapple.*default/)
       // One row for each thing, in a fixed order.
@@ -297,7 +297,7 @@ describe('the help rows name the keys as they act (#1753, #1755, #1756)', () => 
   it('names touch buttons on a phone and no keyboard keys', () => {
     for (const flight of [true, false]) {
       expect(text(flight, true)).not.toMatch(/Shift|Space|\bQ\b|\bL\b/)
-      expect(text(flight, true)).toMatch(/Hold BRAKE: Glider/)
+      expect(text(flight, true)).toMatch(/Hold JUMP: Glider/)
       // The column must end above the minimap: five rows, none long enough to wrap twice.
       expect(rows(flight, true).length).toBeLessThanOrEqual(5)
       for (const row of rows(flight, true)) expect(row.text.length).toBeLessThanOrEqual(18)
