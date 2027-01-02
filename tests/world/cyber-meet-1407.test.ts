@@ -11,10 +11,9 @@ import { MEET_BERTH, meetReply, type MeetGround } from '../../src/world/creature
 import { readLinkStart, type LinkWorld } from '../../src/world/linkStart'
 import { currentPlanet } from '../../src/world/planets'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { plantMarsRocks } from '../../src/world/terrain/marsRockLayout'
 import { HUMAN_CLEAR_RADIUS } from '../../src/world/terrain/spawn'
-import { sharedTerrain } from './sharedTerrain'
+import { visitorGround } from './visitorGround'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -41,11 +40,12 @@ it('sends a fresh Cyber invite through public Mars assignment with Standard thru
 // All collisions from the first 256 Mars seeds on beta 3592 (#1486).
 // Seed 67 left just one usable spot in the original five rows.
 const collisionSeeds = [33, 58, 60, 65, 67, 70, 101, 125, 138, 151, 163, 166, 182, 198, 217, 234, 247, 248]
-it.each([319639, ...collisionSeeds])('parks a full room on dry, clear Mars ground and avoids late occupants on seed %i', seed => {
+it.each([319639, ...collisionSeeds])('parks a full room on dry, clear Mars ground and avoids late occupants on seed %i', async seed => {
   const query = new URLSearchParams('meet=cyber')
   applyStartWorld(query, null, () => seed)
   expect(worldSeed.value).toBe(seed)
-  const data = sharedTerrain(worldSeed.value, currentTerrainSettings(), { sealed: true })
+  const data = await visitorGround()
+  expect(data.riftStart, 'the canyon landing').toBeDefined()
   const sampler = new HeightSampler(data), rocks = plantMarsRocks(data, sampler)
   const ground: MeetGround = {
     size: data.size, heightAt: (x, z) => sampler.heightAt(x, z),

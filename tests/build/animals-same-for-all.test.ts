@@ -18,6 +18,7 @@ import { Keepsakes } from '../../src/world/creatures/keepsakes'
 import type { FlightPlan } from '../../src/world/creatures/flight/plan'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
+import { finishRift } from '../../src/world/riftTraffic/plan'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { fireBaseGround, fireLaid, fireSites, FIRE_BANK_MARGIN } from '../../src/world/terrain/fireFlora/layout'
@@ -31,22 +32,29 @@ import { builtOn, makesRoom } from '../../src/world/terrain/madeGround'
 import { mireLaid, mirePlants } from '../../src/world/terrain/mireFlora/planting'
 import { treeInsideKeepOut, type KeepOut } from '../../src/world/terrain/scatter'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { shapeOpenGround } from './homeGround'
+import { openGround, shapeOpenGround } from './homeGround'
 import { sharedTerrain } from '../world/sharedTerrain'
+import { visitorGround } from '../world/visitorGround'
 
 const NOON = 1_800_000_000
 afterEach(() => setDayClock(() => Date.now() / 1000))
 
 const planetCache = new Map<string, ReturnType<typeof buildPlanet>>()
-function buildPlanet(planet: string, seed: number) {
+async function buildPlanet(planet: string, seed: number) {
   setDayClock(() => NOON)
   applyPlanet(planet, seed, { nameSeed: 1, resetWorld: true, fresh: true })
   snapSeaLevel()
   const base = sharedTerrain(seed, currentTerrainSettings())
-  const plain = shapeOpenGround(base), sea = worldLavaAltitude.value, leads = new LeadKeeper()
+  const plain = await visitorGround(), sea = worldLavaAltitude.value, leads = new LeadKeeper()
   leads.sync(plain, 1, planet === 'ice')
+  // Mars gives up its canyon landing once somebody has built there, and then lays its scenery on the ground without one.
+  const made = plain.riftStart ? openGround(structuredClone(base)) : plain
   /** Every version of it holds the same made one, as in the game. */
-  const withPiece = (piece: KeepOut): TerrainData => shapeOpenGround(base, { scatterKeepOut: [piece] }, plain)
+  const withPiece = (piece: KeepOut): TerrainData => {
+    const data = shapeOpenGround(base, { scatterKeepOut: [piece] }, made)
+    finishRift(data, sea)
+    return data
+  }
   const water = (x: number, z: number, of: TerrainData) => lavaSurfaceAt(of.lava, wrapCoord(x, of.size), wrapCoord(z, of.size), sea)
   const plantsOf = (sampler: NotingSampler): Partial<WorldFaunaContext> => {
     const { liquid, banks } = fireBaseGround(sampler)
@@ -77,12 +85,13 @@ function buildPlanet(planet: string, seed: number) {
 }
 
 /** A planet, and its animals as somebody meets them who is there (`ground` follows the world) or who arrives now (a ground of their own). */
-function planetOf(planet: string, seed: number) {
+async function planetOf(planet: string, seed: number) {
   const key = `${planet}:${seed}`
-  let entry = planetCache.get(key)
+  let entry = await planetCache.get(key)
   if (!entry) {
-    entry = buildPlanet(planet, seed)
-    planetCache.set(key, entry)
+    const building = buildPlanet(planet, seed)
+    planetCache.set(key, building)
+    entry = await building
   } else {
     setDayClock(() => NOON)
     applyPlanet(planet, seed, { nameSeed: 1, resetWorld: true, fresh: true })
@@ -91,15 +100,17 @@ function planetOf(planet: string, seed: number) {
   return entry
 }
 
+type World = Awaited<ReturnType<typeof buildPlanet>>
+
 /** What each family does for somebody who arrives in this world now. */
-function arrive({ context }: ReturnType<typeof planetOf>, data: TerrainData) {
+function arrive({ context }: World, data: TerrainData) {
   const cast = createCast(context(new NotingSampler(data), new THREE.Scene()))!, theirs = rounds(cast)
   cast.dispose()
   return theirs
 }
 
 /** Somebody who is there while others build. */
-function watcher({ plain, context }: ReturnType<typeof planetOf>) {
+function watcher({ plain, context }: World) {
   const plants = (ctx: WorldFaunaContext) => (ctx.grove?.plants?.map(p => [p.x, p.y, p.z, p.scale]) ?? ctx.plants?.map(p => [p.x, p.reach, p.z, p.trunkRadius]) ?? []).flat()
   const scene = new THREE.Scene(), keep = new Keepsakes(), ground = new NotingSampler(plain)
   /** The world all of them were last asked about. */
@@ -177,8 +188,8 @@ const WORLDS = [['alpine', 373048], ['ice', 526290], ['volcanic', 982014], ['des
 const met = new Set<string>()
 
 describe('a house among the animals', () => {
-  it.each(WORLDS)('gives everybody the same animals on %s %i, once it stands and once it is gone', (planet, seed) => {
-    const world = planetOf(planet, seed), { plain, withPiece } = world, me = watcher(world), first = (world.first ??= arrive(world, plain)), wrong: string[] = []
+  it.each(WORLDS)('gives everybody the same animals on %s %i, once it stands and once it is gone', async (planet, seed) => {
+    const world = await planetOf(planet, seed), { plain, withPiece } = world, me = watcher(world), first = (world.first ??= arrive(world, plain)), wrong: string[] = []
     expect(strangers(me.cast, first), 'before anything is built').toEqual([])
     for (const [id, round] of first) {
       // Some name the ledge or the line they go by, and not the places on it: then it is the ground they walk.
@@ -204,8 +215,8 @@ describe('a house among the animals', () => {
     expect(wrong).toEqual([])
   }, 240_000)
 
-  it.each(WORLDS)('leaves nobody away while they plan again, and begins afresh for the next house, on %s %i', (planet, seed) => {
-    const world = planetOf(planet, seed), { plain, withPiece } = world, me = watcher(world), gone = new Set<CastMember>(), seen = new Set<CastMember>()
+  it.each(WORLDS)('leaves nobody away while they plan again, and begins afresh for the next house, on %s %i', async (planet, seed) => {
+    const world = await planetOf(planet, seed), { plain, withPiece } = world, me = watcher(world), gone = new Set<CastMember>(), seen = new Set<CastMember>()
     const ids = me.cast.living.map(one => one.family.id)
     /** Each of them is on show at every step, and none that was taken away. */
     const look = () => {
