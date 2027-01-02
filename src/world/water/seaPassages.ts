@@ -9,6 +9,7 @@ export const SWIM_CELL = 44
 export interface Passages { sea: number; depth: Float32Array }
 /** Filed under the world without the player's pieces, as the routes themselves are: a house changes neither. */
 const charts = new WeakMap<TerrainData, Passages>()
+const byPlan = new WeakMap<WhaleSharkPlan, Passages>()
 export function passagesOf(data?: TerrainData): Passages | undefined {
   return data && charts.get(unbuilt(data))
 }
@@ -19,6 +20,9 @@ export function passagesOf(data?: TerrainData): Passages | undefined {
  * Publish only the finished chart. The next settled sea replaces it.
  */
 export function* chartPassages(data: TerrainData, plan: WhaleSharkPlan): Generator<SliceStep> {
+  // A reset can reuse a saved route after another sea replaced its chart.
+  const known = byPlan.get(plan)
+  if (known) { charts.set(unbuilt(data), known); return }
   const n = Math.max(1, Math.round(plan.size / SWIM_CELL)), cell = plan.size / n
   const depth = new Float32Array(n * n)
   const routes = new Uint8Array(depth.length)
@@ -66,5 +70,7 @@ export function* chartPassages(data: TerrainData, plan: WhaleSharkPlan): Generat
   const watch = plan.watch
   // Allow a full dive beneath a hull with the flukes pointing down.
   if (watch) stamp(watch.x, watch.z, watch.radius, watch.radius / WHALE_RADIUS * (8 + 15 + WHALE_REACH), 0, 0)
-  charts.set(unbuilt(data), { sea: plan.sea, depth })
+  const chart = { sea: plan.sea, depth }
+  byPlan.set(plan, chart)
+  charts.set(unbuilt(data), chart)
 }

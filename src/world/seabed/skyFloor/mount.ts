@@ -14,6 +14,8 @@ import type { Mesh } from 'three/webgpu'
 import { worldLavaAltitude } from '../../../../shared/params'
 import { skyFloorRadius } from '../../../../shared/skyFloorParams'
 import type { Game, System } from '../../../core/Game'
+import { DragWait } from '../../../core/dragWait'
+import type { SliceStep } from '../../../core/sliced'
 import { longFrames } from '../../../core/longFrames'
 import { currentPlanet } from '../../planets'
 import { seaLevel } from '../../seaLevel'
@@ -22,8 +24,8 @@ import type { TerrainData } from '../../terrain/generate'
 import { HeightSampler } from '../../terrain/sampler'
 import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
-import { whaleSharkWorldOf } from '../../water/whaleSharks/world'
-import { findSkyFloorSite, hasSkyFloor, type SkyFloorSite } from './site'
+import { whaleSharkWorldSteps } from '../../water/whaleSharks/world'
+import { findSkyFloorSiteSteps, hasSkyFloor, type SkyFloorSite } from './site'
 import { SkyFloor } from './SkyFloor'
 
 export interface SkyFloorGameHooks {
@@ -50,7 +52,10 @@ const sameWorld = (a: TerrainData | null, b: TerrainData): boolean => a === b ||
 export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { readonly floor: SkyFloor | null; site(): SkyFloorSite | null; readonly searchMs: number } {
   /** Built when a world first wants one: every other world makes no shape and no material. */
   let floor: SkyFloor | null = null
-  let key = ''
+  let key = '', kind = ''
+  const drag = new DragWait()
+  let search: Generator<SliceStep, SkyFloorSite | null> | undefined
+  let elapsed = 0
   let lastData: TerrainData | null = null
   let lastMade: TerrainData | null = null
   let site: SkyFloorSite | null = null
@@ -62,28 +67,46 @@ export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { 
    */
   const wanted = (data: TerrainData | null): data is TerrainData =>
     data !== null && hasSkyFloor(madeWorld(data), worldLavaAltitude.value, worldSeaKind.value, seaFrozen())
-  const settle = (): void => {
+  const settle = (covered = false): void => {
     const data = hooks.data()
-    if (!data || hooks.awaitsGround?.()) return
+    if (!data || hooks.awaitsGround?.()) { search = undefined; return }
     // The settled sea (the target of its glide), so a rising sea lays the floor once, not every frame.
     const sea = worldLavaAltitude.value, seaKind = worldSeaKind.value, frozen = seaFrozen()
     const radius = skyFloorRadius.value
-    const k = `${sea}|${seaKind}|${frozen}|${radius}|${sunSpatialScale.value}`
-    if (data === lastData && k === key) return
+    const k = `${sea}|${radius}|${sunSpatialScale.value}`, nextKind = `${seaKind}|${frozen}`
+    const moving = drag.moving(k)
+    if (moving) search = undefined
+    if (data === lastData && k === key && nextKind === kind) return
     const made = madeWorld(data)
-    if (k !== key || !sameWorld(lastMade, made)) {
-      site = null
+    const changed = nextKind !== kind || !sameWorld(lastMade, made)
+    if (changed) search = undefined
+    if (!covered && !changed && moving) return
+    if (k !== key || changed) {
       if (wanted(data)) {
+        if (!search) {
+          elapsed = 0
+          search = (function* () {
+            const open = yield* whaleSharkWorldSteps(made, { sea, seaKind, frozen })
+            return yield* findSkyFloorSiteSteps(made, sea, SkyFloor.reach(radius), open)
+          })()
+        }
+        // Keep both the previous site and its map mark until the whole survey is ready.
         const start = performance.now()
-        site = findSkyFloorSite(made, sea, SkyFloor.reach(radius), whaleSharkWorldOf(made, { sea, seaKind, frozen }))
-        searchMs = performance.now() - start
+        let step = search.next()
+        while (!step.done && (covered || changed || performance.now() - start < 2)) step = search.next()
+        elapsed += performance.now() - start
         if (longFrames.tracing) longFrames.end('skyFloor.search', start)
-      }
+        if (!step.done) return
+        site = step.value
+        search = undefined
+        searchMs = elapsed
+      } else site = null
     }
     hooks.placed?.(site)
     lastData = data
     lastMade = made
     key = k
+    kind = nextKind
     if (!site) { floor?.place(null, null, radius); return }
     const sampler = new HeightSampler(data)
     floor ??= new SkyFloor(game.scene)
@@ -103,7 +126,7 @@ export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { 
     // the reef, wreck and cave layouts the whale shark planner reads.
     warmCpuDuringBatch: async (yieldFrame: (label: string) => Promise<void>) => {
       if (wanted(hooks.data())) await yieldFrame('sky floor')
-      settle() // In a world without a floor too: the last world's must not stay on the map.
+      settle(true) // In a world without a floor too: the last world's must not stay on the map.
     },
     renderUpdate: () => {
       settle()
