@@ -13,7 +13,8 @@ export function fireLook(): FireLook {
 /** Fraction of visible dry soil under low plants. Keep the near ground
  * and the shader's distant colour on the same slope and elevation ramps. */
 export function greenCover(soil: number, up: number, height: number, look: FireLook) {
-  const mask = smoothstep(.16, .74, soil) * smoothstep(.76, .96, up)
+  // GroundCover rejects a root below 0.84 before it calls the layer.
+  const mask = smoothstep(.16, .74, soil) * smoothstep(.84, .96, up)
   const hollow = 1 - smoothstep(18, 78, height)
   return mask * (look === 'B' ? .84 + .16 * hollow : look === 'C' ? .27 + .21 * hollow : .17 + .24 * hollow)
 }
