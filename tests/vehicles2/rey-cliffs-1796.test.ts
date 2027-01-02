@@ -231,16 +231,70 @@ it.each(['structure', 'creature', 'vehicle'])('only a fixed grapple stows under 
   }
   expect(cliff.mode).toBe('crawl')
   expect(cliff.contacts.every(c => c.supported)).toBe(true)
+  const markers = (gun as unknown as { look: { markerShown: boolean[] } }).look.markerShown
   for (let t = 0; t < bungeeCooldown.value + dt; t += dt) step()
   expect(gun.stats.launched).toBe(1)
   expect(rey.rig.object.getObjectByName('rey-grapple')?.visible).toBe(false)
+  expect(markers.some(Boolean)).toBe(false)
   input.fire = false
   step()
+  expect(cliff.mode).toBe('crawl')
+  expect(rey.rig.object.getObjectByName('rey-grapple')?.visible).toBe(false)
+  expect(markers.some(Boolean)).toBe(false)
   input.fire = true
   step()
   expect(gun.stats.launched).toBe(2)
   gun.letGo()
   expect(gun.mine).toBeUndefined()
+})
+
+it('restores the grapple launcher and reticle after leaving a stowed wall once fire is released', () => {
+  const { rey, game, tick, input, cliff } = scene(2)
+  vi.stubGlobal('window', { performance })
+  vi.stubGlobal('document', { pointerLockElement: null })
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  Object.assign(game, { time: 0, camera: new PerspectiveCamera(), canvas: {} })
+  rey.teleport(new Vector3(0, 2, 6))
+  tick()
+  const gun = new Bungee(game, {
+    self: () => 1, vehicleOf: id => id === 1 ? rey : undefined,
+    idOfBody: () => null, owns: id => id === 1, lagOf: () => 0, wrapSize: () => 0,
+    now: () => game.time, inHand: () => true,
+  }, { addEventListener() {}, removeEventListener() {} } as unknown as Window)
+  onTestFinished(() => gun.dispose())
+  const markers = (gun as unknown as { look: { markerShown: boolean[] } }).look.markerShown
+  const step = () => {
+    game.time += dt
+    gun.fixedUpdate(dt)
+    tick()
+    gun.update(dt)
+  }
+  input.fire = true
+  for (let i = 0; i < 10 && !gun.attached; i++) step()
+  expect(gun.attached).toBe(true)
+  for (let i = 0; i < 60 && gun.attached; i++) step()
+  expect(gun.attached).toBe(false)
+  expect(cliff.mode).toBe('crawl')
+  expect(gun.stats.launched).toBe(1)
+  expect(rey.rig.object.getObjectByName('rey-grapple')?.visible).toBe(false)
+  expect(markers.some(Boolean)).toBe(false)
+  // Kick off the wall onto open ground while fire is still held: stays stowed and never refires.
+  input.brakes = true
+  step()
+  input.brakes = false
+  for (let i = 0; i < 240 && !rey.wheelsGrounded; i++) step()
+  expect(cliff.mode).toBeUndefined()
+  expect(rey.wheelsGrounded).toBeGreaterThan(0)
+  expect(gun.stats.launched).toBe(1)
+  expect(rey.rig.object.getObjectByName('rey-grapple')?.visible).toBe(false)
+  expect(markers.some(Boolean)).toBe(false)
+  // Releasing fire on open ground restores both wrist launcher and reticle without firing or swapping gear.
+  input.fire = false
+  step()
+  expect(cliff.mode).toBeUndefined()
+  expect(gun.stats.launched).toBe(1)
+  expect(rey.rig.object.getObjectByName('rey-grapple')?.visible).toBe(true)
+  expect(markers.some(Boolean)).toBe(true)
 })
 
 it.each([0, .65])('extends the legs and flies head first along a rapid zip at pitch %s', pitch => {

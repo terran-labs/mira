@@ -920,19 +920,22 @@ export class Bungee implements System {
   private controls(dt: number): void {
     const input = this.game.input.state
     const inHand = this.hooks.inHand()
-    if (!inHand) this.stowed = false
     const control = this.hooks.control?.()
     const inputBlocked = !control && (this.game.input.suspended || this.game.input.typing)
+    const fireDown = control ? inHand && control.fire : !inputBlocked && input.fire
     let fire: boolean, pressed: boolean
     if (control) {
       // A bot: as always.
-      fire = inHand && control.fire
+      fire = fireDown
       pressed = fire && !this.fireWas
       this.fireWas = fire
     } else {
-      pressed = this.trigger.step(!inputBlocked && input.fire, inHand).pressed
+      pressed = this.trigger.step(fireDown, inHand).pressed
       fire = this.trigger.held
       if (!fire) this.waiting = false
+    }
+    if (this.stowed && (!inHand || (!fireDown && !this.hooks.vehicleOf(this.hooks.self())?.traversal?.cliff.mode))) {
+      this.stowed = false
     }
     let pad: Gamepad | null = null
     if (!this.hooks.control && !inputBlocked) {
