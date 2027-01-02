@@ -651,27 +651,53 @@ function copyWrapperDescendantStyles(srcRoot: HTMLElement, dstRoot: HTMLElement)
   }
 }
 
-/** Snapshot a closing centered overlay modal into a non-interactive ghost that dissolves from
- *  center outward (`#1693`) while the real modal closes synchronously with zero pointer blocking. */
-export function dissolveModalOut(card: HTMLElement | null | undefined, options: ModalDissolveOptions = {}): void {
-  if (!card) return
+/** Persistent cards can retire in their original wrapper. Other dialogs close synchronously
+ *  and leave an inert snapshot to finish the dissolve (#1693). */
+export function dissolveModalOut(card: HTMLElement | null | undefined, options: ModalDissolveOptions & {
+  /** Hide the inert original on completion, cancellation or when motion is disabled. */
+  hideInPlace?: () => void
+} = {}): void {
+  if (!card) return options.hideInPlace?.()
   const existingAppear = activeAppears.get(card)
   const midProgress = existingAppear ? existingAppear.handle.progress() : 0
   const wasMidAppear = Boolean(existingAppear && midProgress > 0.02 && midProgress < 0.96)
   cancelAppear(card)
   cancelGhost(card, options.key)
   if (typeof document === 'undefined' || typeof card.getBoundingClientRect !== 'function'
-    || typeof card.cloneNode !== 'function' || typeof card.animate !== 'function') return
+    || typeof card.cloneNode !== 'function' || typeof card.animate !== 'function') return options.hideInPlace?.()
   const shell = options.shell ?? card.closest?.<HTMLElement>('.mira-shell') ?? null
-  if (!canHudDissolve(shell)) return
+  if (!canHudDissolve(shell)) return options.hideInPlace?.()
   const rect = card.getBoundingClientRect()
-  if (!(rect.width > 0 && rect.height > 0)) return
+  if (!(rect.width > 0 && rect.height > 0)) return options.hideInPlace?.()
 
   const strip = hudDissolveStrip(shell, 'radial')
+  const snapshot = options.hideInPlace ? null : mountModalGhost(card, shell, rect, options.backdrop)
+  const dispose = () => {
+    if (activeGhostsByEl.get(card) !== dispose) return
+    activeGhostsByEl.delete(card)
+    if (options.key && activeGhostsByKey.get(options.key) === dispose) activeGhostsByKey.delete(options.key)
+    handle.cancel()
+    snapshot?.remove()
+    options.hideInPlace?.()
+  }
+  const handle = dissolveElement(snapshot?.ghost ?? card, {
+    mode: 'radial',
+    show: false,
+    strip,
+    duration: MODAL_DISSOLVE_CLOSE_MS,
+    invertOnClose: !wasMidAppear,
+    fromProgress: wasMidAppear ? clamp(1 - midProgress) : undefined,
+    onFinish: dispose,
+  })
+  activeGhostsByEl.set(card, dispose)
+  if (options.key) activeGhostsByKey.set(options.key, dispose)
+}
+
+function mountModalGhost(card: HTMLElement, shell: HTMLElement | null, rect: DOMRect, backdrop?: HTMLElement | null) {
   const cs = typeof getComputedStyle === 'function' ? getComputedStyle(card) : null
   const ghost = card.cloneNode(true) as HTMLElement
   ghost.querySelectorAll?.('.hud-dissolve-sparks').forEach(node => node.remove?.())
-  if (options.backdrop) copyWrapperDescendantStyles(card, ghost)
+  if (backdrop) copyWrapperDescendantStyles(card, ghost)
   ghost.removeAttribute('open')
   ghost.removeAttribute('id')
   ghost.querySelectorAll?.('[id]').forEach(node => node.removeAttribute('id'))
@@ -712,8 +738,8 @@ export function dissolveModalOut(card: HTMLElement | null | undefined, options: 
   let backdropAnim: Animation | undefined
   const mount = shell ?? card.parentElement ?? document.body
   if (typeof getComputedStyle === 'function') {
-    const bcs = options.backdrop
-      ? getComputedStyle(options.backdrop)
+    const bcs = backdrop
+      ? getComputedStyle(backdrop)
       : card.tagName === 'DIALOG' ? getComputedStyle(card, '::backdrop') : null
     const bg = bcs?.backgroundColor
     if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') {
@@ -735,30 +761,14 @@ export function dissolveModalOut(card: HTMLElement | null | undefined, options: 
     if (src && dst) { dst.scrollTop = src.scrollTop; dst.scrollLeft = src.scrollLeft }
   }
 
-  let disposed = false
-  let handle: DissolveHandle | undefined
-  const dispose = () => {
-    if (disposed) return
-    disposed = true
-    handle?.cancel()
-    backdropAnim?.cancel()
-    ghost.remove()
-    backdropVeil?.remove()
-    if (activeGhostsByEl.get(card) === dispose) activeGhostsByEl.delete(card)
-    if (options.key && activeGhostsByKey.get(options.key) === dispose) activeGhostsByKey.delete(options.key)
+  return {
+    ghost,
+    remove() {
+      backdropAnim?.cancel()
+      ghost.remove()
+      backdropVeil?.remove()
+    },
   }
-
-  handle = dissolveElement(ghost, {
-    mode: 'radial',
-    show: false,
-    strip,
-    duration: MODAL_DISSOLVE_CLOSE_MS,
-    invertOnClose: !wasMidAppear,
-    fromProgress: wasMidAppear ? clamp(1 - midProgress) : undefined,
-    onFinish: dispose,
-  })
-  activeGhostsByEl.set(card, dispose)
-  if (options.key) activeGhostsByKey.set(options.key, dispose)
 }
 
 /** Immediately cancel any in-flight modal appear or retiring ghost for `card` / `key` (teardown / dispose). */

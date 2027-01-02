@@ -3272,9 +3272,11 @@ export class Shell implements System {
   private askExit(): void {
     // From the pause screen too: the question then stands above the veil (pause-screen.css).
     if (!this.started || this.menuVisible || this.exitAsking || this.aboutOpen) return
-    this.setExitAsking(true)
     const dialog = this.element.querySelector<HTMLElement>('.exit-confirm')!
     const card = dialog.querySelector<HTMLElement>('.exit-confirm-card')
+    // Finish an interrupted Stay before showing and focusing the same card again.
+    cancelModalDissolve(card, 'exit-confirm')
+    this.setExitAsking(true)
     this.game.input.suspended = true; this.game.input.mouseFire = false
     dialog.querySelector<HTMLButtonElement>('.exit-stay')!.focus({ preventScroll: true })
     appearModal(card, { backdrop: dialog, shell: this.element, key: 'exit-confirm' })
@@ -3283,8 +3285,17 @@ export class Shell implements System {
     if (!this.exitAsking) return
     const dialog = this.element?.querySelector?.<HTMLElement>('.exit-confirm')
     const card = dialog?.querySelector?.<HTMLElement>('.exit-confirm-card')
-    dissolveModalOut(card, { backdrop: leave ? null : dialog, shell: this.element, key: 'exit-confirm' })
-    this.setExitAsking(false)
+    // Ascent drops is-playing immediately. Keep the card inside its themed wrapper until
+    // the last frame, but release input and prevent a second answer synchronously.
+    this.exitAsking = false
+    if (dialog) dialog.inert = true
+    dissolveModalOut(card, {
+      shell: this.element, key: 'exit-confirm',
+      hideInPlace: () => {
+        this.setExitAsking(false)
+        if (dialog) dialog.inert = false
+      },
+    })
     this.game.input.suspended = this.userPaused || this.menuVisible || this.inviteOpen
     // Leaving from the pause screen ends the pause first, without taking the cursor: the
     // ascent needs the world running, and the lobby must not open under the veil.
