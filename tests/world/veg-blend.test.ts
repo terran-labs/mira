@@ -4,9 +4,11 @@
  * own constants and the registry.
  */
 import * as THREE from 'three/webgpu'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { defaultForChannel, params } from '../../shared/params'
 import { vegBacklight, vegBlend, vegContactShade, vegRootBlend, vegSeat } from '../../shared/previewParams'
+import { GroundReader } from '../../src/world/terrain/clipmapField'
+import { FootColour } from '../../src/world/terrain/footColour'
 import { GroundCover } from '../../src/world/terrain/groundcover'
 import { SPECIES } from '../../src/world/terrain/forest'
 import { generateTerrain } from '../../src/world/terrain/generate'
@@ -18,7 +20,7 @@ import { SeabedLife } from '../../src/world/terrain/SeabedLife'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import {
   CLUMP_SHADE_TOP, PUDDLE_REACH, PlantLighting, PuddleField, bedShare, blendU, clumpShade, puddleDepth, puddleRadius, puddles, rootMix, seatDrop,
-  seatU, syncVegBlend, tipLight,
+  seatU, setFootGround, syncVegBlend, tipLight,
 } from '../../src/world/terrain/vegBlend'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -359,16 +361,33 @@ describe('plants blended into the ground (#330)', () => {
       // A live change of the ground pack must not leave pale shingle on
       // the grass after the bank itself has switched to meadow (#1154).
       const previous = terrainPbrRocks.value
+      const reader = new GroundReader()
+      setFootGround({ reader, look })
+      const read = vi.spyOn(FootColour.prototype, 'sampleGround')
       try {
         look.setLook(2, false, false, 80, false, true, 4)
         params.set(terrainPbrRocks.def.id, 1)
         const turf = buildStages(mesh, THREE.WGSLNodeBuilder)
         expect(shaderScopeErrors(turf.vertex, turf.fragment, 'wgsl')).toEqual([])
+        // A flight into the meadow must connect the grass to the live ground
+        // field, and leaving it must drop the old texture from the shader.
+        expect(read).toHaveBeenCalled()
+        const half = buildStages(mesh, THREE.WGSLNodeBuilder, [], ['shader-f16'])
+        expect(shaderScopeErrors(half.vertex, half.fragment, 'wgsl')).toEqual([])
+        const gl = buildStages(mesh, THREE.GLSLNodeBuilder)
+        expect(shaderScopeErrors(gl.vertex, gl.fragment, 'glsl')).toEqual([])
         const turfVersion = mat.version
+        read.mockClear()
         params.set(terrainPbrRocks.def.id, 0)
         expect(mat.version).toBeGreaterThan(turfVersion)
         expect(buildStages(mesh, THREE.WGSLNodeBuilder).vertex).not.toBe(turf.vertex)
-      } finally { params.set(terrainPbrRocks.def.id, previous) }
+        expect(read).not.toHaveBeenCalled()
+      } finally {
+        read.mockRestore()
+        params.set(terrainPbrRocks.def.id, previous)
+        setFootGround(null)
+        reader.dispose()
+      }
 
       // Toggling terrain.vegBlend off rebuilds to compact plain shader (omits coverSurfaceF16/vPack/vMine).
       const v1 = mat.version

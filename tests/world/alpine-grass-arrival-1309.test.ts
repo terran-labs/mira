@@ -1,5 +1,5 @@
-import { PerspectiveCamera, Scene } from 'three/webgpu'
-import { afterEach, expect, it } from 'vitest'
+import { type InstancedBufferGeometry, type Mesh, PerspectiveCamera, Scene } from 'three/webgpu'
+import { afterEach, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -12,6 +12,48 @@ const saved = params.snapshot('all')
 afterEach(() => {
   params.applySnapshot(saved)
   snapSeaLevel()
+})
+
+it('keeps nearby plants on a drive even when several layers cross a block together', () => {
+  applyPlanet('alpine', 894493, { fresh: true, nameSeed: 1 })
+  const data = sharedTerrain(894493, { ...currentTerrainSettings(), alpineRevision: 2, alpineGeomorph: 1, alpineRelief: 4 })
+  const camera = new PerspectiveCamera(), scene = new Scene()
+  const cover = new GroundCover(scene, new HeightSampler(data), camera, () => 1, null, undefined, false)
+  const start = data.layout.spawns[0]
+  // Inspect the batches as drawn. stats() would refresh their positions.
+  const nearby = () => {
+    const roots = new Set<string>()
+    for (const m of scene.getObjectByName('groundcover')!.children as Mesh<InstancedBufferGeometry>[]) {
+      const o = m.geometry.getAttribute('aOrigin')
+      for (let i = 0; i < m.geometry.instanceCount; i++) {
+        const x = o.getX(i), z = o.getZ(i)
+        if (Math.hypot(x - camera.position.x, z - camera.position.z) < 12) roots.add(x + ',' + z)
+      }
+    }
+    return roots
+  }
+  try {
+    cover.setLevel(3, 6)
+    camera.position.set(start.x, 0, start.z + 24)
+    cover.sliceMs = Infinity
+    cover.update()
+    // A fixed cost between clock reads makes this independent of machine speed.
+    let clock = performance.now()
+    const timer = vi.spyOn(performance, 'now').mockImplementation(() => clock += 0.012)
+    try {
+      cover.sliceMs = 0.6
+      for (let i = 1; i <= 300; i++) {
+        camera.position.z = start.z + 24 + 20 * i / 30
+        cover.update(1 / 30)
+      }
+    } finally { timer.mockRestore() }
+    const moving = nearby()
+    cover.sliceMs = Infinity
+    cover.update()
+    cover.stats()
+    expect(moving.size).toBeGreaterThan(0)
+    expect(moving).toEqual(nearby())
+  } finally { cover.dispose() }
 })
 
 // A late room welcome can put the first visible lens beside the deer after the
