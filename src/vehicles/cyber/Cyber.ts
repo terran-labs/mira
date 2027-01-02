@@ -512,6 +512,7 @@ export class Cyber extends Vehicle {
   private readonly mounting?: ReturnType<typeof mountSkin>
   override get mountsUnseen(): boolean { return !!this.mounting }
   override async waitForCoveredBody(): Promise<boolean> {
+    if (this.skinReady) return !this.disposed
     return !!(await this.mounting?.ready) && !this.disposed
   }
 
@@ -710,7 +711,11 @@ export class Cyber extends Vehicle {
       this.skinReady = true
       this.showBody()
       this.object.userData.ridePartsVersion = ((this.object.userData.ridePartsVersion as number) || 0) + 1
-    }, show => this.whenUnseen(show))
+    }, {
+      kind: 'cyber',
+      publish: show => this.whenUnseen(show),
+      onReveal: () => this.notifyBodyReady(),
+    })
     if (this.mounting && typeof window !== 'undefined') trackUnseenBody(this.mounting.ready)
     this.placeWheels(1)
   }

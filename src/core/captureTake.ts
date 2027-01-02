@@ -149,8 +149,9 @@ export function decodeTake(encoded: EncodedTake): Take {
  */
 const SKIP_KEYS = new Set([
   'game', 'terrain', 'world', 'body', 'state', 'object', 'skin', 'zorb', 'zorbShield', 'zorbView', 'matrixWalk', 'ridePosition',
-  'visualDetails', 'visualDetailList', 'authoredShadow', 'id', 'name', 'isLocal', 'botDriven', 'config', 'kind', 'spawnSlot',
-  'handle', 'disposed', 'detached', 'hiddenReasons', 'skinReady', 'skinAttempts', 'skinRetry', 'massRaw', 'surfaceResponse', 'throttleGesture',
+  'visualDetails', 'visualDetailList', 'authoredShadow', 'id', 'name', 'isLocal', 'botDriven', '_botDriven', 'config', 'kind', 'spawnSlot',
+  'handle', 'disposed', 'detached', 'hiddenReasons', 'skinReady', 'skinAttempts', 'skinRetry', 'mounting', 'sculpting',
+  'finishSculpting', 'retryTimer', 'shellStatus', 'retryFailures', 'retryingBody', 'unseenWork', 'massRaw', 'surfaceResponse', 'throttleGesture',
   'flushAv', 'flushLv', 'flushF', 'flushT',
 ])
 const MAX_DEPTH = 4

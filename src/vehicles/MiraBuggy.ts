@@ -898,6 +898,9 @@ export class MiraBuggy extends Vehicle {
       skin.setColors(this.colors.body, this.colors.accent, this.colors.trim)
       this.skinReady = true
       this.showBody()
+    }, {
+      kind: this.kind,
+      onReveal: () => this.notifyBodyReady(),
     })
     // Start on tyres of the size set: teleport takes it at once and stands the body higher.
     if (this.chassis.tyreSize() !== this.tyreSize) this.teleport(position, heading)
@@ -913,6 +916,7 @@ export class MiraBuggy extends Vehicle {
 
   override get mountsUnseen(): boolean { return !!this.mounting }
   override async waitForCoveredBody(): Promise<boolean> {
+    if (this.skinReady) return !this.disposed
     return !!(await this.mounting?.ready) && !this.disposed
   }
 

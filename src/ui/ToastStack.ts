@@ -6,6 +6,7 @@
  */
 
 import { cameraModeName } from '../core/cameraModes'
+import { getVehicleShellSnapshot, subscribeVehicleShellStatus, type VehicleShellSnapshot } from '../core/vehicleShellStatus'
 
 export interface ToastOptions {
   /** Stable replacement key (e.g. 'camera', 'headlights', 'vehicle'); updates existing item in place. */
@@ -37,6 +38,59 @@ export const DEFAULT_DURATION_MS = 4500
 const KEYED_DEFAULT_DURATION_MS = 2800
 const LEAVE_FADE_MS = 320
 const MAX_VISIBLE_TOASTS = 3
+export const VEHICLE_SHELL_TOAST_KEY = 'vehicle-shell'
+export const VEHICLE_SHELL_TOAST_COOLDOWN_MS = 10_000
+const VEHICLE_SHELL_TOAST_DURATION_MS = 12_000
+
+/** Human-readable warning toast copy when vehicle shell loads fail and retry (#2085). */
+export function vehicleShellWarningText(retrying: number): string {
+  return retrying === 1
+    ? 'Vehicle shell failed to load; retrying...'
+    : 'Vehicle shells failed to load; retrying...'
+}
+
+/**
+ * Bind vehicle shell load failure telemetry to a ToastStack with rate limiting.
+ * Displays a concise smoked-glass warning toast when any shell enters retry and
+ * clears it automatically as soon as all shells recover or are disposed (#2085).
+ */
+export function bindVehicleShellToast(
+  toastStack: Pick<ToastStack, 'show' | 'dismissKey'>,
+  options: { cooldownMs?: number; now?: () => number } = {},
+): () => void {
+  const cooldownMs = options.cooldownMs ?? VEHICLE_SHELL_TOAST_COOLDOWN_MS
+  const now = options.now ?? (() => Date.now())
+  let shown = false
+  let lastShownAt = -Infinity
+  let lastText = ''
+
+  const sync = (snapshot: VehicleShellSnapshot) => {
+    if (snapshot.retrying <= 0) {
+      if (shown) {
+        shown = false
+        lastText = ''
+        lastShownAt = -Infinity
+        toastStack.dismissKey(VEHICLE_SHELL_TOAST_KEY)
+      }
+      return
+    }
+    const text = vehicleShellWarningText(snapshot.retrying)
+    const t = now()
+    if (!shown || text !== lastText || t - lastShownAt >= cooldownMs) {
+      shown = true
+      lastText = text
+      lastShownAt = t
+      toastStack.show(text, {
+        key: VEHICLE_SHELL_TOAST_KEY,
+        urgent: true,
+        durationMs: VEHICLE_SHELL_TOAST_DURATION_MS,
+      })
+    }
+  }
+
+  sync(getVehicleShellSnapshot())
+  return subscribeVehicleShellStatus(sync)
+}
 
 /** Human-readable toast text for a camera mode switch (`C` key or settings). */
 export function cameraModeToastText(mode: number): string {

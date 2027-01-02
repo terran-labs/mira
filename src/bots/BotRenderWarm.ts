@@ -148,6 +148,7 @@ export class BotRenderWarm {
 
   private reset(vehicle: Vehicle): void {
     vehicle.resetForWorld()
+    vehicle.botDriven = false
     // A model parked while culled would draw nothing in the next covered warm-up.
     vehicle.clearHidden()
     vehicle.body.setBodyType(RAPIER.RigidBodyType.Dynamic, false)

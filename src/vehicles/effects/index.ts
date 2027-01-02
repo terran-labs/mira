@@ -66,7 +66,7 @@ import {qualityBudget,graphicsLevel} from '../../core/quality'
 import type {Terrain} from '../../world/Terrain'
 import type {LampCave} from '../../world/terrain/caves/lampCave'
 import type {LampIce} from '../../world/terrain/lampIce'
-import type {TileShiftEvent,Vehicle,VehicleObjectEvents} from '../Vehicle'
+import {VehicleHidden,type TileShiftEvent,type Vehicle,type VehicleObjectEvents} from '../Vehicle'
 import {ParticleBatch} from './ParticleBatch'
 import {OPEN_END,RibbonBatch,markAnchor,trailAnchor,trailWidthAt} from './RibbonBatch'
 import {dustSprite,fireBodyValue,plasmaSprite,sparkSprite,tyreMarkAlpha} from './sprites'
@@ -1300,7 +1300,7 @@ class VehicleEffects {
     batch.write(this.root.matrixWorld,this.mounts,lampAxis(pose,coneAxis),lit,this.size,air)
   }
   writeLamps(batch:T.InstancedMesh,index:number,night=headlightLevel(this.world.game.scene),bright=headlightBrightness.value):number {
-    if(this.vehicle.object.userData.ownLamps===true||rideFaded(this.vehicle.object))return index
+    if(this.vehicle.object.userData.ownLamps===true||rideFaded(this.vehicle.object)||!this.vehicle.object.visible)return index
     this.tailMaterial.color.setRGB(this.lastTailBraking ? 5 : 2 * night, 0, 0)
     this.headMaterial.color.setRGB(2.447059,2.858824,3).multiplyScalar((this.coneFade.value??night) * bright)
     this.root.updateWorldMatrix(true,true)
@@ -1462,6 +1462,12 @@ class VehicleEffects {
   private point(x:number,y:number,z:number,out:T.Vector3){return out.set(x*this.size,y*this.size,z*this.size).applyQuaternion(this.vehicle.object.quaternion).add(this.vehicle.object.position)}
   update(dt:number,drawDistSq:number,rateScale:number,lavaRateScale:number,night:number){
     const v=this.vehicle,w=this.world,p=v.object.position
+    if((v.hiddenBy&VehicleHidden.unmounted)!==0){
+      this.coneLevel=0
+      this.steps=v.footfalls
+      this.reset()
+      return
+    }
     const raw=v.body.linvel(),speed=Math.sqrt(raw.x*raw.x+raw.y*raw.y+raw.z*raw.z)
     const teleportSeq=v.teleportSeq??0
     if(teleportSeq!==this.lastTeleportSeq||isEffectDiscontinuity(p.distanceToSquared(this.lastPosition),speed,dt)){this.lastTeleportSeq=teleportSeq;this.reset()}

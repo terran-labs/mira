@@ -185,6 +185,8 @@ export const VehicleHidden = {
   cull: 2,
   /** The local driver's ride visibility is set to zero. */
   ride: 4,
+  /** Bot visual meshes stay hidden until the real shell/skin is mounted (#2085). */
+  unmounted: 8,
 } as const
 export type VehicleHidden = typeof VehicleHidden[keyof typeof VehicleHidden]
 
@@ -328,8 +330,16 @@ export abstract class Vehicle implements System {
   readonly headlightAnchor?: THREE.Object3D
   /** True when this client simulates and owns the vehicle. */
   isLocal = true
-  /** Driven by a bot's brain (BotBrain), not a person. Assists meant to step aside for a person's own input stay on for bots. */
-  botDriven = false
+  private _botDriven = false
+  /**
+   * Driven by a bot's brain (BotBrain), not a person. Assists meant to step aside for a person's
+   * own input stay on for bots. Setting this to true hides unmounted bot shells until ready (#2085).
+   */
+  get botDriven(): boolean { return this._botDriven }
+  set botDriven(value: boolean) {
+    this._botDriven = value
+    this.setHidden(VehicleHidden.unmounted, value && this.mountsUnseen && !this.bodyReady)
+  }
   /**
    * Wind acceleration in m/s^2, applied at the centre of mass at the end of each fixed step.
    * Zero by default. The weather system (src/world/weather) sets it on the vehicles this
@@ -578,9 +588,16 @@ export abstract class Vehicle implements System {
     if (next === this.hiddenReasons) return
     this.hiddenReasons = next
     this.object.visible = next === 0
-    // Only the cull skips the parts' matrices: a concealed arrival's ghost copies them (arrivalLook.ts).
-    this.matrixWalk.setCulled((next & VehicleHidden.cull) !== 0)
+    // Only cull and unmounted skip the parts' matrices: a concealed arrival's ghost copies them (arrivalLook.ts).
+    this.matrixWalk.setCulled((next & (VehicleHidden.cull | VehicleHidden.unmounted)) !== 0)
     this.flushUnseen()
+  }
+
+  /** Reveal a hidden bot once its real shell/skin has finished mounting cleanly off-screen (#2085). */
+  protected notifyBodyReady(): void {
+    if ((this.hiddenReasons & VehicleHidden.unmounted) !== 0) {
+      this.setHidden(VehicleHidden.unmounted, false)
+    }
   }
 
   /**
@@ -596,12 +613,12 @@ export abstract class Vehicle implements System {
 
   /**
    * True while a change to this vehicle's meshes would be seen: it is in the scene, the world is
-   * in view, and the round-world cull has not put it behind the camera or over the horizon. A
-   * concealed arrival and a hidden ride body count as seen: their stand-ins copy these meshes.
+   * in view, and neither the round-world cull nor the unmounted-bot hide gate is hiding it. A
+   * concealed arrival and a hidden ride body still count as seen: their stand-ins copy these meshes.
    */
   get seen(): boolean {
     return this.object.parent !== null
-      && (this.hiddenReasons & VehicleHidden.cull) === 0
+      && (this.hiddenReasons & (VehicleHidden.cull | VehicleHidden.unmounted)) === 0
       && (this.game as { worldInView?: boolean }).worldInView === true
   }
   private readonly unseenWork: { work: () => void; done: (ran: boolean) => void }[] = []
