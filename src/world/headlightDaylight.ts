@@ -62,3 +62,21 @@ export function caveToHeadlights(access: number): number {
 export function headlightLevel(scene: Scene): number {
   return scene.userData.headlightLevel ?? 0
 }
+
+/**
+ * Live local solar elevation `sin(altitude)` in `[-1, 1]` published by `Environment`,
+ * or `null` when no sky or environment is mounted on `scene` (e.g. headless physics tests).
+ */
+export function solarElevation(scene?: Scene | null): number | null {
+  const y = scene?.userData?.sunY
+  if (typeof y === 'number' && Number.isFinite(y)) return y
+  const children = scene?.children
+  if (children) {
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i] as { sunDirection?: { value?: { y?: number } } }
+      const sy = child.sunDirection?.value?.y
+      if (typeof sy === 'number' && Number.isFinite(sy)) return sy
+    }
+  }
+  return null
+}

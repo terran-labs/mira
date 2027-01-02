@@ -1367,6 +1367,7 @@ export function createEnvironment(
     // With no planets here too: the maps lent to the arch's picture grow old by it.
     sky.skyPlanetAtlas.paintAhead()
     sunDirection.set(sun[0], sun[1], sun[2])
+    scene.userData.sunY = sun[1]
     if (moonDirection) sky.moonDirection.value.set(moonDirection[0], moonDirection[1], moonDirection[2])
     else sky.moonDirection.value.set(0, 1, 0)
     sky.moonStrength.value = celestial ? brightest : 1
@@ -2833,6 +2834,7 @@ export function createEnvironment(
       skyAccessLight.workLight = skyAccessLight.leafKey = 1
       skyAccessLight.moonUp = 0
       delete scene.userData.headlightLevel
+      delete scene.userData.sunY
       scene.remove(sky, light, light.target, hemi)
       csm?.dispose()
       light.dispose()
