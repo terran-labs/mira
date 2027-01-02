@@ -79,7 +79,7 @@ import {SnowSpray,snowLoad,tyrePowderGain} from './snowSpray'
 import {LOOK_GLACIAL} from '../../world/terrain/glacialFields'
 import {terrainMarsRealism} from '../../../shared/previewParams'
 import {marsRealismActive} from '../../world/terrain/marsRegolith'
-import {clearDynamicSnowIndents,recordSnowIndent,setSnowIndentClock,shiftDynamicSnowIndents,SNOW_INDENT_KIND_PRINT,SNOW_INDENT_KIND_RUT,snowTrackRefillRate} from '../../world/terrain/snowIndents'
+import {clearDynamicSnowIndents,recordSnowIndent,setSnowIndentClock,shiftDynamicSnowIndents,SNOW_INDENT_KIND_PRINT,snowTrackRefillRate} from '../../world/terrain/snowIndents'
 import {MARK_END_FADE,bootprintStrength,seabedSilt,tyreMarkFadeIn,tyreMarkLife,tyreMarkPressedSnow,tyreMarkShoulder,tyreMarkSnowRefill,tyreMarkSoftness,tyreMarkStrength,tyreMarkWallShade} from './markParams'
 import {baseGround} from '../../world/terrain/surface'
 import type {SurfaceKind} from '../../world/terrain/surface'
@@ -867,7 +867,6 @@ class VehicleEffects {
   private readonly lastAlpha=Array.from({length:MARK_WHEELS},()=>0)
   private readonly lastBorn=Array.from({length:MARK_WHEELS},()=>0)
   private readonly head=Array.from({length:MARK_WHEELS},()=>-1)
-  private readonly snowIndentHead=Array.from({length:MARK_WHEELS},()=>-1)
   private readonly lastTint=Array.from({length:MARK_WHEELS},()=>new T.Color())
   private readonly lastSide=Array.from({length:MARK_WHEELS},()=>new T.Vector3())
   private readonly hasLastSide=Array.from({length:MARK_WHEELS},()=>false)
@@ -1388,7 +1387,6 @@ class VehicleEffects {
     if(!this.hasMark[i])return
     this.hasMark[i]=false
     this.hasLastSide[i]=false
-    this.snowIndentHead[i]=-1
     // The head quad, if one is drawn, is the mark's last stretch.
     if(this.head[i]>=0){this.remember(i,this.head[i],this.runLength[i],this.headEnd[i]);this.head[i]=-1}
     const end=this.headEnd[i]
@@ -1409,7 +1407,7 @@ class VehicleEffects {
   /** Start a fresh track run for wheel `i` at anchored position `pos`. */
   private seedMark(i:number,pos:T.Vector3,alpha:number,color:T.Color,width:number,tread:number,tintMode:number,born:number){
     this.previousMarks[i].copy(pos);this.hasMark[i]=true;this.hasLastSide[i]=false
-    this.runLength[i]=this.headEnd[i]=0;this.recentCount[i]=0;this.head[i]=-1;this.snowIndentHead[i]=-1
+    this.runLength[i]=this.headEnd[i]=0;this.recentCount[i]=0;this.head[i]=-1
     this.lastAlpha[i]=alpha;this.lastTint[i].copy(color);this.lastBorn[i]=born
     this.lastWidth[i]=width;this.lastTread[i]=tread;this.lastTintMode[i]=tintMode
   }
@@ -1711,13 +1709,10 @@ class VehicleEffects {
                   }else{
                     this.head[i]=id;this.headEnd[i]=end
                     this.syncLiveEnd(i,end)
-                    if(kind==='snow'){
-                      this.snowIndentHead[i]=recordSnowIndent(prev.x,prev.z,markWp.x,markWp.z,endWidth,Math.min(1,endAlpha*1.15),laid.life*lifeScale,w.snowClock,SNOW_INDENT_KIND_RUT,this.snowIndentHead[i])
-                    }else{
-                      this.snowIndentHead[i]=-1
-                    }
+                    // The ribbon is the whole track on snow: wheels press no rut into the ground's normals (#2058).
+                    // Those covered only the metres round the camera and jumped with its grid; a rebuild is #1802.
                     if(step>=clamp(speed*.1,.75,2.5)){
-                      this.remember(i,id,start,end);this.head[i]=-1;this.snowIndentHead[i]=-1
+                      this.remember(i,id,start,end);this.head[i]=-1
                       this.runLength[i]=end;this.lastAlpha[i]=endAlpha;this.lastTint[i].copy(blendedMarkColor);this.lastBorn[i]=w.markBornAt(endTintMode)
                       this.lastWidth[i]=endWidth;this.lastTread[i]=endTread;this.lastTintMode[i]=endTintMode
                       this.lastSide[i].copy(side);this.hasLastSide[i]=true;prev.copy(markWp)

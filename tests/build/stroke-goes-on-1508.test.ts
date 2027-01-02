@@ -1,7 +1,7 @@
 /**
  * What a brush stroke leaves alone besides the ground (#1508): tracks, trails, bubbles and the bots' games.
  *
- * The bugs this catches: every stroke by anybody in the room wipes everybody's tire tracks, snow ruts and trails, a
+ * The bugs this catches: every stroke by anybody in the room wipes everybody's tire tracks, boot prints and trails, a
  * diver's bubbles, or ends a tow a bot was giving; a track left hanging over ground a stroke carved away, or drawn
  * from there to where the vehicle is now; and things of one world still there in the next.
  */
@@ -13,7 +13,7 @@ import { initPhysics } from '../../src/core/physics'
 import { attachVehicleEffects } from '../../src/vehicles/effects'
 import type { RibbonBatch } from '../../src/vehicles/effects/RibbonBatch'
 import type { Terrain } from '../../src/world/Terrain'
-import { resetSnowIndents, setSnowIndentWorldSize, snowIndentDebugState, syncSnowIndents } from '../../src/world/terrain/snowIndents'
+import { recordSnowIndent, resetSnowIndents, setSnowIndentWorldSize, SNOW_INDENT_KIND_PRINT, syncSnowIndents } from '../../src/world/terrain/snowIndents'
 import { UnderwaterBubbles } from '../../src/world/water/bubbles'
 import { WaterEffects } from '../../src/world/water/WaterEffects'
 
@@ -73,45 +73,50 @@ describe('tracks and trails', () => {
         return { z: array[q + 2], long: Math.hypot(array[q + 2 * stride] - array[q], array[q + 2 * stride + 2] - array[q + 2]) }
       }).filter(t => t.long > 0.01)
     }
-    const ruts = () => { setSnowIndentWorldSize(2048); return syncSnowIndents(0, -10, 2048) }
-    return { ...world, go, tracks, ruts, trails: () => ribbon('vehicle-trails'), done: () => { detach(); for (const s of [...systems]) s.dispose?.() } }
+    /** Somebody on foot went the same way: a boot print in the snow every metre. */
+    const walk = (metres: number) => { for (let i = 0; i < metres; i++) recordSnowIndent(0, -i, 0, -i - 0.3, 0.1, 0.9, 60, 0, SNOW_INDENT_KIND_PRINT) }
+    const prints = () => { setSnowIndentWorldSize(2048); return syncSnowIndents(0, -10, 2048) }
+    return { ...world, go, walk, tracks, prints, trails: () => ribbon('vehicle-trails'), done: () => { detach(); for (const s of [...systems]) s.dispose?.() } }
   }
 
   it('stay wherever a stroke did not move the ground', () => {
-    const { go, tracks, ruts, stroke, trails, done } = drive()
+    const { go, walk, tracks, prints, stroke, trails, done } = drive()
     try {
       go(24)
-      const laid = tracks(), dug = ruts()
+      walk(20)
+      const laid = tracks(), dug = prints()
       expect(laid.length).toBeGreaterThan(20)
-      expect(dug, 'ruts in the snow').toBeGreaterThan(0)
+      expect(dug, 'boot prints in the snow').toBeGreaterThan(0)
       const cleared = vi.spyOn(trails(), 'clear')
       stroke(() => false)
       expect(tracks()).toEqual(laid)
-      expect(ruts()).toBe(dug)
+      expect(prints()).toBe(dug)
       expect(cleared, 'trails in the air').not.toHaveBeenCalled()
 
       // One behind the vehicle takes the tracks there with it, and only those.
       stroke((_x, z) => z > -8)
       expect(tracks()).toEqual(laid.filter(t => t.z <= -8))
       expect(tracks().length).toBeLessThan(laid.length)
-      expect(ruts()).toBeLessThan(dug)
-      expect(ruts()).toBeGreaterThan(0)
+      expect(prints()).toBeLessThan(dug)
+      expect(prints()).toBeGreaterThan(0)
       go(4)
       expect(tracks().every(t => t.z <= -7 && t.long < 3), 'and none is drawn back to it').toBe(true)
     } finally { done() }
   })
 
   it('begin anew behind a vehicle whose own ground moved, and in another world', () => {
-    const { go, tracks, ruts, stroke, anotherWorld, done } = drive()
+    const { go, walk, tracks, prints, stroke, anotherWorld, done } = drive()
     try {
       go(12)
+      walk(12)
       stroke(() => true)
-      expect([tracks().length, ruts()]).toEqual([0, 0])
+      expect([tracks().length, prints()]).toEqual([0, 0])
       go(12)
+      walk(12)
       expect(tracks().length).toBeGreaterThan(5)
       expect(tracks().every(t => t.z <= -10 && t.long < 3), 'no stretch from before the stroke').toBe(true)
       anotherWorld()
-      expect([tracks().length, ruts()]).toEqual([0, 0])
+      expect([tracks().length, prints()]).toEqual([0, 0])
     } finally { done() }
   })
 })
