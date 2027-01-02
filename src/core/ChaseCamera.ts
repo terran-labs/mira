@@ -1719,10 +1719,14 @@ export class ChaseCamera implements System {
     // sky this is Infinity; inside a cave or under a bridge it bounds upward probes below the roof.
     const pivotCeil = castCeilingClearance(world, this.pivot.x, this.pivot.y, this.pivot.z, maxClimb, vehicle?.body)
     const ceilCapY = Number.isFinite(pivotCeil) ? this.pivot.y + Math.max(0, pivotCeil - 0.3) : Infinity
+    const effectivePitch = this.orbitTerrainClamped && Number.isFinite(this.realizedOrbitPitch)
+      ? Math.min(this.shownPitch, this.realizedOrbitPitch)
+      : this.shownPitch
+    const effectivePitchRate = this.orbitTerrainClamped && this.pitchRate > 0 ? 0 : this.pitchRate
     let least = 1
     for (let i = 1; i <= ROCK_AHEAD_SAMPLES; i++) {
       const t = look * i / ROCK_AHEAD_SAMPLES
-      const pitch = clamp(this.shownPitch + this.pitchRate * t, -Math.PI * 0.49, Math.PI * 0.49)
+      const pitch = clamp(effectivePitch + effectivePitchRate * t, -Math.PI * 0.49, Math.PI * 0.49)
       this.aheadRotation.setFromEuler(this.aheadEuler.set(pitch, this.shownYaw + this.yawRate * t, this.shownRoll))
       this.rockPivot.copy(this.pivot).addScaledVector(this.steady, t)
       // Do not project rockPivot straight into a rising drivable ramp or through a solid wall (#1362):
@@ -1805,7 +1809,7 @@ export class ChaseCamera implements System {
         }
       }
       this.rockLens.set(0, 0, distance).applyQuaternion(this.aheadRotation).add(this.rockPivot)
-      this.rockLens.y += this.lift
+      if (!this.orbitTerrainClamped) this.rockLens.y += this.lift
       // Keep rockLens clear of a drivable ramp or bridge deck below the projected pivot height
       // (matching smartArmLift) without ever lifting over an overhead arch or cave roof.
       const lensProbeTop = Math.min(ceilCapY, this.rockPivot.y + 0.5)
