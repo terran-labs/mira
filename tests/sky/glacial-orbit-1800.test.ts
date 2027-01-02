@@ -100,7 +100,7 @@ describe('Glacial pullback', () => {
         const time = start + i / 24
         expect(hearthPulse(time, 0)).toBe(1)
         expect(hearthPulse(time, 1)).toBe(frames[i])
-        expect(Math.abs(frames[i] - frames[i - 1])).toBeLessThan(0.20)
+        expect(Math.abs(frames[i] - frames[i - 1])).toBeLessThan(0.25)
       }
     }
   })

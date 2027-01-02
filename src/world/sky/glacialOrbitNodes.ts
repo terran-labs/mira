@@ -189,12 +189,14 @@ export function glacialSurface(output: N, waterGate?: N, relief?: { normal: N; h
 
         const flowSlow = vec3(cos(aSlow).mul(2.6), sin(aSlow).mul(2.6), cos(aMid).mul(1.7))
         const flowFast = vec3(cos(aFast).mul(2.1), sin(aFast).mul(2.1), sin(aMid).mul(1.5))
-        // Irregular flickering firelight lobes across the snow valley (never a circular bullseye).
-        const uBroad = dir.mul(2.2).add(p.mul(1.25)).toVar()
-        const uCrackle = dir.mul(4.6).add(pCore.mul(3.4)).toVar()
+        // Pure Cartesian hearth-space noise avoids any r -> 0 radial starburst spokes while
+        // giving billowing flame tongues at the core and irregular flickering lobes across the snow bowl.
+        const outerAng = smoothstep(0.24, 0.72, r).mul(0.85)
+        const uBroad = p.mul(1.85).add(dir.mul(outerAng)).toVar()
+        const uCrackle = pCore.mul(5.4).toVar()
         const lobeBroad = mx_noise_float(vec3(uBroad.x, uBroad.y, float(0.4)).add(flowSlow.mul(orbitFlicker))).toVar()
         const flameCrackle = mx_noise_float(vec3(uCrackle.x, uCrackle.y, float(2.1)).add(flowFast.mul(orbitFlicker))).toVar()
-        const tongueShape = lobeBroad.mul(0.58).add(flameCrackle.mul(0.68)).toVar()
+        const tongueShape = lobeBroad.mul(0.55).add(flameCrackle.mul(0.75)).toVar()
 
         // Topography-aware firelight distribution: slopes facing the hearth catch warm golden
         // bounce while far sides of ridges drop into cool glacier-blue fire-shadow.
@@ -239,9 +241,9 @@ export function glacialSurface(output: N, waterGate?: N, relief?: { normal: N; h
           .mul(spillPower).div(exposure)
         const litSnow = out.rgb.mul(float(1).sub(warmCarry)).add(snowWash).toVar()
 
-        // Self-luminous bonfire heart: pale-gold/yellow-white hot core over rich golden-amber flames.
-        const flameRgb = vec3(4.4, 1.68, 0.14).mul(flameBody)
-          .add(vec3(6.8, 5.4, 2.75).mul(core))
+        // Self-luminous bonfire heart: warm incandescent pale-gold core over rich golden-amber flames.
+        const flameRgb = vec3(4.8, 1.65, 0.11).mul(flameBody)
+          .add(vec3(7.6, 5.1, 1.45).mul(core))
           .mul(coreEnergy).div(exposure)
         const flameOpaque = clamp(core.mul(0.96).add(flameBody.mul(0.52)), 0, 1).mul(iceHearth.w)
         out.rgb.assign(mix(litSnow, flameRgb, flameOpaque).add(flameRgb.mul(core.mul(0.35).mul(iceHearth.w))))
