@@ -185,6 +185,8 @@ export const VehicleHidden = {
   cull: 2,
   /** The local driver's ride visibility is set to zero. */
   ride: 4,
+  /** Another vehicle overlaps the camera or its near plane (vehicleLensHide.ts, #2140). */
+  lens: 8,
 } as const
 export type VehicleHidden = typeof VehicleHidden[keyof typeof VehicleHidden]
 
@@ -578,6 +580,7 @@ export abstract class Vehicle implements System {
     if (next === this.hiddenReasons) return
     this.hiddenReasons = next
     this.object.visible = next === 0
+    if (this.zorbShield) this.zorbShield.mesh.visible = (next & ~VehicleHidden.ride) === 0
     // Only the cull skips the parts' matrices: a concealed arrival's ghost copies them (arrivalLook.ts).
     this.matrixWalk.setCulled((next & VehicleHidden.cull) !== 0)
     this.flushUnseen()
@@ -628,6 +631,7 @@ export abstract class Vehicle implements System {
   clearHidden(): void {
     this.hiddenReasons = 0
     this.object.visible = true
+    if (this.zorbShield) this.zorbShield.mesh.visible = true
     this.matrixWalk.setCulled(false)
   }
 
@@ -1631,6 +1635,8 @@ export abstract class Vehicle implements System {
     const cheap=levelNumber(graphicsLevel.value)===0||(!this.isLocal&&distance>ZORB_CHEAP_DISTANCE)
     if(!this.zorbShield.update(dt,this.zorb,this.object,this.energyTint(),cheap)){
       releaseZorbShield(this.zorbShield);this.zorbShield=null
+    } else {
+      this.zorbShield.mesh.visible = (this.hiddenReasons & ~VehicleHidden.ride) === 0
     }
   }
 

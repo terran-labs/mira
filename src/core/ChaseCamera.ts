@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu'
 import { defineParam, params } from '../../shared/params'
 import type { MeetPose, Terrain } from '../world/Terrain'
 import { VehicleHidden, type Vehicle } from '../vehicles/Vehicle'
+import { VehicleLensHide } from './vehicleLensHide'
 import { localBox } from '../world/water/vehicleWaterFx'
 import { RideVehicleLook, RideVisibilityPreference, rideVehicleVisibility } from '../vehicles/effects/rideVisibility'
 import type { Game, System } from './Game'
@@ -2260,6 +2261,7 @@ export class ChaseCamera implements System {
   readonly director = new CameraDirector()
   /** Optional detached live photo camera (#597): composes freely while the world keeps moving. */
   readonly livePhoto = new LivePhotoCamera()
+  private readonly lensHide = new VehicleLensHide()
   get livePhotoActive(): boolean { return this.livePhoto.active }
 
   /** Enter detached Live Photo Camera seeded from the current live or paused camera pose (#597). */
@@ -2572,6 +2574,20 @@ export class ChaseCamera implements System {
   }
 
   update(dt: number, alpha = 1): void {
+    this.updatePose(dt, alpha)
+    this.updateLensHide()
+  }
+
+  /** Re-check other vehicles against the final settled lens and aspect right before drawing (#2140). */
+  prepareWorldDraw(): void {
+    this.updateLensHide()
+  }
+
+  private updateLensHide(): void {
+    this.lensHide.update(this.game?.camera, this.game?.scene, this.vehicle, this.target)
+  }
+
+  private updatePose(dt: number, alpha: number): void {
     // Whose seat the lens is in, null for none: `follow` says so again each frame it is in one.
     this.game.camera.userData.seat = null
     this.game.camera.userData.animalLens = false
@@ -3390,6 +3406,7 @@ export class ChaseCamera implements System {
   }
   dispose() {
     this.disposed = true
+    this.lensHide.clear()
     this.restoreVisibility()
     for (const look of this.rideLooks.values()) look.dispose()
     this.rideLooks.clear()
