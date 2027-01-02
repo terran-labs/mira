@@ -2643,12 +2643,23 @@ export class FarView {
           const was: N = second.sub(first).toVar(), now: N = third.sub(second).toVar()
           const still = abs(was).lessThan(1e-3), ratio = clamp(now.div(select(still, float(1), was)), -3, 0.85)
           const place = held(select(met.and(still.not()), second.add(now.div(float(1).sub(ratio))), third))
-          const uv: N = uvOf(seen(place), layer, rows).toVar(), shown: N = vec4(0, 0, 0, 0).toVar(), other = this.uSpare
-          If(other.lessThan(1), () => { shown.addAssign(texture(light, uv, float(0)).mul(float(1).sub(other))) })
-          If(other.greaterThan(0), () => { shown.addAssign(texture(spare, uv, float(0)).mul(other)) })
-          // The steps can end on land that stands well off the line, a hill where this eye sees sky. Only what the picture itself puts where they end is there.
-          shown.mulAssign(step(abs(stands(vec2(shown.a, texture(places, uv, float(0)).r), place).sub(place)), place.mul(0.1).add(0.5)))
-          if (nearness) nearness.addAssign(flat.div(place).mul(shown.a).mul(float(1).sub(got.a)))
+          const at: N = place.toVar(), shown: N = vec4(0, 0, 0, 0).toVar(), meets: N = float(0).toVar(), other = this.uSpare
+          // The steps can end on land that stands well off the line, where the line has passed over a fold: what
+          // is painted there counts only if it lies about where the line is. A line a little way in behind the
+          // land has met it all the same, so more is allowed on that side.
+          const arrive = (front: number, back: number): void => {
+            const uv: N = uvOf(seen(at), layer, rows).toVar()
+            shown.assign(vec4(0, 0, 0, 0))
+            If(other.lessThan(1), () => { shown.addAssign(texture(light, uv, float(0)).mul(float(1).sub(other))) })
+            If(other.greaterThan(0), () => { shown.addAssign(texture(spare, uv, float(0)).mul(other)) })
+            const off: N = stands(vec2(shown.a, texture(places, uv, float(0)).r), at).sub(at).toVar()
+            meets.assign(step(off, at.mul(front).add(0.5)).mul(step(off.negate(), at.mul(back).add(0.5))))
+          }
+          arrive(0.1, 0.2)
+          // The last step can overshoot land the step before it had found, or read between two depths at an edge.
+          If(meets.lessThan(0.5).and(abs(place.sub(third)).greaterThan(0.5)), () => { at.assign(third); arrive(0.2, 0.3) })
+          shown.mulAssign(meets)
+          if (nearness) nearness.addAssign(flat.div(at).mul(shown.a).mul(float(1).sub(got.a)))
           got.addAssign(shown.mul(float(1).sub(got.a)))
         })
       })
