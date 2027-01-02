@@ -12,19 +12,106 @@ const catches = [0, 180, 390, 600, 780, 990] as const
 const mod = (t: number) => ((t % PERIOD) + PERIOD) % PERIOD
 export type Tower = 0 | 1
 
+/**
+ * Quiet turnaround intervals `[start, end)` within `[0, PERIOD)` where BOTH towers hold a static
+ * standing rocket (`age` in `[34, 284]`, CAA = 1, QD = 1, arms open, thrust = 0) and the shuttle
+ * hopper sits parked at the town pad (`d` in `[70, 124)`, thrust = 0). Every spaceport mesh,
+ * collider, arm, plume, and sound is identical across all six windows, allowing a zero-pop handoff
+ * from a solo `/spaceport` launch cue back to the shared room clock (#2163).
+ */
+const QUIET_SYNC_WINDOWS: readonly (readonly [number, number])[] = [
+  [70, 74],
+  [250, 284],
+  [460, 464],
+  [670, 674],
+  [850, 884],
+  [1060, 1064],
+]
+
+/** Seconds after liftoff (`LAUNCH_AGE`) when the ascending rocket clears view (`present === false`). */
+export const LAUNCH_CLEAR_AFTER_S = 30
+
+interface SpaceportResyncPlan {
+  readonly seed: number
+  /** Room seconds when the cued schedule settles into a quiet turnaround window and holds. */
+  readonly holdAt: number
+  /** Static quiet clock held while waiting for the shared room clock to enter a matching window. */
+  readonly holdClock: number
+  /** Room seconds when the shared room clock enters a matching quiet window and offset resets to 0. */
+  readonly syncAt: number
+}
+
 let localCueOffset = 0
+let resyncPlan: SpaceportResyncPlan | null = null
+
+/** True when `clock` sits inside a completely static turnaround window across both towers and the hopper. */
+export function isQuietSyncClock(clock: number): boolean {
+  const c = mod(clock)
+  for (const [start, end] of QUIET_SYNC_WINDOWS) {
+    if (c >= start && c < end) return true
+  }
+  return false
+}
+
+/** Padding (seconds) inside a quiet window start to keep epoch float arithmetic strictly inside `[start, end)`. */
+const QUIET_WINDOW_PAD = 0.05
+
+/** Seconds from `clock` until the next quiet turnaround window (`0` if already inside one). */
+export function nextQuietSyncDelay(clock: number): number {
+  const c = mod(clock)
+  if (isQuietSyncClock(c)) return 0
+  let best = PERIOD
+  for (const [start] of QUIET_SYNC_WINDOWS) {
+    const delta = mod(start + QUIET_WINDOW_PAD - c)
+    if (delta < best) best = delta
+  }
+  return best === PERIOD ? 0 : best
+}
 
 /** Active local launch-countdown offset (seconds) set by `/spaceport` for solo/opener visits; 0 when synced to the room clock. */
 export function spaceportClockOffset(): number {
   return localCueOffset
 }
 
+/** Read-only snapshot of the pending post-launch room-clock resync schedule, or null when synced/manual. */
+export function spaceportResyncSchedule(): { readonly holdAt: number; readonly holdClock: number; readonly syncAt: number } | null {
+  return resyncPlan ? { holdAt: resyncPlan.holdAt, holdClock: resyncPlan.holdClock, syncAt: resyncPlan.syncAt } : null
+}
+
 export function setSpaceportClockOffset(offsetSeconds: number): void {
   localCueOffset = Number.isFinite(offsetSeconds) ? mod(offsetSeconds) : 0
+  resyncPlan = null
+}
+
+/**
+ * Apply a one-shot solo `/spaceport` launch cue and arm its automatic zero-pop return to the
+ * shared room clock (`localCueOffset = 0`) once the initial cued launch finishes (#2163).
+ */
+export function cueSpaceportClockOffset(
+  offsetSeconds: number,
+  seed: number,
+  now: number,
+  countdownSeconds = SPACEPORT_JUMP_COUNTDOWN_S,
+): void {
+  const offset = Number.isFinite(offsetSeconds) ? mod(offsetSeconds) : 0
+  localCueOffset = offset
+  if (offset === 0) {
+    resyncPlan = null
+    return
+  }
+  const clamped = Math.max(1, Math.min(60, countdownSeconds))
+  const afterLaunch = now + clamped + LAUNCH_CLEAR_AFTER_S
+  const cuedAfterLaunch = portTime(afterLaunch + offset, seed)
+  const toQuiet = nextQuietSyncDelay(cuedAfterLaunch)
+  const holdAt = afterLaunch + toQuiet
+  const holdClock = mod(cuedAfterLaunch + toQuiet)
+  const syncAt = holdAt + nextQuietSyncDelay(portTime(holdAt, seed))
+  resyncPlan = { seed, holdAt, holdClock, syncAt }
 }
 
 export function clearSpaceportClockOffset(): void {
   localCueOffset = 0
+  resyncPlan = null
 }
 
 export function portTime(roomSeconds: number, seed: number) {
@@ -32,8 +119,19 @@ export function portTime(roomSeconds: number, seed: number) {
   return mod(mod(roomSeconds) + (seed >>> 0) % PERIOD)
 }
 
-/** Synchronized room-clock port time plus any active solo `/spaceport` launch cue. */
+/** Synchronized room-clock port time plus any active solo `/spaceport` launch cue.
+ * Automatically returns to the unmodified shared room clock at a quiet turnaround window
+ * once the initial cued launch finishes (#2163). */
 export function effectivePortTime(roomSeconds: number, seed: number) {
+  if (localCueOffset === 0) return portTime(roomSeconds, seed)
+  if (resyncPlan && resyncPlan.seed === seed) {
+    if (roomSeconds >= resyncPlan.syncAt) {
+      localCueOffset = 0
+      resyncPlan = null
+      return portTime(roomSeconds, seed)
+    }
+    if (roomSeconds >= resyncPlan.holdAt) return resyncPlan.holdClock
+  }
   return portTime(roomSeconds + localCueOffset, seed)
 }
 

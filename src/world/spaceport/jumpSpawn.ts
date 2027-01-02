@@ -4,11 +4,11 @@ import type { MeetStart } from '../Terrain'
 import { PAD_EDGE } from './shuttle'
 import {
   clearSpaceportClockOffset,
+  cueSpaceportClockOffset,
   effectivePortTime,
   launchCueOffset,
   nearestLaunchTower,
   portTime,
-  setSpaceportClockOffset,
   SPACEPORT_JUMP_COUNTDOWN_S,
   spaceportClockOffset,
   timeToNextLaunch,
@@ -113,7 +113,7 @@ export function cueSpaceportJump(
     return { tower: live.tower, secondsToLaunch: live.secondsToLaunch, offset: 0 }
   }
   const offset = launchCueOffset(rawClock, live.tower, countdownSeconds)
-  setSpaceportClockOffset(offset)
+  cueSpaceportClockOffset(offset, seed, now, countdownSeconds)
   const cued = nearestLaunchTower(effectivePortTime(now, seed))
   return { tower: cued.tower, secondsToLaunch: cued.secondsToLaunch, offset }
 }
@@ -133,7 +133,7 @@ export function reanchorSpaceportJump(
   pendingRevealTower = null
   const rawClock = portTime(now, seed)
   const offset = launchCueOffset(rawClock, tower, countdownSeconds)
-  setSpaceportClockOffset(offset)
+  cueSpaceportClockOffset(offset, seed, now, countdownSeconds)
   const cued = nearestLaunchTower(effectivePortTime(now, seed))
   return { tower, secondsToLaunch: cued.secondsToLaunch, offset }
 }

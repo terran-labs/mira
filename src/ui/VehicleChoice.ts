@@ -177,6 +177,44 @@ export function vehicleConfigFor(choice: Partial<VehicleChoice> | null | undefin
   return sanitizeInGameConfig(kind, choice?.vehicleConfigs?.[kind])
 }
 
+const normalizeVehicleKind = (kind: string) => kind === 'buggy-syn3h' || kind === 'buggy-classic' ? 'buggy' : kind
+
+/**
+ * Resolve the initial vehicle configuration on startup without overriding a reloaded session's
+ * saved configuration or an explicit `?vehicle=` URL parameter.
+ */
+export function resolveInitialVehicleConfig(options: {
+  requested: VehicleKind
+  direct?: { readonly vehicle: VehicleKind; readonly config: number }
+  saved?: { readonly kind: VehicleKind; readonly config?: number } | null
+  choice?: Pick<VehicleChoice, 'vehicleConfigs'> | null
+  explicitVehicleQuery?: boolean
+}): { config: number; fromDirectLink: boolean } {
+  const { requested, direct, saved, choice, explicitVehicleQuery = false } = options
+  if (saved && saved.config !== undefined && normalizeVehicleKind(saved.kind) === normalizeVehicleKind(requested)) {
+    return { config: sanitizeInGameConfig(requested, saved.config), fromDirectLink: false }
+  }
+  if (!saved && !explicitVehicleQuery && direct && requested === direct.vehicle) {
+    return { config: sanitizeInGameConfig(requested, direct.config), fromDirectLink: true }
+  }
+  return { config: vehicleConfigFor(choice, requested), fromDirectLink: false }
+}
+
+/**
+ * Return a copy of `choice` with `kind`'s configuration updated while leaving `vehicleKind`,
+ * colours, skin, and every other vehicle's saved configuration untouched.
+ */
+export function withSavedVehicleConfig(choice: VehicleChoice, kind: VehicleKind, config: number): VehicleChoice {
+  const clean = sanitizeInGameConfig(kind, config)
+  const nextConfigs = { ...(choice.vehicleConfigs ?? {}) }
+  if (clean > 0) nextConfigs[kind] = clean
+  else delete nextConfigs[kind]
+  const out: VehicleChoice = { ...choice }
+  if (Object.keys(nextConfigs).length) out.vehicleConfigs = nextConfigs
+  else delete out.vehicleConfigs
+  return out
+}
+
 const defaults: VehicleChoice = { vehicleKind: 'buggy-syn3h', bodyColor: '#1768b4', accentColor: '#49e6ff' }
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i
 

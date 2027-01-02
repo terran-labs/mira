@@ -97,7 +97,7 @@ import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from './core/roomAddress'
 import { botIdentity, generateName } from './ui/data/names'
 import { attachGameShell, createLobby } from './ui/Shell'
 import { bootLoading } from './ui/LoadingScreen'
-import { readVehicleChoice, tintFor } from './ui/VehicleChoice'
+import { readVehicleChoice, resolveInitialVehicleConfig, saveVehicleChoice, tintFor, withSavedVehicleConfig } from './ui/VehicleChoice'
 import { type VehicleKind, VEHICLE_KINDS, canonicalVehicleKind, createVehicle } from './vehicles'
 import { buggyTemplateSteps } from './vehicles/skins/MiraBuggySkin'
 import { canLeaveAirPocket } from './vehicles/buoyancy'
@@ -570,8 +570,18 @@ async function main(): Promise<void> {
     const requested = resolveInitialVehicleKind(query.get('vehicle') ?? linkVehicle, saved?.kind ?? choice.vehicleKind)
     // GLB-backed trucks start loading at construction. Keep the lobby procedural
     // even for saved preferences and explicit links. Join swaps under the cloud.
-    const desiredConfig = direct && requested === direct.vehicle ? direct.config : choice.vehicleConfigs?.[requested] ?? 0
+    const { config: desiredConfig, fromDirectLink } = resolveInitialVehicleConfig({
+      requested,
+      direct: direct || undefined,
+      saved,
+      choice,
+      explicitVehicleQuery: query.has('vehicle'),
+    })
     const requestedConfig = resolveVehicleConfig(requested, desiredConfig)
+    if (fromDirectLink && requestedConfig > 0) {
+      saveVehicleChoice(withSavedVehicleConfig(choice, requested, requestedConfig))
+      shell.syncSavedVehicleConfig(requested, requestedConfig)
+    }
     if (needsVehicleModel(requested) || (linkStart.yetiVisit && !saved && yetiRide)) {
       deferredVehicle = { kind: requested, config: requestedConfig }
     }
