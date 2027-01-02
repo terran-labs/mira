@@ -6,11 +6,13 @@ import { rng } from '../noise'
 
 const { sin, cos, PI } = Math
 const golden = 2.399963
-const heart = new Color(0x112e27), bronze = new Color(0x783627)
+const heart = new Color(0x112e27), bronze = new Color(0x60462e)
 const jade = new Color(0x237052), teal = new Color(0x16615a), spring = new Color(0x8ebc64)
 // Parent colours from CRETACEOUS_FIRE_INK in surface.ts. Keep its texture
 // and shader dependencies out of the ground cover generator.
 const bark = new Color(0x25231e), sage = new Color(0x3b5733), young = new Color(0x687b46)
+const fernHeart = new Color(0x1d3226), fern = new Color(0x384f2f), fernRim = new Color(0x526232)
+const rush = new Color(0x404e3e), moss = new Color(0x2d4325), mossLight = new Color(0x394e29)
 const mix = (a: Color, b: Color, t: number) => a.clone().lerp(b, t)
 const tone = (c: Color, amount: number) => c.clone().multiplyScalar(amount)
 const polar = (a: number, r: number, y: number, across = 0) =>
@@ -33,12 +35,12 @@ class Cover {
     }
   }
 
-  build(height: number) {
+  build(height: number, tint: number) {
     const g = new InstancedBufferGeometry()
     for (let i = 1; i < this.pos.length; i += 3) {
       const h = Math.min(1, Math.max(0, this.pos[i] / height))
       const root = Math.min(1, h * 5)
-      this.shape.push(h * h, 0.55, 0, root * root * (3 - 2 * root))
+      this.shape.push(h * h, tint, 0, root * root * (3 - 2 * root))
     }
     g.setAttribute('position', new Float32BufferAttribute(this.pos, 3))
     g.setAttribute('color', new Float32BufferAttribute(this.col, 3))
@@ -49,11 +51,11 @@ class Cover {
 
 // The same skeleton and random sequence at every resolution. Only the
 // divisions between joints and the smaller leaves change.
-function forms(seed: number, height: number, draw: (b: Cover, level: Level, rand: () => number) => void) {
+function forms(seed: number, height: number, draw: (b: Cover, level: Level, rand: () => number) => void, tint = 0.55) {
   function make(level: Level) {
     const b = new Cover()
     draw(b, level, rng(seed))
-    return b.build(height)
+    return b.build(height, tint)
   }
   return { geometry: make('near'), middle: make('middle'), far: make('far') }
 }
@@ -79,9 +81,9 @@ function feather(b: Cover, level: Level, a: number, spine: (t: number) => V, wid
   const steps = far ? (extra && old ? 3 : 2) : near ? 5 : palm ? 2 : 3
   const span = (t: number) => width * (palm ? sin(PI * t) ** 0.68 : Math.min(1, 0.51 + 2 * t) * (1 - t ** 1.6))
   const hue = (t: number) => {
-    const base = mix(palm ? new Color(0x142218) : heart, ink, Math.min(1, t * 3))
+    const base = mix(palm ? new Color(0x142218) : fernHeart, ink, Math.min(1, t * 3))
     if (old && t > 0.5) return mix(base, bronze, Math.min(1, 2.7 * (t - 0.5)))
-    return mix(base, palm ? young : spring, 0.26 * t ** 3)
+    return mix(base, palm ? young : fernRim, 0.26 * t ** 3)
   }
   blade(b, steps, (t, s) => {
     const half = width * 0.065 * (1 - t) + span(t) * (far ? 0.72 : near ? 0.066 : 0.105)
@@ -120,21 +122,21 @@ export function groundFern(seed = 1, small = false) {
       const f = (i * 3 % 5) / 4, reach = radius * (1 - 0.23 * f - 0.07 * rand())
       const spine = (t: number) => polar(a + 0.17 * t, reach * t ** 1.37,
         -0.024 * (1 - t) + height * t * (1.98 + (small ? 0.655 : 0.39) * f - 1.69 * t))
-      feather(b, level, a, spine, radius * 0.26, mix(teal, jade, rand()), false, i === 0, small && i < 4)
+      feather(b, level, a, spine, radius * 0.26, tone(fern, 0.84 + 0.24 * rand()), false, i === 0, small && i < 4)
     }
     if (small) return
     // A tight inward spiral in the plane of the new shoot.
     const a = 0.27 + rand() * 0.5
     const steps = level === 'near' ? 12 : level === 'middle' ? 9 : 2
     blade(b, steps, (t, s) => {
-      if (level === 'far' && t === 1) return [polar(a, height * 0.12, height), jade]
+      if (level === 'far' && t === 1) return [polar(a, height * 0.12, height), fern]
       const u = (t * steps - 1) / (steps - 1)
       const angle = u * 2.34 * PI, r = 0.084 - 0.06 * u + s * 0.014
       const p = t === 0 ? polar(a, s * 0.016, -0.025) :
         polar(a, height * (0.12 - r * cos(angle)), height * (0.914 + r * sin(angle)), s * 0.008)
-      return [p, mix(jade, bronze, t * t)]
+      return [p, mix(fern, bronze, t * t)]
     })
-  })
+  }, 1) // Let the planter give a seeded fifth of both fern sizes the full blue-green tint.
 }
 
 // Three-sided internodes share the same shading at their edges. Each
@@ -157,16 +159,16 @@ export function horsetailStand(seed = 1) {
       const a = i * golden + rand() * 0.32, reach = 0.077 * Math.sqrt(i)
       const h = i === 0 ? 0.54 : 0.31 + 0.20 * rand()
       const axis = (t: number) => polar(a, reach * (0.85 + 0.36 * t), h * t - 0.035 * (1 - t))
-      const cone = i === 0 || i === 3, leaf = mix(jade, teal, rand())
-      const tip = mix(leaf, spring, near ? 0.27 : 0.14)
+      const cone = i === 0 || i === 3, leaf = mix(fern, rush, 0.62 + 0.38 * rand())
+      const tip = mix(leaf, new Color(0x596449), near ? 0.42 : 0.29)
       if (level === 'far') {
-        tube(b, axis(0), axis(1), a, 0.024, 0, tone(leaf, 0.8), mix(tip, young, 0.26))
+        tube(b, axis(0), axis(1), a, 0.024, 0, tone(leaf, 0.89), tip)
         continue
       }
       const joint = 0.57 + 0.07 * sin(a)
       if (near) {
-        tube(b, axis(0), axis(joint), a, 0.012, 0.009, heart, leaf)
-        tube(b, axis(joint), axis(joint + 0.028), a, 0.0105, 0.009, heart, heart)
+        tube(b, axis(0), axis(joint), a, 0.012, 0.009, fernHeart, leaf)
+        tube(b, axis(joint), axis(joint + 0.028), a, 0.0105, 0.009, fernHeart, fernHeart)
         tube(b, axis(joint + 0.028), axis(cone ? 0.91 : 1), a, 0.009, cone ? 0.006 : 0, leaf, tip)
       } else {
         tube(b, axis(0), axis(cone ? 0.91 : 1), a, 0.015, cone ? 0.006 : 0, tone(leaf, 0.80), tone(tip, 0.93))
@@ -189,8 +191,8 @@ export function horsetailStand(seed = 1) {
         } else b.tri(branch(0, 0), branch(0.57, 1), branch(1, 0))
       }
       if (cone) {
-        const tan = new Color(near ? 0x947b52 : 0x806949)
-        tube(b, axis(0.9), axis(0.96), a, 0.009, 0.016, new Color(0x72593c), tan)
+        const tan = new Color(near ? 0x67593d : 0x615239)
+        tube(b, axis(0.9), axis(0.96), a, 0.009, 0.016, new Color(0x524535), tan)
         if (near) tube(b, axis(0.96), axis(0.99), a, 0.016, 0.012, tan, tan)
         tube(b, axis(near ? 0.99 : 0.96), axis(1), a, near ? 0.012 : 0.016, 0, tan, tan)
       }
@@ -259,21 +261,21 @@ export function clubMoss(seed = 1) {
   return forms(seed, 0.14, (b, level, rand) => {
     const near = level === 'near', far = level === 'far'
     const lobes = Array.from({ length: 6 }, () => ({
-      radius: 0.297 + 0.013 * rand(), height: 0.053 + 0.028 * rand(), ink: mix(teal, jade, rand()),
+      radius: 0.297 + 0.013 * rand(), height: 0.057 + 0.029 * rand(), ink: tone(moss, 0.86 + 0.24 * rand()),
     }))
     const rows = far ? 2 : 3
     for (let i = 0; i < 6; i++) {
       const a = i * PI / 3, l = lobes[i], r = lobes[(i + 1) % 6]
       const at = (j: number, k: number): Vertex => {
-        if (!j) return [new V(0, far ? 0.14 : 0.097, 0), jade]
+        if (!j) return [new V(0, far ? 0.14 : 0.117, 0), moss]
         const t = j / rows, u = k / j, valley = 4 * u * (1 - u)
-        const h = j === rows ? -0.009 : j === 1 && !far ? 0.073 :
+        const h = j === rows ? -0.009 : j === 1 && !far ? 0.098 :
           l.height * (1 - u) + r.height * u - 0.024 * valley
-        const edge = j === rows ? 1 - 0.093 * valley + 0.023 * sin((i + u) * PI * 7 / 3) : 1
+        const edge = j === rows ? 1 - 0.133 * valley + 0.023 * sin((i + u) * PI * 7 / 3) : 1
         const radius = (l.radius * (1 - u) + r.radius * u) * t * edge * (j === 2 && !far ? 1 - 0.11 * valley : 1)
         const p = polar(a + u * PI / 3, radius, h)
         const ink = mix(l.ink, r.ink, u)
-        return [p, tone(mix(ink, spring, near ? 0 : 0.029), far ? 0.89 : 1 - 0.37 * valley)]
+        return [p, tone(ink, far ? 0.98 : 1 - 0.23 * valley)]
       }
       if (far) {
         b.tri(at(0, 0), at(1, 0), at(1, 1))
@@ -287,16 +289,22 @@ export function clubMoss(seed = 1) {
           if (k < j) b.tri(at(j, k), at(j + 1, k + 1), at(j, k + 1))
         }
       }
-      // Short tufts come out of the flesh, never out of a hollow centre.
-      for (let n = 0; n < (near ? 9 : 3); n++) {
+      // Wide feet overlap along each lobe. A broad top edge on the phone
+      // and a shallow rounded cap up close keep the nap short and blunt.
+      for (let n = 0; n < (near ? 9 : 6); n++) {
         const [p, ink] = at(n % 3 === 0 ? 1 : 2, n % 3 === 2 ? 1 : 0)
         const dir = a + n * golden
-        const foot = p.add(polar(dir, n < 3 ? 0 : 0.044, -0.021))
-        const h = n === 0 && !i ? 0.14 : Math.min(0.136, foot.y + 0.049 + 0.035 * (0.5 + 0.5 * cos(dir)))
-        blade(b, near ? 2 : 1, (t, s) => [
-          foot.clone().add(polar(dir, t * 0.009, (h - foot.y) * t, s * (0.023 - 0.017 * t))),
-          mix(ink, spring, 0.37 * t ** 2),
-        ])
+        const foot = p.add(polar(dir, n < 3 ? 0 : 0.04, -0.014))
+        const h = n === 0 && !i ? 0.14 : Math.min(0.135, foot.y + 0.031 + 0.016 * (0.5 + 0.5 * cos(dir)))
+        const point = (s: number, t: number): Vertex => [
+          foot.clone().add(polar(dir, 0.013 * t * t, t * (h - foot.y), s * (0.032 - 0.015 * t))),
+          mix(ink, mossLight, 0.66 * t),
+        ]
+        const left = point(-1, 0), right = point(1, 0)
+        const l = point(-1, near ? 0.86 : 1), r = point(1, near ? 0.86 : 0.94)
+        b.tri(left, right, l)
+        b.tri(right, r, l)
+        if (near) b.tri(l, r, point(0, 1))
       }
     }
   })
