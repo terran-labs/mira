@@ -268,12 +268,13 @@ export const buggyCreepSteerScale = defineParam<number>({
 /**
  * Next-gen rear steering at speed, as a fraction of the Mira rear angle. Mira steers the
  * rear wheels against the fronts at every speed (1), which tightens slow turns but makes the
- * tail step out at speed. 0 holds the rear wheels straight by the grip fade speed; negative
- * values steer them with the fronts there, as road cars with four wheel steering do.
+ * tail step out at speed. Counter-phase rear steer fades out over 8 to 18 m/s into this share:
+ * 0 holds the rear wheels straight at speed; negative values (-0.15 default, #2091) steer them
+ * slightly with the fronts to plant the rear axle on fast roadways.
  */
 export const buggyRearSteerFast = defineParam({
   id: 'buggy.rearSteerFast', label: 'Rear steering at speed', group: 'Buggy', scope: 'world',
-  default: 0, min: -1, max: 1, step: 0.05,
+  default: -0.15, min: -1, max: 1, step: 0.05,
 })
 /**
  * Next-gen: the least grip a broadside tyre keeps, as a fraction of its grip at that speed,
@@ -303,13 +304,13 @@ export const buggyFinAir = defineParam({
   default: false,
 })
 /**
- * Next-gen stability assist: damps the buggy's turning (per second) at speed while the
- * steering is let go and the wheels are down. Off by default (the Assisted preset): it also
- * damps a drift the driver wanted. Balanced sets it to 1.
+ * Next-gen stability assist: mild high-speed yaw-rate damping (per second) with the wheels down.
+ * Runs gently through normal steering to keep the rear planted on fast roadways (#2091), and
+ * eases cleanly when the Shift handbrake is held so deliberate drifts stay effortless.
  */
 export const buggyStability = defineParam({
   id: 'buggy.stability', label: 'Stability assist', group: 'Buggy', scope: 'world',
-  default: 0, min: 0, max: 5, step: 0.1,
+  default: 0.7, min: 0, max: 5, step: 0.1,
 })
 
 // ---- Body friction and self righting (26 November 2026) -------------------------------------
@@ -364,10 +365,10 @@ export { buggyBumpDamp, buggyRoughGroundAssist, buggySpringRate, buggyTravel } f
 export const BUGGY_PRESETS = definePresets('Buggy', [
   {
     name: 'Assisted',
-    description: 'The default. Counter-steer and a tail fin help catch slides at speed.',
+    description: 'The default. Precision high-speed 4WS, a grip-bounded steering cap, counter-steer, tail fin, and mild yaw stability keep fast roadways planted while Shift handbrake still drifts cleanly.',
     values: {
-      'buggy.steerFollow': 1, 'buggy.rearSteerFast': 0, 'buggy.sideHold': 0.5,
-      'buggy.fin': 1, 'buggy.finAir': false, 'buggy.stability': 0,
+      'buggy.steerFollow': 1, 'buggy.rearSteerFast': -0.15, 'buggy.sideHold': 0.5,
+      'buggy.fin': 1, 'buggy.finAir': false, 'buggy.stability': 0.7,
       // Resolve these when selecting or matching the preset, after the room chooses its channel.
       get 'buggy.steerLimit'() { return buggySteerLimit.def.default },
       get 'buggy.slide'() { return buggySlide.def.default },

@@ -1239,13 +1239,15 @@ export class MiraBuggy extends Vehicle {
       let s = smoothed.x * (lerp(30, 25, vOverS) * INV_90)
       targetFront = -Math.atan2(s, 1 - Math.abs(s))
       s = -smoothed.x * (lerp(30, 10, vOverS) * INV_90)
-      // Next-gen: the rear wheels steer against the fronts when slow, and fade to
-      // buggy.rearSteerFast of that (straight, or with the fronts) by the grip fade speed.
+      // Next-gen: the rear wheels steer against the fronts when slow, then fade earlier (8 to
+      // 18 m/s at default gripFade = 30) into buggy.rearSteerFast so highway speed transitions
+      // cleanly into subtle in-phase 4WS instead of lingering counter-phase (#2091).
       if (nextGen) {
-        const gfHalf = gripFade * 0.5
+        const rsFrom = gripFade * (8 / 30)
+        const rsTo = gripFade * (18 / 30)
         let rsFade = 0
-        if (myVelocity >= gripFade) rsFade = 1
-        else if (myVelocity > gfHalf) { const u = (myVelocity - gfHalf) / (gripFade - gfHalf); rsFade = u * u * (3 - 2 * u) }
+        if (myVelocity >= rsTo) rsFade = 1
+        else if (myVelocity > rsFrom) { const u = (myVelocity - rsFrom) / (rsTo - rsFrom); rsFade = u * u * (3 - 2 * u) }
         s *= lerp(1, buggyRearSteerFast.value, rsFade)
       }
       targetRear = -Math.atan2(s, 1 - Math.abs(s))
@@ -2370,11 +2372,15 @@ export class MiraBuggy extends Vehicle {
       }
       const roughAssist = buggyRoughGroundAssist.value
       const stabilityGrounded = grounded >= 2 || (roughAssist > 0 && grounded >= 1 && this.bumpGroundHold > 0)
-      if (stabilityGrounded && speed > ASSIST_SPEED_MIN && absSteer < 1 && buggyStability.value > 0 && handbrakeEase > 0) {
+      // Keep mild yaw-rate damping smoothly active during normal cornering (retaining 50% at full
+      // steering input) so the rear stays planted on high-speed roadway turns, while letting the
+      // Shift handbrake ease it out cleanly via handbrakeEase and full steering fade (#2091).
+      const stabSteer = this.handbrake ? absSteer : absSteer * 0.5
+      if (stabilityGrounded && speed > ASSIST_SPEED_MIN && stabSteer < 1 && buggyStability.value > 0 && handbrakeEase > 0) {
         BUGGY_FIN_TUNE.finCoeff = 0; BUGGY_FIN_TUNE.yawStability = buggyStability.value
         BUGGY_FIN_TUNE.aeroMax = AERO_SPEED_MAX; BUGGY_FIN_TUNE.assistFrom = ASSIST_SPEED_MIN; BUGGY_FIN_TUNE.assistTo = ASSIST_SPEED_FULL
         BUGGY_FIN_STATE.sideSpeed = side; BUGGY_FIN_STATE.yawRate = yawRate; BUGGY_FIN_STATE.speed = speed
-        BUGGY_FIN_STATE.finZ = finZ; BUGGY_FIN_STATE.steer = absSteer; BUGGY_FIN_STATE.strength = handbrakeEase
+        BUGGY_FIN_STATE.finZ = finZ; BUGGY_FIN_STATE.steer = stabSteer; BUGGY_FIN_STATE.strength = handbrakeEase
         BUGGY_FIN_STATE.mass = mass; BUGGY_FIN_STATE.yawInertia = 1
         const yOut = finStability(BUGGY_FIN_STATE, BUGGY_FIN_TUNE, BUGGY_FIN_OUT)
         if (yOut.yawTorque !== 0) {
