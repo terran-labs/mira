@@ -73,11 +73,11 @@ function jump(most: Jump, a: Look, b: Look) {
   most.head = Math.max(most.head, Math.abs(b.head - a.head))
 }
 
-interface Trip { records: CreatureEvent[]; refused: string[]; rows: string[]; most: Jump; apart: number; gone: number; walked: number; farFromRound: number; lowest: number; ended: number }
+interface Trip { records: CreatureEvent[]; refused: string[]; rows: string[]; most: Jump; apart: number; gone: number; walked: number; together: number; farFromRound: number; lowest: number; ended: number }
 
 /** One outing at 60 Hz. `walk` gives Rey's velocity by time since the hawk set off; a guest who has gone is undefined. */
 function outing(v: Valley, seat: { t: number; x: number; z: number }, walk: (since: number, walked: number) => { vx: number; vz: number; onFoot?: boolean } | undefined, late = Infinity): Trip {
-  const { round, land } = v, trip: Trip = { records: [], refused: [], rows: [], most: none(), apart: 0, gone: 0, walked: 0, farFromRound: 0, lowest: Infinity, ended: NaN }
+  const { round, land } = v, trip: Trip = { records: [], refused: [], rows: [], most: none(), apart: 0, gone: 0, walked: 0, together: 0, farFromRound: 0, lowest: Infinity, ended: NaN }
   const first = walk(0, 0)!, way = Math.hypot(first.vx, first.vz) || 1
   const rey: WorldPerson = { id: 1, onFoot: true, x: seat.x - first.vx / way * 6, z: seat.z - first.vz / way * 6, y: 0, vx: 0, vy: 0, vz: 0, heading: Math.atan2(-first.vx, -first.vz) }
   const sent: { e: CreatureEvent; at: number }[] = [], chain: CreatureEvent[] = []
@@ -133,6 +133,9 @@ function outing(v: Valley, seat: { t: number; x: number; z: number }, walk: (sin
         trip.farFromRound = Math.max(trip.farFromRound, near)
       }
       const gap = Math.hypot(f.x - rey.x, f.z - rey.z)
+      // Still in company: on a leg that is not a goodbye, and not yet on its way home from it.
+      const doing = chain.filter(e => e.start <= now).at(-1)
+      if (step && doing && doing.cue !== COMPANY.goodbye && mine.away && gap < 95 && !mine.homeward(now)) trip.together = trip.walked
       if (Number.isFinite(since) && step && mine.away) trip.gone = Math.max(trip.gone, gap)
       if (chain.length && now - row >= 3 && mine.away) {
         row = now
@@ -193,8 +196,8 @@ describe('the hawk in company', () => {
       let whole = false
       for (const seat of seats(v.round)) for (const speed of [4, 7.5, 14]) {
         const angle = openWay(v, seat, a => course(a, speed)), trip = outing(v, seat, course(angle, speed), 20)
-        const done = trip.walked >= 299.5 && trip.records.at(-1)?.cue === COMPANY.goodbye
-        say(`\nWORLD ${seed} seat ${seat.x.toFixed(0)},${seat.z.toFixed(0)} at ${speed} m/s: ${done ? 'WHOLE' : 'SHORT'}, walked ${trip.walked.toFixed(0)}, legs ${trip.records.length}, widest gap ${trip.gone.toFixed(0)}, far from round ${trip.farFromRound.toFixed(0)}, lowest ${trip.lowest.toFixed(1)}, second client apart ${trip.apart}`,
+        const done = trip.together >= 295
+        say(`\nWORLD ${seed} seat ${seat.x.toFixed(0)},${seat.z.toFixed(0)} at ${speed} m/s: ${done ? 'WHOLE' : 'SHORT'}, together for ${trip.together.toFixed(0)} m, legs ${trip.records.length}, widest gap ${trip.gone.toFixed(0)}, far from round ${trip.farFromRound.toFixed(0)}, lowest ${trip.lowest.toFixed(1)}, second client apart ${trip.apart}`,
           `  trip  ${figures(trip.most)}`, `  round ${figures(usual)}`, '  s | leg | hawk | walked | gap | height | Rey', ...trip.rows.map(r => '  ' + r), ...trip.refused.map(r => '  REFUSED ' + r))
         whole ||= done && speed === 7.5
         expect(trip.refused, `${seed} at ${speed}`).toEqual([])
@@ -230,10 +233,10 @@ describe('the hawk in company', () => {
         const a = k * Math.PI / 4
         const trip = outing(v, seat, () => ({ vx: Math.cos(a) * 7.5, vz: Math.sin(a) * 7.5 }))
         if (!trip.records.length) { out.push(0); walked.push(0); continue }
-        out.push(trip.farFromRound); walked.push((trip.records.at(-1)!.start - trip.records[0].start) * 7.5)
+        out.push(trip.farFromRound); walked.push(trip.together)
       }
       const list = (n: number[]) => n.map(x => x.toFixed(0)).join(' ')
-      say(`RANGE ${seed}: metres from the nearest point of its round ${list(out)} | metres Rey had walked at the last leg ${list(walked)}`)
+      say(`RANGE ${seed}: metres from the nearest point of its round ${list(out)} | metres they walked together ${list(walked)}`)
     }
   }, 180_000)
 })

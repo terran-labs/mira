@@ -441,6 +441,9 @@ export class HawkCompany {
   /** On a leg, or about to set off on one. */
   get away() { return !!(this.leg || this.pending) }
 
+  /** On its way back to its round. */
+  homeward(t: number) { const leg = this.at(t); return !!leg && t >= leg.leave }
+
   /** The leg before is kept while the head turns from it, the ones before that are over. */
   private fly(leg: HawkLeg) {
     this.leg = leg
