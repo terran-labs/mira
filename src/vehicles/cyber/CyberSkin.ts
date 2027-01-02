@@ -28,7 +28,7 @@ import { params } from '../../../shared/params'
 import { headlightDrl } from '../effects/headlights'
 import { CYBER_CONFIG, cyberWrapTint } from './params'
 import { CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, CYBER_THRUSTER_SPEC, cyberArches, cyberMaxHubY, type ArchOutline, type CyberShape, type Station } from './shape'
-import type { ThrusterOut } from '../chassis/ThrusterPack'
+import { ColdGas, bumperPorts, type Jets } from './coldGas'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { CyberLinkages } from './cyberLinkages'
 import { SolarTonneau, coverFrame, cyberSolarArray } from './solarTonneau'
@@ -56,16 +56,13 @@ export function cyberWheelKind(config: number): 'aero' | 'baja' | 'track' {
   return 'aero'
 }
 
-type Jets = Pick<ThrusterOut, 'pitch' | 'roll' | 'yaw' | 'boost' | 'belly' | 'retro'>
 const CYBER_THRUSTER_FITTINGS: PlumeFittings = {
   nozzles: CYBER_THRUSTER_SPEC.rear, ports: CYBER_THRUSTER_SPEC.lift,
 }
-const IDLE_JETS: Jets = { pitch: 0, roll: 0, yaw: 0, belly: 0, boost: 0, retro: 0 }
-const BUMPER_PORTS = [...CYBER_THRUSTER_SPEC.yaw, ...CYBER_THRUSTER_SPEC.retro]
 const BUMPER_FITTING: PlumeFittings = { nozzles: [{ x: 0, y: 0, z: 0, r: 0.065 }], ports: [] }
-const BUMPER_SHAPE: PlumeShape = { main: 19, port: 0, ports: 'cone' }
+const BUMPER_SHAPE: PlumeShape = { main: 19, port: 0, ports: 'cone', waterOnly: true }
 let bumperGeometry: T.BufferGeometry | undefined
-const CYBER_THRUSTER_SHAPE: PlumeShape = { main: 9.2, port: 8.2, ports: 'cone' }
+const CYBER_THRUSTER_SHAPE: PlumeShape = { main: 9.2, port: 8.2, ports: 'cone', waterOnly: true }
 const CYBER_COLD_GAS_LOOK: ThrusterLook = {
   hue: 196, length: 1.05, brightness: 1.35, heat: 0.72,
   diamonds: 5.5, pinch: 0.38, sheath: 0.35, flicker: 1.4,
@@ -363,6 +360,7 @@ export class CyberSkin implements BuggySkin {
   private readonly shape: CyberShape
   private readonly wheelRadius: number
   private plume: JetPlume | null = null
+  private gas?: ColdGas
   /** Wishbones, subframe cradle, coilovers, knuckles, tie-rods and half shafts (all configs including Tracks, #1269). */
   private linkages: CyberLinkages | null = null
   /** Live suspension linkages handle, exposed for geometric invariant tests. */
@@ -421,11 +419,13 @@ export class CyberSkin implements BuggySkin {
       plume.setLevels(0, 0, 0, 0, 0.6, 0.6)
       this.object.add(plume.mesh)
       this.plume = plume
-      this.coveredExtraMeshes.push(plume.mesh, plume.beyond)
+      this.gas = new ColdGas()
+      this.object.add(this.gas.mesh)
+      this.coveredExtraMeshes.push(plume.mesh, plume.beyond, this.gas.mesh)
 
       bumperGeometry ??= createPlumeGeometry(BUMPER_FITTING, BUMPER_SHAPE)
       shareable.add(bumperGeometry)
-      for (const port of BUMPER_PORTS) {
+      for (const port of bumperPorts) {
         const jet = new JetPlume(BUMPER_FITTING, bumperGeometry, BUMPER_SHAPE)
         jet.mesh.name = port.dir[0] ? 'cyber-yaw' : 'cyber-retro'
         jet.mesh.position.set(port.x, port.y, port.z)
@@ -911,12 +911,14 @@ export class CyberSkin implements BuggySkin {
     if (typeof window === 'undefined') return
     const plumeMesh = this.plume?.mesh
     if (plumeMesh) plumeMesh.removeFromParent()
+    this.gas?.mesh.removeFromParent()
     for (const jet of this.bumperPlumes) jet.mesh.removeFromParent()
     try {
       // The merged bodies' shared palette shader (sharedPlain.ts), as the jet's and the hover's.
       this.detach = applySharedPlainShowroom(this.object)
     } finally {
       if (plumeMesh) this.object.add(plumeMesh)
+      if (this.gas) this.object.add(this.gas.mesh)
       for (const jet of this.bumperPlumes) this.object.add(jet.mesh)
     }
   }
@@ -1139,30 +1141,7 @@ export class CyberSkin implements BuggySkin {
   }
 
   setThrusters(jets: Jets | null, dt: number, water?: PlumeWater): void {
-    const plume = this.plume
-    if (!plume) return
-    const { pitch, roll, yaw, belly, boost, retro } = jets ?? IDLE_JETS
-    // Positive torque about X lifts the nose, positive Z lifts the right side.
-    // The four existing per-port uniforms control both cone length and light.
-    const attitude = Math.max(Math.abs(pitch), Math.abs(roll))
-    const base = Math.max(belly, attitude * 0.78)
-    const gain = belly ? 0.75 : 1
-    const frontLeft = (pitch - roll) * gain, frontRight = (pitch + roll) * gain
-    // A zero-strength exhaust still submits both water halves and extends
-    // the Lab bounds below the tires. Keep it out of the idle draw entirely.
-    plume.mesh.visible = boost > 0 || base > 0
-    plume.setPortPush(frontLeft, frontRight, -frontRight, -frontLeft, true)
-    plume.setLevels(boost * 1.85, boost * 1.6, base * 1.65, base * 1.65, 0.95, 0.95)
-    if (water) plume.setWater(water, dt)
-    for (let i = 0; i < this.bumperPlumes.length; i++) {
-      const jet = this.bumperPlumes[i], port = BUMPER_PORTS[i]
-      // For left yaw, exhaust to the right at the front and left at the rear.
-      const power = port.dir[0] ? yaw * Math.sign(port.dir[0] * port.z) : retro
-      if (!(power > 0) && !jet.mesh.visible) continue
-      jet.mesh.visible = power > 0
-      jet.setLevels(power * 1.4, power * 1.85, 0, 0)
-      jet.setWater(water, dt)
-    }
+    if (this.plume) this.gas?.update(jets, dt, water, this.plume, this.bumperPlumes)
   }
 
   drawCoveredParts(draw: () => void): void {
@@ -1170,6 +1149,10 @@ export class CyberSkin implements BuggySkin {
     this.body.visible = true; this.lod1.visible = true; this.lod2.visible = true; this.wheelsGroup.visible = true
     const plume = this.plume
     const previous = plume?.levels
+    const gas = this.gas?.mesh
+    const gasCount = gas?.geometry.instanceCount ?? 0
+    const gasVisible = gas?.visible
+    if (gas) { gas.visible = true; gas.geometry.instanceCount = Math.max(1, gasCount) }
     const wasFiring = plume?.mesh.visible
     if (plume) plume.mesh.visible = true
     const active = this.bumperPlumes.map(jet => jet.mesh.visible)
@@ -1189,6 +1172,7 @@ export class CyberSkin implements BuggySkin {
     } finally {
       detachSolar?.()
       if (tempSolar) this.solar.setEnabled(false)
+      if (gas) { gas.visible = !!gasVisible; gas.geometry.instanceCount = gasCount }
       this.bumperPlumes.forEach((jet, i) => { jet.mesh.visible = active[i] })
       if (plume && previous) {
         plume.mesh.visible = !!wasFiring
@@ -1205,6 +1189,7 @@ export class CyberSkin implements BuggySkin {
     this.clearGeometry()
     for (const jet of this.bumperPlumes) jet.dispose()
     this.bumperPlumes.length = 0
+    this.gas?.dispose()
     this.plume?.dispose()
     this.plume = null
     this.solar.dispose()

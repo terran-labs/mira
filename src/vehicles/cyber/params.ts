@@ -178,3 +178,8 @@ export const cyberWrapTint = defineParam({
   id: 'cyber.wrapTint', label: 'Stainless wrap tint', group: 'Cyber', scope: 'client',
   default: 0.32, min: 0, max: 1, step: 0.05,
 })
+
+export const cyberVapor = defineParam<number>({
+  id: 'cyber.vapor', label: 'Cold gas wisp budget', group: 'Cyber', scope: 'client',
+  default: 32, min: 0, max: 64, step: 1,
+})
