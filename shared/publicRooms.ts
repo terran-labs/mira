@@ -16,7 +16,7 @@ export const PUBLIC_ROOM_PAGE_SIZE = 24
 export const PUBLIC_ROOM_TTL_MS = 45_000
 export const PUBLIC_ROOM_AVAILABILITY_TTL_MS = 30_000
 
-/** Public rooms stay on the same planet through brief disconnects. */
+/** Empty public rooms keep customized settings and held seats through brief disconnects before returning to daily defaults. */
 export const PUBLIC_EMPTY_MS = 15_000
 
 export interface PublicPlanetSeeds {

@@ -1,4 +1,5 @@
-import { canonicalNameSeed, canonicalSeed, publicRecipeOf } from '../shared/publicWorldIdentity'
+import { publicRecipeOf, publicRoomSlot } from '../shared/publicWorldIdentity'
+import { dailyPublicPlanetFor } from '../shared/dailyPublicNames'
 import { cleanRecipeId, BIOME_NAMES, RECIPE_IDS, type RecipeId } from '../shared/recipes'
 import type { ResolvedVanityAlias } from '../shared/vanityAliases'
 import { WELCOME_SHOTS } from '../src/ui/welcome/shots.generated'
@@ -7,13 +8,17 @@ import { worldName } from '../src/world/worldName'
 export interface PreviewWorld { recipe: RecipeId; name: string }
 
 /** The room may be empty. An invite carries the same world code the client decodes. */
-export function linkedWorld(url: URL): PreviewWorld | null {
+export function linkedWorld(url: URL, now = Date.now()): PreviewWorld | null {
   const rawWorld = url.searchParams.get('world')?.trim() ?? ''
   if (rawWorld.length > 4096) return null
   const code = /^([a-z]+)\.(\d+)(?:~(.*))?$/.exec(rawWorld)
   const recipe = cleanRecipeId(code?.[1] ?? url.searchParams.get('planet') ?? publicRecipeOf(url.searchParams.get('room')))
   if (!recipe) return null
-  if (!code && !url.searchParams.has('seed')) return { recipe, name: worldName(canonicalNameSeed(recipe), canonicalSeed(recipe)) }
+  if (!code && !url.searchParams.has('seed')) {
+    const slot = publicRoomSlot(url.searchParams.get('room')) ?? 1
+    const daily = dailyPublicPlanetFor(recipe, now, slot)
+    return { recipe, name: worldName(daily.nameSeed, daily.seed) }
+  }
   const seed = Math.max(1, Math.min(999999, Math.round(Number(code?.[2] ?? url.searchParams.get('seed')))))
   if (!Number.isFinite(seed)) return null
   const overrides = new URLSearchParams((code?.[3] ?? '').replaceAll(',', '&'))

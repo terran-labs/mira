@@ -1,5 +1,6 @@
 import type { RecipeId } from '../../../shared/recipes'
 import { publicRoomId, type PublicRoomSummary, type PublicRoomAvailability, type PublicRoomPage, type PublicRoomRow } from '../../../shared/publicRooms'
+import { utcDayKey } from '../../../shared/publicWorldIdentity'
 import { publicRoomFor } from '../../core/publicWorlds'
 import { publicSeat, type ArchSeats } from './archSeats'
 import { fetchPublicDirectory, fetchPublicRoomAvailability } from '../../ui/galaxy/publicDirectory'
@@ -12,6 +13,7 @@ export class ArchPreviews {
   private until = 0
   private near = false
   private recipe = ''
+  private day = ''
   private preferred: string | null = null
   private returnUntil = 0
 
@@ -25,9 +27,12 @@ export class ArchPreviews {
   ) {}
 
   select(recipe: string): void {
-    if (this.recipe !== recipe || Date.now() >= this.returnUntil) {
+    const now = Date.now()
+    const day = utcDayKey(now)
+    if (this.recipe !== recipe || now >= this.returnUntil || this.day !== day) {
       this.close()
       this.recipe = recipe
+      this.day = day
       const pick = this.seats.pick(publicRoomFor(recipe))
       this.preferred = pick.room
       this.returnUntil = pick.until
@@ -41,8 +46,7 @@ export class ArchPreviews {
     if (this.near === near) return
     this.near = near
     if (near) {
-      // A manually selected return seat can expire before the directory does.
-      // If both rooms emptied in the same 15 seconds, an unknown first planet can still differ at welcome.
+      // A manually selected return seat or UTC daily boundary can roll over before the directory does.
       this.select(this.recipe)
     }
   }

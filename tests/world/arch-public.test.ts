@@ -144,3 +144,34 @@ it('shows the public planet just left, refreshes on a later approach and ignores
   await answer(home)
   expect(shown.at(-1)).toBe(crossing)
 })
+
+it('keeps default World Arch previews on today\'s UTC daily planet past 15 s empty and rolls over at midnight UTC (#2063)', async () => {
+  vi.useFakeTimers()
+  const { dailyPublicPlanet, UTC_DAY_MS } = await import('../../shared/publicWorldIdentity')
+  const day1 = Date.UTC(2027, 0, 1, 23, 59, 0)
+  vi.setSystemTime(day1)
+  const expectedDay1 = dailyPublicPlanet('ice', day1)
+  const expectedDay2 = dailyPublicPlanet('ice', day1 + UTC_DAY_MS)
+  const previews = new PublicPreviews()
+  const seats = new ArchSeats(previews, () => null)
+  const shown: ArchDestination[] = []
+  const view = new ArchPreviews(seats, planet => shown.push(planet), async (): Promise<PublicRoomSummary> => ({
+    version: 1, generatedAt: Date.now(), ttlMs: PUBLIC_EMPTY_MS, byRecipe: [],
+  }))
+  view.select('ice')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(shown.at(-1)).toEqual({ recipe: 'ice', ...expectedDay1 })
+  // Leaving and waiting past PUBLIC_EMPTY_MS within the same UTC day keeps the exact same daily planet.
+  seats.remember('ice', 'public-ice', expectedDay1, 0)
+  vi.setSystemTime(day1 + PUBLIC_EMPTY_MS + 5_000)
+  view.approach(true)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(shown.at(-1)).toEqual({ recipe: 'ice', ...expectedDay1 })
+  // Crossing midnight UTC rolls empty World Arch previews to the new UTC day's daily planet.
+  view.approach(false)
+  vi.setSystemTime(Date.UTC(2027, 0, 2, 0, 0, 5))
+  view.approach(true)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(shown.at(-1)).toEqual({ recipe: 'ice', ...expectedDay2 })
+  view.close()
+})

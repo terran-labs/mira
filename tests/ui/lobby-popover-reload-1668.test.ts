@@ -17,6 +17,7 @@ import { LobbyAddress } from '../../src/ui/LobbyAddress'
 import { PlanetTooltip } from '../../src/ui/galaxy/PlanetTooltip'
 import { Shell } from '../../src/ui/Shell'
 import { BiomeBanner } from '../../src/ui/galaxy/BiomeBanner'
+import { worldName } from '../../src/world/worldName'
 import { exactPublicBase } from '../../shared/publicRooms'
 import { roomFromQuery } from '../../src/core/roomAddress'
 import { applyPlanet } from '../../src/world/planets'
@@ -269,7 +270,7 @@ describe('biome choices after Leave world (#1733)', () => {
     expect(b.location.href).toBe('https://beta.mira.cc/')
     expect(b.address.playURL().search).toBe('?gfx=2')
     for (const world of [alpine, tropic]) {
-      expect(shell.galaxyCaptionText(world)).toEqual({ name: world.label, biome: '' })
+      expect(shell.galaxyCaptionText(world)).toEqual({ name: worldName(world.nameSeed, world.seed), biome: world.label.toLowerCase() })
       shell.activateGalaxyWorld(world)
       expect(shell.biomeBanner.isDirectory).toBe(true)
       expect(shell.biomeBanner.selectedRecipe).toBe(world.recipe)
@@ -288,7 +289,7 @@ describe('biome choices after Leave world (#1733)', () => {
     applyPlanet('alpine', 42, { source: 'preset' })
     const href = 'https://beta.mira.cc/?room=party&world=alpine.42'
     const { shell, show, showDestination, tapWorld } = makeLobbyShell(href)
-    expect(shell.galaxyCaptionText(alpine)).toEqual({ name: 'Alpine', biome: '' })
+    expect(shell.galaxyCaptionText(alpine)).toEqual({ name: worldName(alpine.nameSeed, alpine.seed), biome: 'alpine' })
     shell.activateGalaxyWorld(alpine)
     expect(show).not.toHaveBeenCalled()
     expect(showDestination).toHaveBeenCalledOnce()

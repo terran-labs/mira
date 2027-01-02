@@ -616,3 +616,93 @@ test('workerd serves /spaceport short jump link cleanly with Open Graph metadata
     await mf.dispose()
   }
 })
+
+test('workerd keeps default public worlds on today\'s UTC daily seed past 15 s empty for sequential and concurrent visitors (#2063)', async () => {
+  const [workerOut, idOut] = await Promise.all([
+    build({
+      entryPoints: [`${root}server/worker.ts`],
+      bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false,
+      external: ['cloudflare:*'],
+      conditions: ['workerd', 'worker', 'browser'], logLevel: 'silent',
+    }),
+    build({
+      entryPoints: [`${root}shared/publicWorldIdentity.ts`],
+      bundle: true, format: 'esm', platform: 'node', target: 'es2022', write: false,
+      logLevel: 'silent',
+    }),
+  ])
+  const { dailyPublicPlanet, utcDayKey } = await import(`data:text/javascript;base64,${Buffer.from(idOut.outputFiles[0].text).toString('base64')}`)
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    modules: true,
+    script: workerOut.outputFiles[0].text,
+    compatibilityDate: '2026-11-01',
+    durableObjects: { ROOMS: 'RoomDO' },
+    bindings: { PUBLIC_OVERFLOW: 'runtime' },
+    serviceBindings: { ASSETS: () => new Response('asset') },
+  }))
+  const sockets = []
+  try {
+    const origin = await mf.ready
+    const join = (room, name, offeredSeed, offeredNameSeed) => {
+      const url = new URL('/ws', origin)
+      url.protocol = 'ws:'
+      url.searchParams.set('room', room)
+      const socket = new WebSocket(url)
+      sockets.push(socket)
+      return new Promise((resolve, reject) => {
+        const deadline = setTimeout(() => reject(new Error(`No welcome for ${name}`)), 5000)
+        socket.on('open', () => socket.send(JSON.stringify({
+          type: 'hello', v: 2, modes: 2, sparseWorld: true, largeWelcome: true, alpineRelief4: true, name,
+          params: { 'world.seed': offeredSeed, 'world.nameSeed': offeredNameSeed },
+        })))
+        socket.on('message', (data, binary) => {
+          if (binary) return
+          const msg = JSON.parse(data.toString())
+          if (msg.type === 'welcome') { clearTimeout(deadline); resolve({ socket, welcome: msg }) }
+        })
+        socket.on('error', err => { clearTimeout(deadline); reject(err) })
+        socket.on('close', code => { clearTimeout(deadline); reject(new Error(`Closed ${name}: ${code}`)) })
+      })
+    }
+
+    const startMs = Date.now()
+    const dayAtStart = utcDayKey(startMs)
+    const expectedDay1 = dailyPublicPlanet('alpine', startMs)
+
+    // Visitor 1 joins public-alpine offering an unrelated seed, modifies gravity, and leaves cleanly.
+    const first = await join('public-alpine', 'Pioneer', 12345, 67890)
+    assert.equal(first.welcome.params['world.seed'], expectedDay1.seed)
+    assert.equal(first.welcome.params['world.nameSeed'], expectedDay1.nameSeed)
+    first.socket.send(JSON.stringify({ type: 'param', id: 'world.gravity', value: 4 }))
+    await new Promise(resolve => setTimeout(resolve, 100))
+    first.socket.send(JSON.stringify({ type: 'leave' }))
+    first.socket.close()
+
+    // Wait past PUBLIC_EMPTY_MS (15 s) so the DO empty alarm fires and cleans up the room completely.
+    await new Promise(resolve => setTimeout(resolve, 16_500))
+    const status = await (await mf.dispatchFetch('http://localhost/status')).json()
+    assert.deepEqual(status, { rooms: 0, players: 0 })
+
+    // Visitor 2 arrives >15 s later offering a different seed; within the same UTC day it lands on the exact same daily seed.
+    const nowMs = Date.now()
+    const expectedNow = dailyPublicPlanet('alpine', nowMs)
+    const second = await join('public-alpine', 'Explorer', 54321, 98765)
+    assert.equal(second.welcome.params['world.seed'], expectedNow.seed)
+    assert.equal(second.welcome.params['world.nameSeed'], expectedNow.nameSeed)
+    if (utcDayKey(nowMs) === dayAtStart) {
+      assert.equal(second.welcome.params['world.seed'], first.welcome.params['world.seed'])
+      assert.equal(second.welcome.params['world.nameSeed'], first.welcome.params['world.nameSeed'])
+    }
+    // Custom gravity was reset when the room emptied, confirming cleanup ran while the daily planet persisted.
+    assert.notEqual(second.welcome.params['world.gravity'], 4)
+
+    // Visitor 3 joins concurrently and meets Visitor 2 on that exact same daily planet.
+    const third = await join('public-alpine', 'Companion', 11111, 22222)
+    assert.equal(third.welcome.params['world.seed'], second.welcome.params['world.seed'])
+    assert.equal(third.welcome.params['world.nameSeed'], second.welcome.params['world.nameSeed'])
+    assert.ok(third.welcome.players.some(p => p.id === second.welcome.id))
+  } finally {
+    for (const socket of sockets) socket.terminate()
+    await mf.dispose()
+  }
+})

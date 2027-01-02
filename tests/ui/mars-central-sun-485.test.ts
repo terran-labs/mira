@@ -10,7 +10,7 @@ import { lobbyOrbitPlanets, planetById } from '../../src/world/planetRecipes'
 import { planetCardById } from '../../src/world/planetFacts'
 import { applyStartWorld } from '../../src/core/startWorld'
 import { currentPlanet, currentWorldName } from '../../src/world/planets'
-import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld } from '../../src/core/publicWorlds'
+import { canonicalNameSeed, canonicalSeed, dailyPublicPlanetFor, joinRoom, namesItsOwnWorld } from '../../src/core/publicWorlds'
 import { DEFAULT_ROOM, roomFromQuery } from '../../src/core/roomAddress'
 import { worldGravity, worldNameSeed, worldSeed } from '../../shared/params'
 import { worldName } from '../../src/world/worldName'
@@ -87,7 +87,8 @@ describe('#698 / #1097 Rift (formerly Mars) as primary orbiting planet in the lo
 
   it('keeps Mars search, saved Mars/Badlands worlds, and ?planet=mars reload compatibility intact', () => {
     const registry = new RoomRegistry()
-    const properName = worldName(canonicalNameSeed('ares'), canonicalSeed('ares'))
+    const dailyAres = dailyPublicPlanetFor('ares', 1000, 1)
+    const properName = worldName(dailyAres.nameSeed, dailyAres.seed)
     for (const query of ['mars', 'rift', properName]) {
       const hits = registry.searchPublicWorlds(foldPublicSearch(query), 1000, 12)
       const riftHit = hits.find(hit => hit.room.room === 'public-ares')

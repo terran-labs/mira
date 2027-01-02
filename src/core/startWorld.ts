@@ -10,7 +10,8 @@
  * first player into an empty room and sends it to everyone after (server/room.ts hello).
  * So the fresh seed only matters when this tab is first in.
  */
-import { randomNameSeed, randomPublicPlanet } from '../../shared/publicWorldIdentity'
+import { publicRoomSlot, utcDayKey } from '../../shared/publicWorldIdentity'
+import { dailyPublicPlanetFor } from '../../shared/dailyPublicNames'
 import { params, VOLCANIC_SKIES, volcanicSkyRegime, worldGravity, worldNameSeed, worldSeed, type ParamValue } from '../../shared/params'
 import { terrainGridStep } from '../../shared/previewParams'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
@@ -108,14 +109,22 @@ export function applyStartWorld(
   }
   else if (direct) {
     // No explicit seed in the URL. It would make EntryWorld open a private parallel room.
-    applyPlanet(direct.planet, random(), { nameSeed: randomNameSeed(), source: 'preset' })
+    const daily = dailyPublicPlanetFor(direct.planet, Date.now(), 1)
+    applyPlanet(direct.planet, daily.seed, { nameSeed: daily.nameSeed, source: 'preset' })
   }
   else if (ordinaryAlpine && parsedSeed === null) {
-    applyPlanet('alpine', random(), { nameSeed: randomNameSeed(), source: 'preset' })
+    const daily = dailyPublicPlanetFor('alpine', Date.now(), 1)
+    applyPlanet('alpine', daily.seed, { nameSeed: daily.nameSeed, source: 'preset' })
   }
-  else if (query.has('planet')) applyPlanet(query.get('planet')!.trim().toLowerCase(), parsedSeed ?? random(), {
-    source: 'preset', ...(parsedSeed === null && !query.has('room') ? { nameSeed: randomNameSeed() } : {}),
-  })
+  else if (query.has('planet')) {
+    const requested = query.get('planet')!.trim().toLowerCase()
+    if (parsedSeed === null && !query.has('room') && planetById(requested)) {
+      const daily = dailyPublicPlanetFor(requested, Date.now(), 1)
+      applyPlanet(requested, daily.seed, { nameSeed: daily.nameSeed, source: 'preset' })
+    } else {
+      applyPlanet(requested, parsedSeed ?? random(), { source: 'preset' })
+    }
+  }
   else if (parsedSeed !== null) {
     params.set(worldSeed.def.id, parsedSeed, 'preset')
   }
@@ -151,12 +160,20 @@ export function applyStartWorld(
   }
   if (saved) source = 'resume'
   // A clean address names no planet. The saved room does.
-  // A brief reload offers the saved pair. An occupied room always has the final say.
+  // A brief reload offers the saved pair; otherwise default public rooms align on today's UTC daily planet (#2063).
   const exact = !linkedPreviewValues && !query.has('planet') && !query.has('seed') ? exactPublicRoom(asked) : null
   const recipe = publicRecipeOf(saved?.room ?? exact)
   if (recipe && !createdPublicRoom(saved?.room ?? exact)) {
-    const pair = saved && Date.now() - saved.savedAt < PUBLIC_EMPTY_MS
-      ? { seed: saved.seed, nameSeed: Number(saved.world['world.nameSeed'] ?? 0) } : randomPublicPlanet()
+    const now = Date.now()
+    const slot = publicRoomSlot(saved?.room ?? exact) ?? 1
+    const daily = dailyPublicPlanetFor(recipe, now, slot)
+    const savedNameSeed = Number(saved?.world['world.nameSeed'] ?? 0)
+    const keepSaved = Boolean(saved && (
+      (saved.seed === daily.seed && savedNameSeed === daily.nameSeed)
+      || (now - saved.savedAt < PUBLIC_EMPTY_MS && utcDayKey(saved.savedAt) === utcDayKey(now))
+      || (now - saved.savedAt < PUBLIC_EMPTY_MS && saved.seed > 0)
+    ))
+    const pair = keepSaved ? { seed: saved!.seed, nameSeed: savedNameSeed } : daily
     applyPlanet(recipe, pair.seed, {
       nameSeed: pair.nameSeed, source: 'preset', resetWorld: !!saved && saved.seed !== pair.seed,
       // Whoever ran the room brings its hour back; a guest gets the room's with welcome.
