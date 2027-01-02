@@ -11,7 +11,8 @@ import { cyberSource } from '../../src/vehicles/cyber/cyberAsset'
 import { parseMeshoptGlb } from '../../src/vehicles/skins/meshoptGlb'
 import { LEVIATHAN_CARRY } from '../../src/vehicles/cyber/leviathanCarry'
 import {
-  BAJA_LIP, BAJA_ROCKER_X, bajaCrease, bajaPanelX, bajaRocker, CANTRAIL_WIDTH, cyberArches, deckEdge, doorSkinX, OFFROAD_GLASS_END, OFFROAD_PEAK, OFFROAD_TAIL, sideGlassX,
+  BAJA_CREASE, BAJA_LIP, bajaPanelX, bajaRocker, CANTRAIL_WIDTH, cyberArches, deckEdge, doorSkinX,
+  offroadNoseAt, OFFROAD_GLASS_END, OFFROAD_PEAK, OFFROAD_TAIL, sideGlassX,
 } from '../../src/vehicles/cyber/shape'
 import { belt, cowl, outer, roof } from '../../src/vehicles/cyber/variantPanels'
 import { loadCyberShape } from '../../src/vehicles/cyber/stockBase'
@@ -269,6 +270,18 @@ it.each([knobby, tracks, leviathan])('keeps the cabin, lights and gear aligned o
     // across the finished truck catches accidental widening by the 6x6 carry.
     const carry = config === leviathan ? LEVIATHAN_CARRY : new T.Matrix4()
     checkSideWindows(near, carry, spec.shape.ground)
+    // The light ends in a steel return at each wing. Cast from ahead
+    // to catch a missing end cap or an exposed strip of backing.
+    for (const side of [-1, 1]) {
+      for (const [x, role] of [[0.97, 'CyberHeadLamp'], [0.992, 'CyberSteel']] as const) {
+        const origin = new T.Vector3(side * x, roof(offroadNoseAt(x)) - 0.027, -5).applyMatrix4(carry)
+        origin.y -= spec.shape.ground
+        const [hit] = new T.Raycaster(origin, new T.Vector3(0, 0, 1)).intersectObject(near, true)
+        const mesh = hit.object as T.Mesh<T.BufferGeometry, T.Material>
+        const id = mesh.geometry.attributes.surfaceId?.getX(hit.face!.a)
+        expect(mergedSurfaces.get(mesh.material)?.[id] ?? mesh.material).toBe(skin.mapGlbMaterial(role))
+      }
+    }
     if (config === knobby) {
       for (const s of [-1, 1]) {
         const section = (y: number, z: number) => {
@@ -276,13 +289,18 @@ it.each([knobby, tracks, leviathan])('keeps the cabin, lights and gear aligned o
           const [hit] = new T.Raycaster(from, new T.Vector3(-s, 0, 0)).intersectObject(near, true)
           return hit.point.x * s
         }
-        for (const y of [-0.42, 0.76]) {
-          const shoulder = bajaCrease(y), foot = bajaRocker(y) + 0.024
+        // The widest fold is level even as the window sill drops.
+        for (const y of [-0.8, -0.42, 0.76, 1.1]) {
+          const shoulder = BAJA_CREASE, foot = bajaRocker(y) + 0.024
+          const widest = section(y, shoulder)
+          expect(widest).toBeGreaterThan(section(y, shoulder + 0.012))
+          expect(widest).toBeGreaterThan(section(y, shoulder - 0.012))
           for (const z of [belt(y) + 0.028, belt(y) - 0.028, shoulder + 0.01]) {
             expect(section(y, z)).toBeCloseTo(sideGlassX(y, z), 5)
           }
           expect(section(y, foot)).toBeCloseTo(bajaPanelX(y, foot), 5)
-          expect(section(y, foot)).toBeLessThan(section(y, shoulder))
+          expect(section(y, foot)).toBeLessThan(widest)
+          expect(widest).toBeLessThan(BAJA_LIP)
         }
         for (const wheel of spec.wheels.filter(w => w.side === s)) {
           const crown = section(wheel.axle * spec.chassis.wheel.z, 1.046)
@@ -292,7 +310,6 @@ it.each([knobby, tracks, leviathan])('keeps the cabin, lights and gear aligned o
         // The arch turns into the end cap at the width of the nose.
         expect(section(2.53, 0.63)).toBeCloseTo(section(2.55, 0.72), 2)
       }
-      expect(BAJA_LIP).toBeGreaterThan(BAJA_ROCKER_X)
     }
     for (const y of [OFFROAD_PEAK - 0.2, OFFROAD_GLASS_END + 0.04, OFFROAD_GLASS_END - 0.04, -OFFROAD_TAIL + 0.25]) {
       for (const s of [-1, 1]) {

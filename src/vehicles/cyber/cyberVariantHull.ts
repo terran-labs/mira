@@ -3,7 +3,6 @@ import { StockParts, type Point } from '../omega/stockGeometry'
 import { CYBER_CONFIG } from './params'
 import {
   BAJA_LIP,
-  BAJA_ROCKER_X,
   BAJA_TUB_X,
   bajaPanelX,
   bajaRocker,
@@ -200,11 +199,6 @@ function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
         ]),
         0
       )
-      const [a, z] = path[2],
-        [b] = path[3]
-      for (const y of [a + 0.035, b - 0.035]) {
-        kit.box('CyberRotor', [0.005, 0.015, 0.015], [s * (lip + 0.001), y, z + 0.034], 0, [Math.PI / 4, 0, 0], 0)
-      }
     }
     const a = rear.at(-1)![0],
       b = front[0][0]
@@ -310,10 +304,10 @@ function distant(f: Frame) {
       bajaArch(p, f.arch[0], s, true, 2)
       bajaArch(p, f.arch[1], s, false, 2)
     }
-    p.rings(trim, [f.arch[1].at(-1)![0], f.arch[0][0][0]].map(y => [
-      [-BAJA_ROCKER_X, y, bajaRocker(y)], [-1.11, y, 0.392],
-      [1.11, y, 0.392], [BAJA_ROCKER_X, y, bajaRocker(y)],
-    ]), 0)
+    p.rings(trim, [f.arch[1].at(-1)![0], f.arch[0][0][0]].map((y): Point[] => {
+      const z = bajaRocker(y), x = bajaPanelX(y, z)
+      return [[-x, y, z], [-1.11, y, 0.392], [1.11, y, 0.392], [x, y, z]]
+    }), 0)
   } else {
     sheet(
       p,

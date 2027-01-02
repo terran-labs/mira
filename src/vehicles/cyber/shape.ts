@@ -152,15 +152,15 @@ export const BAJA_LIP = OFFROAD_SHAPE.hub.x + BAJA_WHEEL_OUTSET + CYBER_BAJA_TYR
 // At 42 degrees of lock the tread shoulder sweeps inward to x = 0.47 m.
 // Seat the pan, wheel tubs and suspension on the same return.
 export const BAJA_TUB_X = 0.44
-// Carry the window angle through the upper half of the door. The lower
-// sheet folds back in, leaving the full track width to the four arches.
-export const BAJA_ROCKER_X = 1.086
-export const bajaCrease = (y: number) => beltHeight(y) - 0.337
+// The belt falls toward the nose, but the fold between the two steel
+// sheets stays level. Keep the lower face planar too, angled inward to
+// a 1.086 m half-width at the middle of the sill.
+export const BAJA_CREASE = 0.89
 export const bajaRocker = (y: number) => beltHeight(y) - 0.725
+const lowerSlope = (sideGlassX(0, BAJA_CREASE) - 1.086) / (BAJA_CREASE - bajaRocker(0))
 export function bajaPanelX(y: number, z: number) {
-  const fold = bajaCrease(y)
-  const width = z >= fold ? sideGlassX(y, z)
-    : BAJA_ROCKER_X + (sideGlassX(y, fold) - BAJA_ROCKER_X) * (z - bajaRocker(y)) / (fold - bajaRocker(y))
+  const width = z >= BAJA_CREASE ? sideGlassX(y, z)
+    : sideGlassX(y, BAJA_CREASE) + lowerSlope * (z - BAJA_CREASE)
   // Both corners return to the stock width at the ends of the light bars.
   return 1 + (width - 1) * Math.max(0, Math.min(1, (2.525 - y) / 0.266, (y + OFFROAD_TAIL - 0.012) / 0.268))
 }
@@ -170,7 +170,7 @@ export function bajaPanelX(y: number, z: number) {
 const bumperZ = OFFROAD_TAIL - 0.24
 const rearCrown = 2.1
 const doorStation = (station: Station): Station => ({
-  ...station, belt: [bajaPanelX(-station.z, bajaCrease(-station.z)), bajaCrease(-station.z)],
+  ...station, belt: [bajaPanelX(-station.z, BAJA_CREASE), BAJA_CREASE],
 })
 const BAJA_SHAPE: CyberShape = {
   ...OFFROAD_SHAPE,
