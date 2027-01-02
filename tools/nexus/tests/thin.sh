@@ -3,7 +3,7 @@
 # needs loses nothing (nexus-tidy.py, nexus_keep.py, `add --needs`, #1066). What goes here is gone for good, so each reason to stay whole has a case.
 # In a throwaway home folder. "Large" is 200 kB here and "old" is three seconds.
 . "$(dirname "$0")/own-folder.sh"
-NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(mktemp -d)" || exit 1; H="$(cd "$H" && pwd -P)"; REAL_HOME="$HOME"
+NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(mktemp -d)" || exit 1; REAL_HOME="$HOME"
 export HOME="$H" COPYFILE_DISABLE=1 NEXUS_NIGHT=off NEXUS_TIDY_BIG=200000 NEXUS_TIDY_THIN_S=3; unset NEXUS_TIDY_S NEXUS_QUEUE_JOB
 Q="$H/mira-queue"; R="$Q/results"; W="$Q/waiting"; mkdir -p "$W" "$Q/running" "$Q/done" "$R" "$H/mira-out" "$H/lists"
 quiet() { grep -v -i 'safe-chain\|npm install'; }
@@ -182,12 +182,15 @@ def thinned(*a):
     was(*a)
 
 
-t.thinned = thinned
+t.thinned, t.THIN_AT_ONCE = thinned, 5
 sys.argv = ['nexus-tidy.py', '--all']
 t.main()
 PY
 RC=$?; ok 'a run that is cut off at the seventh has put five in place, measured our home folder and remembers which have no picture' '[ "$RC" = 9 ] && [ "$(thin_ones)" = $((WAS + 5)) ] && [ -e "$Q/space.json" ] && grep -q "$bare.tgz" "$Q/tidy-bare.json"'
 NEXUS_TIDY_THIN_FOR_S=0.000001 tidy > "$H/budget.txt"; ok 'one whose time is up ends with what it has begun' '[ "$(thin_ones)" = $((WAS + 6)) ] && grep -q "their turn comes with the next run" "$H/budget.txt"'
 tidy > "$H/rest.txt"; ok 'and the next one does the rest, with nothing left lying about' '! ls "$R" | grep -q "^${P}2.*tgz" && ! grep -q "their turn" "$H/rest.txt" && [ -z "$(ls -A "$R" | grep "^\..*thin")" ]'
-export HOME="$REAL_HOME"; chflags -R nouchg "${H:?}"
-if [ "$F" = 0 ]; then rm -rf "${H:?}"; echo "THIN TEST PASS $T/$T"; else echo "THIN TEST FAIL $((T - F))/$T"; exit 1; fi
+# After the longer time every other large file goes too, but never a bundle of commits, by its name or by how it begins.
+X=${P}40-capture-aaaaaaaa1; made $X f-40; for f in raw.dat work.bundle; do head -c 200000 /dev/urandom > "$H/w/out/$f"; done; { echo '# v2 git bundle'; cat "$H/w/out/raw.dat"; } > "$H/w/out/any.dat"; tar -C "$H/w" -czf "$(at $X)" log.txt out; sleep 4
+NEXUS_TIDY_HEAVY=100000 NEXUS_TIDY_SMALL_THIN_S=3 tidy > "$H/heavy.txt"; ok 'later what is large goes as well, but no bundle of commits' 'thin $X && [ "$(tar -tzf "$(rest $X)" | grep -c "raw.dat\|a.png")" = 0 ] && [ "$(tar -tzf "$(rest $X)" | grep -c "work.bundle\|any.dat")" = 2 ]'
+export HOME="$REAL_HOME"; chflags -R nouchg "${H:?}/"
+if [ "$F" = 0 ]; then rm -rf "${H:?}"; echo "THIN TEST PASS $T/$T"; else echo "THIN TEST FAIL $((T - F))/$T"; tail -n 20 "$H/killed.txt" "$H/budget.txt" "$H/rest.txt" | cut -c1-600; exit 1; fi
