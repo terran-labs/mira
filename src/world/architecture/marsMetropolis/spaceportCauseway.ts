@@ -100,6 +100,7 @@ export function planSpaceportCauseway(
   const startY = raw[0].groundY + 0.08
   const endY = site.origin.y + 0.05
   const ys = new Float64Array(raw.length)
+  const maxGrounds = new Float64Array(raw.length)
 
   for (let i = 0; i < raw.length; i++) {
     const { x, z, groundY, u } = raw[i]
@@ -115,6 +116,7 @@ export function planSpaceportCauseway(
       ground.heightAt(x + nx * CAUSEWAY_HALF_WIDTH, z + nz * CAUSEWAY_HALF_WIDTH),
       ground.heightAt(x - nx * CAUSEWAY_HALF_WIDTH, z - nz * CAUSEWAY_HALF_WIDTH),
     )
+    maxGrounds[i] = maxGround
     const archLift = Math.sin(u * Math.PI) * Math.min(18, span * 0.032)
     const envelope = Math.sin(u * Math.PI)
     const minClear = envelope > 0.08 ? maxGround + 1.4 + 4.0 * envelope : maxGround + 0.08
@@ -135,7 +137,7 @@ export function planSpaceportCauseway(
     }
     for (let i = 1; i < raw.length - 1; i++) {
       const avg = (ys[i - 1] + ys[i] * 2 + ys[i + 1]) * 0.25
-      if (avg >= raw[i].groundY + 0.8) ys[i] = avg
+      if (avg >= maxGrounds[i] + 0.8) ys[i] = avg
     }
   }
   // Pin endpoints seamlessly to ground and Spaceport apron datum.
@@ -232,6 +234,26 @@ export function buildSpaceportCausewayGeometry(
     target.push(base, base + 1, base + 2, base, base + 2, base + 3)
   }
 
+  // Precompute which viaduct segments overlap a Launch-Viewing Terrace opening on each side
+  // so guard rails (visual + Rapier collider) open cleanly for vehicles to drive onto the terrace.
+  const arcS = new Float64Array(stations.length)
+  for (let i = 1; i < stations.length; i++) {
+    arcS[i] = arcS[i - 1] + Math.hypot(stations[i].x - stations[i - 1].x, stations[i].z - stations[i - 1].z)
+  }
+  const openLeft = new Set<number>()
+  const openRight = new Set<number>()
+  const terraceHalfL = CAUSEWAY_TERRACE_LENGTH * 0.5
+  for (let t = 0; t < terraceIndices.length; t++) {
+    const centerS = arcS[terraceIndices[t]]
+    const outSide = t % 2 === 0 ? 1 : -1
+    const target = outSide > 0 ? openRight : openLeft
+    for (let i = 0; i < stations.length - 1; i++) {
+      if (arcS[i + 1] > centerS - terraceHalfL && arcS[i] < centerS + terraceHalfL) {
+        target.add(i)
+      }
+    }
+  }
+
   // 1. Continuous elevated viaduct road deck, soffit, and illuminated low side parapets.
   for (let i = 0; i < stations.length - 1; i++) {
     const a = stations[i], b = stations[i + 1]
@@ -260,9 +282,14 @@ export function buildSpaceportCausewayGeometry(
     m.face('rib', al, bl, blu, alu)
     m.face('rib', ar, aru, bru, br)
 
-    // Low side guard rails (0.6 m high; both inner and outer faces visible with FrontSide material).
+    // Low side guard rails (0.6 m high; skip the terrace-side rail at Launch-Viewing Terraces so vehicles drive straight on).
     const railH = i === 0 || i === stations.length - 2 ? 0.22 : 0.6
-    for (const [p0, p1] of [[al, bl], [br, ar]] as const) {
+    const railSides: readonly (readonly [[number, number, number], [number, number, number], boolean])[] = [
+      [al, bl, openLeft.has(i)],
+      [br, ar, openRight.has(i)],
+    ]
+    for (const [p0, p1, open] of railSides) {
+      if (open) continue
       const u0: [number, number, number] = [p0[0], p0[1] + railH, p0[2]]
       const u1: [number, number, number] = [p1[0], p1[1] + railH, p1[2]]
       const top0: [number, number, number] = [p0[0], p0[1] + railH + 0.14, p0[2]]

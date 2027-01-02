@@ -339,12 +339,23 @@ describe('Mars Spaceport Grounding, Elevators, Retractable CAA & HLS Flank Lift 
       expect(hitDeck).not.toBeNull()
       expect(hitDeck!.timeOfImpact).toBeCloseTo(1.5, 2)
 
-      const tStation = plan.stations[plan.terraceIndices[0]]
-      const tx = tStation.x + tStation.rx * (CAUSEWAY_HALF_WIDTH + 6)
-      const tz = tStation.z + tStation.rz * (CAUSEWAY_HALF_WIDTH + 6)
-      const hitTerrace = world.castRay(new RAPIER.Ray({ x: tx, y: tStation.y + 1.5, z: tz }, { x: 0, y: -1, z: 0 }), 3, true)
-      expect(hitTerrace).not.toBeNull()
-      expect(hitTerrace!.timeOfImpact).toBeCloseTo(1.5, 2)
+      for (let t = 0; t < plan.terraceIndices.length; t++) {
+        const tStation = plan.stations[plan.terraceIndices[t]]
+        const outSide = t % 2 === 0 ? 1 : -1
+        const tx = tStation.x + tStation.rx * outSide * (CAUSEWAY_HALF_WIDTH + 6)
+        const tz = tStation.z + tStation.rz * outSide * (CAUSEWAY_HALF_WIDTH + 6)
+        const hitTerrace = world.castRay(new RAPIER.Ray({ x: tx, y: tStation.y + 1.5, z: tz }, { x: 0, y: -1, z: 0 }), 3, true)
+        expect(hitTerrace).not.toBeNull()
+        expect(hitTerrace!.timeOfImpact).toBeCloseTo(1.5, 2)
+
+        // Confirm the viaduct guard rail opens cleanly on the terrace side so vehicles can drive straight onto both terraces.
+        const entryRay = new RAPIER.Ray(
+          { x: tStation.x, y: tStation.y + 0.35, z: tStation.z },
+          { x: tStation.rx * outSide, y: 0, z: tStation.rz * outSide },
+        )
+        const blocked = world.castRay(entryRay, CAUSEWAY_HALF_WIDTH + 6, true)
+        expect(blocked).toBeNull()
+      }
     } finally {
       runtime.dispose()
       expect(world.colliders.len()).toBe(0)

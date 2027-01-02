@@ -166,11 +166,20 @@ function elevatorShaft(m: Metalwork, detail: Detail, inboardSign: number, skirtY
   m.box('iron', [vestMidX, CAA_DECK_Y - .45, vestZ], [vestW, .9, 3.7])
   if (!far) {
     m.box('satin', [vestMidX, CAA_DECK_Y - .02, vestZ], [vestW - .3, .06, 3.4])
-    m.box('warm', [vestMidX, CAA_DECK_Y + .52, vestZ + 1.75], [vestW, .14, .14])
-    m.box('frame', [vestMidX, CAA_DECK_Y + .25, vestZ + 1.78], [vestW, .65, .22])
+    // Leave the CAA swing-arm boarding entry (around inboardSign * CAA_HINGE_X, width CAA_WIDTH) open;
+    // rail only the outer elevator overlook side along +Z so vehicles drive smoothly onto the CAA bridge.
+    const railMinX = inboardSign > 0 ? CAA_HINGE_X + CAA_WIDTH * .5 + .2 : vestMinX
+    const railMaxX = inboardSign > 0 ? vestMaxX : -(CAA_HINGE_X + CAA_WIDTH * .5 + .2)
+    const railW = railMaxX - railMinX
+    if (railW > .4) {
+      const railMidX = (railMinX + railMaxX) * .5
+      m.box('warm', [railMidX, CAA_DECK_Y + .52, vestZ + 1.75], [railW, .14, .14])
+      m.box('frame', [railMidX, CAA_DECK_Y + .25, vestZ + 1.78], [railW, .65, .22])
+    }
   }
-  // Ground elevator pit concrete apron pad buried to footY (top flush at y = 0).
-  m.box('stone', [cx, (footY - .04) * .5, cz], [hw * 2 + 1.8, -footY + .04, hl * 2 + 2.4])
+  // Ground elevator pit concrete pad buried to footY (top offset at y = -0.025 m to prevent Z-fighting with blast apron at y = 0).
+  const pitTopY = -.025
+  m.box('stone', [cx, (footY + pitTopY) * .5, cz], [hw * 2 + 1.8, pitTopY - footY, hl * 2 + 2.4])
 }
 
 function hoist(m: Metalwork, detail: Detail, s: number) {
