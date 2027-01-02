@@ -1,3 +1,4 @@
+import { climb, footOfClimb } from './climb'
 import { cairnPiece } from './stones'
 import { sunSpatialScale } from '../../../../../shared/params'
 import { CREATURE_SOUND_CLATTER, CREATURE_SOUND_GIGGLE } from '../../../creatureSounds'
@@ -457,7 +458,7 @@ function hammock(s:Schedule,i:number,seconds:number,light:ReturnType<typeof ligh
   if (elapsed>=waking) return
   const clock=elapsed-(bed.upper ? 7 : 0)-(i>=2 ? 1 : 0)
   const stretch=morning ? within(clock,0,4,1.6) : 0
-  const leave=ease((clock-4)/1.8)
+  const leave=ease((clock-4)/1.25)
   const load=1-leave
   weights[i]=load
   const centre=sit(bed.u,bed.v,bed.heading)
@@ -471,25 +472,13 @@ function hammock(s:Schedule,i:number,seconds:number,light:ReturnType<typeof ligh
   if (clock<=4) return centre
   const anchor=seconds+(morning ? 1 : -1)*(waking-elapsed)
   const rest=from??s.rest(anchor,i)
-  const first=bed.way[0]
-  const approach=sit(first.u,first.v,bed.heading)
+  const approach=footOfClimb(bed)
   if (clock>=10) {
     const m=morning ? walk(approach,rest,clock-10,4) : walk(rest,approach,14-clock,4)
     return {...m,rest:ease((clock-13)/1)}
   }
-  const last=bed.way.length-1
-  const f=last*ease((10-clock)/6), index=Math.min(last-1,Math.floor(f))
-  const a=bed.way[index], b=bed.way[index+1], k=f-index
-  const hold=within(clock,4.6,10,1.4)
-  const heading=bed.heading+angleDiff(Math.PI-bed.heading)*hold
-  const m=sit(a.u+(b.u-a.u)*k,a.v+(b.v-a.v)*k,heading)
-  m.h=a.h+(b.h-a.h)*k-load*(bed.sag-.009)
-  m.curl=centre.curl
+  const m=climb(bed,10-clock,s.pack[i].coat.size,load)
   m.bed=i
-  m.rest=load
-  m.stage='climb'
-  m.climb=hold
-  m.speed=.54*within(clock,4,10,.9)
   return m
 }
 

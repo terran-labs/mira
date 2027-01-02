@@ -1,3 +1,4 @@
+import type { Grips } from './climb'
 import type { Ground } from '../../worldFauna/sculpt'
 import type { SlabPlan } from './slabPlan'
 import { circuit, world, type Site } from './habitat'
@@ -28,7 +29,7 @@ export function track(metres: number) {
 
 export function newPose() {
   return { x:0,y:0,z:0, yaw:0,slopeX:0,slopeZ:0, wet:false,palmGround:undefined as Ground|undefined,phase:0,restPhase:0,run:0,
-    rise:0,lean:0,pitch:0,bob:0,blink:1,tilt:0,glance:0,joy:0,speed:0,beat:-1, onStone:false,rest:0,stretch:0,scan:0,press:0,curl:0,flick:0,peek:0,climb:0,bed:0 }
+    rise:0,lean:0,pitch:0,bob:0,blink:1,tilt:0,glance:0,joy:0,speed:0,beat:-1, onStone:false,rest:0,stretch:0,scan:0,press:0,curl:0,flick:0,peek:0,climb:0,bed:0,grips:undefined as Grips|undefined }
 }
 export type Pose = ReturnType<typeof newPose>
 export interface Move {
@@ -36,7 +37,7 @@ export interface Move {
   lean?:number; joy:number; tilt:number; nod:number; look:number
   /** The speed its legs show, where that may not change as suddenly as its own. */
   pace?:number
-  h?:number; bed?:number; welcome?:number
+  h?:number; bed?:number; welcome?:number; grips?:Grips
   stage?:'sleep'|'climb'|'lie'|'stretch'|'look'|'push'|'walk'|'run'|'shake'|'cool'|'play'|'fetch'
   rest?:number; stretch?:number; scan?:number; press?:number; curl?:number; flick?:number; peek?:number; climb?:number
   /** Seconds its stride is behind the clock, for the ground its legs showed and it did not cover. */
@@ -93,6 +94,7 @@ export function stand(p:Pose, site:Site, move:Move, t:number, ground:Ground, wat
   p.flick=move.flick??0
   p.peek=move.peek??0
   p.climb=move.climb??0
+  p.grips=move.grips
   p.yaw=-heading
   p.speed=move.speed
   p.wet=!p.onStone && h<=w && move.speed>0
@@ -103,7 +105,7 @@ export function stand(p:Pose, site:Site, move:Move, t:number, ground:Ground, wat
     p.slopeX=k*grade*Math.cos(move.heading)
     p.slopeZ=-k*grade*Math.sin(move.heading)
   }
-  p.run=clamp(pace/4)
+  p.run=move.grips ? 0 : clamp(pace/4)
   p.joy=move.joy
   const beat=(t-(move.lag??0))*12
   p.phase=beat*Math.PI

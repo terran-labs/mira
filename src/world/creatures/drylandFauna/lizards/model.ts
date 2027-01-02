@@ -186,7 +186,7 @@ export function basilisk(root: T.Group, rider=false) {
     const up=ease(hold/.54), lean=Math.max(-1,Math.min(1,turn))
     const run=p.run*(1-ride),rise=p.rise+(1-p.rise)*up
     const crouch=grip*(1-up)*(1-ride)
-    const pitch=p.pitch+p.climb*1.22+(1.2-p.pitch)*up+(.89-p.pitch-.12*Math.abs(lean))*ride+.77*crouch+.29*seated
+    const pitch=p.grips ? p.pitch+(p.grips.angle-p.pitch)*p.climb : p.pitch+p.climb*1.22+(1.2-p.pitch)*up+(.89-p.pitch-.12*Math.abs(lean))*ride+.77*crouch+.29*seated
     const glance=p.glance+ride*(1.2-.19*lean)
     const swing = Math.sin(phase)*run
     hip.position.x=-4.6*curl
@@ -194,6 +194,7 @@ export function basilisk(root: T.Group, rider=false) {
     hip.position.y = .88*curl+(6+9*rise)+bob+run*1.13*Math.abs(swing)+ride*(9.3-2.9*Math.abs(lean))+1.9*crouch-8.1*seated
     // Let the belly take the weight. Keep the small breath in the
     // throat without lifting the back off the rock on every inhale.
+    if (p.grips) hip.position.y+=(6.7-hip.position.y)*p.climb
     hip.position.y+=(4.23-hip.position.y)*rest
     const scoop=up*(1-ease((hold-.47)/.25))
     hip.rotation.set(p.lean+.37*lean+.32*scoop+.2*crouch,.19*swing*(1-up)-.17*lean,pitch,handling ? 'YXZ' : 'YZX')
@@ -209,6 +210,10 @@ export function basilisk(root: T.Group, rider=false) {
     head.rotation.x+=.23*bend
     // At rest the wrists slip sideways and the chin drops between
     // them. A push-up opens the collar while both hands stay put.
+    if (p.grips) {
+      neck.rotation.z+=.39*pitch*p.climb
+      head.rotation.z+=.32*pitch*p.climb
+    }
     neck.rotation.z+=.23*p.scan+.16*p.stretch-.28*rest
     head.rotation.z+=.15*p.scan+.19*p.stretch-.058*rest
     chin.rotation.z=-.62*p.stretch
@@ -217,6 +222,10 @@ export function basilisk(root: T.Group, rider=false) {
     blink(Math.max(curl*(1-.84*p.peek),1-Math.abs(p.blink)*17,(.59-.5*peek)*rest,.76*p.stretch))
     for (const [i,b] of tail.entries()) {
       b.rotation.z = i ? (i===2 ? -.047 : 0) : -pitch+(.11-run*.09)*(1-rise)-.1*rise
+      if (p.grips) {
+        const tilt=p.grips.trail(i)-(i ? p.grips.trail(i-1) : pitch)
+        b.rotation.z+=(tilt-b.rotation.z)*p.climb
+      }
       b.rotation.z+=((i===0 ? -.17 : i===1 ? .062 : i===2 ? .047 : i===5 ? -.075 : 0))*curl
       // Follow the taper of the tail to keep the tip on the stone.
       const low=i===0 ? .17-pitch : i===1 ? -.087 : i===2 ? -.029 : i===3 ? -.011 : 0
@@ -241,7 +250,11 @@ export function basilisk(root: T.Group, rider=false) {
       let wrist=l.fore ? -lift*.51*(1-rise)-.84*rise+.11*rest : .073*rest-lift*.51
       let yaw=-l.side*(l.fore ? .87*rest : .96*rest+2.16*reach)
       let pole=l.fore ? .92+.08*rise : .92, under=(l.fore ? .27 : .24)*rest
-      if (curl) {
+      if (p.grips) {
+        const g=p.grips.grip(l.side,l.fore), k=p.climb
+        l.plant(x+(g.x-x)*k,y+(g.y-y)*k,z+(g.z-z)*k,wrist+(g.slope-wrist)*k,
+          yaw+(g.yaw-yaw)*k,pole,under)
+      } else if (curl) {
         // Fold from the splayed resting feet, including the knees and
         // soles. The outside hind foot drapes over the high strand.
         const out=l.side===-side

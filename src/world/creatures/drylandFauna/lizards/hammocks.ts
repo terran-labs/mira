@@ -6,7 +6,7 @@ import type { SlabPlan } from './slabPlan'
  * horn. Each cross strand goes under the blades its neighbours go over. */
 export function* hammockSteps(plan: SlabPlan, fine: boolean, mobile: boolean, heap?: T.InstancedMesh) {
   const p:number[]=[], c:number[]=[], weight:number[]=[], indices:number[]=[]
-  const first:number[]=[]
+  const first:number[]=[], give:number[]=[]
   const grass = [0xcba049,0xbb8835,0xe2c466,0xa78d3b,0xd6ac54]
   const leaf = [0x8fa234,0x9dad4b,0xabb03a,0x839137]
   const tint = new T.Color()
@@ -14,9 +14,10 @@ export function* hammockSteps(plan: SlabPlan, fine: boolean, mobile: boolean, he
   const warp = fine ? mobile ? 7 : 9 : 4
   const weft = fine ? mobile ? 14 : 19 : 7
 
-  function stitch(u:number,h:number,v:number,drop:number,shade:number) {
+  function stitch(u:number,h:number,v:number,drop:number,shade:number,pull=0) {
     p.push(u,h,v)
     weight.push(drop)
+    give.push(pull)
     c.push(tint.r*shade,tint.g*shade,tint.b*shade)
   }
   function ribbon(n:number,colour:number,lay:(t:number,side:number)=>void) {
@@ -82,6 +83,43 @@ export function* hammockSteps(plan: SlabPlan, fine: boolean, mobile: boolean, he
           z+.041*sign*sin(2*a),0,.91+.11*b)
       })
     }
+    // Bind each climbing cord through the lip. At the deck the doubled
+    // end lies flat under a stopper knot, with its two cut tips free.
+    const {strand,count,heading,pitch}=bed.cord
+    const du=cos(heading),dv=sin(heading)
+    for (const hand of [-1,1]) {
+      const start=p.length/3, around=fine ? 6 : 4
+      function turn(t:number,r:number,shade:number) {
+        const a=strand(hand,t), j=p.length/3
+        for(let k=0;k<around;k++) {
+          const b=2*PI*k/around+t*PI*count
+          const x=-sin(pitch)*r*sin(b),z=r*cos(b)
+          stitch(a.u+du*x-dv*z,a.h+r*sin(b)*cos(pitch),a.v+dv*x+du*z,
+            a.drop,shade*(.94+.12*sin(b)),a.give)
+          if(j>start) {
+            const l=j+k,m=j+(k+1)%around
+            indices.push(l-around,m-around,l,l,m-around,m)
+          }
+        }
+      }
+      tint.set(grass[(id+hand+2)%grass.length])
+      for(let j=0;j<=count;j++) {
+        const thick=j===0 || j===count
+        if(j) turn((j-.17)/count,.006,.8)
+        turn(j/count,thick ? .015 : .0125,1.1)
+        if(j<count) turn((j+.12)/count,.006,.98)
+      }
+      for (const end of [0,1]) {
+        const a=strand(hand,end)
+        ribbon(fine ? 22 : 9,0xe2bd71,(t,b)=>{
+          const angle=(end ? 4 : 3)*PI*t
+          const x=.021*cos(angle), y=end ? .017*sin(angle) : -.002+.006*sin(2*angle)
+          const z=end ? .036*(t-.5) : .018*sin(angle)+hand*.041*t
+          stitch(a.u+du*x-dv*(z+.006*b),a.h+y+.002*b,a.v+dv*x+du*(z+.006*b),
+            a.drop,.87+.16*b)
+        })
+      }
+    }
     // The mender tucks a leaf in at the same place on each sling.
     // Older repairs follow other strands, which vary with the home.
     const mend=.34
@@ -144,14 +182,16 @@ export function* hammockSteps(plan: SlabPlan, fine: boolean, mobile: boolean, he
   geometry.setAttribute('color',new T.Float32BufferAttribute(c,3))
   geometry.setIndex(indices)
   geometry.computeVertexNormals()
-  const last = [0,0,0,0]
-  function settle(load?: readonly number[]) {
+  const last = [0,0,0,0], pull=[0,0,0,0]
+  function settle(load?: readonly number[], moves?:readonly {grips?:{tug:number}}[]) {
     let changed=false
     for (let i=0;i<4;i++) {
       const w=load?.[i] ?? 0
-      if (w===last[i]) continue
+      const tug=moves?.[i].grips?.tug??0
+      if (w===last[i] && tug===pull[i]) continue
       last[i]=w
-      for (let j=first[i];j<first[i+1];j++) positions.setY(j,p[j*3+1]-weight[j]*w)
+      pull[i]=tug
+      for (let j=first[i];j<first[i+1];j++) positions.setY(j,p[j*3+1]-weight[j]*w-give[j]*tug)
       changed=true
     }
     if(changed) positions.needsUpdate=true

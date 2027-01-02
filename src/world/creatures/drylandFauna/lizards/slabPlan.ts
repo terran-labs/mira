@@ -1,3 +1,4 @@
+import { lashing } from './lashing'
 import type { Site } from './habitat'
 
 /** Metres in the site's frame. +u faces water, h is always relative to site.y.
@@ -67,16 +68,13 @@ export function slabPlan(site: Pick<Site,'seed'|'y'|'dx'|'dz'> & { rampY?: numbe
     if (!insideRim(outline,u,v) || (u < wall.u && Math.abs(v) < wall.maxV)) return undefined
     return deck
   }
-  // The inner buttress has a run of holds facing the court. Enter
-  // either sling over its near edge, never up through the lower bunk.
+  // The high sleeper climbs past the lower one on the outer pair of cords.
   const beds = [-1,1].flatMap(side => [false,true].map(upper => {
     const v = side * 1.66, h = deck + (upper ? 1.02 : .45)
-    const u = -2.17, end = h + .205
-    const way = [at(-1.67,side*1.08), at(-1.9,side*1.08,deck+.29)]
-    if (upper) way.push(at(-1.92,side*1.08,deck+.61), at(-1.9,side*1.08,deck+.88))
-    way.push(at(-1.9,side*1.39,h+.11), at(u,v,h))
-    return { u,v,h,heading:side*Math.PI/2,upper,way,
-      anchors:[at(u,side*.98,end),at(u,side*2.34,end)], sag:.055 }
+    const u = -2.17, end = h + .205, sag=.055
+    const id=(side>0 ? 2 : 0)+Number(upper)
+    return { u,v,h,heading:side*Math.PI/2,upper,cord:lashing(id,u,v,h,deck,sag,upper),
+      anchors:[at(u,side*.98,end),at(u,side*2.34,end)], sag }
   }))
   const spots = [
     { ...at(2.16,-1.07), heading:-.31 }, { ...at(2.03,1.47), heading:.39 },

@@ -110,6 +110,69 @@ it('looks ahead between shoulders when the visitor is directly behind',()=>{
   expect(step(look(-dt/2),look(dt/2))).toBeLessThan(.025)
 })
 
+it('holds the same knots going up to bed and down to the deck',()=>{
+  const joints=[rig.jaw,...paws,rig.tailTip]
+  const at=new T.Vector3(), last=joints.map(()=>new T.Vector3())
+  const p=newPose()
+  let miss=0, biggest=0, worst='', slipped=''
+  try {
+    for(const {id,coat} of plan.pack) for(const morning of [true,false]) {
+      const bed=plan.rock.beds[id], {cord}=bed
+      const held=paws.map(()=>new Set<number>())
+      root.scale.setScalar(coat.size)
+      const sun=(t:number)=>{
+        const clock=(morning ? t-first : first+6-t)+4+(bed.upper ? 7 : 0)+(id>=2 ? 1 : 0)
+        return {...plan.sun(t),[morning ? 'up' : 'left']:clock}
+      }
+      const s={...plan,sun}
+      for(let frame=-1;frame<=361;frame++) {
+        const t=first+frame*dt
+        const match=play(s,t), m=match.moves[id]
+        stand(p,home,m,t+id*.029,()=>0,()=>-Infinity,undefined,s.rock,coat.size)
+        root.position.set(m.u,p.y,m.v)
+        root.rotation.y=-m.heading
+        rig.pose(p)
+        root.updateMatrixWorld(true)
+        for(const [j,b] of joints.entries()) {
+          at.setFromMatrixPosition(b.matrixWorld)
+          const delta=at.distanceTo(last[j])
+          if(frame>=0 && delta>biggest) {
+            biggest=delta
+            worst=[id,morning,frame,b.name].join('/')
+          }
+          last[j].copy(at)
+        }
+        if(!p.grips || p.climb!==1) continue
+        for(const [j,paw] of paws.entries()) {
+          const side=j%2 ? 1 : -1
+          const {knot}=p.grips.grip(side,j<2)
+          if(knot<0) continue
+          held[j].add(knot)
+          const a=cord.strand(side,knot/cord.count)
+          at.set(a.u,a.h-a.drop*match.beds[id]-a.give*p.grips.tug,a.v)
+          const pad=.0125
+          at.x-=Math.sin(cord.pitch)*Math.cos(cord.heading)*pad
+          at.z-=Math.sin(cord.pitch)*Math.sin(cord.heading)*pad
+          at.y+=Math.cos(cord.pitch)*pad
+          const error=at.distanceTo(paw.getWorldPosition(new T.Vector3()))
+          if(error>miss) {
+            miss=error
+            slipped=[id,morning,frame,paw.name,knot].join('/')
+          }
+        }
+      }
+      for(const knots of held) expect(knots.size).toBeGreaterThan(2)
+    }
+  } finally {
+    root.scale.setScalar(1)
+    root.position.set(0,0,0)
+    root.rotation.y=0
+  }
+  console.info('Climbing at 60 Hz, largest step and grip error in mm',biggest*1000,worst,miss*1000,slipped)
+  expect(miss,slipped).toBeLessThan(.001)
+  expect(biggest,worst).toBeLessThan(.025)
+})
+
 it('folds the splayed feet into bed without pulling them in at the first bend',()=>{
   const feet=(t:number)=>points({...sit(0,0,0),rest:1,curl:t*t},t)
   expect(step(feet(0),feet(dt))).toBeLessThan(.025)

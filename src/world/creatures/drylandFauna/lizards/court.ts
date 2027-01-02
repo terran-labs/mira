@@ -399,7 +399,7 @@ export function* courtSteps(top:T.Group,site:Site,ground:Ground,mobile:boolean,m
     count=0
     const playing=!!m.pickups
     for (const form of forms) {
-      form.settle(m.beds)
+      form.settle(m.beds,m.moves)
       form.showHeap(!playing)
     }
     arrange(i=>{
