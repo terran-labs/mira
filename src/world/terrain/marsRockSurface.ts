@@ -35,6 +35,8 @@ type N = any
 /** Metres from the camera within which 4 cm grain, and then 1.5 cm pitting, are worked out. */
 const GRAIN_REACH = 14, PIT_REACH = 6
 const RIM = 12
+const RIM_COS = Float64Array.from({ length: RIM }, (_, i) => Math.cos(i / RIM * Math.PI * 2))
+const RIM_SIN = Float64Array.from({ length: RIM }, (_, i) => Math.sin(i / RIM * Math.PI * 2))
 
 export interface MarsRockGround {
   /** Mean ground height round the rock's rim, metres. */
@@ -60,30 +62,48 @@ export function marsRockGround(data: TerrainData, sampler: HeightSampler, blendW
   }
   const rim = new Float64Array(RIM)
   const field = cachedCavity(data)
+  // On a piecewise-linear terrain grid, a small stone (such as Rift's road-cut talus fragments)
+  // can straddle a single triangle edge. Fitting quadratic curvature on that sub-cell rim divides
+  // the edge kink by reach², producing O(1 / reach) bend overshoot (#2183). Keep height and tilt
+  // on the stone's own rim, and measure curvature at grid scale.
+  const minBendReach = (data.cell > 0 ? data.cell : 4) * 0.375
   return r => {
     // Evenly spaced rim points and equal weights: the least squares fit needs no matrix.
     let y = 0, gx = 0, gz = 0, bx = 0, bz = 0, ice = 0
-    const reach = r.radius * 0.9
+    const reach = Math.max(r.radius * 0.9, 0.05)
+    const bendReach = Math.max(reach, minBendReach)
+    const sameRing = bendReach === reach
     for (let i = 0; i < RIM; i++) {
-      const c = Math.cos(i / RIM * Math.PI * 2), s = Math.sin(i / RIM * Math.PI * 2)
+      const c = RIM_COS[i], s = RIM_SIN[i]
       const x = r.x + c * reach, z = r.z + s * reach, h = sampler.heightAndNormalAt(x, z, normal)
       rim[i] = h
       y += h / RIM
       gx += h * c * 2 / (RIM * reach)
       gz += h * s * 2 / (RIM * reach)
-      bx += h * (c * c - s * s) * 2 / (RIM * reach * reach)
-      bz += h * 2 * c * s * 2 / (RIM * reach * reach)
+      if (sameRing) {
+        bx += h * (c * c - s * s) * 2 / (RIM * reach * reach)
+        bz += h * 2 * c * s * 2 / (RIM * reach * reach)
+      }
       if (i % 3) continue
       q.x = x; q.y = h; q.z = z
       q.nx = normal.x; q.ny = normal.y; q.nz = normal.z
       q.cavity = sampleCavity(field, data.size, data.cell, x, z)
       ice += evalTerrainSnowCover(q) / (RIM / 3)
     }
+    if (!sameRing) {
+      const inv = 2 / (RIM * bendReach * bendReach)
+      for (let i = 0; i < RIM; i++) {
+        const c = RIM_COS[i], s = RIM_SIN[i]
+        const h = sampler.heightAt(r.x + c * bendReach, r.z + s * bendReach)
+        bx += h * (c * c - s * s) * inv
+        bz += h * 2 * c * s * inv
+      }
+    }
     // A few rocks stand on cliff folds that no such shape fits. Their ground goes down until it clears
     // the real one, so the foot's shading may be missing there but never climbs the stone.
     let over = 0
     for (let i = 0; i < RIM; i++) {
-      const x = Math.cos(i / RIM * Math.PI * 2) * reach, z = Math.sin(i / RIM * Math.PI * 2) * reach
+      const x = RIM_COS[i] * reach, z = RIM_SIN[i] * reach
       over = Math.max(over, y + gx * x + gz * z + bx * (x * x - z * z) + bz * 2 * x * z - rim[i])
     }
     return { y: y - Math.max(over - 0.2, 0), gx, gz, bx, bz, ice }
