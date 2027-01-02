@@ -128,6 +128,7 @@ export class VoiceControl {
   private readonly body = document.createElement('div')
   private readonly blurb = document.createElement('p')
   private readonly status = document.createElement('p')
+  private readonly silence = document.createElement('div')
   private readonly join = document.createElement('button')
   private readonly mic = document.createElement('button')
   private readonly channels = document.createElement('div')
@@ -239,6 +240,21 @@ export class VoiceControl {
     this.blurb.textContent = 'Talk with players in this room. Nearby players hear you louder the closer they are; Everyone reaches the whole room. Voice goes through Mira’s voice server, so other players never see your network address. Nothing is recorded.'
     this.status.className = 'voice-status'
     this.status.setAttribute('aria-live', 'polite')
+    // Voices play through the game's own sound, so with it off the player talks and hears nobody (#2148).
+    this.silence.className = 'wi-actions voice-silence'
+    const silenceText = document.createElement('span')
+    silenceText.setAttribute('role', 'status')
+    silenceText.textContent = 'Mira’s sound is off, so you cannot hear anyone.'
+    const soundOn = document.createElement('button')
+    soundOn.type = 'button'
+    soundOn.textContent = 'Turn sound on'
+    soundOn.onclick = () => {
+      params.set(muted.def.id, false)
+      if (!(masterVolume.value > 0)) params.set(masterVolume.def.id, masterVolume.def.default)
+      void host.audio.unlock().catch(() => {})
+      this.render()
+    }
+    this.silence.append(silenceText, soundOn)
     const actions = document.createElement('div')
     actions.className = 'wi-actions voice-actions'
     this.join.type = this.mic.type = this.room.type = this.chip.type = 'button'
@@ -270,7 +286,7 @@ export class VoiceControl {
     const hostRow = document.createElement('div')
     hostRow.className = 'wi-actions voice-host'
     hostRow.append(this.room)
-    this.body.append(this.blurb, actions, this.channels, this.inputRow, this.status, this.roster, hostRow, this.readout.element)
+    this.body.append(this.blurb, actions, this.channels, this.inputRow, this.silence, this.status, this.roster, hostRow, this.readout.element)
 
     this.join.onclick = () => {
       if (this.session || this.starting || this.wanted) { this.wanted = false; this.message = ''; this.stop(true, 'player') }
@@ -297,8 +313,10 @@ export class VoiceControl {
 
   /** What the controls show that no message announces: a change in it draws them again. */
   private get lookKey(): number {
-    return (this.host.isHost() ? 1 : 0) | (voiceOn.value ? 2 : 0) | (this.driving ? 4 : 0) | (this.panelsShown ? 8 : 0) | (this.host.paused?.() === true ? 16 : 0)
+    return (this.host.isHost() ? 1 : 0) | (voiceOn.value ? 2 : 0) | (this.driving ? 4 : 0) | (this.panelsShown ? 8 : 0) | (this.host.paused?.() === true ? 16 : 0) | (this.soundOff ? 32 : 0)
   }
+  /** The player has the game's sound off, which silences voices too. */
+  private get soundOff(): boolean { return muted.value || !(masterVolume.value > 0) }
   /** The Voice tab can be seen, so the chip steps aside. A pause hides the panels, open or not, and keeps the chip. */
   private get panelsShown(): boolean { return this.host.panelsOpen?.() === true && this.host.paused?.() !== true }
   private get live(): boolean { return this.session?.state.status === 'live' }
@@ -833,6 +851,7 @@ export class VoiceControl {
     else if (live && !line) line = this.members.size ? '' : 'Nobody else is in voice yet.'
     setText(this.status, line)
     this.status.hidden = !line
+    this.silence.hidden = !live || !this.soundOff
     this.renderRoster(live)
     this.room.hidden = !this.host.isHost() || !this.connected
     setText(this.room, allowed ? 'Turn voice off for this room' : 'Allow voice in this room')

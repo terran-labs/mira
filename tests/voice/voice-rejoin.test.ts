@@ -6,6 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { params, voiceRange } from '../../shared/params'
+import { masterVolume, muted as soundMuted } from '../../src/audio/params'
 import { VOICE_RENEW_COVER_MS, VOICE_RENEW_HARD_BYTES, VOICE_RENEW_MIN_AGE_MS, VOICE_RENEW_SOFT_BYTES, VOICE_REPEAT_MS, VOICE_ROSTER_GRACE_MS, voiceOn } from '../../shared/voice'
 
 interface FakeState { status: 'off' | 'requesting' | 'live' | 'error'; muted: boolean; speaking: boolean; waiting?: boolean; failure?: string; ended?: string }
@@ -47,7 +48,7 @@ const sent: { type: string; channel?: string; open?: boolean; m?: number; ids?: 
 let cameraAway = 0
 const muted = new Set<number>()
 beforeEach(() => { made.length = 0; sent.length = 0; nextEnable = 'live'; now = 1_000; cameraAway = 0; muted.clear(); vi.spyOn(performance, 'now').mockImplementation(() => now) })
-afterEach(() => { for (const vc of open.splice(0)) vc.dispose(); vi.useRealTimers(); params.set(voiceOn.def.id, true); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+afterEach(() => { for (const vc of open.splice(0)) vc.dispose(); vi.useRealTimers(); params.set(voiceOn.def.id, true); for (const p of [soundMuted, masterVolume]) params.set(p.def.id, p.def.default); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 async function control(host: { panelsOpen?(): boolean; paused?(): boolean } = {}) {
   const makeEl = (): unknown => Object.assign(new EventTarget(), {
@@ -776,4 +777,29 @@ describe('whom the room is asked to relay (#856)', () => {
     expect(mutes()).toEqual([[7], [], []])
     expect(ranges().length).toBe(before + 1)
   })
+})
+
+// The bug (#2148): with the game's sound off a player in voice hears nobody, and nothing said so.
+describe('voice with the sound off', () => {
+  type Row = { hidden: boolean; append: { mock: { calls: [unknown, { onclick(): void }][] } } }
+  for (const [what, off] of [['muted', () => params.set(soundMuted.def.id, true)], ['at volume zero', () => params.set(masterVolume.def.id, 0)]] as const) {
+    it(`says so while voice is on and the sound is ${what}, and its button makes voices heard again`, async () => {
+      off()
+      const { vc, frame, tap, settle } = await control()
+      const row = (vc as unknown as { silence: Row }).silence
+      vc.attach('alpha')
+      await frame()
+      expect(row.hidden).toBe(true) // voice is off: the player chose silence, and nothing is missing
+      tap()
+      await settle()
+      expect(row.hidden).toBe(false)
+      row.append.mock.calls[0][1].onclick()
+      expect(soundMuted.value).toBe(false)
+      expect(masterVolume.value).toBeGreaterThan(0)
+      expect(row.hidden).toBe(true)
+      off() // switched off again while talking, from anywhere in the game
+      await frame()
+      expect(row.hidden).toBe(false)
+    })
+  }
 })

@@ -18,6 +18,8 @@
 .mira-shell .voice-meter::-moz-progress-bar { background: rgb(120 230 160); border-radius: 3px; }
 @media (pointer: coarse) { .mira-shell .voice-input select { min-height: 44px; } }
 .mira-shell .voice-status { margin: 0 2px; color: var(--s3-dim, #c9ced6); font-size: 13px; }
+/* Voice is on while the game's sound is off (#2148). */
+.mira-shell .voice-silence { align-items: center; justify-content: flex-start; gap: 6px 10px; margin: 0 2px; color: var(--s3-ink, #fff); font-size: 13px; }
 .mira-shell .voice-roster { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .mira-shell .voice-roster li { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; }
 .mira-shell .voice-roster .voice-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
