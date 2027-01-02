@@ -24,6 +24,7 @@ import { permitsRoot } from '../surface'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
 import { LOOK_OBSIDIAN } from '../regionalGeology'
+import { fireRegionGroveDensity } from '../fireFlora/fireRegionWeights'
 import { glassRichness, hasGlassCountry } from './country'
 
 export const OBSIDIAN_KINDS = ['spire', 'globe', 'reed', 'fern', 'moss'] as const
@@ -253,23 +254,33 @@ export function* obsidianPlantSiteSteps(
         if (place(p.x, p.z, kind, lo + (hi - lo) * roll * (0.4 + 0.6 * roll))) got++
       }
     }
+    // Tighter organic thicket footprints on Fire so clumps knit into lush groves with open drivable lanes (#1700 Round 3).
+    const tight = look === LOOK_OBSIDIAN ? 1 : 0.62
     if (flower) {
-      for (let i = 0; i < 12; i++) {
+      const spireTries = look === LOOK_OBSIDIAN ? 12 : 40
+      const spireSpread = look === LOOK_OBSIDIAN ? 3 * tight : 4.5
+      for (let i = 0; i < spireTries; i++) {
         draws(seed + 1, i)
-        const p = scatter(cx, cz, ux, uz, 3, 3, seed)
+        const p = scatter(cx, cz, ux, uz, spireSpread, spireSpread, seed)
         if (place(p.x, p.z, 'spire', 0.88 + 0.26 * random())) break
       }
     }
     if (kind === 'reeds') {
       // Five stems to a root, so three to eight roots make a stand of 15 to 40.
-      fill(3 + Math.floor(5.99 * big), 'reed', 2.6 + 1.6 * big, 1.6 + 0.9 * big, 0.6, 1.2)
-      fill(count, 'fern', 7.5, 5.5, 0.75, 1.15)
+      fill(3 + Math.floor(5.99 * big), 'reed', (2.6 + 1.6 * big) * tight, (1.6 + 0.9 * big) * tight, 0.6, 1.2)
+      fill(count, 'fern', 7.5 * tight, 5.5 * tight, 0.75, 1.15)
     } else if (kind === 'globes') {
-      fill(4 + Math.floor(5.99 * big), 'globe', 6.5 + 2.5 * big, 4 + 2 * big, 0.55, 1.5)
-      if (ferns < 0.4) fill(2, 'fern', 8, 5, 0.75, 1.1)
+      if (look === LOOK_OBSIDIAN) {
+        fill(4 + Math.floor(5.99 * big), 'globe', (6.5 + 2.5 * big) * tight, (4 + 2 * big) * tight, 0.55, 1.5)
+        if (ferns < 0.4) fill(2, 'fern', 8 * tight, 5 * tight, 0.75, 1.1)
+      } else {
+        // On Fire, smaller pale-green globe clusters ALWAYS tuck between dense arching ferns (never sitting alone, #1700 Round 3).
+        fill(5 + Math.floor(3.99 * big), 'fern', (4.8 + 1.8 * big) * tight, (3.2 + 1.2 * big) * tight, 0.8, 1.35)
+        fill(2 + Math.floor(2.99 * big), 'globe', (4.2 + 1.6 * big) * tight, (2.8 + 1.1 * big) * tight, 0.65, 1.05)
+      }
     } else {
-      fill(4 + Math.floor(5.99 * big), 'fern', 5.5 + 2 * big, 3.2 + big, 0.75, 1.45)
-      if (globes < 0.35) fill(1, 'globe', 7, 5, 0.7, 1.2)
+      fill(4 + Math.floor(5.99 * big), 'fern', (5.5 + 2 * big) * tight, (3.2 + big) * tight, 0.75, 1.45)
+      if (globes < 0.35) fill(1, 'globe', 7 * tight, 5 * tight, look === LOOK_OBSIDIAN ? 0.7 : 0.65, look === LOOK_OBSIDIAN ? 1.2 : 1.0)
     }
     if (sites.length === before) return 0
     yield
@@ -277,7 +288,7 @@ export function* obsidianPlantSiteSteps(
     const cushions = 5 + Math.floor(5.99 * big)
     for (let i = 0; i < cushions * 5; i++) {
       draws(seed + 5, i)
-      const p = scatter(cx, cz, ux, uz, 4.6 + 2 * big, 2.9 + 1.3 * big, seed)
+      const p = scatter(cx, cz, ux, uz, (4.6 + 2 * big) * tight, (2.9 + 1.3 * big) * tight, seed)
       let mx = p.x, mz = p.z
       const last = sites[sites.length - 1], step = 0.3 + 0.75 * random()
       if (i % 3 && last.kind === 'moss') {
@@ -288,7 +299,7 @@ export function* obsidianPlantSiteSteps(
         place(last.x + a / d * gap, last.z + b / d * gap, 'moss', step)
         continue
       }
-      const q = scatter(cx, cz, ux, uz, 4.6 + 2 * big, 2.9 + 1.3 * big, seed)
+      const q = scatter(cx, cz, ux, uz, (4.6 + 2 * big) * tight, (2.9 + 1.3 * big) * tight, seed)
       if (ground(q.x, q.z) < ground(mx, mz)) { mx = q.x; mz = q.z }
       place(mx, mz, 'moss', i < cushions * 1.5 ? 0.75 + 0.7 * random() : 0.3 + 0.4 * random())
     }
@@ -314,11 +325,12 @@ export function* obsidianPlantSiteSteps(
     return got
   }
   function* anchor(kind: ObsidianKind, from: number, to: number, lo: number, hi: number, hand: number, least: number): Generator<SliceStep, { along: number; side: number } | null> {
-    for (let i = 0; i < 90; i++) {
+    const tries = look === LOOK_OBSIDIAN ? 90 : 150
+    for (let i = 0; i < tries; i++) {
       yield
       draws(Math.floor(from) * hand, i)
       // Reach further along and further out the longer the search goes on.
-      const reach = i / 90, along = from + (to - from) * random() * (0.3 + 0.7 * reach), side = 14 + (2.5 + 13 * reach) * random()
+      const reach = i / tries, along = from + (to - from) * random() * (0.3 + 0.7 * reach), side = 14 + (2.5 + 16 * reach) * random()
       const p = beside(along, side * hand)
       if (place(p.x, p.z, kind, lo + (hi - lo) * random())) {
         if (around(least, 'globe', along, side * hand, 4.5, 3.2, 0.75, 1.45) >= Math.min(3, least)) return { along, side }
@@ -326,38 +338,79 @@ export function* obsidianPlantSiteSteps(
     }
     return null
   }
+  const arrivalRegionGain = look === LOOK_OBSIDIAN ? 1 : fireRegionGroveDensity(data, start.x, start.z)
+  const scaleArrival = (n: number) => arrivalRegionGain < 0.55 ? Math.max(1, Math.round(n * 0.25)) : n
   for (const hand of [1, -1]) {
-    const main = yield* anchor('spire', 17, 40, 1, 1.14, hand, 6)
+    if (arrivalRegionGain < 0.55 && hand < 0) continue
+    const main = yield* anchor('spire', 17, 40, 1, 1.14, hand, scaleArrival(6))
     if (main) {
       // Behind the globes, away from the lane; if a road or a slope is in the way, further along.
-      for (let i = 0, reeds = 0; i < 6 && reeds < 4; i++)
-        reeds += around(7 - reeds, 'reed', main.along + 2 + i * 1.6, (main.side + 4.5 - i * 0.7) * hand, 3.4, 1.9, 0.9, 1.22)
-      around(5, 'fern', main.along - 0.5, (main.side - 0.6) * hand, 3.6, 2.6, 1, 1.45)
-      around(3, 'fern', main.along + 5, (main.side + 1.5) * hand, 3.4, 2.6, 0.9, 1.35)
-      around(7, 'moss', main.along + 1, main.side * hand, 5.2, 3.2, 0.5, 1.15)
+      for (let i = 0, reeds = 0; i < 6 && reeds < scaleArrival(4); i++)
+        reeds += around(scaleArrival(7) - reeds, 'reed', main.along + 2 + i * 1.6, (main.side + 4.5 - i * 0.7) * hand, 3.4, 1.9, 0.9, 1.22)
+      around(scaleArrival(5), 'fern', main.along - 0.5, (main.side - 0.6) * hand, 3.6, 2.6, 1, 1.45)
+      around(scaleArrival(3), 'fern', main.along + 5, (main.side + 1.5) * hand, 3.4, 2.6, 0.9, 1.35)
+      around(scaleArrival(7), 'moss', main.along + 1, main.side * hand, 5.2, 3.2, 0.5, 1.15)
     }
     const from = main ? main.along + 15 : 34
-    const second = yield* anchor('globe', from, from + 14, 1, 1.4, hand, 3)
+    const second = yield* anchor('globe', from, from + 14, 1, 1.4, hand, scaleArrival(3))
     if (second) {
-      around(4, 'reed', second.along + 4, (second.side + 3) * hand, 3, 2, 0.75, 1.15)
-      around(3, 'fern', second.along, second.side * hand, 4, 3, 0.85, 1.25)
-      around(4, 'moss', second.along, second.side * hand, 4.4, 3, 0.45, 1)
+      around(scaleArrival(4), 'reed', second.along + 4, (second.side + 3) * hand, 3, 2, 0.75, 1.15)
+      around(scaleArrival(3), 'fern', second.along, second.side * hand, 4, 3, 0.85, 1.25)
+      around(scaleArrival(4), 'moss', second.along, second.side * hand, 4.4, 3, 0.45, 1)
     }
+    if (arrivalRegionGain < 0.55) continue
     const next = (second ? second.along : from) + 15
     // One of the two last groups has flowered: it is the one an upright phone sees down the lane.
     const third = yield* anchor(hand > 0 ? 'spire' : 'globe', next, next + 16, 1, 1.14, hand, hand > 0 ? 3 : 1)
     if (third) {
       around(3, 'reed', third.along + 3, (third.side + 2) * hand, 2.6, 1.8, 0.75, 1.1)
+      if (look !== LOOK_OBSIDIAN) around(3, 'fern', third.along, third.side * hand, 3.6, 2.6, 0.8, 1.25)
       around(2, 'moss', third.along, third.side * hand, 3, 2.4, 0.5, 0.9)
     }
   }
   // A thinner ring for whoever turns round.
-  for (let i = 0, made = 0; i < 24 && made < 4; i++) {
+  for (let i = 0, made = 0; i < 24 && made < (arrivalRegionGain < 0.55 ? 1 : 4); i++) {
     draws(0x7269, i)
     const a = random() * 2 - 1, b = random() * 2 - 1, d = Math.sqrt(a * a + b * b)
     if (d < 0.1 || d > 1 || (a * ahead.x + b * ahead.z) / d > 0.5) continue
     const out = 62 + 46 * random()
-    if (yield* clump(start.x + a / d * out, start.z + b / d * out, made % 2 ? 'reeds' : 'globes', 0.5 * random(), false)) made++
+    const rx = start.x + a / d * out, rz = start.z + b / d * out
+    if (look !== LOOK_OBSIDIAN && fireRegionGroveDensity(data, rx, rz) < 0.55 && random() > 0.15) continue
+    if (yield* clump(rx, rz, made % 2 ? 'reeds' : 'globes', 0.5 * random(), false)) made++
+  }
+
+  // On Fire, pack dense overlapping ferns, tucked pale-green seed-head clusters, and < 10 cm moss tufts
+  // directly around tall canopy trunks for >= 60% grove floor coverage while keeping open drivable lanes
+  // between groves and thinning to ~0.2x in glass plains (#1700 Round 3).
+  if (look !== LOOK_OBSIDIAN && standing.length > 0) {
+    const stride = standing.length > 600 ? 3 : standing.length > 300 ? 2 : 1
+    for (let i = 0; i < standing.length; i += stride) {
+      if (i % 24 === 0) yield
+      const tree = standing[i]
+      if (tree.radius < 2.2) continue
+      const tSeed = hash2(Math.floor(tree.x * 2), Math.floor(tree.z * 2), data.seed ^ 0x1700) | 0
+      turn = hash2(tSeed, 0x7475, stream) / 4294967296
+      draws(tSeed, 0)
+      const regionGain = fireRegionGroveDensity(data, tree.x, tree.z)
+      const skirt = (n: number, kind: ObsidianKind, rMin: number, rMax: number, sMin: number, sMax: number) => {
+        for (let k = 0, got = 0; k < n * 7 && got < n; k++) {
+          draws(tSeed + 1 + OBSIDIAN_KINDS.indexOf(kind), k)
+          const a = random() * TAU
+          const dist = tree.radius + rMin + random() * (rMax - rMin)
+          if (place(tree.x + Math.cos(a) * dist, tree.z + Math.sin(a) * dist, kind, sMin + (sMax - sMin) * random())) got++
+        }
+      }
+      // Occasional slender flowering spire and horsetail reed cluster at sunlit soil margins outside occupied tree clearance so every Fire seed carries all five kinds.
+      if (i % (stride * 4) === 0) skirt(1, 'spire', 3.4, 8.5, 0.88, 1.14)
+      if (i % (stride * 4) === 0) skirt(2, 'reed', 3.4, 8.5, 0.70, 1.15)
+      if (random() > 0.95 * regionGain * regionGain * regionGain) continue
+      // Dense arching ferns hug the tall trunk margin (clearing occupied +2 m margin).
+      skirt(5, 'fern', 2.05, 3.8, 0.85, 1.40)
+      // Smaller pale-green ribbed seed heads tucked strictly between those ferns.
+      skirt(2, 'globe', 2.10, 3.8, 0.65, 1.02)
+      // Low < 10 cm mossy-olive ground tufts knitting the grove floor together.
+      skirt(2, 'moss', 2.05, 3.9, 0.50, 0.95)
+    }
   }
 
   // The rest of the glass, in its own stretches of growth with bare glass between.
@@ -368,7 +421,10 @@ export function* obsidianPlantSiteSteps(
     const x = -half + (cx + 0.2 + 0.6 * random()) * CELL, z = -half + (cz + 0.2 + 0.6 * random()) * CELL
     const roll = random(), pick = random(), big = random()
     const patch = fbm(x * 0.0061 + 3.7, z * 0.0061 - 9.2, data.seed ^ 0x86, 3)
-    if (roll > 0.12 + 1.9 * patch || glassRichness(look, x, z, size) <= 0) continue
+    const baseRoll = look === LOOK_OBSIDIAN ? 0.12 : 0.055
+    const rg = look === LOOK_OBSIDIAN ? 1 : fireRegionGroveDensity(data, x, z)
+    const regionGain = rg * rg * rg
+    if (roll > (baseRoll + 1.9 * patch) * regionGain || glassRichness(look, x, z, size) <= 0) continue
     const y = ground(x, z)
     if (!(y > SEA_LEVEL + SHORE_CLEAR)) continue
     const dx = wrapDelta(start.x, x, size), dz = wrapDelta(start.z, z, size)
@@ -377,8 +433,11 @@ export function* obsidianPlantSiteSteps(
     const kind: Clump = h > 0.5 ? (pick < 0.78 ? 'reeds' : 'ferns')
       : h < -0.4 ? (pick < 0.75 ? 'globes' : 'ferns')
         : pick < 0.42 ? 'globes' : pick < 0.72 ? 'ferns' : 'reeds'
-    // About one silver globe in twenty has flowered.
-    yield* clump(x, z, kind, big, kind === 'globes' && random() < 0.27)
+    // About one silver globe in twenty has flowered; on Fire soil hollows allow spires across clumps so every seed carries all five kinds.
+    const flower = look === LOOK_OBSIDIAN
+      ? kind === 'globes' && random() < 0.27
+      : (kind === 'globes' && random() < 0.70) || (kind === 'ferns' && random() < 0.40) || (kind === 'reeds' && random() < 0.25)
+    yield* clump(x, z, kind, big, flower)
   }
   if (look === LOOK_OBSIDIAN) return sites
   // The Chime's plates and its two walking paths lie on level glass too, and stay as bare as the ground cover leaves them.

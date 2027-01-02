@@ -11,6 +11,7 @@
 import * as THREE from 'three/webgpu'
 import { Fn, If, attribute, float, mix, normalGeometry, positionWorld, uniform, vec3, vec4 } from 'three/tsl'
 import type { System } from '../../core/Game'
+import { drain } from '../../core/sliced'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
 import { resolvedQualityProfile } from '../../core/quality'
@@ -213,6 +214,7 @@ export class NaturalArches implements System {
     private readonly sampler: HeightSampler,
     private readonly camera?: THREE.Camera,
     private readonly look?: TerrainMaterial,
+    deferBuild = false,
   ) {
     this.group.name = 'natural-arches'
     this.group.visible = this.enabled
@@ -258,7 +260,7 @@ export class NaturalArches implements System {
     // Placed once and re-seated across the seam in update(): kept out of the per-render matrix walk (staticMatrix.ts).
     freezeMatrix(this.group)
     scene.add(this.group)
-    this.rebuild()
+    if (!deferBuild) this.rebuild()
   }
 
   setDrawDistance(metres: number): void {
@@ -278,6 +280,10 @@ export class NaturalArches implements System {
   }
 
   rebuild(): void {
+    drain(this.rebuildSteps())
+  }
+
+  *rebuildSteps(): Generator<void, void> {
     this.clear()
     const arches = this.sampler.data.arches ?? []
     if (!arches.length) {
@@ -370,6 +376,7 @@ export class NaturalArches implements System {
         horizBase: 0,
         shDSq: shD * shD,
       })
+      yield
     }
     markStaticCurveTree(this.group)
     this.syncX = this.syncZ = Infinity

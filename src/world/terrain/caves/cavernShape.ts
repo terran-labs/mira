@@ -691,16 +691,17 @@ export function centreline(c: CavernPlacement, s: number): number {
   return descent ? original + descent.bend * smoothstep(descent.startS, descent.levelS, s) : original
 }
 
-/** Shared floor profile for the heightfield, rock mesh and collider. */
-export function floorAt(c: CavernPlacement, s: number): number {
+function roundedRise(distance: number): number {
   // Round both grade changes over 16 m. On a 4 m grid even a diagonal
   // triangle then interpolates the floor to within a centimetre.
   const halfBlend = 8
-  const roundedRise = (distance: number) => {
-    if (distance <= -halfBlend) return 0
-    if (distance >= halfBlend) return distance
-    return (distance + halfBlend) ** 2 / (4 * halfBlend)
-  }
+  if (distance <= -halfBlend) return 0
+  if (distance >= halfBlend) return distance
+  return (distance + halfBlend) ** 2 / (4 * halfBlend)
+}
+
+/** Shared floor profile for the heightfield, rock mesh and collider. */
+export function floorAt(c: CavernPlacement, s: number): number {
   const descent = c.descent
   const originalEnd = descent ? chamberCentreS(c) : c.length
   const along = roundedRise(s) - roundedRise(s - originalEnd)
@@ -1145,6 +1146,32 @@ function besideLane(bare: number, cavity: number, across: number, up: number): n
   return cavity > lane && cavity > bare ? (bare > lane ? bare : lane) : cavity
 }
 
+function carveBranch(b: CavernBranch, s: number, t: number, y: number, tubeTopBase: number, cavity: number): number {
+  const bds = s - b.startS, bdt = t - b.startT
+  const u = bds * b.dirS + bdt * b.dirT
+  const v = -bds * b.dirT + bdt * b.dirS
+  const uc = u < 0 ? 0 : u > b.length ? b.length : u
+  const acrossB = Math.hypot(u - uc, v)
+  const bTubeH = b.height - FLOOR_LIFT
+  const bTubeScale = Math.min(b.halfWidth, b.height)
+  let bTube: number
+  if (y >= tubeTopBase) {
+    const ea = acrossB / b.halfWidth
+    const ey = (y - tubeTopBase) / bTubeH
+    bTube = (Math.pow(Math.pow(ea, 2.2) + Math.pow(ey, 2.2), 1 / 2.2) - 1) * bTubeScale
+  } else bTube = acrossB - b.halfWidth
+  const pr = Math.hypot(u - b.length, v)
+  const pNorm = pr / b.pocketRadius
+  const pScale = Math.min(b.pocketRadius, b.pocketHeight)
+  let bPocket: number
+  if (y >= tubeTopBase) {
+    const eyP = (y - tubeTopBase) / b.pocketHeight
+    bPocket = (Math.sqrt(pNorm * pNorm + eyP * eyP) - 1) * pScale
+  } else bPocket = pr - b.pocketRadius
+  const bCav = smoothMin(bTube, bPocket, 2.2)
+  return smoothMin(cavity, bCav, 2.4)
+}
+
 /**
  * The rock field at a world position. `ground` is the hill's surface height there (already
  * lowered wherever the caller wants the skin to dive under the terrain). The hill with the
@@ -1199,38 +1226,13 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
     // trench across the chamber's doorway.
     cavity = smoothMin(tube, chamber, 3)
   }
-  const carveBranch = (b: CavernBranch): void => {
-    const bds = s - b.startS, bdt = t - b.startT
-    const u = bds * b.dirS + bdt * b.dirT
-    const v = -bds * b.dirT + bdt * b.dirS
-    const uc = u < 0 ? 0 : u > b.length ? b.length : u
-    const acrossB = Math.hypot(u - uc, v)
-    const bTubeH = b.height - FLOOR_LIFT
-    const bTubeScale = Math.min(b.halfWidth, b.height)
-    let bTube: number
-    if (y >= tubeTopBase) {
-      const ea = acrossB / b.halfWidth
-      const ey = (y - tubeTopBase) / bTubeH
-      bTube = (Math.pow(Math.pow(ea, 2.2) + Math.pow(ey, 2.2), 1 / 2.2) - 1) * bTubeScale
-    } else bTube = acrossB - b.halfWidth
-    const pr = Math.hypot(u - b.length, v)
-    const pNorm = pr / b.pocketRadius
-    const pScale = Math.min(b.pocketRadius, b.pocketHeight)
-    let bPocket: number
-    if (y >= floor + FLOOR_LIFT) {
-      const eyP = (y - (floor + FLOOR_LIFT)) / b.pocketHeight
-      bPocket = (Math.sqrt(pNorm * pNorm + eyP * eyP) - 1) * pScale
-    } else bPocket = pr - b.pocketRadius
-    const bCav = smoothMin(bTube, bPocket, 2.2)
-    cavity = smoothMin(cavity, bCav, 2.4)
-  }
   const branches = c.branches
   if (branches && branches.length > 0) {
-    for (let bi = 0; bi < branches.length; bi++) carveBranch(branches[bi])
+    for (let bi = 0; bi < branches.length; bi++) cavity = carveBranch(branches[bi], s, t, y, tubeTopBase, cavity)
   }
   const subBranches = c.subBranches
   if (subBranches && subBranches.length > 0) {
-    for (let bi = 0; bi < subBranches.length; bi++) carveBranch(subBranches[bi])
+    for (let bi = 0; bi < subBranches.length; bi++) cavity = carveBranch(subBranches[bi], s, t, y, tubeTopBase, cavity)
   }
   const loops = c.loops
   if (loops && loops.length > 0) {

@@ -3,8 +3,9 @@
  *
  * Three parts:
  *   1. `stepGliderDeploy`: when the board goes overhead and when it comes back down.
- *   2. `gliderAero`: a small lifting wing scaled to the planet's gravity. It steers by banking,
- *      dives for speed, flares to brake, rides rising air and rounds out above the ground.
+ *   2. `gliderAero`: a small wing scaled to the planet's gravity, set by default to come down
+ *      steeply: a fall he can brake and steer, not a long glide. It steers by banking, dives for
+ *      speed, flares to brake, rides rising air and rounds out above the ground.
  *   3. `GliderPose`: swings the board from under the boots to over the head, turns it across
  *      the direction of travel like a small wing and puts both hands on its trailing rail.
  *
@@ -47,15 +48,13 @@ export interface GliderDeployState {
   open: boolean
   /** Opened by the fall itself, not by a held key. Stays open until landing or a tap. */
   auto: boolean
-  /** The board key was pressed in the air: stay open without holding jump. */
-  latch: boolean
   /** Let go on purpose in this fall: it stays down for the dive until a key asks again. */
   dropped: boolean
   /** The board toggle on the last step. Null before the first: a board already on is no press. */
   special: boolean | null
 }
 
-export const newGliderDeployState = (): GliderDeployState => ({ open: false, auto: false, latch: false, dropped: false, special: null })
+export const newGliderDeployState = (): GliderDeployState => ({ open: false, auto: false, dropped: false, special: null })
 
 export interface GliderDeployInput {
   /** False on the ground, on a rail, towed, climbing, in liquid, upside down or switched off. */
@@ -74,7 +73,7 @@ export interface GliderDeployInput {
  * Decide whether the board is overhead this step.
  *
  * Held jump opens it above `GLIDER_MIN_CLEARANCE` once falling, and letting go drops it for a
- * dive. Pressing the board key in the air latches it open without a held key. On foot it also
+ * dive. Switching the board in the air puts it at the feet. On foot it also
  * opens by itself on a long fall or a forward leap from height, as the old precipice glide did,
  * and then stays open until the ground unless jump is tapped. A board let go of stays down for
  * the rest of that fall unless a key asks again. It closes at the handoff height, lower on foot
@@ -85,12 +84,15 @@ export function stepGliderDeploy(state: GliderDeployState, q: GliderDeployInput)
   const lifted = !q.special && state.special === true
   state.special = q.special
   if (!q.eligible || !Number.isFinite(q.altitude + q.vy)) {
-    state.open = state.auto = state.latch = state.dropped = false
+    state.open = state.auto = state.dropped = false
     return false
   }
-  if (pressed && q.altitude > GLIDER_MIN_CLEARANCE) state.latch = true
-  if (lifted) state.latch = false
-  const hold = q.jumpHeld || state.latch
+  if (pressed || lifted) {
+    state.open = state.auto = false
+    state.dropped = true
+    return false
+  }
+  const hold = q.jumpHeld
   const handoff = q.special ? GLIDER_BOARD_HANDOFF : GLIDER_FOOT_HANDOFF
   if (state.open) {
     if (hold) state.auto = false
@@ -168,7 +170,7 @@ export function gliderAero(q: GliderAeroInput, out: GliderAeroOut): GliderAeroOu
   const u = clamp(q.pitch, -1, 1)
   const cruise = q.cruise * scale
   const cruiseSink = cruise / q.ratio
-  let forward = u >= 0 ? mix(cruise, cruise * 1.6, u) : mix(cruise, Math.max(4 * scale, cruise * 0.27), -u)
+  let forward = u >= 0 ? mix(cruise, cruise * 1.6, u) : mix(cruise, Math.max(Math.min(4, q.cruise * 0.33) * scale, cruise * 0.27), -u)
   let sink = u >= 0 ? mix(cruiseSink, Math.max(cruiseSink, q.diveSink * scale), u) : mix(cruiseSink, cruiseSink * 0.47, -u)
   const maxBank = Math.max(0.05, q.maxBank)
   const bank = clamp(q.bank, -maxBank, maxBank)
@@ -184,7 +186,8 @@ export function gliderAero(q: GliderAeroInput, out: GliderAeroOut): GliderAeroOu
   const rx = -q.fz, rz = q.fx
   const vf = q.vx * q.fx + q.vz * q.fz
   const vl = q.vx * rx + q.vz * rz
-  const air = clamp(Math.hypot(vf, vl) / (3.4 * scale), 0.35, 1)
+  // Flying speed is well under the cruise, however slow the cruise is set.
+  const air = clamp(Math.hypot(vf, vl) / (Math.min(3.4, q.cruise * 0.3) * scale), 0.35, 1)
   const along = clamp((forward - vf) * (1.4 + 2.6 * flare), -0.9 * g, 0.9 * g)
   const across = -vl * 3.2
   const lift = clamp(g + (q.updraft - sink - q.vy) * (2.6 + 4.4 * flare), 0, (2.2 + 0.8 * flare) * g) * mix(air, 1, flare)

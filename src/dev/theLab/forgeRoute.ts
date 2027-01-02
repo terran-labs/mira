@@ -29,6 +29,7 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
   const studies = ['jet-headlights', 'buggy-headlights', 'hover-sub-morph']
   const section = studies.includes(exhibit) ? 'vehicles'
     : slug === 'hidden-gems' ? 'hidden gems'
+    : slug === 'shareable-links' || slug === 'links' || slug === 'aliases' || slug === 'vanity-links' ? 'shareable links'
     : slug === 'volcanoes' ? 'planets'
     : slug === 'atmosphere' || slug === 'atmospheric-studies' || slug === 'skies' ? 'atmosphere'
     : slug === 'space-bases' || slug === 'spacebases' || slug === 'arrival-court' ? 'space bases'

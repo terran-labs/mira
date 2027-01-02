@@ -58,7 +58,7 @@ export interface OmegaGlbNodes {
   dropGlassSide?: T.Object3D
   dropGlassBack?: T.Object3D
   roof: T.Object3D
-  frontRoofBar?: T.Object3D
+  roofFrame?: T.Object3D
   steering: T.Object3D
   wheel: T.Object3D
   pod?: T.Object3D
@@ -90,7 +90,7 @@ export function omegaGlbNodes(baseScene: T.Object3D, deltaScene?: T.Object3D | n
     dropGlassSide,
     dropGlassBack,
     roof: get(baseScene, 'omega-roof'),
-    frontRoofBar: baseScene.getObjectByName('omega-front-roof-bar'),
+    roofFrame: baseScene.getObjectByName('omega-roof-frame'),
     steering: get(baseScene, 'omega-steering'),
     wheel: pick('omega-wheel'),
     pod: deltaScene?.getObjectByName('omega-pod') ?? baseScene.getObjectByName('omega-pod') ?? undefined,
@@ -137,7 +137,9 @@ export const ROOF_BOW_Z = 0.267
 /** How far each pair drops below the roof's skin to slide under it: the rears clear the shell, the fronts the rears. */
 export const ROOF_DROP_REAR = 0.052, ROOF_DROP_FRONT = 0.070
 const ROOF_SEAL_RELEASE = 0.035
-export const roofSealRetraction = (open: number): number => smooth(clamp01(open) / ROOF_SEAL_RELEASE)
+// Each pair releases just before its own drop, including the second pair at mid-stroke.
+export const roofSealRetraction = (open: number, bay: number): number =>
+  smooth((clamp01(open) - (bay === 0 ? 0 : (1 - ROOF_SEAL_RELEASE) / 2)) / ROOF_SEAL_RELEASE)
 /** The roof's front edge, and its rear lip on the 4x4 and the 6x6, along the body (blender ROOF_Y0, Y_SPOIL). */
 const ROOF_FRONT_Z = -0.72, ROOF_LIP_Z = 2.15, ROOF_STRETCH = 1.3, ROOF_STOCK_SPAN = 2.87
 /** The roof's measured top line as a share of its length (blender CROWN). */

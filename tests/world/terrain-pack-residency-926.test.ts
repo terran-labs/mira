@@ -109,7 +109,7 @@ describe('ground pack residency (#926)', () => {
     expect(residency.begin('volcanic')).not.toBeNull()
   })
 
-  it('a pack too late for the entry never lands in play, and the next entry may ask again', () => {
+  it('a lobby hold retires a previous load, and the next entry may ask again', () => {
     const { residency, discarded } = rig()
     residency.enter('volcanic')
     const slow = residency.begin('volcanic')!

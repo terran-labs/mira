@@ -1,5 +1,6 @@
 import { canonicalNameSeed, canonicalSeed, publicRecipeOf } from '../shared/publicWorldIdentity'
 import { cleanRecipeId, BIOME_NAMES, RECIPE_IDS, type RecipeId } from '../shared/recipes'
+import type { ResolvedVanityAlias } from '../shared/vanityAliases'
 import { WELCOME_SHOTS } from '../src/ui/welcome/shots.generated'
 import { worldName } from '../src/world/worldName'
 
@@ -35,26 +36,42 @@ const escape = (value: string) => value
   .replaceAll('>', '&gt;')
 
 /** Change metadata only. Unpictured biomes keep the brand card rather than borrowing another planet. */
-export async function invitePreview(response: Response, url: URL, world: PreviewWorld | null) {
+export async function invitePreview(
+  response: Response,
+  url: URL,
+  world: PreviewWorld | null,
+  vanity: ResolvedVanityAlias | null = null,
+) {
   const origin = url.origin && url.origin !== 'null' ? url.origin : 'https://mira.cc'
-  const address = new URL('/', origin)
+  const address = new URL(vanity ? vanity.canonicalPath : '/', origin)
   for (const key of ['room', 'world', 'planet', 'seed', 'v']) {
     const value = url.searchParams.get(key)
     if (value) address.searchParams.set(key, value.slice(0, 2048))
   }
   const tags = new Map<string, string>([['og:url', address.href]])
-  const shotId = world ? scene[world.recipe] : 'jet-formation-clean'
+  const effectiveRecipe = world?.recipe ?? vanity?.planet
+  const shotId = effectiveRecipe ? scene[effectiveRecipe] : 'jet-formation-clean'
   const shot = WELCOME_SHOTS.find(item => item.id === shotId)
   const source = await response.text()
-  const generated = world?.recipe === 'archipelago'
+  const generated = effectiveRecipe === 'archipelago'
     ? /<meta name="mira:archipelago-image" content="(\/assets\/archipelago-invite-[0-9a-f]{8}\.webp)"/.exec(source)?.[1]
     : undefined
   const image = shot?.files.find(file => file.width === 1280)
+  const pageTitle = vanity && !world
+    ? (/\bMira\b/.test(vanity.ogTitle) ? vanity.ogTitle : `${vanity.ogTitle} | Mira`)
+    : world
+      ? `${world.name} | Mira`
+      : undefined
+  const pageDescription = vanity && !world
+    ? vanity.ogDescription
+    : world
+      ? `Explore ${world.name} together. World type: ${BIOME_NAMES[RECIPE_IDS.indexOf(world.recipe)]}.`
+      : undefined
+  if (pageDescription) tags.set('description', pageDescription)
   for (const prefix of ['og:', 'twitter:']) {
-    if (world) {
-      const biome = BIOME_NAMES[RECIPE_IDS.indexOf(world.recipe)]
-      tags.set(prefix + 'title', world.name + ' | Mira')
-      tags.set(prefix + 'description', 'Explore ' + world.name + ' together. World type: ' + biome + '.')
+    if (pageTitle && pageDescription) {
+      tags.set(prefix + 'title', pageTitle)
+      tags.set(prefix + 'description', pageDescription)
     } else if (url.searchParams.has('room')) {
       tags.set(prefix + 'title', 'Join a room in Mira')
     }
@@ -65,8 +82,14 @@ export async function invitePreview(response: Response, url: URL, world: Preview
       tags.set('og:image:height', String(Math.round(image.width * shot.height / shot.width)))
     }
   }
-  const html = source.replace(/(<meta (?:property|name)="([^"]+)" content=")([^"]*)(")/g,
+  let html = source.replace(/(<meta (?:property|name)="([^"]+)" content=")([^"]*)(")/g,
     (original, start, key, _prior, end) => tags.has(key) ? start + escape(tags.get(key)!) + end : original)
+  if (pageTitle) {
+    html = html.replace(/<title>[^<]*<\/title>/, `<title>${escape(pageTitle)}</title>`)
+  }
+  if (vanity) {
+    html = html.replace(/(<link rel="canonical" href=")([^"]*)(")/, `$1${escape(address.href)}$3`)
+  }
   const headers = new Headers(response.headers)
   headers.delete('content-length')
   headers.delete('etag')

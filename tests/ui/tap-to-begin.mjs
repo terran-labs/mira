@@ -1,7 +1,7 @@
 // Tap to begin (src/ui/TapToBegin.ts), in a real browser. The bug it catches: a player whose
 // browser blocks sound gets a lobby that hangs on the dark frame, a prompt shown while still
 // loading, a tap that does not start the sound, or a Big Bang that starts apart from its music.
-//  - WebKit with the gesture rule enforced (every AudioContext starts suspended and resumes only
+//  - Enforce the gesture rule in either engine (every AudioContext starts suspended and resumes only
 //    inside a trusted gesture, Safari's rule): the veil waits with one line, the context is
 //    suspended, and one tap (or click, or key) starts it. The opening starts at the instant its
 //    sound is scheduled to be heard. The offline render checks that the cue produces sound and
@@ -13,7 +13,8 @@
 //
 //   tools/heavy.sh node tests/ui/tap-to-begin.mjs http://127.0.0.1:<port> [out dir]
 import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
-import { chromium, webkit } from 'playwright-core'
+import { chromium } from 'playwright-core'
+import { coreBrowserName, launchCoreBrowser } from '../../tools/lib/core-browser.mjs'
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 
@@ -67,21 +68,22 @@ const offlineBang = page => page.evaluate(async () => {
   const peakAt = (from, to) => { let best = 0, at = from; for (let i = Math.floor(from * rate); i < Math.floor(to * rate); i++) if (Math.abs(data[i]) > best) { best = Math.abs(data[i]); at = i / rate } return at }
   return { before: rms(0.1, start), firstFrame: rms(start, start + 1 / 60), swellEnd: rms(pop - 0.03, pop), afterPop: rms(pop, pop + 0.1), peakAt: peakAt(start, 1.1), pop }
 })
+const gestureEngine = coreBrowserName()
 const cases = [
-  { name: 'webkit-phone', engine: webkit, view: { width: 402, height: 874 }, touch: true, strict: true, input: 'tap' },
-  { name: 'webkit-landscape', engine: webkit, view: { width: 844, height: 390 }, touch: true, strict: true, input: 'tap' },
-  { name: 'webkit-desktop', engine: webkit, view: { width: 1440, height: 900 }, touch: false, strict: true, input: 'click' },
-  { name: 'webkit-phone-webgl2', engine: webkit, view: { width: 402, height: 874 }, touch: true, strict: true, input: 'tap', query: '&webgl=1' },
-  { name: 'webkit-desktop-key', engine: webkit, view: { width: 1440, height: 900 }, touch: false, strict: true, input: 'Enter' },
-  { name: 'chromium-allowed-phone', engine: chromium, args: ['--autoplay-policy=no-user-gesture-required'], view: { width: 402, height: 874 }, touch: true },
-  { name: 'chromium-allowed-landscape', engine: chromium, args: ['--autoplay-policy=no-user-gesture-required'], view: { width: 844, height: 390 }, touch: true },
-  { name: 'chromium-allowed-desktop', engine: chromium, args: ['--autoplay-policy=no-user-gesture-required'], view: { width: 1440, height: 900 }, touch: false },
+  { name: `${gestureEngine}-phone`, view: { width: 402, height: 874 }, touch: true, strict: true, input: 'tap' },
+  { name: `${gestureEngine}-landscape`, view: { width: 844, height: 390 }, touch: true, strict: true, input: 'tap' },
+  { name: `${gestureEngine}-desktop`, view: { width: 1440, height: 900 }, touch: false, strict: true, input: 'click' },
+  { name: `${gestureEngine}-phone-webgl2`, view: { width: 402, height: 874 }, touch: true, strict: true, input: 'tap', query: '&webgl=1' },
+  { name: `${gestureEngine}-desktop-key`, view: { width: 1440, height: 900 }, touch: false, strict: true, input: 'Enter' },
+  { name: 'chromium-allowed-phone', args: ['--autoplay-policy=no-user-gesture-required'], view: { width: 402, height: 874 }, touch: true },
+  { name: 'chromium-allowed-landscape', args: ['--autoplay-policy=no-user-gesture-required'], view: { width: 844, height: 390 }, touch: true },
+  { name: 'chromium-allowed-desktop', args: ['--autoplay-policy=no-user-gesture-required'], view: { width: 1440, height: 900 }, touch: false },
 ]
-const only = process.env.ONLY
+const only = process.env.ONLY?.replace(/^webkit/, gestureEngine)
 const failures = [], report = []
 for (const c of cases.filter(c => !only || c.name.includes(only))) {
-  const browser = await c.engine.launch(c.engine === chromium ? { channel: 'chrome', headless: true, args: c.args } : {})
-  const page = await browser.newPage({ viewport: c.view, hasTouch: c.touch, isMobile: c.touch && c.engine === webkit ? true : undefined, deviceScaleFactor: 2 })
+  const browser = await (c.strict ? launchCoreBrowser() : chromium.launch({ channel: 'chrome', headless: true, args: c.args }))
+  const page = await browser.newPage({ viewport: c.view, hasTouch: c.touch, isMobile: c.touch && c.strict ? true : undefined, deviceScaleFactor: 2 })
   const errors = []; page.on('pageerror', e => errors.push(String(e)))
   if (c.strict) await page.addInitScript(strict)
   await page.addInitScript(recorder)

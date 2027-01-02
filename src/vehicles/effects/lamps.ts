@@ -22,6 +22,9 @@ import * as T from 'three/webgpu'
 import { defineParam, params } from '../../../shared/params'
 import { seaLevel } from '../../world/seaLevel'
 import { headlampOptics, underwaterReachScale } from '../../../shared/previewParams'
+import { CYBER_DRAWING_GROUND, LEVIATHAN_DRAWING_GROUND, OFFROAD_PROJECTOR, offroadNoseAt, TRACK_LAMP_RISE } from '../cyber/shape'
+import { CYBER_CONFIG } from '../cyber/params'
+import { LEVIATHAN_CARRY } from '../cyber/leviathanCarry'
 import { NACELLE } from '../buggygen/nacelle'
 import { JET_RIBBON } from '../jetgen/headlightBay'
 
@@ -63,20 +66,18 @@ const SPREAD = Math.PI / 6
  *   - omega: the squared lamp each side of the lit bar on its nose (omega/omegaBody.ts
  *     headlamps), on the standard build's 0.95 m stance. A lifted build's lamps sit higher by
  *     its lift, and its beam lands that much further out.
- *   - rey: the glowing hexagonal chest core on Rey's breastplate (rey/ReyRig.ts core at
- *     y 0.40, front z -0.171, snout tip -0.201, shoulders ±0.315), with ownLamps = true and
- *     hasCone('rey') === false so local night spots and remote ground pools originate on
- *     Rey's torso rather than inheriting Buggy's z -1.74 (#663).
+ *   - rey: one chest lantern. The rest pose sets the aim. The animated lens supplies the
+ *     actual origin to the spot, indirect light and ground pools (#1985).
  */
 export const LAMP_POSES: Readonly<Record<'buggy' | 'hovercraft' | 'jet' | 'tank' | 'cyber' | 'omega' | 'rey', LampPose>> = {
-  // The Cyber truck's front lamps (cyber/CyberSkin.ts, v4.3): beams leave the bumper face.
-  cyber: { x: .7, y: .12, z: -2.76, restHeight: .93, landing: 7, spread: SPREAD, reach: 55 },
+  // Lower projector row, just ahead of the lens in blender/standard.py.
+  cyber: { x: .785, y: .642 - CYBER_DRAWING_GROUND, z: -2.699, restHeight: .642, landing: 7, spread: SPREAD, reach: 55 },
   buggy: { x: NACELLE.x, y: NACELLE.y, z: NACELLE.z, restHeight: 1.05, landing: 6, spread: SPREAD, reach: 50 },
   hovercraft: { x: .6, y: .216, z: -1.84, restHeight: 1.09, landing: 14, spread: SPREAD, reach: 50 },
   jet: { x: 1, y: -.423, z: -3.2756, restHeight: .92, landing: 9, spread: SPREAD, reach: 60 },
   tank: { x: .575, y: .735, z: -3.84, restHeight: 1.43, landing: 8, spread: SPREAD, reach: 50 },
   omega: { x: .84, y: .14, z: -2.42, restHeight: 1.15, landing: 9, spread: SPREAD, reach: 55 },
-  rey: { x: .08, y: .40, z: -.20, restHeight: 1.32, landing: 7, spread: SPREAD, reach: 40 },
+  rey: { x: 0, y: .405, z: -.14, restHeight: 1.325, landing: 7, spread: SPREAD, reach: 40 },
 }
 
 /** Former nose mounts retained for the Forge comparison. */
@@ -93,8 +94,20 @@ export const JET_RIBBON_POSE: LampPose = {
 
 const cachedBuggyPose = { ...LAMP_POSES.buggy }
 
+const projector = new T.Vector3(OFFROAD_PROJECTOR.x, OFFROAD_PROJECTOR.h,
+  OFFROAD_PROJECTOR.inset - offroadNoseAt(OFFROAD_PROJECTOR.x) - 0.006)
+const cyberBaja = { ...LAMP_POSES.cyber, x: projector.x, y: projector.y - CYBER_DRAWING_GROUND,
+  z: projector.z, restHeight: projector.y + 0.2165 }
+const cyberTracks = { ...cyberBaja, y: cyberBaja.y + TRACK_LAMP_RISE, restHeight: projector.y + TRACK_LAMP_RISE + 0.275 }
+const carried = projector.clone().applyMatrix4(LEVIATHAN_CARRY)
+const cyberSix = { ...LAMP_POSES.cyber, x: carried.x, y: carried.y - LEVIATHAN_DRAWING_GROUND,
+  z: carried.z, restHeight: carried.y }
+
 /** The pose for a vehicle kind (the buggy's landing from the registry; the Jet's ribbon with physical optics on). */
-export function lampPoseFor(kind: string): LampPose {
+export function lampPoseFor(kind: string, config = 0): LampPose {
+  if (kind === 'cyber' && config !== 0) {
+    return config === CYBER_CONFIG.leviathan ? cyberSix : config === CYBER_CONFIG.tracks ? cyberTracks : cyberBaja
+  }
   if (kind === 'buggy' || kind.startsWith('buggy')) {
     cachedBuggyPose.landing = Number(buggyBeamLanding.value)
     return cachedBuggyPose
@@ -186,8 +199,8 @@ export function lampWetness(depth: number): number {
 export const SPOT_PENUMBRA = 1, SPOT_DECAY = 1
 /** Old intensities were for decay 2: at 4 m they gave I / 16; decay 1 gives I / 4 there, so a quarter, then half again. */
 export const SPOT_MATCH = 1 / 8
-/** The beam's colour at the old full strength (the spot lights' and the cones'). */
-export const BEAM_COLOUR = new T.Color(1, .9965517, .875)
+/** The beam's colour (the spot lights' and the cones'): warm gold against the blue night, near white until #1844. */
+export const BEAM_COLOUR = new T.Color(1, .88, .62)
 const spotAxis = new T.Vector3()
 /**
  * Pose a spot light at lamp `x` (vehicle frame, already scaled) on a vehicle drawn at `size`.

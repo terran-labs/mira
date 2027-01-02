@@ -1,6 +1,7 @@
 /** Search's lower compass slot. The bearing follows the curved world, including through the wrap seam. */
 import * as THREE from 'three/webgpu'
 import { wrapDelta } from '../../../shared/wrap'
+import { params } from '../../../shared/params'
 import type { Game, System } from '../../core/Game'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import { copyCurveState, curveOffsetAt } from '../curve'
@@ -178,6 +179,11 @@ export class GuideArrow implements System {
     this.layout.clearGuide()
     this.hasPose = false
     this.lastTarget = null
+  }
+
+  /** The Tag locator and the hill boundary share this hologram. */
+  *precompileLongestMeshes(): Iterable<THREE.Mesh> {
+    if (params.get('terrain.look')?.value === 0) yield this.mesh
   }
 
   /** Built with the rest under the entry's cover, so the first pick builds nothing in view. */

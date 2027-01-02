@@ -19,6 +19,11 @@ export class Traversal {
   private readonly exit = new Vector3()
   private unhook?: () => void
   private cooldown = 0
+  private readonly lastWall = new Vector3()
+  private chain = 0
+  kicked = false
+  get chaining() { return this.chain > 0 }
+  get kickNormal() { return this.lastWall }
   private mantle = 0
   private firstStep = false
   private reel = 0
@@ -53,6 +58,7 @@ export class Traversal {
     this.detach()
     this.cliff.mode = undefined
     this.active = false
+    this.chain = 0
     this.mantle = this.cooldown = this.swing.arrival = 0
   }
 
@@ -67,7 +73,8 @@ export class Traversal {
   step(rey: Rey, p: RAPIER.Vector, v: RAPIER.Vector, dt: number, g: number, fx: number, fz: number,
     clearance: number, pressed: boolean, eligible: boolean) {
     const { cliff, swing, delta, forward } = this
-    this.jumped = this.active = false
+    this.kicked = this.jumped = this.active = false
+    this.chain = clearance < .18 && v.y <= 0 ? 0 : Math.max(0, this.chain - dt)
     this.cooldown = Math.max(0, this.cooldown - dt)
     if (!eligible || !(dt > 0 && dt <= .1 && Number.isFinite(p.x + p.y + p.z + v.x + v.y + v.z + g))) {
       this.reset()
@@ -107,17 +114,27 @@ export class Traversal {
     } else {
       const wasWall = !!cliff.mode
       const base = clearance < .18 && input.y < -.25
-      const seek = wasWall || tether || (input.y > .25 && !pressed && !this.cooldown)
+      // The camera can still be looking at the launch face. Probe along the kick
+      // while crossing the gap, including narrow shafts inside the cooldown.
+      const crossing = !tether && !wasWall && this.chaining
+      if (crossing) forward.copy(this.lastWall).setY(0).normalize()
+      const seek = wasWall || tether || (input.y > .25 && !pressed && (!this.cooldown || crossing))
       let found = seek && cliff.find(body, p, forward, across, tether)
+      if (found && crossing && cliff.normal.dot(this.lastWall) > .85) found = false
       // An overhead hook may be almost directly above the player.
       if (!found && tether && !wasWall) found = cliff.find(body, p, forward.set(fx, 0, fz), across, true)
       if (found && !base) {
+        this.chain = 0
         forward.copy(cliff.normal).setY(0).normalize().negate()
         const move = input.y || (tether && this.reel > 0 ? 1 : 0)
         // Use the shoulder at rest so the animated hand cannot move the stop.
         const room = tether ? Math.max(0, swing.anchor.y - p.y - REY_SHOULDER_Y) : Infinity
         if (pressed) {
-          delta.copy(cliff.normal).multiplyScalar(9).sub(v)
+          this.lastWall.copy(cliff.normal)
+          this.chain = .75
+          this.kicked = true
+          forward.negate()
+          delta.copy(forward).multiplyScalar(9).sub(v)
           delta.y = reyJumpSpeed.value + 1.5 - v.y
           // Kick away freely, but limit the ballistic rise left under the hook.
           if (tether) delta.y = Math.min(delta.y, Math.sqrt(2 * g * room) - v.y)
@@ -138,7 +155,7 @@ export class Traversal {
           const arc = tether && height > .5 && radius > 1
           const rise = Math.min(arc ? move + across * offset / radius : move, room / REY_SHOULDER_Y)
           const side = arc ? across * height / radius : across
-          cliff.drive(body, v, dt, rise, side, tether, delta)
+          cliff.drive(body, v, dt, rise, side, tether, delta, rey.sprinting)
           if (tether) {
             // Brake residual speed along the incline, preserving wall clearance
             // and sideways motion. A planted stance ends the airborne zip.
@@ -153,7 +170,6 @@ export class Traversal {
             swing.tension = g
           }
           delta.sub(v)
-          if (!tether) delta.y += g * dt
         }
       } else if (base && wasWall) {
         this.leave()

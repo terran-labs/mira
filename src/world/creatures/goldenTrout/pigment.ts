@@ -58,7 +58,7 @@ export function* paintTrout(map:T.DataTexture) {
   }
   for (const [panel,[left,top,w]] of Object.entries(panels)) {
     for (let j=0;j<128;j++) for (let i=0;i<w;i++) {
-      if (i===0 && j%8===0) yield
+      if (i===0 && j%2===0) yield
       const u=(i-3.5)/(w-8), v=(j-3.5)/120
       const grain=hash(i,j)-.5
       let light=grain*12
@@ -85,8 +85,8 @@ export function* paintTrout(map:T.DataTexture) {
         }
         wash(.55*fade(x,32,39),0x9a9050)
         wash(freckles(x/1.03,y)*Math.max(fade(x,26,36),fade(h,2.3,4.15)*fade(x,3,11))*.98,0x141b18)
-        const row=y*3.1, scallop=cos(16*x+2.5*cos(Math.PI*row)+1.7*y)
-        light+=fade(x,8,12)*(scallop*6+4*cos(row*6.28)+grain*13)
+        // The shared mipmapped flank relief supplies the scales.
+        light+=fade(x,8,12)*grain*13
         // The preoperculum curves down and forward behind the eye.
         const cheek=x+.32*(y+.15)**2
         wash((1-fade(abs(cheek-7.4),.33,1.92))*(1-fade(abs(y+.38),.8,2.1)),0xe74623)

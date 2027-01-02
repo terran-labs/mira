@@ -506,3 +506,113 @@ test('workerd keeps two friends on the planet one of them made, through an empty
     rmSync(kept, { recursive: true, force: true })
   }
 })
+
+test('workerd serves case-insensitive vanity aliases with bespoke Open Graph metadata and preserves 404s (#1685)', async () => {
+  const out = await build({
+    entryPoints: [`${root}server/worker.ts`],
+    bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false,
+    external: ['cloudflare:*'],
+    conditions: ['workerd', 'worker', 'browser'], logLevel: 'silent',
+  })
+  const sampleHtml = `<!doctype html><html><head><title>Mira | Your galaxy awaits</title><meta name="description" content="Default" /><meta property="og:title" content="Mira | Your galaxy awaits" /><meta property="og:description" content="Default" /><meta property="og:url" content="https://mira.cc/" /><meta name="twitter:title" content="Mira | Your galaxy awaits" /><meta name="twitter:description" content="Default" /><link rel="canonical" href="https://mira.cc/" /></head><body></body></html>`
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    modules: true,
+    script: out.outputFiles[0].text,
+    compatibilityDate: '2026-11-01',
+    durableObjects: { ROOMS: 'RoomDO' },
+    serviceBindings: {
+      ASSETS: (req) => {
+        const path = new URL(req.url).pathname
+        if (path === '/' || path === '/index.html') return new Response(sampleHtml, { headers: { 'content-type': 'text/html; charset=utf-8' } })
+        if (path === '/build.json') return Response.json({ version: 'v26.12.3100' })
+        return new Response('not found', { status: 404 })
+      },
+    },
+  }))
+  try {
+    const human = await mf.dispatchFetch('https://mira.cc/Yeti', { headers: { 'user-agent': 'Mozilla/5.0' } })
+    assert.equal(human.status, 200)
+    assert.match(human.headers.get('content-type') ?? '', /^text\/html/)
+    assert.match(human.headers.get('vary') ?? '', /User-Agent/i)
+
+    const bot = await mf.dispatchFetch('https://mira.cc/GECKOS', { headers: { 'user-agent': 'Discordbot/2.0' } })
+    assert.equal(bot.status, 200)
+    const botHtml = await bot.text()
+    assert.match(botHtml, /property="og:url" content="https:\/\/mira\.cc\/geckos"/)
+    assert.match(botHtml, /property="og:title" content="Gecko Rave at the Tidal Cathedral on Mire \| Mira"/)
+
+    const betaBot = await mf.dispatchFetch('https://beta.mira.cc/volcano', { headers: { 'user-agent': 'Twitterbot/1.0' } })
+    assert.equal(betaBot.status, 200)
+    assert.equal(betaBot.headers.get('x-robots-tag'), 'noindex')
+    const betaHtml = await betaBot.text()
+    assert.match(betaHtml, /property="og:url" content="https:\/\/beta\.mira\.cc\/volcano"/)
+    assert.match(betaHtml, /property="og:title" content="Explore Fire &amp; Its Live Volcano \| Mira"/)
+
+    const missing = await mf.dispatchFetch('https://mira.cc/not-a-vanity-alias')
+    assert.equal(missing.status, 404)
+  } finally {
+    await mf.dispose()
+  }
+})
+
+test('workerd serves /spaceport short jump link cleanly with Open Graph metadata, version pins, and path hardening (#2154)', async () => {
+  const out = await build({
+    entryPoints: [`${root}server/worker.ts`],
+    bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false,
+    external: ['cloudflare:*'],
+    conditions: ['workerd', 'worker', 'browser'], logLevel: 'silent',
+  })
+  const sampleHtml = `<!doctype html><html><head><title>Mira | Your galaxy awaits</title><meta name="description" content="Default" /><meta property="og:title" content="Mira | Your galaxy awaits" /><meta property="og:description" content="Default" /><meta property="og:url" content="https://mira.cc/" /><meta name="twitter:title" content="Mira | Your galaxy awaits" /><meta name="twitter:description" content="Default" /><link rel="canonical" href="https://mira.cc/" /></head><body></body></html>`
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    modules: true,
+    script: out.outputFiles[0].text,
+    compatibilityDate: '2026-11-01',
+    durableObjects: { ROOMS: 'RoomDO' },
+    serviceBindings: {
+      ASSETS: (req) => {
+        const path = new URL(req.url).pathname
+        if (path === '/' || path === '/index.html') return new Response(sampleHtml, { headers: { 'content-type': 'text/html; charset=utf-8' } })
+        if (path === '/build.json') return Response.json({ version: 'v27.1.105' })
+        return new Response('not found', { status: 404 })
+      },
+    },
+  }))
+  try {
+    for (const path of ['/spaceport', '/spaceport/', '/SPACEPORT']) {
+      const res = await mf.dispatchFetch(`https://mira.cc${path}`, { headers: { 'user-agent': 'Mozilla/5.0' } })
+      assert.equal(res.status, 200, path)
+      assert.match(res.headers.get('content-type') ?? '', /^text\/html/)
+      assert.equal(res.headers.get('cache-control'), 'no-store')
+      assert.match(res.headers.get('vary') ?? '', /User-Agent/i)
+      assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
+      assert.equal(res.headers.get('x-frame-options'), 'DENY')
+    }
+
+    const head = await mf.dispatchFetch('https://mira.cc/spaceport', { method: 'HEAD' })
+    assert.equal(head.status, 200)
+    assert.equal(await head.text(), '')
+
+    const versioned = await mf.dispatchFetch('https://mira.cc/v/27.1.105/spaceport')
+    assert.equal(versioned.status, 200)
+    assert.equal(versioned.headers.get('x-syn3h-version'), '27.1.105')
+
+    const botProd = await mf.dispatchFetch('https://mira.cc/spaceport', { headers: { 'user-agent': 'Discordbot/2.0' } })
+    assert.equal(botProd.status, 200)
+    const prodHtml = await botProd.text()
+    assert.match(prodHtml, /property="og:url" content="https:\/\/mira\.cc\/spaceport"/)
+    assert.match(prodHtml, /property="og:title" content="Mira Spaceport: Drive a Cyber Behemoth beside a launching rocket on Rift"/)
+    assert.match(prodHtml, /rel="canonical" href="https:\/\/mira\.cc\/spaceport"/)
+
+    const botBeta = await mf.dispatchFetch('https://beta.mira.cc/Spaceport/', { headers: { 'user-agent': 'Twitterbot/1.0' } })
+    assert.equal(botBeta.status, 200)
+    assert.equal(botBeta.headers.get('x-robots-tag'), 'noindex')
+    const betaHtml = await botBeta.text()
+    assert.match(betaHtml, /property="og:url" content="https:\/\/beta\.mira\.cc\/spaceport"/)
+    assert.match(betaHtml, /property="og:title" content="Mira Spaceport: Drive a Cyber Behemoth beside a launching rocket on Rift"/)
+
+    const unsafe = await mf.dispatchFetch('https://mira.cc/%2fspaceport', { redirect: 'manual' })
+    assert.equal(unsafe.status, 400)
+  } finally {
+    await mf.dispose()
+  }
+})

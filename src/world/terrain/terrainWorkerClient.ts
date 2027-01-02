@@ -9,6 +9,7 @@ import type { KeepOut, ScatterStamp } from './scatter'
 import { hasPaths, pathTuning, type PlayerPaths } from './playerPaths'
 import type { ArchSeat } from '../arch/archGround'
 import type { TerrainData } from './generate'
+import type { FireArrival } from './fireFlora/layout'
 import { hasMarsOceans, type TerrainSettings } from './settings'
 import { planetById } from '../planetRecipes'
 import type { RtinBuild } from './rtin/rtinMesh'
@@ -23,6 +24,7 @@ export interface TerrainResult {
   rtin?: RtinBuild | null
   realHoles?: SerializedRealHoleState | null
   caves?: WorkerCaves
+  fireArrival?: FireArrival
 }
 
 // During descent the active water still belongs to the world we are leaving.
@@ -44,6 +46,7 @@ type Reply = {
   ms?: number
   rtin?: RtinBuild | null
   realHoles?: SerializedRealHoleState | null
+  fireArrival?: FireArrival
   error?: string
   /** The stage the worker has just finished: it is still at work on this world. */
   progress?: string
@@ -80,7 +83,7 @@ interface HandMade { sculpt?: readonly SculptStamp[]; paths?: PlayerPaths; scatt
  * `work`: what a player made there by hand (#542); `work.made`: with a shaped world, the unshaped one too.
  */
 export function requestTerrain(worker: TerrainWorkerLike, key: string, seed: number, settings: TerrainSettings, timeoutMs = WORKER_TIMEOUT_MS,
-  rtinLevels?: readonly number[], withCaves = false, work: HandMade = {}): Promise<TerrainResult | { failed: string } | TerrainWorkerBroken> {
+  rtinLevels?: readonly number[], withCaves = false, work: HandMade = {}, flight = false): Promise<TerrainResult | { failed: string } | TerrainWorkerBroken> {
   const { sculpt, paths, scatter, keepOut, made, arch } = work
   const waitMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : WORKER_TIMEOUT_MS
   const caves = withCaves ? nextCaveRequest() : undefined
@@ -114,6 +117,7 @@ export function requestTerrain(worker: TerrainWorkerLike, key: string, seed: num
         seam: reply.seam ?? 0,
         ms: reply.ms ?? 0,
         ...(reply.rtin ? { rtin: reply.rtin } : {}),
+        ...(reply.fireArrival ? { fireArrival: reply.fireArrival } : {}),
         ...(reply.realHoles ? { realHoles: reply.realHoles } : {}),
         ...(caves !== undefined && reply.data.caverns?.length ? { caves: new WorkerCaves(worker, caves, reply.data) } : {}),
       })
@@ -123,6 +127,6 @@ export function requestTerrain(worker: TerrainWorkerLike, key: string, seed: num
     worker.addEventListener('message', onMessage); worker.addEventListener('error', onError); worker.addEventListener('messageerror', onError)
     listen()
     const arrival = hasMarsOceans(settings) ? { arrivalSea: riftPlanningSea() } : {}
-    try { worker.postMessage({ key, seed: seed | 0, settings, ...arrival, ...(rtinLevels?.length ? { rtinLevels: [...rtinLevels] } : {}), ...(caves !== undefined ? { caves } : {}), ...(sculpt?.length ? { sculpt: [...sculpt] } : {}), ...(hasPaths(paths) ? { paths, pathTuning: pathTuning() } : {}), ...(scatter?.length ? { scatter: [...scatter] } : {}), ...(keepOut?.length ? { scatterKeepOut: [...keepOut] } : {}), ...(made ? { made } : {}), ...(arch ? { arch } : {}) }) } catch (error) { finish({ broken: String(error), dead: 'error' }) }
+    try { worker.postMessage({ key, seed: seed | 0, settings, ...arrival, ...(flight && settings.look === 0 ? { flight } : {}), ...(rtinLevels?.length ? { rtinLevels: [...rtinLevels] } : {}), ...(caves !== undefined ? { caves } : {}), ...(sculpt?.length ? { sculpt: [...sculpt] } : {}), ...(hasPaths(paths) ? { paths, pathTuning: pathTuning() } : {}), ...(scatter?.length ? { scatter: [...scatter] } : {}), ...(keepOut?.length ? { scatterKeepOut: [...keepOut] } : {}), ...(made ? { made } : {}), ...(arch ? { arch } : {}) }) } catch (error) { finish({ broken: String(error), dead: 'error' }) }
   })
 }

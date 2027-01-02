@@ -483,7 +483,7 @@ export function* townGeometrySteps(
   primitives = colonyRoads(ground,entryRun), beacon?: Relay,
 ): Generator<SliceStep, ColonyGeometry> {
   const plan: SpaceBasePlan = {
-    archetype:'ares-railhead', title:'Spoke town', subtitle:'', seed:1409, primitives,
+    archetype:'ares-railhead', title:'Spoketown', subtitle:'', seed:1409, primitives,
     palette: { ...ARES_PALETTE, shell:'#f3eee7', deck:'#74696a', trim:'#233846', accent:'#b3bcc3',
       soil:sand, foliage:'#477c48', glow:'#ffc57a', blossom:'#ffa875' },
     footprintRadius:Math.max(108,entryRun+9), scaleVehiclePose:{x:0,y:0,z:67,yaw:0},

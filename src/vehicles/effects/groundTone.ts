@@ -19,11 +19,9 @@ import { PALETTES, paletteFor } from '../../world/terrain/palettes'
 import { applyMarsDustGlow } from '../../world/terrain/marsRegolith'
 import {
   BADLANDS_PROVINCE_COLORS,
-  KALRAITH_OBSIDIAN_COLORS,
   LOOK_BADLANDS,
   LOOK_KALRAITH,
   badlandsProvinces,
-  kalraithObsidianZone,
   type BadlandsProvinces,
 } from '../../world/terrain/regionalGeology'
 
@@ -159,8 +157,9 @@ const ratiosFast: (RGB | undefined)[] = new Array(512)
 const marsDustFast: (RGB | undefined)[] = new Array(256)
 
 // Precomputed linear regional-province base colours for zero-allocation per-wheel dust matching (#684).
-const KALRAITH_OBS_GROUND: Readonly<RGB> = hexMix(KALRAITH_OBSIDIAN_COLORS.groundDark, KALRAITH_OBSIDIAN_COLORS.groundLight, 0.5, [0, 0, 0])
-const KALRAITH_OBS_ROCK: Readonly<RGB> = hexMix(KALRAITH_OBSIDIAN_COLORS.rockDark, KALRAITH_OBSIDIAN_COLORS.rockLight, 0.5, [0, 0, 0])
+// Airborne fines take the warm mineral colour of the ash, even on a dark track.
+// Glass and moss stay on the ground (#2021).
+const FIRE_ASH = hexMix(0x94745a, 0xb89e84, .5, [0, 0, 0])
 const BADLANDS_ALKALI: Readonly<RGB> = hexMix(BADLANDS_PROVINCE_COLORS.alkaliRim, BADLANDS_PROVINCE_COLORS.alkaliFlat, 0.6, [0, 0, 0])
 const BADLANDS_BASALT: Readonly<RGB> = hexMix(BADLANDS_PROVINCE_COLORS.basaltDark, BADLANDS_PROVINCE_COLORS.basaltLight, 0.55, [0, 0, 0])
 const BADLANDS_HOODOO: Readonly<RGB> = hexMix(BADLANDS_PROVINCE_COLORS.hoodooOchre, BADLANDS_PROVINCE_COLORS.hoodooCream, 0.45, [0, 0, 0])
@@ -190,7 +189,7 @@ function shoreColour(look: number): Readonly<RGB> {
  * Position-aware bare ground linear RGB for dust plumes (#684).
  *
  * Matches the actual terrain surface beneath the wheel:
- *  - Kalraith (look 0): blends warm rusty Volfana soil with dark charcoal-violet Karaith obsidian glass.
+ *  - Fire uses the surface under the wheel. Loose earth can lie inside a glass province.
  *  - Badlands (look 6): blends painted terracotta, pale alkali salt flats, dark basalt benches, and golden hoodoos.
  *  - Non-Desert coastal sand (Archipelago, Alpine, etc.): uses pure shore/beach sand rather than mixing with grass.
  *  - All other looks and surfaces: uses the palette's exact surface ground colour.
@@ -204,6 +203,10 @@ export function dustGroundColour(
   out: RGB,
   alpineRev = 0,
 ): RGB {
+  if (look === LOOK_KALRAITH && (kind === 'dust' || kind === 'track' || kind === 'road')) {
+    out[0] = FIRE_ASH[0]; out[1] = FIRE_ASH[1]; out[2] = FIRE_ASH[2]
+    return out
+  }
   // Alpine rev 1 (#762/#794) draws dark emerald/olive meadow turf and olive-lichen alpine tundra
   // rather than the brighter rev-0 palette average.
   const base = look === ALPINE && alpineRev >= 1 && kind === 'grass'
@@ -216,21 +219,6 @@ export function dustGroundColour(
   out[0] = base[0]; out[1] = base[1]; out[2] = base[2]
 
   if (kind === 'snow' || kind === 'ice' || kind === 'road') return out
-
-  if (look === LOOK_KALRAITH) {
-    if (kind === 'glass') {
-      out[0] = KALRAITH_OBS_GROUND[0]; out[1] = KALRAITH_OBS_GROUND[1]; out[2] = KALRAITH_OBS_GROUND[2]
-      return out
-    }
-    const obs = worldSize > 0 ? kalraithObsidianZone(x, z, worldSize) : 0
-    if (obs > 0.001) {
-      const target = kind === 'rock' ? KALRAITH_OBS_ROCK : KALRAITH_OBS_GROUND
-      out[0] += (target[0] - out[0]) * obs
-      out[1] += (target[1] - out[1]) * obs
-      out[2] += (target[2] - out[2]) * obs
-    }
-    return out
-  }
 
   if (look === LOOK_BADLANDS && worldSize > 0 && (kind === 'dust' || kind === 'rock' || kind === 'track' || kind === 'sand')) {
     const prov = badlandsProvinces(x, z, worldSize, badlandsScratch)

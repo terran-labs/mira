@@ -1,3 +1,4 @@
+import { GreetingReply } from '../greeting'
 import type * as THREE from 'three/webgpu'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
 import { defineParam } from '../../../../shared/params'
@@ -21,7 +22,7 @@ import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch } from '../worldFauna/batch'
 import { joint, randomStream } from '../worldFauna/sculpt'
 import { guardResidents, type Resident } from './guards'
-import { basaltTortoise, cinderMoth, volcanicMaterials } from './models'
+import { basaltTortoiseSteps, cinderMothSteps, volcanicMaterials } from './models'
 import { homeAhead, homeSteps, staysHome } from '../home'
 import { roundsOf } from '../ways'
 import { keepsake } from '../keepsakes'
@@ -95,27 +96,29 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     top.clear()
   }
   yield
-  const tortoise = (member: CreatureMember, i: number) => {
+  const tortoise = function* (member: CreatureMember, i: number) {
     const root = joint(top, 'Basalt tortoise ' + (i + 1))
     root.scale.setScalar(member.spec.scale)
-    const model = batch.alike(`tortoise ${i}`, () => basaltTortoise(coat, root, i))
+    const model = yield* batch.alikeSteps(`tortoise ${i}`, () => basaltTortoiseSteps(coat, root, i))
     model.rig.tread = land
     const frame = newFamilyPose(), visitor: Visitor = { attention: 0, side: 0 }
     root.userData.stance = frame.body
     const light = fireLightFor(root, sampler, .65*member.spec.scale, game.renderer, ctx.lavaBanks, top.position)
-    return { root, model, member, frame, visitor, light }
+    return { root, model, member, frame, visitor, light, reply: new GreetingReply('tortoise', i) }
   }
-  const moth = (pose: FamilyPose['moths'][number], n: number) => {
+  const moth = function* (pose: FamilyPose['moths'][number], n: number) {
     const wing = joint(top, 'Cinder moth ' + (n + 1)), variant = n % 4
     wing.scale.setScalar(pose.scale)
-    const model = batch.alike(`moth ${variant}`, () => cinderMoth(coat, wing, variant))
+    const model = yield* batch.alikeSteps(`moth ${variant}`, () => cinderMothSteps(coat, wing, variant))
     return { root: wing, model, pose, light: fireLightFor(wing, sampler, 0, game.renderer, ctx.lavaBanks, top.position) }
   }
-  const families: (ReturnType<typeof tortoise> & { moths: ReturnType<typeof moth>[] })[] = []
+  type Family = ReturnType<typeof tortoise> extends Generator<unknown, infer T> ? T : never
+  type Moth = ReturnType<typeof moth> extends Generator<unknown, infer T> ? T : never
+  const families: (Family & { moths: Moth[] })[] = []
   for (const [i, member] of group.members.entries()) {
-    const one = tortoise(member, i), moths: ReturnType<typeof moth>[] = []
+    const one = yield* tortoise(member, i), moths: Moth[] = []
     yield
-    for (const [j, pose] of one.frame.moths.entries()) { moths.push(moth(pose, 2 * i + j)); yield }
+    for (const [j, pose] of one.frame.moths.entries()) { moths.push(yield* moth(pose, 2 * i + j)); yield }
     families.push({ ...one, moths })
   }
   yield* batch.buildSteps(top, palette.fur, palette.polished, !mobile, land)
@@ -173,6 +176,9 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       const { member, model, frame, moths, visitor } = families[i]
       notice(frame, visitor, vehicles, data.size, shown, dt, room)
       volcanicPose(plan!, i, shown, hour, land, frame, visitor, glow.value, beat.value)
+      const hello = families[i].reply.sample(shown, frame.body, data.size, frame.look.tuck > 0)
+      frame.look.reach += (1 - frame.look.reach) * hello
+      frame.look.pitch -= .34 * hello
       applyCreaturePose(model.rig, member, frame.body)
       model.pose(frame.look, frame.body)
       for (const wing of moths) {

@@ -21,6 +21,8 @@ import { emptyInput } from '../../../core/Input'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, RAPIER, createWorld, groups, initPhysics } from '../../../core/physics'
 import { detailDistances } from '../../../vehicles/skins/mergeStatic'
 import { VEHICLE_KINDS, createVehicle, type VehicleKind } from '../../../vehicles'
+import { Cyber } from '../../../vehicles/cyber/Cyber'
+import { lampPoseFor } from '../../../vehicles/effects/lamps'
 import { vehicleConfigs } from '../../../vehicles/configs'
 import type { Vehicle } from '../../../vehicles/Vehicle'
 import type { Terrain } from '../../../world/Terrain'
@@ -124,7 +126,13 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
         vehicle.setColors(vehicle.colors.body, vehicle.colors.accent, vehicle.colors.trim, readVehicleChoice().skinColor)
       }
       vehicle.isLocal = false
-      await loaded(vehicle)
+      if (vehicle instanceof Cyber) {
+        if (!await vehicle.waitForCoveredBody()) {
+          vehicle.dispose()
+          world.free()
+          throw new Error('Unable to mount Cyber for the Vehicle Lab')
+        }
+      } else await loaded(vehicle)
       await idle()
 
       // Settle onto the slab, then pin the body where it came to rest, square to the world.
@@ -149,7 +157,16 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
       const eyePoint = ride ? ride.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(0, rest.y + DEFAULT_EYE, 0)
       const hide: THREE.Object3D[] = []
       object.traverse(o => { if (o.userData.hideInRide === true) hide.push(o) })
-      const beams = addHeadlightBeams(object, [-1, 1].map(s => new THREE.Vector3(s * box.max.x * .55, box.min.y + (box.max.y - box.min.y) * .45, box.min.z + .15)))
+      const cyber = vehicle instanceof Cyber ? vehicle : undefined
+      const pose = cyber && lampPoseFor(kind, cfgId)
+      const beams = addHeadlightBeams(object, [-1, 1].map(s => pose
+        ? new THREE.Vector3(s * pose.x, rest.y + pose.y, pose.z)
+        : new THREE.Vector3(s * box.max.x * .55, box.min.y + (box.max.y - box.min.y) * .45, box.min.z + .15)))
+      // The studio key faces the driver's side. Bounce light off the floor
+      // to show the folded steel and the tread on the opposite side as well.
+      const fill = cyber ? new THREE.HemisphereLight(0xe6eefa, 0xc4d1de, 1.6) : undefined
+      if (fill) object.add(fill)
+      const threeLevels = kind === 'buggy' || !!cyber
 
       // Detail: -1 lets the lab camera's distance decide, as in the game; 0 and 1 force it.
       let forced = -1
@@ -161,10 +178,12 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
 
       return {
         object,
-        groundY: box.min.y,
-        lods: kind === 'buggy' ? ['Near', 'Mid', 'Far'] : ['Near', 'Far'],
+        // The Cyber settles on the physical slab. Exhaust volumes and the
+        // rotated bounding boxes of suspension links can extend below it.
+        groundY: cyber ? 0 : box.min.y,
+        lods: threeLevels ? ['Near', 'Mid', 'Far'] : ['Near', 'Far'],
         // The game's own distances at the current quality level (mergeStatic.ts detailDistances).
-        lodDistances: kind === 'buggy' ? [detailDistances().near, detailDistances().far] : [detailDistances().near],
+        lodDistances: threeLevels ? [detailDistances().near, detailDistances().far] : [detailDistances().near],
         setLod(i) { forced = i },
         setColors: (body, accent) => vehicle.setColors(body, accent),
         resetColors: () => vehicle.setColors(colors.body, colors.accent),
@@ -180,14 +199,24 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
           while (accumulator >= FIXED_DT) { step(); accumulator -= FIXED_DT }
           // The stand-in camera sits where the detail choice needs it, in the vehicle's frame.
           if (forced === 0) eye.position.copy(vehicle.object.position)
-          else if (forced > 0) eye.position.copy(vehicle.object.position).setX(kind === 'buggy' && forced === 1 ? 60 : FAR)
+          else if (forced > 0) eye.position.copy(vehicle.object.position).setX(threeLevels && forced === 1 ? (detailDistances().near + detailDistances().far) / 2 : FAR)
           else object.worldToLocal(ctx.camera.getWorldPosition(eye.position))
           vehicle.update(dt, accumulator / FIXED_DT)
+          const skin = cyber?.currentSkin
+          if (skin) {
+            skin.setLights(state.braking, state.headlights, Number(state.night))
+            // The Lab tone maps the game's HDR brake lights to yellow. Limit
+            // only the exhibit's peak, preserving the red lens and brake step.
+            const peak = state.braking ? 1.6 : state.night && state.headlights ? 0.85 : 0.4
+            if (skin.tailGlow.r > peak) skin.tailGlow.multiplyScalar(peak / skin.tailGlow.r)
+          }
+          if (fill) fill.intensity = state.night ? 0.4 : 1.6
           beams.update(state)
         },
         cockpit: { eye: eyePoint, hide },
         controls,
         dispose() {
+          fill?.dispose()
           beams.dispose()
           vehicle.dispose()
           world.free()

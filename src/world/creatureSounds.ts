@@ -1,3 +1,5 @@
+import { signalGreeting } from './creatures/greeting'
+
 /**
  * An animal made a sound at a point (#849). The fauna says so here and the audio listens
  * (src/audio/index.ts); neither imports the other, as with disturbance.ts. It passes plain
@@ -22,7 +24,14 @@ export function onWildlifeHorn(f: Horn) {
   return () => { horns.delete(f) }
 }
 export function wildlifeHorn(at: Parameters<Horn>[0]) {
+  signalGreeting(at)
   for (const f of horns) f(at)
+}
+
+/** A rider's hand is a silent greeting. Only the rising edge counts. */
+export function wildlifeWave(at: Parameters<Horn>[0], waving: boolean, wasWaving: boolean) {
+  if (waving && !wasWaving) wildlifeHorn(at)
+  return waving
 }
 
 export type CreatureSoundListener = (kind: number, x: number, y: number, z: number, knock?: Float32Array) => void

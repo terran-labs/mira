@@ -1,18 +1,17 @@
+import { GreetingReply } from '../greeting'
 import { FarGroup } from '../../../core/farGroup'
 /**
- * Ares residents (issue #863): the Rust tumblers and Dust skimmers, drawn.
+ * Ares residents (issue #863, #1745): the Rust tumblers, drawn.
  *
  * plan.ts picks their playground and timetable from the world's seed; pose.ts says where each
- * one is at a moment of the room clock. The five tumblers and three skimmers share two shapes
- * and have eight separate skeletons. It follows the other families' rules:
- * nothing moves while the game is paused or an Ultra Shot is being taken, each animal is
- * switched whole between three levels of detail by distance, the quality level scales how far
- * off they are drawn. Only animals on the ground need the standard force field.
+ * one is at a moment of the room clock. The five tumblers share one shape and have five
+ * separate skeletons. It follows the other families' rules: nothing moves while the game is
+ * paused or an Ultra Shot is being taken, each animal is switched whole between three levels
+ * of detail by distance, and the quality level scales how far off they are drawn.
  *
  * Tumblers roll around parked hulls. Anyone passing in a vehicle
  * gets a look: standing tumblers turn their heads, and balls at rest in the pile open enough to
- * peer out. A skimmer may fly a short arc beside a passing car, following
- * the dust trail the room agreed on.
+ * peer out. Dust skimmers were removed from Rift/Mars spawning in #1745.
  */
 import { buildResident, nearArrival } from '../residentBuild'
 import * as THREE from 'three/webgpu'
@@ -21,20 +20,17 @@ import { Arrival } from '../arrival'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { faunaDetail, faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
-import { CREATURE_EVENT_LEAD, ESCORT_SECONDS } from '../../../../shared/creatureEvents'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { markStaticCurveTree } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
-import { hourWhere } from '../../sky/hourWhere'
 import { freezeMatrix } from '../../staticMatrix'
 import type { TerrainData } from '../../terrain/generate'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { memberOf, type Whereabouts } from '../meet'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { creatureRoomEpoch } from '../events'
-import { flockEscort } from './escort'
 import {
   absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
   type CreatureShieldState, type ShieldActor,
@@ -44,19 +40,17 @@ import { keepsake } from '../keepsakes'
 import { FaunaBatch } from '../worldFauna/batch'
 import type { WorldFaunaContext } from '../worldFauna'
 import { joint, materials, randomStream } from '../worldFauna/sculpt'
-import { aresColour, dustSkimmer } from './models/dustSkimmer'
 import { rustTumbler } from './models/rustTumbler'
-import type { SkimmerModel, SkimmerPose, TumblerModel, TumblerPose } from './models/types'
-import { ARES, planAresSteps, SKIMMERS, TUMBLERS, type AresPlan, type AresWorld } from './plan'
-import { joinRoll, overfly, parking, roundWay, type Driver, type Escort, type Park } from './traffic'
+import type { TumblerModel, TumblerPose } from './models/types'
+import { ARES, planAresSteps, TUMBLERS, type AresPlan } from './plan'
+import { joinRoll, parking, roundWay, type Driver, type Park } from './traffic'
 import { roundThePieces, type Way } from '../ways'
-import { newSkimmerState, newTumblerState, nightShare, skimmerPose, tumblerPose, tumblerSlope, turnAtMost, type SkimmerState, type TumblerState } from './pose'
+import { newTumblerState, tumblerPose, tumblerSlope, turnAtMost, type TumblerState } from './pose'
 
 /** How far from a pad, a road's edge, a base and a monolith the animals' ground must lie, metres. */
 export const ARES_KEEP = { pad: 34, road: 9, base: 8, monolith: 6 } as const
 const NOTICE = 50
 const TUMBLER_NAMES = ['Rust tumbler leader', 'Rust tumbler second', 'Rust tumbler third', 'Rust tumbler fourth', 'Rust tumbler last'] as const
-const SKIMMER_NAMES = ['Dust skimmer', 'Dust skimmer second', 'Dust skimmer third'] as const
 
 /** True on the red desert. */
 export function isAresWorld(data: Pick<TerrainData, 'settings'>): boolean {
@@ -103,7 +97,6 @@ interface Shielded {
   shieldOffsetY: number
 }
 interface Tumbler extends Shielded { root: THREE.Group; model: TumblerModel; state: TumblerState; drawn: TumblerPose; eased: boolean; peek: number }
-interface Skimmer extends Shielded { root: THREE.Group; model: SkimmerModel; state: SkimmerState; drawn: SkimmerPose }
 
 export interface AresFaunaHandle {
   update(seconds: number): void
@@ -115,14 +108,13 @@ export interface AresFaunaHandle {
   ways?(): Iterable<Way>
   round(): unknown
   whereabouts?(animal: string, t: number): Whereabouts | undefined
-  /** Triangles of one animal of each kind in its near, middle and far levels. */
-  triangles: { tumbler: readonly number[]; skimmer: readonly number[] }
+  /** Triangles of one tumbler in its near, middle and far levels. */
+  triangles: { tumbler: readonly number[] }
 }
 
 function aresCoat(mobile: boolean) {
   const palette = materials(mobile)
   palette.fur.name = 'Ares wildlife coat'
-  palette.fur.colorNode = aresColour()
   palette.polished.name = 'Ares wildlife gloss'
   return palette
 }
@@ -154,7 +146,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     clear: aresKeepOut(data, (x, z, r) => arrival.open(x, z, r) && (clear?.(x, z, r) ?? true)),
     windX: data.layout.windX, windZ: data.layout.windZ,
   }, arrival), playground)
-  if (!found) return { update() {}, dispose() {}, displaced, round: () => undefined, triangles: { tumbler: [0, 0, 0], skimmer: [0, 0, 0] } }
+  if (!found) return { update() {}, dispose() {}, displaced, round: () => undefined, triangles: { tumbler: [0, 0, 0] } }
   const plan = found, site = plan.site
 
   let ready = false
@@ -163,10 +155,11 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   freezeMatrix(top)
   const palette = keepsake('coat', () => aresCoat(mobile))
   const batch = new FaunaBatch()
-  const tumblers: Tumbler[] = [], skimmers: Skimmer[] = []
-  const triangles: AresFaunaHandle['triangles'] = { tumbler: [], skimmer: [] }
-  const guarded: { shield: Shielded; root: THREE.Object3D; at: TumblerState | SkimmerState }[] = []
-  // Eight saddle bones, three per leg, neck, face, eyes and tail. The skimmer uses 22.
+  const tumblers: Tumbler[] = []
+  const replies = Array.from({ length: TUMBLERS }, (_, i) => new GreetingReply('tumbler', i))
+  const triangles: AresFaunaHandle['triangles'] = { tumbler: [] }
+  const guarded: { shield: Shielded; root: THREE.Object3D; at: TumblerState }[] = []
+  // Eight saddle bones, three per leg, neck, face, eyes and tail.
   batch.standIn(top, palette.fur, palette.polished, !mobile, 24, land)
   top.visible = false
   const bodies = new LateJob((function* (): Generator<SliceStep, void> {
@@ -176,26 +169,16 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
       yield
       tumblers.push({ root, model, state: newTumblerState(), drawn: { curl: 0, roll: 0, stride: 0, trot: 0, stand: 0, yaw: 0, pitch: 0, blink: 0 }, eased: false, peek: 0, ...newShield(.42) })
     }
-    for (let j = 0; j < SKIMMERS; j++) {
-      const root = joint(top, SKIMMER_NAMES[j])
-      const model = yield* batch.alikeSteps('skimmer', () => dustSkimmer({ mobile, palette, batch, random: randomStream(data.seed ^ (0x51c3 + j * 0x9e3)) }, root))
-      yield
-      skimmers.push({ root, model, state: newSkimmerState(), drawn: { ripple: 0, amplitude: 0, bank: 0, settle: 0, look: 0, blink: 0 }, ...newShield(.9) })
-    }
     yield* batch.buildSteps(top, palette.fur, palette.polished, !mobile, land)
     const levelTriangles = (name: string) => ['near', 'middle', 'far'].map(level => top.children
       .filter(mesh => (mesh as THREE.SkinnedMesh).isSkinnedMesh && mesh.name.startsWith(name + ',') && mesh.name.includes(`, ${level} `))
       .reduce((sum, mesh) => sum + (mesh as THREE.SkinnedMesh).geometry.index!.count / 3, 0))
     triangles.tumbler = levelTriangles(TUMBLER_NAMES[0])
-    triangles.skimmer = levelTriangles(SKIMMER_NAMES[0])
     guarded.push(
       ...tumblers.map(one => ({ shield: one, root: one.root, at: one.state })),
-      ...skimmers.map(one => ({ shield: one, root: one.root, at: one.state })),
     )
 
-    // Fit each force field to the animal's own silhouette: a tumbler as a ball, on four feet and
-    // stood up; a skimmer level, banked each way and settled.
-    // The fitted geometry and extreme poses are identical within each species.
+    // Fit each force field to the tumbler's own silhouette as a ball, on four feet and stood up.
     const fits = new Map<object, ReturnType<typeof batch.fitEllipsoid>>()
     const fit = (shape: object, animal: Shielded, root: THREE.Group, poses: (() => void)[]) => {
       root.position.set(0, 0, 0)
@@ -216,34 +199,21 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
         () => animal.model.pose({ ...openTumbler, stand: 1 }), () => animal.model.pose({ ...openTumbler, stand: 1, yaw: .75 }),
       ])
     }
-    const levelSkimmer: SkimmerPose = { ripple: 0, amplitude: .5, bank: 0, settle: 0, look: 0, blink: 0 }
-    for (const animal of skimmers) {
-      yield
-      fit(dustSkimmer, animal, animal.root, [
-        () => animal.model.pose(levelSkimmer), () => animal.model.pose({ ...levelSkimmer, bank: .5 }),
-        () => animal.model.pose({ ...levelSkimmer, bank: -.5 }), () => animal.model.pose({ ...levelSkimmer, settle: 1 }),
-      ])
-    }
     // Everyone is in its place from the start, drawn or not: tools, tests and the first frame
     // after the player arrives find the animals where the clock has them.
     {
-      const t = dayNow(), hour = hourWhere(site.x, wrapSize, t)
+      const t = dayNow()
       for (let i = 0; i < tumblers.length; i++) {
         const state = tumblerPose(plan, i, t, land, tumblers[i].state)
         tumblers[i].root.position.set(state.x, state.y, state.z)
         tumblers[i].root.rotation.set(0, state.yaw, state.slope, 'YZX')
-      }
-      for (let j = 0; j < skimmers.length; j++) {
-        const state = skimmerPose(plan, j, t, hour, land, skimmers[j].state)
-        skimmers[j].root.position.set(state.x, state.y, state.z)
-        skimmers[j].root.rotation.set(0, state.yaw, state.slope, 'YZX')
       }
     }
     markStaticCurveTree(top)
     ready = true
   })())
   // Made again after a brush stroke (#542), they wear the shapes they had, and nobody sees them go and come.
-  const worn = batch.expect(['tumbler', 'skimmer'])
+  const worn = batch.expect(['tumbler'])
 
   // One pooled force field, warmed under the loading cover with the coats.
   const MAX_POOLED_SHIELDS = 2
@@ -261,7 +231,11 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   }
   const warmMeshes = function* (): Iterable<THREE.Mesh> {
     if (disposed) return
-    yield* batch.warmMeshes(camera)
+    for (const mesh of batch.warmMeshes(camera)) {
+      // Discover both skin graphs in one covered draw. The shade and shield can wait (#1130).
+      if (mesh.material === palette.fur || mesh.material === palette.polished) mesh.userData.coveredGraphGroup = top.uuid
+      yield mesh
+    }
     const warmShield = shieldPool[0]
     if (warmShield) {
       warmShield.prepareForWarm(camera)
@@ -280,6 +254,9 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     farGroups: () => [far],
     precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes,
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
+      // A distant coat compiles asynchronously after landing, but Three builds the
+      // mipmap pipeline synchronously on first upload. Do that under cover (#1130).
+      if (game.backend === 'webgpu' && palette.fur.map) game.renderer.initTexture(palette.fur.map)
       const placed = camera.position.x !== 0 || camera.position.z !== 0 || worldPeople().length > 0 || [...game.pendingResumes?.() ?? []].length > 0
       if (!ready && (!placed || nearSite())) await bodies.covered(yieldFrame, 'Building Mars animals', 2)
       if (ready) update(last)
@@ -333,7 +310,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   const unhear = onDisturbance((x, y, z, radius, _source, kind) => {
     if (disposed || kind !== DISTURBANCE_LASER || game.isPaused || !(faunaShield.value > 0)) return
     for (const one of guarded) {
-      if (!one.root.visible || ('settle' in one.at && one.at.settle < 1)) continue
+      if (!one.root.visible) continue
       placeShieldActor(one.shield, one.at)
       absorbCreatureShieldLaser(one.shield.shieldState, shieldActor, x, y, z, radius, last, wrapSize)
     }
@@ -341,7 +318,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   let shotDt = 1 / 60, shotNow = 0
   const scanShot = (x: number, y: number, z: number, vx: number, vy: number, vz: number) => {
     for (const one of guarded) {
-      if (!one.root.visible || ('settle' in one.at && one.at.settle < 1)) continue
+      if (!one.root.visible) continue
       placeShieldActor(one.shield, one.at)
       absorbCreatureShieldShot(one.shield.shieldState, shieldActor, x, y, z, vx, vy, vz, shotDt, shotNow, wrapSize)
     }
@@ -352,8 +329,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   // gap is too large to walk off.
   let shown = Number.NaN
   let selfReady = false, gazing = false
-  const alongside = flockEscort(plan, wrapSize)
-  let escort: Escort | undefined, epoch = -1
+  let epoch = -1
 
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
@@ -407,7 +383,6 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
       if (!initialized || !(Math.abs(room - shown) < 20) || !(dt > 0 && dt < .6)) { shown = room; snapped = true }
       else shown += dt * (1 + Math.max(-.5, Math.min(.5, (room - shown - dt) * .5)))
     }
-    const hour = hourWhere(site.x, wrapSize, shown)
     // Offline, in the lab and in tests there is nobody but the camera.
     let people = worldPeople()
     if (!people.length) {
@@ -451,11 +426,6 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
       }
       gazing = Boolean(guest)
       if (guest) { gaze.x = lead.x + dxW(lead.x, guest.x); gaze.z = lead.z + dxW(lead.z, guest.z) }
-
-      // Leave time to get back before the sunset glide, even on a shortened day.
-      const daylight = initialized && nightShare(hour) === 0 &&
-        nightShare(hourWhere(site.x, wrapSize, shown + CREATURE_EVENT_LEAD + ESCORT_SECONDS)) === 0
-      escort = alongside.update(shown, simTime, seen, skimmers, daylight)
     }
     // Low close detail shortens the nearest range. Keep the middle skin with the
     // eyes and the pale wing rings until the animal really is in the distance.
@@ -473,7 +443,8 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
       }
       const distance = dist2W(eye.x, eye.z, state.x, state.z) + (eye.y - state.y) ** 2
       root.visible = distance < (range * reach) ** 2
-      root.userData.level = distance > (mid * reach) ** 2 ? 2 : distance > close ** 2 ? 1 : 0
+      // The shell plates and the feet need the full skin within 25 m, even on Medium.
+      root.userData.level = distance <= 25 ** 2 ? 0 : distance <= Math.max(28, mid * reach) ** 2 ? 1 : 2
       // Placed whether or not it is drawn, so it is in the same place for every player and tool.
       root.position.set(state.x, state.y, state.z)
       root.rotation.set(0, state.yaw, state.slope, 'YZX')
@@ -481,6 +452,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
       if (!frozen) syncShield(animal, state, dt, simTime, moving, mobile || distance > 40 * 40)
       // The body's own numbers are exact; only the glance and the peek are eased, so a look
       // that begins or ends never snaps.
+      drawn.lounge = state.lounge
       drawn.roll = state.roll; drawn.stride = state.stride; drawn.trot = state.trot; drawn.stand = state.stand; drawn.blink = state.blink
       if (!animal.eased) { animal.peek = state.peek; drawn.yaw = state.lookYaw; drawn.pitch = state.lookPitch; animal.eased = true }
       else if (!frozen) {
@@ -489,50 +461,22 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
         drawn.pitch += (state.lookPitch - drawn.pitch) * ease
       }
       // The timetable's curl is exact, so a ball is whole before it spins; the peek only opens one lying still.
-      drawn.curl = Math.min(state.curl, 1 - .45 * animal.peek * state.piled)
+      const peek = replies[i].sample(shown, state, data.size, state.curl > 0 && !state.piled)
+      drawn.curl = Math.min(state.curl, 1 - .45 * Math.max(animal.peek, peek) * state.piled)
+      const pitch = drawn.pitch
+      drawn.pitch += .31 * peek
       animal.model.pose(drawn)
+      drawn.pitch = pitch
     }
-    for (let j = 0; j < skimmers.length; j++) {
-      const animal = skimmers[j], { root, state, drawn } = animal
-      if (!frozen) {
-        const ride = escort?.by === j ? escort : undefined
-        const landed = !snapped && state.settle === 1
-        skimmerPose(plan, j, shown, hour, land, state, ride, snapped ? undefined : root.rotation.y, dt * ARES.flightTurn)
-        if (!landed || state.settle < 1) overfly(state, vehicles, wrapSize, dt, land, snapped ? undefined : root.position)
-      }
-      const distance = dist2W(eye.x, eye.z, state.x, state.z) + (eye.y - state.y) ** 2
-      root.visible = distance < (range * 1.5 * reach) ** 2
-      root.userData.level = distance > (mid * 1.6 * reach) ** 2 ? 2 : distance > (close * 1.5) ** 2 ? 1 : 0
-      root.position.set(state.x, state.y, state.z)
-      root.rotation.set(0, state.yaw, state.slope * (1 - .5 * Math.abs(state.bank)), 'YZX')
-      if (!root.visible) { hideShield(animal); continue }
-      if (state.settle < 1) hideShield(animal)
-      else if (!frozen) syncShield(animal, state, dt, simTime, moving, mobile || distance > 50 * 50)
-      drawn.ripple = state.ripple; drawn.amplitude = state.amplitude; drawn.bank = state.bank
-      // The eyes may also notice someone passing outside the arc.
-      let look = state.look, best = NOTICE * NOTICE
-      for (const person of people) {
-        const dx = dxW(state.x, person.x), dz = dxW(state.z, person.z), d = dx * dx + dz * dz
-        if (d >= best || d < 1) continue
-        best = d
-        const side = (dx * Math.sin(state.yaw) + dz * Math.cos(state.yaw)) / Math.sqrt(d)
-        look = state.look + (side - state.look) * (1 - Math.sqrt(d) / NOTICE)
-      }
-      if (!frozen) drawn.look += (look - drawn.look) * ease
-      drawn.settle = state.settle; drawn.blink = state.blink
-      animal.model.pose(drawn)
-    }
-    top.userData.escort = escort
     batch.sync()
   }
 
-  const scratchTumbler = newTumblerState(), scratchSkimmer = newSkimmerState()
+  const scratchTumbler = newTumblerState()
   // Read the room on demand without sending a proposal. A welcome can
   // arrive before the camera or even the first skeleton reaches the site.
   function readTraffic() {
     const now = dayNow()
     parks = parked(now, worldVehicles())
-    escort = alongside.current(now)
   }
 
   // The map and Search keep tracking everyone while the batch is out of sight.
@@ -541,35 +485,29 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     if (!(faunaRange.value > 0)) return
     const live = ready && top.visible && Number.isFinite(shown) && epoch === creatureRoomEpoch
     if (!live) readTraffic()
-    const t = live ? shown : dayNow(), hour = hourWhere(site.x, wrapSize, t)
-    for (let i = 0; i < TUMBLERS + SKIMMERS; i++) {
-      const j = i - TUMBLERS
-      const at = j < 0
-        ? live ? tumblers[i].state : tumblerPose(plan, i, t, land, scratchTumbler, undefined, parks)
-        : live ? skimmers[j].state : skimmerPose(plan, j, t, hour, land, scratchSkimmer, escort?.by === j ? escort : undefined)
+    const t = live ? shown : dayNow()
+    for (let i = 0; i < TUMBLERS; i++) {
+      const at = live ? tumblers[i].state : tumblerPose(plan, i, t, land, scratchTumbler, undefined, parks)
       mark.x = at.x
       mark.z = at.z
-      mark.kind = j < 0 ? 'rust-tumbler' : 'dust-skimmer'
+      mark.kind = 'rust-tumbler'
       emit(mark)
     }
   })
 
   let way: ReturnType<typeof roundWay> | undefined
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
-    const wing = memberOf(animal, 'dust-skimmer'), gliding = wing !== undefined
-    const which = wing ?? memberOf(animal, 'rust-tumbler')
-    if (which === undefined || which >= (gliding ? SKIMMERS : TUMBLERS)) return
+    const which = memberOf(animal, 'rust-tumbler')
+    if (which === undefined || which >= TUMBLERS) return
     if (!ready || !top.visible || epoch !== creatureRoomEpoch) readTraffic()
-    const hour = hourWhere(site.x, wrapSize, t)
-    // A neighbour may take the picture in the leader's place, but only one of the same kind.
-    const herd = Array.from({ length: gliding ? SKIMMERS : TUMBLERS }, (_, i) => {
-      const p = gliding ? skimmerPose(plan, i, t, hour, land, scratchSkimmer, escort?.by === i ? escort : undefined)
-        : tumblerPose(plan, i, t, land, scratchTumbler, undefined, parks)
+    // A neighbour may take the picture in the leader's place.
+    const herd = Array.from({ length: TUMBLERS }, (_, i) => {
+      const p = tumblerPose(plan, i, t, land, scratchTumbler, undefined, parks)
       return { x: p.x, y: p.y, z: p.z, hx: Math.cos(p.yaw), hz: -Math.sin(p.yaw) }
     })
     const [one] = herd.splice(which, 1)
     return {
-      ...one, herd, keep: 7, roaming: true, tall: gliding ? .36 : .52, long: gliding ? 2.02 : 1.08,
+      ...one, herd, keep: 7, roaming: true, tall: .52, long: 1.08,
       about: () => ({ home: site.x, hour: 13, way: way ??= roundWay(plan) }),
     }
   }
@@ -587,12 +525,6 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
       const animal = tumblers[i]
       const p = live ? animal.state : tumblerPose(plan, i, t, land, scratchTumbler, undefined, parks)
       visit(p.x, p.y + (animal?.shieldOffsetY ?? .25), p.z, animal?.shieldRadius ?? .6, 3.4, 'rust-tumbler', 'Rust tumblers', true, NOTICE)
-    }
-    for (let j = 0; j < SKIMMERS; j++) {
-      const animal = skimmers[j]
-      const p = live ? animal.state : skimmerPose(plan, j, t, hourWhere(site.x, wrapSize, t), land, scratchSkimmer, escort?.by === j ? escort : undefined)
-      const escorting = live && escort?.by === j
-      visit(p.x, p.y + (animal?.shieldOffsetY ?? .1), p.z, animal?.shieldRadius ?? 1, escorting ? 0 : 3.4, 'dust-skimmer', 'Dust skimmers', !escorting, NOTICE)
     }
   })
 
@@ -621,7 +553,6 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     retire(top)
     palette.dispose()
     tumblers.length = 0
-    skimmers.length = 0
     top.clear()
   }
 

@@ -11,6 +11,7 @@ import { generateTerrain, terrainChecksum, type TerrainData } from '../../src/wo
 import {
   buildFireFissures, fissureAt, fissureHalfWidth, segmentsCross, type FireFissures, type FissureLine,
 } from '../../src/world/terrain/fireFissures'
+import { fractures } from '../../src/world/terrain/fireCrust'
 import { wrapDelta } from '../../src/world/terrain/landforms'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { SCULPT } from '../../src/world/terrain/sculpt'
@@ -18,12 +19,16 @@ import { SCULPT } from '../../src/world/terrain/sculpt'
 /** The owner's world of 27 December, and the two others every Fire study is judged on. */
 const SEEDS = [333581, 805284, 982014]
 const worlds = new Map<number, TerrainData>()
+const mountainWorlds = new Map<number, FireFissures>()
 const fissures = (seed: number): FireFissures => worlds.get(seed)!.fireFissures!
 
 beforeAll(() => {
   for (const seed of SEEDS) {
     applyPlanet('volcanic', seed, { source: 'preset' })
-    worlds.set(seed, generateTerrain(seed, currentTerrainSettings()))
+    const settings = currentTerrainSettings()
+    worlds.set(seed, generateTerrain(seed, settings))
+    // Only the mountain tracer has branches, face coverage and mountain walks.
+    mountainWorlds.set(seed, generateTerrain(seed, { ...settings, massifStyle: 0 }).fireFissures!)
   }
 }, 240000)
 
@@ -98,6 +103,32 @@ function oldLattice(x: number, z: number): boolean {
 }
 
 describe("Fire's fissures", () => {
+  it('keeps a single tapered line on the surviving floor between opposing ridges', () => {
+    const seed = 370055
+    applyPlanet('volcanic', seed, { source: 'preset' })
+    const data = generateTerrain(seed, { ...currentTerrainSettings(), massifStyle: 1 })
+    const { legs } = fractures(data.layout, data.settings)
+    const sampler = new HeightSampler(data), f = data.fireFissures!
+    expect(f.lines.length).toBeGreaterThan(0)
+    expect(new Set(f.lines.map(l => l.family)).size).toBe(f.lines.length)
+    for (const line of f.lines) {
+      const { dx, dz, gap } = legs[line.family]
+      const p = line.points
+      expect(p[3]).toBe(0)
+      expect(p[p.length - 1]).toBe(0)
+      for (let i = 0; i < p.length; i += 4) {
+        const height = (d: number) => sampler.heightAt(p[i] + dx * d, p[i + 2] + dz * d)
+        expect(p[i + 1]).toBeCloseTo(height(0), 3)
+        expect(Math.min(height(gap), height(-gap))).toBeGreaterThan(p[i + 1])
+      }
+      let m = 0
+      for (let j = 4; j < p.length; j += 4) if (p[j + 3] > p[m + 3]) m = j
+      const sample = fissureAt(f, p[m], p[m + 2])
+      expect(sample.heat).toBeGreaterThan(0)
+      expect(sample.distance).toBeLessThan(fissureHalfWidth(sample.heat))
+    }
+  })
+
   it('are traced with the world, the same every time, and move nothing', () => {
     for (const seed of SEEDS) {
       const data = worlds.get(seed)!, f = fissures(seed)
@@ -165,7 +196,7 @@ describe("Fire's fissures", () => {
   it('leave most of every mountain dark, and many mountains wholly dark', () => {
     let mountains = 0, dark = 0, faces = 0, darkFaces = 0
     for (const seed of SEEDS) {
-      const f = fissures(seed)
+      const f = mountainWorlds.get(seed)!
       f.mountains.forEach((m, mi) => {
         const own = f.lines.filter(l => l.mountain === mi)
         mountains++
@@ -214,7 +245,7 @@ describe("Fire's fissures", () => {
 
   it('repeat at no spacing, where the old lattice did', () => {
     for (const seed of SEEDS) {
-      const f = fissures(seed), read = { distance: 0, heat: 0 }
+      const f = mountainWorlds.get(seed)!, read = { distance: 0, heat: 0 }
       const now = repeatScore(f, (x, z) => {
         fissureAt(f, x, z, read)
         return Math.abs(read.heat) > 0.02 && read.distance < Math.max(0.35, fissureHalfWidth(read.heat))
@@ -241,9 +272,12 @@ describe("Fire's fissures", () => {
     // the far wall of the owner's picture) and more than 16 m from both ends of its hot length. The ends are judged by
     // eye, not here: a cell of the field is 8 m, so an end shorter than two cells is drawn pinched and a little off
     // its course, which reads as the crack closing. On walls the ground makes the course itself (see the next test).
-    const STEP = 0.25, LIMIT = 1, ENDS = 16
+    const STEP = 0.25, LIMIT = 1
     for (const seed of SEEDS) {
       const f = fissures(seed), read = { distance: 0, heat: 0 }, ground = new HeightSampler(worlds.get(seed)!)
+      // Exclude two samples at each end. A ridge profile resolves two
+      // metres per station, so the old 16 m margin skipped entire openings.
+      const ENDS = 2 * (f.ridgeFloors ? 2 : f.cell)
       let walked = 0, longest = 0, where = ''
       for (const l of f.lines) {
         const p = l.points, n = p.length / 4, along = new Float64Array(n)
@@ -289,7 +323,7 @@ describe("Fire's fissures", () => {
     let x = 0, z = 0, most = 0
     for (const l of f.lines) if (l.kind === 'crack') for (let k = 0; k < l.points.length; k += 4) { const h = fissureAt(f, l.points[k], l.points[k + 2]).heat; if (h > most) { most = h; x = l.points[k]; z = l.points[k + 2] } }
     expect(most).toBeGreaterThan(0.4)
-    const shaped = generateTerrain(seed, currentTerrainSettings(), { made: true, sculpt: [{ t: SCULPT.raise, x, z, r: 24, a: 9 }] })
+    const shaped = generateTerrain(seed, plain.settings, { made: true, sculpt: [{ t: SCULPT.raise, x, z, r: 24, a: 9 }] })
     const was = new HeightSampler(plain), now = new HeightSampler(shaped)
     // The stroke did move the ground there, or the rest shows nothing.
     expect(now.heightAt(x, z) - was.heightAt(x, z)).toBeGreaterThan(4)
@@ -312,7 +346,7 @@ describe("Fire's fissures", () => {
     // A lesser line gives way to a hotter one of its sheet (fireFissures.ts). At a fork the branch lies beside its
     // parent and beside the next stretch of the trunk: if it gave way there every branch would hang loose.
     for (const seed of SEEDS) {
-      const f = fissures(seed)
+      const f = mountainWorlds.get(seed)!
       let children = 0
       f.lines.forEach((l, li) => {
         if (l.parent < 0) return

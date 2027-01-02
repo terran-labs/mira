@@ -61,13 +61,14 @@ export interface BootTerrain {
 }
 
 /** A settled request: what the terrain's constructor takes. */
-export type BootGround = Pick<BootTerrain, 'key' | 'worker'> & { result: TerrainResult | null }
+export type BootGround = Pick<BootTerrain, 'key' | 'worker'> & { result: TerrainResult | null; cover?: Promise<boolean> }
 
 /**
  * `timeoutMs`: how long the worker may stay silent on this request (for tests; the game uses the default).
  * `idle`: a worker an earlier request has finished with.
+ * `flight`: the player has picked different ground. Prepare its Fire sites during the dive.
  */
-export function startBootTerrain(seed: number, timeoutMs = WORKER_TIMEOUT_MS, idle?: Worker): BootTerrain | null {
+export function startBootTerrain(seed: number, timeoutMs = WORKER_TIMEOUT_MS, idle?: Worker, flight = false): BootTerrain | null {
   if (typeof Worker === 'undefined') return null
   let worker: Worker
   try { worker = idle ?? new Worker(new URL('./terrainWorker.ts', import.meta.url), { type: 'module' }) } catch { return null }
@@ -89,7 +90,7 @@ export function startBootTerrain(seed: number, timeoutMs = WORKER_TIMEOUT_MS, id
     },
   }
   // A shaped world is asked for with the unshaped one, which its reshapes are measured against.
-  const answer = requestTerrain(worker, boot.key, seed, settings, timeoutMs, undefined, true, { ...work, made: true }).then(result => {
+  const answer = requestTerrain(worker, boot.key, seed, settings, timeoutMs, undefined, true, { ...work, made: true }, flight).then(result => {
     // Released: whatever became of the request, nobody is waiting for it.
     if (!open) return null
     open = false

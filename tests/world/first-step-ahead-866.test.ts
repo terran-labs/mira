@@ -11,6 +11,7 @@ import { updateCurve } from '../../src/world/curve'
 import { applyPlanet } from '../../src/world/planets'
 import type { Terrain } from '../../src/world/Terrain'
 import { FirstWorld } from '../../src/world/terrain/firstWorld'
+import { LONG_SWEEPS, sweepName } from '../longSweeps'
 
 /**
  * A lobby with nothing to do builds what the first step of the world would build at once (#866).
@@ -138,42 +139,50 @@ describe('the lobby while the first step is built', () => {
 })
 
 describe('the first step, built ahead of the tap', () => {
-  // Where a tap stops it: halfway through one part or another, spread over the worlds, since each stop builds a world.
-  // A name stops it as soon as such a mesh stands: that part is half planted then, and has to be cleared, not doubled.
-  for (const [id, stops] of [['alpine', [0.2, 0.55, 0.9]], ['archipelago', ['benthic-rock', 'seabed-cobbles', 0.65, 0.75]], ['desert', [0.35]], ['swamp', [0.8]]] as const) {
-    it(`${id}: is the step built at once, wherever a tap stops it`, () => {
-      const plain = world(id)
-      const before = contents(plain)
-      plain.step()
-      const grown = plants(plain), map = plain.terrain.mapColourAt!(100, 100)
-      expect(contents(plain)).not.toEqual(before)
-      const expected = settle(plain)
+  const verifyStops = (id: string, stops: readonly (number | string)[]) => {
+    const plain = world(id)
+    const before = contents(plain)
+    plain.step()
+    const grown = plants(plain), map = plain.terrain.mapColourAt!(100, 100)
+    expect(contents(plain)).not.toEqual(before)
+    const expected = settle(plain)
 
-      const whole = world(id)
-      const job = whole.ahead()
-      let count = 0
-      while (!job.next().done) count++
-      expect(count).toBeGreaterThan(100)
-      const stood = contents(whole).length
-      expect(stood, 'something was built ahead').toBeGreaterThan(before.length)
-      whole.step()
-      expect(plants(whole)).toEqual(grown)
-      expect(settle(whole)).toEqual(expected)
-      expect(whole.terrain.mapColourAt!(100, 100)).toBe(map)
+    const whole = world(id)
+    const job = whole.ahead()
+    let count = 0
+    while (!job.next().done) count++
+    expect(count).toBeGreaterThan(100)
+    const stood = contents(whole).length
+    expect(stood, 'something was built ahead').toBeGreaterThan(before.length)
+    whole.step()
+    expect(plants(whole)).toEqual(grown)
+    expect(settle(whole)).toEqual(expected)
+    expect(whole.terrain.mapColourAt!(100, 100)).toBe(map)
 
-      for (const share of stops) {
-        const part = world(id), cut = part.ahead()
-        if (typeof share === 'number') for (let i = 0; i < count * share; i++) cut.next()
-        else {
-          const stands = () => part.game.scene.getObjectByName(share) !== undefined
-          expect(stands(), `${share} before anything is built ahead`).toBe(false)
-          while (!stands()) expect(cut.next().done, `${share} never stood`).toBeFalsy()
-        }
-        cut.return(undefined)
-        part.step()
-        expect(plants(part), `plants, stopped at ${share}`).toEqual(grown)
-        expect(settle(part), `stopped at ${share}`).toEqual(expected)
+    for (const share of stops) {
+      const part = world(id), cut = part.ahead()
+      if (typeof share === 'number') for (let i = 0; i < count * share; i++) cut.next()
+      else {
+        const stands = () => part.game.scene.getObjectByName(share) !== undefined
+        expect(stands(), `${share} before anything is built ahead`).toBe(false)
+        while (!stands()) expect(cut.next().done, `${share} never stood`).toBeFalsy()
       }
+      cut.return(undefined)
+      part.step()
+      expect(plants(part), `plants, stopped at ${share}`).toEqual(grown)
+      expect(settle(part), `stopped at ${share}`).toEqual(expected)
+    }
+  }
+
+  // Keep one representative mid-build interruption blocking on every run; run the full multi-biome
+  // and stop-fraction matrix in `npm run test:sweeps` so this file stops dominating suite wall time.
+  it('alpine: is the step built at once when a tap stops it mid-build', () => {
+    verifyStops('alpine', [0.55])
+  }, 240_000)
+
+  for (const [id, stops] of [['alpine', [0.2, 0.9]], ['archipelago', ['benthic-rock', 'seabed-cobbles', 0.65, 0.75]], ['desert', [0.35]], ['swamp', [0.8]]] as const) {
+    it.runIf(LONG_SWEEPS)(sweepName(true, `${id}: is the step built at once, wherever a tap stops it`), () => {
+      verifyStops(id, stops)
     }, 240_000)
   }
 

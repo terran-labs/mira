@@ -58,7 +58,8 @@
   z-index: 6;
 }
 .planet-card.is-cut,
-.mira-shell.is-descending .planet-card { visibility: hidden; }
+.mira-shell.is-descending .planet-card,
+.mira-shell.is-entry-warp .planet-card { visibility: hidden; }
 
 /* The tail (issues #420 and #468): smoked glass matching the card pane plus a 1 px inline SVG
    chevron stroked in --pc-tail-border (the exact 135 deg border colour at the anchor point) at
@@ -182,18 +183,20 @@
 .planet-card .pc-fact small { font-size: 10.5px; color: rgb(214 221 228 / .66); line-height: 1.35; overflow-wrap: anywhere; }
 
 /* Primary biome entry CTA buttons inside BiomeBanner (.biome-pane.planet-card.is-pinned):
-   styled to the planet's active color theme with a crisp specular shine and soft glow while
-   preserving high text contrast across all planet themes. Never rendered inside hover tooltips (#1668). */
+   styled to the planet's active color theme with a crisp specular shine, soft outer glow,
+   and WCAG-calibrated foreground ink & gradient stops per biome (ctaContrast.ts, #1698).
+   Never rendered inside hover tooltips (#1668). */
 :root .mira-shell .biome-pane.planet-card.is-pinned button.pc-enter {
-  display: block; position: relative; overflow: hidden; width: 100%; min-height: 46px; margin-top: 14px; padding: 0 18px;
-  font: 700 13px/1 system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase; color: #fff;
-  text-shadow: 0 1px 3px rgb(0 0 0 / .62);
+  display: block; position: relative; isolation: isolate; overflow: hidden; width: 100%; min-height: 46px; margin-top: 14px; padding: 0 18px;
+  font: 700 13px/1 system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase;
+  color: var(--pc-cta-ink, #fff);
+  text-shadow: var(--pc-cta-shadow, 0 1px 2px rgb(0 0 0 / .48));
   background:
-    linear-gradient(180deg, rgb(255 255 255 / .34) 0%, rgb(255 255 255 / .10) 44%, transparent 50%, rgb(0 0 0 / .20) 100%),
+    linear-gradient(180deg, rgb(255 255 255 / .22) 0%, rgb(255 255 255 / .05) 38%, transparent 48%, rgb(0 0 0 / .24) 100%),
     linear-gradient(135deg,
-      color-mix(in srgb, var(--pc-land) 82%, rgb(20 24 32)) 0%,
-      color-mix(in srgb, var(--pc-sea) 72%, var(--pc-land)) 55%,
-      color-mix(in srgb, var(--pc-land) 62%, var(--pc-sea)) 100%);
+      var(--pc-cta-0, color-mix(in srgb, var(--pc-land) 82%, rgb(20 24 32))) 0%,
+      var(--pc-cta-1, color-mix(in srgb, var(--pc-sea) 72%, var(--pc-land))) 55%,
+      var(--pc-cta-2, color-mix(in srgb, var(--pc-land) 62%, var(--pc-sea))) 100%);
   border: 1px solid color-mix(in srgb, var(--pc-land) 58%, rgb(255 255 255 / .56));
   border-radius: 12px;
   box-shadow:
@@ -205,14 +208,36 @@
   cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
   transition: filter 140ms ease, box-shadow 140ms ease;
 }
+:root .mira-shell .biome-pane.planet-card.is-pinned[data-cta-tone='light'] button.pc-enter {
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / .38) 0%, rgb(255 255 255 / .12) 44%, transparent 52%, rgb(0 0 0 / .10) 100%),
+    linear-gradient(135deg,
+      var(--pc-cta-0, var(--pc-land)) 0%,
+      var(--pc-cta-1, var(--pc-sea)) 55%,
+      var(--pc-cta-2, var(--pc-land)) 100%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / .78),
+    inset 0 -1px 0 rgb(0 0 0 / .16),
+    0 0 24px color-mix(in srgb, var(--pc-land) 44%, transparent),
+    0 0 14px color-mix(in srgb, var(--pc-sea) 36%, transparent),
+    0 8px 22px rgb(0 0 0 / .36);
+}
+:root .mira-shell .biome-pane.planet-card.is-pinned button.pc-enter > * {
+  position: relative;
+  z-index: 1;
+}
 :root .mira-shell .biome-pane.planet-card.is-pinned button.pc-enter::after {
-  content: ''; position: absolute; inset: 0; pointer-events: none;
+  content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 0;
+  background: linear-gradient(112deg, transparent 0 26%, rgb(255 255 255 / .14) 44%, rgb(255 255 255 / .04) 52%, transparent 64% 100%);
+  opacity: .55;
+}
+:root .mira-shell .biome-pane.planet-card.is-pinned[data-cta-tone='light'] button.pc-enter::after {
   background: linear-gradient(112deg, transparent 0 26%, rgb(255 255 255 / .34) 44%, rgb(255 255 255 / .08) 52%, transparent 64% 100%);
-  opacity: .78;
+  opacity: .72;
 }
 :root .mira-shell .biome-pane.planet-card.is-pinned.is-shown button.pc-enter { pointer-events: auto; }
 :root .mira-shell .biome-pane.planet-card.is-pinned button.pc-enter:hover {
-  filter: brightness(1.09);
+  filter: brightness(1.07);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / .68),
     inset 0 -1px 0 rgb(0 0 0 / .24),
@@ -220,8 +245,14 @@
     0 0 18px color-mix(in srgb, var(--pc-sea) 52%, transparent),
     0 10px 24px rgb(0 0 0 / .44);
 }
+:root .mira-shell .biome-pane.planet-card.is-pinned[data-cta-tone='light'] button.pc-enter:hover {
+  filter: brightness(1.04);
+}
 :root .mira-shell .biome-pane.planet-card.is-pinned button.pc-enter:active {
-  filter: brightness(1.15);
+  filter: brightness(1.12);
+}
+:root .mira-shell .biome-pane.planet-card.is-pinned[data-cta-tone='light'] button.pc-enter:active {
+  filter: brightness(1.07);
 }
 :root .mira-shell .biome-pane.planet-card.is-pinned button.pc-enter:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) {

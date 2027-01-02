@@ -1,3 +1,4 @@
+import { GreetingReply } from '../greeting'
 import { FarGroup } from '../../../core/farGroup'
 import { buildResident, nearArrival } from '../residentBuild'
 import * as THREE from 'three/webgpu'
@@ -75,6 +76,7 @@ function* animal(top: THREE.Group, mobile: boolean, { batch, palette, seed, inde
   root.visible = false
   const voice: WhaleVoice = { ...model.landmarks(), seconds: 0, seed }
   return { batch, palette, root, model, voice, runoff, watch: new WhaleWatch(index), visitor: new WhaleVisitor(index), aim: new THREE.Vector3(),
+    reply: new GreetingReply('whale', index),
     previousHeight: NaN, lastWash: -Infinity, wasVisible: false, posedAt: NaN }
 }
 
@@ -233,7 +235,8 @@ export class GreatWhales {
         model.root.position.y = -lift
         model.root.scale.setScalar(scale)
         model.root.quaternion.copy(watch.turn)
-        const level = detail < 21 * scale * range ? 0 : detail < 63 * scale * range ? 1 : 2
+        // Keep both adults and the calf (scale 0.25) at full LOD 0 past 25 m (#1738).
+        const level = detail < Math.max(25, 21 * scale) * range ? 0 : detail < Math.max(55, 63 * scale) * range ? 1 : 2
         root.userData.level = level
         const breathSec = watch.breathSeconds + 1
         const breathHeight = 10 * scale
@@ -244,7 +247,8 @@ export class GreatWhales {
           aim.copy(watch.look).sub(p)
           aim.y -= lift
           const bend = .39 * watch.lift
-          model.pose(t, aim, bend, 1 - sky.dark, 0, sky.target)
+          const fin = a.reply.sample(t, p, size, watch.lift > 0 || this.song?.singer === watch.index)
+          model.pose(t, aim, bend, 1 - sky.dark, 0, sky.target, fin)
           a.posedAt = t
           if (nearFx || breathActive) {
             let cue = model.landmarks()
@@ -284,7 +288,7 @@ export class GreatWhales {
             const clearance = smooth(vent.y - surface, 0, .22)
             const breath = watch.breath * clearance
             if (breath > 0) {
-              model.pose(t, aim, bend, 1 - sky.dark, breath, sky.target)
+              model.pose(t, aim, bend, 1 - sky.dark, breath, sky.target, fin)
               cue = model.landmarks()
             }
             voice.mouth = cue.mouth

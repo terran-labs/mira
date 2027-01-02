@@ -491,12 +491,13 @@ describe('overhead board glider: when it opens (#1753)', () => {
     expect(stepGliderDeploy(s, ask({ jumpHeld: true, eligible: false }))).toBe(false)
   })
 
-  it('latches on a press of the board key in the air and hands over higher onto a live board', () => {
+  it('mounts in the air without latching the wing and hands over higher onto a live board', () => {
     const s = newGliderDeployState()
     stepGliderDeploy(s, ask())
-    expect(stepGliderDeploy(s, ask({ special: true }))).toBe(true)
-    expect(stepGliderDeploy(s, ask({ special: true }))).toBe(true)
-    expect(stepGliderDeploy(s, ask({ special: true, altitude: GLIDER_BOARD_HANDOFF + 0.1 }))).toBe(true)
+    expect(stepGliderDeploy(s, ask({ special: true }))).toBe(false)
+    expect(stepGliderDeploy(s, ask({ special: true }))).toBe(false)
+    expect(stepGliderDeploy(s, ask({ special: true, jumpHeld: true }))).toBe(true)
+    expect(stepGliderDeploy(s, ask({ special: true, jumpHeld: true, altitude: GLIDER_BOARD_HANDOFF + 0.1 }))).toBe(true)
     expect(stepGliderDeploy(s, ask({ special: true, altitude: GLIDER_BOARD_HANDOFF - 0.1 }))).toBe(false)
     // On foot it stays open nearly to the ground.
     const f = newGliderDeployState()
@@ -562,6 +563,22 @@ describe('overhead board glider: how it flies (#1753)', () => {
     }
   })
 
+  it('comes down steeply: a fall he can steer, never a long glide', () => {
+    // The owner, 31 December 2026: "He shouldn't be able to glide nearly as far with the hoverboard.
+    // He should be able to steer his descents". Whatever he does with the stick, out of a fast
+    // run-up too, he covers less than two metres of ground for each metre he comes down.
+    expect(reyGliderRatio.value).toBeLessThanOrEqual(1.5)
+    for (const pitch of [0, 1, -1]) {
+      const glide = fly(G, 12, () => ({ pitch }))
+      expect(Math.hypot(glide.x, glide.z) / -glide.y).toBeLessThan(2)
+      // Still a braked fall: well under the speed of an open drop of the same length.
+      expect(glide.peakSink).toBeLessThan(G * 12 * 0.1)
+    }
+    // And he can put it where he wants: a held bank brings him round to face the way he came in under five seconds.
+    const turn = fly(G, 5, () => ({ steer: 1 }))
+    expect(Math.abs(turn.heading)).toBeGreaterThan(Math.PI)
+  })
+
   it('dives faster and steeper, and flares slower with less sink', () => {
     const cruise = fly(G, 10), dive = fly(G, 10, () => ({ pitch: 1 })), flare = fly(G, 10, () => ({ pitch: -1 }))
     expect(dive.forward).toBeGreaterThan(cruise.forward * 1.3)
@@ -574,13 +591,16 @@ describe('overhead board glider: how it flies (#1753)', () => {
 
   it('turns toward the bank at a rate set by the bank, and pays for it in sink', () => {
     const maxBank = reyGliderBank.value * Math.PI / 180
-    const right = fly(G, 6, () => ({ steer: 1 })), left = fly(G, 6, () => ({ steer: -1 })), level = fly(G, 6)
-    // Heading 0 faces -Z, and turning right swings it toward +X.
-    expect(right.x).toBeGreaterThan(10)
-    expect(left.x).toBeLessThan(-10)
+    // Less than half a turn, so the path is still swinging out to the side.
+    const seconds = 2.2 / (1.6 * Math.sin(maxBank))
+    const right = fly(G, seconds, () => ({ steer: 1 })), left = fly(G, seconds, () => ({ steer: -1 })), level = fly(G, seconds)
+    // Heading 0 faces -Z, and turning right swings it toward +X: by more than half the radius of the turn.
+    const radius = reyGliderSpeed.value / (1.6 * Math.sin(maxBank))
+    expect(right.x).toBeGreaterThan(radius * 0.5)
+    expect(left.x).toBeLessThan(-radius * 0.5)
     expect(right.heading + left.heading).toBeCloseTo(0, 5)
-    expect(Math.abs(right.heading) / 6).toBeLessThanOrEqual(1.6 * Math.sin(maxBank) + 1e-6)
-    expect(Math.abs(right.heading) / 6).toBeGreaterThan(1.6 * Math.sin(maxBank) * 0.8)
+    expect(Math.abs(right.heading) / seconds).toBeLessThanOrEqual(1.6 * Math.sin(maxBank) + 1e-6)
+    expect(Math.abs(right.heading) / seconds).toBeGreaterThan(1.6 * Math.sin(maxBank) * 0.8)
     expect(right.sink).toBeGreaterThan(level.sink)
     expect(Math.abs(level.heading)).toBe(0)
   })
@@ -591,7 +611,7 @@ describe('overhead board glider: how it flies (#1753)', () => {
     let last = { sink: 0, flare: 0 }
     const q: GliderAeroInput = {
       vx: 0, vy: -6, vz: -20, fx: 0, fz: -1, pitch: 1, bank: 0, maxBank: 0.5, gravity: G, clearance: 60, updraft: 0,
-      ratio: reyGliderRatio.value, cruise: reyGliderSpeed.value, diveSink: reyGlideSink.value * 1.5, landSpeed: 14, blend: 1,
+      ratio: reyGliderRatio.value, cruise: reyGliderSpeed.value, diveSink: reyGlideSink.value * 1.5, landSpeed: reyGliderSpeed.value * 0.8, blend: 1,
     }
     const out = newGliderAeroOut()
     while (q.clearance > GLIDER_FOOT_HANDOFF) {

@@ -10,9 +10,8 @@ import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import type { Terrain } from '../world/Terrain'
 import { RAPIER } from '../core/physics'
-import { defineParam, jetRepulsors, jetCatchDuration, vehicleOmniTireCollision } from '../../shared/params'
+import { defineParam, jetRepulsors, jetCatchDuration, vehicleOmniTireCollision, worldAtmosphere } from '../../shared/params'
 import { defaultPreset, definePresets } from '../../shared/presets'
-import { atmosphereValue } from '../world/weather/params'
 import { Vehicle } from './Vehicle'
 import { GameJet } from './jetgen/GameJet'
 import { jetScale } from './jetgen/size'
@@ -24,6 +23,8 @@ import { castWheelGround } from './chassis/WheelContact'
 import { progressiveSuspensionLoad } from './chassis/WheelSuspension'
 import { frictionCircle } from './chassis/BrushDrivetrain'
 import { reliefArm } from './chassis/ChassisStability'
+import { BrakeSpinState, type SpinTyreOut } from './chassis/BrakeSpin'
+import { gripAt } from './surfaceGrip'
 import {
   createOmniTireResult,
   createOmniTireWheels,
@@ -170,7 +171,9 @@ export function hoverRightingTorque(up: THREE.Vector3, mass: number, out = new T
     const d = rad * (180 / Math.PI)
     if (d > deg) deg = d
   }
-  const scale = deg * HOVER_RIGHTING_PER_MASS * mass
+  // Hover and low speed handover share this assist. Never overpower the
+  // fixed strength of the pilot's thrust controls, even in dense air.
+  const scale = deg * HOVER_RIGHTING_PER_MASS * mass * Math.min(1, worldAtmosphere.value)
   // up x (0, 1, 0) = (-up.z, 0, up.x)
   return out.set(-up.z * scale, 0, up.x * scale)
 }
@@ -257,6 +260,11 @@ const GEAR_STRUT_TRAVEL = 0.22
 const GEAR_STRUT_EXTRA = 0.08
 const GEAR_GRIP = 1.2
 const GEAR_ROLL_RELIEF = 0.55
+const SPIN_OUT: SpinTyreOut = { side: 0, along: 0, drive: 0 }
+/** Turn damping (1/s) left to a Jet spinning on its wheels over ice or snow (#2059). */
+const GEAR_SPIN_DAMPING = 0.2
+/** How much harder the hover thrusters turn it in such a spin, near `vehicle.spinRate`. */
+const HOVER_SPIN_YAW = 1.5
 /** Design-scale tricycle landing-gear wheel dimensions and inset safety bump-stop clearances (#1365). */
 const GEAR_WHEEL_RADIUS = 0.24
 const GEAR_WHEEL_HALF_WIDTH = 0.14
@@ -344,6 +352,8 @@ export class Jet extends Vehicle {
     const ground = this.terrain.heightAt(x, z), slab = this.terrain.floeTopAt?.(x, z) ?? -Infinity
     return slab > ground && slab < this.stepPos.y ? slab : ground
   } }
+  /** Brake and steer spins on the wheels, on ice and snow (#2059). */
+  private readonly brakeSpin = new BrakeSpinState()
   private gearHasContact():boolean { return this.colliderHasGroundContact(this.gearCollider) }
   private readonly rays = new RayCaster(GEAR_STRUTS.length + 1)
   private readonly gearStruts: readonly GearStrutSample[] = GEAR_STRUTS.map(() => ({
@@ -486,6 +496,16 @@ export class Jet extends Vehicle {
         const keep = frictionCircle(side, along, GEAR_GRIP * strutLoad)
         side *= keep
         along *= keep
+        const ground = gripAt(this.terrain, px, pz, py)
+        this.brakeSpin.feel(ground)
+        if (this.brakeSpin.weight > 0) {
+          // The brakes work the left and right wheels apart, on each wheel's own speed over the ice.
+          const strut = GEAR_STRUTS[k], c = this.body.localCom()
+          SPIN_OUT.side = side; SPIN_OUT.along = along; SPIN_OUT.drive = 0
+          this.brakeSpin.tyre(SPIN_OUT, strut[0] * s - c.x, strut[2] * s - c.z, 1, 0,
+            pvx * trx + pvy * try_ + pvz * trz, pvx * tfx + pvy * tfy + pvz * tfz, share, dt, 0, GEAR_GRIP * ground * strutLoad * liftUnload, false)
+          side = SPIN_OUT.side; along = SPIN_OUT.along
+        }
       }
       const nFx = nx * oleo, nFy = ny * oleo, nFz = nz * oleo
       const tFx = trx * side + tfx * along
@@ -845,7 +865,9 @@ export class Jet extends Vehicle {
     if (rayGearHit || this.omniTireContacts > 0) this.wheelsGrounded = 1
     let liftUnload = 1
     let isThrusting = false
-    let drag=0,angularDrag=3
+    this.brakeSpin.step((rayGearHit || this.omniTireContacts > 0) && this.input.brakes && !this.botDriven && !this.object.userData.autopilot, clamp(this.input.x + this.input.w, -1, 1),
+      Math.sqrt(velNow.x * velNow.x + velNow.z * velNow.z), rawW.x * r01 + rawW.y * r11 + rawW.z * r21, dt)
+    let drag=0,angularDrag=3,spinKeep=0
     if(this.hoverMode && jetSubMode.value>0 && !floatRule && submerged){
       const forward=this.vBuf1.set(-r02,-r12,-r22), right=this.vBuf4.set(r00,r10,r20)
       this.subPhysics.apply(this.body,this.input,surface-posNow.y,-this.game.world.gravity.y,
@@ -910,7 +932,7 @@ export class Jet extends Vehicle {
       if (this.input.brakes && yaw !== 0 && jetHoverBrakeTurn.value > 0) {
         const surface = this.terrain.liquidHeightAt?.(posNow.x, posNow.z, posNow.y) ?? -Infinity
         // Offset brake damping on the yaw command alone. An immersed hull keeps its liquid handling.
-        if (posNow.y >= surface + 0.25) yaw *= angularDrag / hoverAngularDrag * jetHoverBrakeTurn.value
+        if (posNow.y >= surface + 0.25) yaw *= angularDrag / hoverAngularDrag * jetHoverBrakeTurn.value * lerp(1, HOVER_SPIN_YAW, this.brakeSpin.weight)
       }
       // unityTorque(x, y, z) = (-x, -y, z) without per-step object allocation.
       const stx = -input.y * mass * 4, sty = -yaw, stz = -input.x * mass * 4
@@ -920,13 +942,14 @@ export class Jet extends Vehicle {
         r20 * stx + r21 * sty + r22 * stz + righting.z,
       )
       this.writer.addTorque(steerWorld)
-      const hoverAir=Math.max(0,atmosphereValue())
-      drag=jetHoverDrag.value*speed*(this.input.brakes?7:1)*(hoverAir>1?1+(hoverAir-1)*0.45:1)
+      const hoverAir=worldAtmosphere.value
+      // The braking thrusters ease off in a spin on ice, or it would stop before it came round (#2059).
+      drag=jetHoverDrag.value*speed*(this.input.brakes?lerp(7,1,this.brakeSpin.weight):1)*(hoverAir>1?1+(hoverAir-1)*0.45:1)
     }else{
       // VhiclJet.cs 151-159 preserves the original clamped two-piece atmosphere and stall curves.
       // That curve is Earth's; the planet's own air (world.atmosphere, 0 vacuum to 1 Earthlike, >1 dense)
       // scales it, so lift, drag and control surfaces scale with air density across thin and dense worlds.
-      const air=Math.max(0,atmosphereValue())
+      const air=worldAtmosphere.value
       const stallVal=jetStall.value
       this.atmosDensity=(posNow.y<15240?lerp(1.225,.18756,posNow.y*(1/15240)):lerp(.18756,.017102,posNow.y*(1/30480)))*air
       if (air !== this.lastAir) { this.lastAir = air; this.cachedInvSqrtAir = air > 1 ? 1 / Math.sqrt(air) : 1 }
@@ -962,7 +985,7 @@ export class Jet extends Vehicle {
       const authority=airAuthority+Math.max(0,1-air)*JET_THRUSTER_AUTHORITY
       const steerMass=mass*jetSteer.value
       // unityTorque(x, 0, z) = (-x, 0, z) without per-step object allocation.
-      let localTx=-input.y*steerMass*.2*authority,localTy=0,localTz=-input.x*steerMass*.75*authority
+      let localTx=-input.y*steerMass*.2*authority,localTy=0,localTz=-input.x*steerMass*.75*authority*this.brakeSpin.assist // In a spin on its wheels A and D steer, or it would bank onto one of them.
       const angVelLocal=this.vBuf6.set(
         r00*rawW.x+r10*rawW.y+r20*rawW.z,
         r01*rawW.x+r11*rawW.y+r21*rawW.z,
@@ -977,7 +1000,9 @@ export class Jet extends Vehicle {
       const stab=this.computeStabilityTorque(local,speed,effStall,airAuthority,angVelLocal,r10,mass,this.torqueOut)
       // Coordinated turn: A and D also yaw the way they roll (rollInput > 0 rolls right).
       localTx+=stab.x
-      localTy+=stab.y-input.x*steerMass*.2*jetTurnYaw.value*airAuthority
+      // On its wheels over ice, brake and steer turn it right round: the vane would hold the nose forward.
+      spinKeep=(angularDrag-GEAR_SPIN_DAMPING)*this.brakeSpin.weight
+      localTy+=stab.y*this.brakeSpin.assist-input.x*steerMass*.2*jetTurnYaw.value*airAuthority
       localTz+=stab.z
       sumTx+=r00*localTx+r01*localTy+r02*localTz
       sumTy+=r10*localTx+r11*localTy+r12*localTz
@@ -1014,7 +1039,7 @@ export class Jet extends Vehicle {
         drag=speed*lerp(jetDrag.value,jetDrag.value*5,angle*(1/90))*this.atmosDensity
       }else{
         // VhiclJet.cs 208 is VelocityChange, so it is deliberately not multiplied by dt.
-        const k=jetDrag.value*this.atmosDensity*(this.input.brakes?5:1)
+        const k=jetDrag.value*this.atmosDensity*(this.input.brakes?lerp(5,1,this.brakeSpin.weight):1)
         const lat=Math.min(.85,k*3)
         const fwd=Math.min(.85,k)
         const dlx=-local.x*lat*mass,dly=-local.y*lat*mass,dlz=-local.z*fwd*mass
@@ -1029,7 +1054,11 @@ export class Jet extends Vehicle {
       this.applyGearRollout(dt, velNow, rawW, r00, r10, r20, r01, r11, r21, r02, r12, r22, mass, weight, liftUnload, isThrusting)
     }
     if(drag>0){const s=Math.max(0,1-drag*dt);this.writer.setLinvel(this.vBuf5.set(velNow.x*s,velNow.y*s,velNow.z*s))}
-    if(angularDrag>0){const s=Math.max(0,1-angularDrag*dt);this.writer.setAngvel(this.vBuf5.set(rawW.x*s,rawW.y*s,rawW.z*s))}
+    if(angularDrag>0){
+      // Only the flat turn of a spin keeps its rate: over stall speed the wings lift, and roll and pitch need their damping.
+      const s=Math.max(0,1-angularDrag*dt),keep=spinKeep>0?(rawW.x*r01+rawW.y*r11+rawW.z*r21)*spinKeep*dt:0
+      this.writer.setAngvel(this.vBuf5.set(rawW.x*s+r01*keep,rawW.y*s+r11*keep,rawW.z*s+r21*keep))
+    }
   }
   /**
    * The Jet under a liquid (issue 632): no thrust, no lift, no self-righting. The liquid's own
@@ -1126,7 +1155,7 @@ export class Jet extends Vehicle {
       r02*lv.x+r12*lv.y+r22*lv.z,
     )
     const speed=local.length()
-    const air=Math.max(0,atmosphereValue())
+    const air=worldAtmosphere.value
     if (air !== this.lastAir) { this.lastAir = air; this.cachedInvSqrtAir = air > 1 ? 1 / Math.sqrt(air) : 1 }
     const effStall=jetStall.value*this.cachedInvSqrtAir
     const airAuthority=lerp(0,1,(speed/effStall)*.7)*this.atmosDensity
@@ -1302,6 +1331,7 @@ export class Jet extends Vehicle {
     super.resetForWorld()
     this.resetTransientLiquidAndFlight()
     this.gearAmount = 0
+    this.brakeSpin.reset()
     this.gearCollider.setEnabled(false)
     this.colliderGear = 0
     this.colliderOmni = false
