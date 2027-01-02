@@ -19,6 +19,7 @@ import { params } from '../../../shared/params'
 import { worldArch } from '../arch/params'
 import { glacialDetailMask } from '../sky/glacialOrbitNodes'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
+import { dayNow } from '../sky/dayCycle'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { paletteFor } from "./palettes"
 import { type GroundTiles, sameValue } from './groundTiles'
@@ -627,6 +628,7 @@ function readVariantQuery(): void {
 export class Monument implements System {
   private readonly group = new THREE.Group()
   private readonly mainGroup = new THREE.Group()
+  private readonly gimbals: { mesh: THREE.Mesh; tilt: number; phase: number }[] = []
   /**
    * The landmark's paving. The stone is bent with the planet as one rigid piece about its
    * centre (`rigidCurveRoot`), which draws a point d metres out about d^2 / 2R higher than the
@@ -1091,6 +1093,9 @@ export class Monument implements System {
     }
     if (this.solidMesh) {
       this.mainGroup.remove(this.solidMesh)
+      // Retiring the parent also retires its gimbals. They share its material.
+      for (const ring of this.gimbals) ring.mesh.geometry.dispose()
+      this.gimbals.length = 0
       this.solidMesh.geometry.dispose()
       retire(this.solidMesh)
       this.solidMesh = null
@@ -1255,6 +1260,19 @@ export class Monument implements System {
     freezeMatrix(mesh)
     this.mainGroup.add(mesh)
     this.solidMesh = mesh
+    if (shape.gimbals && ap) {
+      for (const band of shape.gimbals) {
+        const ring = new THREE.Mesh(this.buildShapeGeometry(band, m), this.solidMaterial)
+        ring.name = 'astrolabe-gimbal'
+        ring.userData.archSolid = this.archSolidState
+        ring.receiveShadow = ring.castShadow = true
+        ring.pivot = new THREE.Vector3(...ap.c)
+        ring.matrixAutoUpdate = false
+        mesh.add(ring)
+        this.gimbals.push({ mesh: ring, tilt: band.tilt, phase: band.phase })
+      }
+      this.turnGimbals()
+    }
     if (shape.paving) {
       const paving = this.buildPaving(shape.paving, m, yaw, 'monument-paving')
       freezeMatrix(paving)
@@ -1804,6 +1822,7 @@ export class Monument implements System {
       if (this.solidMesh) {
         const shD = 1040 + m.radius
         this.solidMesh.castShadow = distSq <= shD * shD
+        for (const ring of this.gimbals) ring.mesh.castShadow = this.solidMesh.castShadow
       }
     } else {
       this.mainGroup.visible = false
@@ -1893,6 +1912,20 @@ export class Monument implements System {
     return this.precompileMeshes()
   }
 
+  private turnGimbals(): void {
+    const now = dayNow()
+    if (!Number.isFinite(now)) return
+    for (let i = 0; i < this.gimbals.length; i++) {
+      const { mesh, tilt, phase } = this.gimbals[i]
+      // Spin the graduations in opposite directions at a 3:2 ratio. XYZ
+      // applies that local Y spin first, then rocks the plane on the X pins.
+      const period = i === 0 ? 36 : -24
+      const angle = phase + (now % Math.abs(period)) * (2 * Math.PI / period)
+      mesh.rotation.set(tilt * Math.sin(2 * angle), angle, 0)
+      mesh.updateMatrix()
+    }
+  }
+
   update(dt: number): void {
     // A new design is new geometry and colliders on the same material: no shader is built.
     if (this.wantedVariant() !== this.builtVariant) {
@@ -1909,6 +1942,7 @@ export class Monument implements System {
     this.archLampScaled.value.copy(this.archLamp.value).multiplyScalar(inlay)
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     this.clock.value += safeDt
+    if (safeDt && this.gimbals.length) this.turnGimbals()
     const eff = Math.max(0, Math.min(2, worldMonumentEffect.value))
     this.effect.value = eff
     const breath = Math.sin(this.clock.value * 0.7) * 0.1 + 0.9
