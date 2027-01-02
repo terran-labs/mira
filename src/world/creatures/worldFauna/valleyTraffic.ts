@@ -429,11 +429,12 @@ export class ValleyPassage {
       const run=distance*share, depth=a.y+(y-a.y)*share
       const bearing=Math.atan2(dz,dx)
       let x=a.x, z=a.z, end=a.y
-      for (const turn of [0,.4,-.4,.8,-.8,1.2,-1.2,1.5,-1.5]) {
+      // Over a shoal the bed can be in the way of every step down to its goal: then it goes on at the depth it is at.
+      search: for (const to of depth<a.y ? [depth,a.y] : [depth]) for (const turn of [0,.4,-.4,.8,-.8,1.2,-1.2,1.5,-1.5]) {
         const step=run*Math.cos(turn)
         const q={x:a.x+Math.cos(bearing+turn)*step,z:a.z+Math.sin(bearing+turn)*step}
-        if (!this.clearLine(a,q,a.y,depth,usable)) continue
-        if (!this.blocked(a,q,a.y,depth,covered)) { x=q.x; z=q.z; end=depth; break }
+        if (!this.clearLine(a,q,a.y,to,usable)) continue
+        if (!this.blocked(a,q,a.y,to,covered)) { x=q.x; z=q.z; end=to; break search }
       }
       // Turn before swimming back to the round, including across a seam.
       this.held=false

@@ -124,3 +124,16 @@ it('spends one swimming stroke on the whole exit, including the change in depth'
   expect(previous.x).toBeCloseTo(0)
   expect(previous.y).toBeCloseTo(-.6)
 })
+
+// The turtle stopped for good where the bed was in the way of every step down to its round (#2186).
+it('swims on at its own depth where the bed is in the way down to its round',()=>{
+  const path=new ValleyPassage(delta), at={x:-2,y:-.4,z:0}
+  const shoal=(x:number,_z:number,y:number)=>y>=(x<2 ? -.45 : -5)
+  path.swim(0,[],0,at,0,open)
+  for (let frame=1;frame<=160;frame++) {
+    Object.assign(at,{x:3,y:-1,z:0})
+    path.swim(frame/20,frame<10 ? parked : [],0,at,0,shoal)
+    if (at.x<2) expect(at.y).toBeGreaterThanOrEqual(-.45)
+  }
+  expect(at).toEqual({x:3,y:-1,z:0})
+})
