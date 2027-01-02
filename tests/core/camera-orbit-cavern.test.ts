@@ -62,12 +62,14 @@ describe('orbit camera reticle clearance & 3D cavern anti-clipping (#516)', () =
           ;(chase as unknown as { yaw: number; pitch: number; shownYaw: number; shownPitch: number }).pitch = (pitchDeg * Math.PI) / 180
           ;(chase as unknown as { yaw: number; pitch: number; shownYaw: number; shownPitch: number }).shownPitch = (pitchDeg * Math.PI) / 180
           chase.update(1 / 60)
-          // Project vehicle origin into camera space: camera +Y component must be strictly NEGATIVE
-          // (vehicle sits cleanly below the center aim reticle).
+          // Project vehicle origin into camera space: with a true world-up orbit pivot (#2104),
+          // the vertical clearance projects by cos(pitch) and keeps the vehicle strictly below
+          // the center aim reticle from every horizontal and vertical orbit angle.
+          const pitchRad = (pitchDeg * Math.PI) / 180
           const camUp = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion)
           const toVehicle = veh.object.position.clone().sub(camera.position)
           const screenUpOffset = toVehicle.dot(camUp)
-          expect(screenUpOffset, `${kind} zorb=${zorbR} yaw=${yawDeg} pitch=${pitchDeg}`).toBeLessThan(-minClear + 0.05)
+          expect(screenUpOffset, `${kind} zorb=${zorbR} yaw=${yawDeg} pitch=${pitchDeg}`).toBeLessThan((-minClear + 0.05) * Math.cos(pitchRad))
         }
       }
       // First-person cockpit view remains locked to ridePosition (#507p2).
