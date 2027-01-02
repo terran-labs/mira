@@ -1194,7 +1194,7 @@ export class ChaseCamera implements System {
         params.set(camMode.def.id, nextMode); event.preventDefault()
         if (this.director.active) this.yieldDirector(nextMode !== CAMERA_MODE.ride)
       }
-      if (event.code === 'KeyT' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (event.code === 'KeyO' && !event.ctrlKey && !event.metaKey && !event.altKey) {
         if (!this.scopeHeld && normalizeCameraMode(camMode.value) !== CAMERA_MODE.ride) clampRideEntryFov()
         this.scopeHeld = true
         if (this.director.active) this.yieldDirector(false)
@@ -1205,7 +1205,7 @@ export class ChaseCamera implements System {
       }
       if (normalizeCameraMode(camMode.value) === CAMERA_MODE.roam && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft'].includes(event.code)) { event.stopImmediatePropagation(); event.preventDefault() }
     }) as EventListener, { capture: true })
-    listen(window, 'keyup', ((event: KeyboardEvent) => { this.keys.delete(event.code); if (event.code === 'KeyT') this.scopeHeld = false }) as EventListener)
+    listen(window, 'keyup', ((event: KeyboardEvent) => { this.keys.delete(event.code); if (event.code === 'KeyO') this.scopeHeld = false }) as EventListener)
     const clearCameraInputs = () => {
       this.keys.clear(); this.scopeHeld = false; this.dragging = false; this.roamStick.x = this.roamStick.y = 0
       if (typeof document !== 'undefined' && document.pointerLockElement === game.canvas) document.exitPointerLock?.()

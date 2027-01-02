@@ -47,6 +47,8 @@ export function vehicleHelp(kind: VehicleKind, hoverSub = false, config?: number
     'Aim a flip with WASD or spin with Q or E',
     'Hold C to crouch, slide or tuck in the air · Tap C at speed to roll',
     'Z to mount or stow the hoverboard, even in midair · Release Space to ollie',
+    'On the board, brake and turn to slide · Q or E to grab in the air',
+    'While gliding, bank with A or D and dive or flare with W or S',
     'Grapple a Hovercraft to wakeboard across its wake',
   ]
   return ['W / S or arrows: drive · A / D: steer', 'Shift: brake · Space: force field wings', 'With wings: W / S pitch · A / D roll', 'L or click: Plasma Tag · Z: zorb ball (Space hops)']
@@ -80,7 +82,7 @@ export function offeredGearHelp(lines: readonly string[]): string[] {
 const LAUNCH_KEYS = 'Launch: stopped, double tap and hold Shift · W spins the motor up · let go of Shift'
 const LAUNCH_TOUCH = ' LAUNCH: stopped, double tap and hold BRAKE, push the stick forward, then let go of BRAKE.'
 export const chatHelp = 'Y: Chat · Enter: send · Esc: close'
-export const cameraHelp = ['Click: capture the mouse, then move it to look round · Esc: release', 'C: orbit, ride, stationary, roam · Right click: ride', 'Wheel or + / −: distance · T: hold for Quick Ride Scope, scroll to zoom · X: pause unless using an attached Grapple', 'I: interface full, driving or hidden · Esc: back to full']
+export const cameraHelp = ['Click: capture the mouse, then move it to look round · Esc: release', 'C: orbit, ride, stationary, roam · Right click: ride', 'Wheel or + / −: distance · O: hold for Quick Ride Scope, scroll to zoom · X: pause unless using an attached Grapple', 'I: interface full, driving or hidden · Esc: back to full']
 export function touchHelp(kind: VehicleKind, hoverSub = false, config?: number): string {
   if (kind === 'hovercraft' && hoverSub) return 'Left thumb: thrust, reverse and turn. In hover mode, MODE switches to sub when available and HOP jumps. In sub mode, ↑ surfaces, ↓ dives and MODE switches to hover.'
   if (kind === 'cyber') {
@@ -94,7 +96,7 @@ export function touchHelp(kind: VehicleKind, hoverSub = false, config?: number):
 /**
  * The few controls worth showing over the game right after Play. The card sits in a corner
  * and must not compete with the first look at the vehicle, the road and the volcano, so
- * this is two lines; ? opens the full list from `vehicleHelp` and `cameraHelp`.
+ * this is two lines; H or ? opens the full list from `vehicleHelp` and `cameraHelp`.
  */
 /** On a desktop the first click captures the cursor; after that the mouse looks round. */
 const MOUSE_LOOK = 'Click, then move the mouse to look round · Esc: release'
@@ -173,7 +175,11 @@ export function inlineKeys(text: string): Node[] {
   return out
 }
 export function renderHelp(element: HTMLElement, kind: VehicleKind, touch = false, quick = false, gear = false, hoverSub = false, config?: number): void {
-  const lines = quick ? quickHelp(kind, touch, gear, config) : touch ? [touchHelp(kind, hoverSub, config), ...(gear ? offeredGearHelp(gearTouchHelp) : [])] : [...vehicleHelp(kind, hoverSub, config), ...(gear ? offeredGearHelp(gearHelp) : []), `${keyFor('horn')}: hold to sound the horn`, chatHelp, ...cameraHelp.filter(line => kind !== 'rey' || !line.startsWith('C:'))]
+  const greeting = kind === 'rey' ? 'wave and chirp' : 'hold to sound the horn'
+  const lines = quick ? quickHelp(kind, touch, gear, config) : touch
+    ? [touchHelp(kind, hoverSub, config), `Tap ${kind === 'rey' ? 'Rey' : 'your vehicle'} to interact nearby. In open space, ${greeting}.`, ...(gear ? offeredGearHelp(gearTouchHelp) : [])]
+    : [...vehicleHelp(kind, hoverSub, config), `${keyFor('horn')}: interact nearby · In open space, ${greeting}`,
+      ...(gear ? offeredGearHelp(gearHelp) : []), chatHelp, ...cameraHelp.filter(line => kind !== 'rey' || !line.startsWith('C:'))]
   const frag = document.createDocumentFragment()
   for (let i = 0; i < lines.length; i++) {
     const text = lines[i]

@@ -63,7 +63,7 @@ import {
   spendOllie, stepOllie, stepPump, stepPush, timeToImpact, type CarveOut, type LandingGrade, type OllieOut,
 } from './boardPhysics'
 import {
-  GLIDER_FLARE_HEIGHT, GLIDER_SWING, GliderPose, gliderAero, newGliderAeroOut, newGliderDeployState,
+  GLIDER_FLARE_HEIGHT, GLIDER_MIN_CLEARANCE, GLIDER_MIN_SINK, GLIDER_SWING, GliderPose, gliderAero, newGliderAeroOut, newGliderDeployState,
   ridgeLift, stepGliderDeploy, type GliderAeroInput, type GliderDeployInput,
 } from './boardGlider'
 import {
@@ -297,6 +297,15 @@ export class Rey extends Vehicle {
   private gliderRecent = 0
   /** True while the board is held overhead as a wing. */
   get gliderDeployed(): boolean { return this.gliderOpen }
+  get movementHint() {
+    if (this.gliderOpen) return 'gliding'
+    if (this.traversal.active || this.climbing) return 'air'
+    if (this.groundedNow) return 'ground'
+    const q = this.gliderQuery
+    return q.eligible && q.altitude > GLIDER_MIN_CLEARANCE && q.vy < -GLIDER_MIN_SINK
+      ? 'falling' : 'air'
+  }
+  canHighFive = false
   /** The wing's bank (right side down positive) and pitch (nose up positive), radians. */
   get gliderBankRad(): number { return this.gliderBank }
   get gliderPitchRad(): number { return this.gliderPitch }
@@ -714,13 +723,18 @@ export class Rey extends Vehicle {
   }
 
   protected override applyForces(dt: number): void {
+    // A ledge catch or a cliff traversal can return before the social step.
+    this.canHighFive = false
     const kinematic = this.stepPreReady ? this.stepKinematic : this.body.isKinematic()
     // Consume even a blocked press. Neither the gesture nor the wire bit
     // should spring back when the rope goes slack or the Zorb opens.
     if (this.isLocal) {
       const asked = this.game.input.takeWave?.()
       if (kinematic || this.zorbed || this.game.input.state.zorb || this.towTimer > 0 || this.rig.object.parent !== this.object) this.waveTimer = 0
-      else if (asked) this.waveTimer = REY_WAVE_SECONDS
+      else if (asked) {
+        if (this.waving) this.greetings++ // A second call can extend the same gesture.
+        this.waveTimer = REY_WAVE_SECONDS
+      }
       else this.waveTimer = Math.max(0, this.waveTimer - dt)
       this.waving = this.waveTimer > 0
     }
@@ -952,6 +966,7 @@ export class Rey extends Vehicle {
       Math.max(Math.abs(this.input.x), Math.abs(this.input.y), Math.abs(this.input.z), Math.abs(this.input.w)) > .05
     const socialEligible = this.isLocal && !this.boardActive && !this.zorbed && !this.climbing &&
       this.groundedNow && !inDeepLiquid && this.towTimer <= 0 && this.rig.object.parent === this.object
+    this.canHighFive = socialEligible && !playerBusy
     this.social.step(
       dt, socialEligible, playerBusy,
       p.x, p.y, p.z, fx, fz, this.tmpQuat,
@@ -1865,7 +1880,8 @@ export class Rey extends Vehicle {
     }
     const near = this.hoverboard.detail === 0
     const curious = near && (this.isLocal || this.waving) && !this.zorbed && this.towTimer <= 0 && !this.wingsOpen
-    const attentionLook = curious ? this.attention.update(dt, this, activeVehicles, this.terrain.wrapSize ?? 0, this.resetMotion) : undefined
+    const attentionLook = curious ? this.attention.update(dt, this, activeVehicles, this.terrain.wrapSize ?? 0,
+      this.resetMotion, this.isLocal ? this.game.camera?.position : undefined) : undefined
     if (attentionLook?.greet && this.isLocal && horizSpd < 2) this.greetings++
     const sc = this.social.control
     const look = sc.useLook ? sc.look : attentionLook

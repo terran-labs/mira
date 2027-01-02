@@ -65,7 +65,7 @@ export class ReyAttention {
   private readonly animal = (x: number, y: number, z: number, radius: number, _buffer?: number, id?: string) =>
     this.consider(x, wildlifeFaceY(y, radius, id), z, false, id)
 
-  update(dt: number, rider: Vehicle, vehicles: Iterable<Vehicle>, wrap: number, reset: boolean) {
+  update(dt: number, rider: Vehicle, vehicles: Iterable<Vehicle>, wrap: number, reset: boolean, camera?: Vector3) {
     this.greet = false
     this.wrap = wrap
     const { position, quaternion } = rider.object
@@ -83,6 +83,8 @@ export class ReyAttention {
         this.consider(at.x, at.y + (other.kind === 'rey' ? .83 : .32), at.z, other.waving)
       }
       forEachWildlifeNear(position.x, position.z, Math.max(reyLookRange.value, 14), this.animal, wrap)
+      // Only acknowledge the lens if it's in view and nobody else is there.
+      if (rider.waving && camera && this.score === Infinity) this.consider(camera.x, camera.y, camera.z)
       const found = this.score < Infinity
       if (reset || !found || !this.near || this.point.distanceToSquared(this.candidate) > 4) this.focusTime = 0
       this.greet = found && !this.near && this.away > 3 && !reset

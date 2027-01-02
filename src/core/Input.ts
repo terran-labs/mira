@@ -318,8 +318,8 @@ export class Input {
       }
       if (e.code === 'KeyZ') this.toggleZorb()
       if (e.code === 'KeyU') this.requestFlip()
-      if (e.code === 'KeyH') this.pressHorn('key')
-      if (e.code === 'KeyN' && !e.repeat) this.requestWave()
+      if (e.code === 'KeyT' && !e.altKey) this.pressHorn('key')
+      if (e.code === 'KeyN' && !e.altKey) this.greet()
     })
     listen<GamepadEvent>(target as unknown as EventTarget, 'gamepaddisconnected', event => {
       this.padSpecialWasDown = false
@@ -329,7 +329,7 @@ export class Input {
       }
     })
     listen<KeyboardEvent>(target as unknown as EventTarget, 'keyup', (e) => {
-      this.keys.delete(e.code); this.throttleButtons.delete(e.code); if (e.code === 'KeyH') this.releaseHorn('key')
+      this.keys.delete(e.code); this.throttleButtons.delete(e.code); if (e.code === 'KeyT') this.releaseHorn('key')
       // A Mac sends no keyup for a key lifted while Command is down, so any key held before Command
       // may be up already: let go of them all, here and in the camera, or the vehicle drives on (#952).
       if (e.code === 'MetaLeft' || e.code === 'MetaRight') this.releaseHeld()
@@ -496,7 +496,7 @@ export class Input {
     this.throttlePad = pad
     // West face button (X / Square). Only Rey consumes this one-shot.
     const waveDown = !!pad?.buttons[2]?.pressed
-    if (waveDown && !this.padWaveWasDown) this.requestWave()
+    if (waveDown && !this.padWaveWasDown) this.greet()
     this.padWaveWasDown = waveDown
     const rt = finiteTrigger(pad?.buttons[7]?.value), lt = finiteTrigger(pad?.buttons[6]?.value)
     const up = !!pad?.buttons[12]?.pressed, down = !!pad?.buttons[13]?.pressed
@@ -608,16 +608,23 @@ export class Input {
 
   /** The horn starts (`down`) or stops. The shell sets this to the audio's horn. It changes nothing about the drive. */
   onHorn?: (down: boolean) => void
+  onInteract?: () => boolean
+  /** Rey's alternate controls never sound a horn in another vehicle. */
+  greet(): void {
+    if (!this.onInteract) this.requestWave()
+    else if (this.jumpOnSpace) this.onInteract()
+  }
   private hornStarted = -Infinity
   private lastToot = -Infinity
   /** Keep even a short tap until the next wildlife observation. */
   get gentleHonk() { return performance.now() - this.lastToot < 900 }
-  /** What is holding the horn: the H key, its row in the HUD, a finger on your vehicle. */
+  /** What is holding the horn: the T key, its row in the HUD, a finger on your vehicle. */
   private readonly hornHolds = new Set<HornHold>()
   /** Hold the horn (#1039): it sounds until everything that holds it lets go. */
   pressHorn(by: HornHold): void {
     // Pressed twice with no release between: that release was lost, so this is a new horn.
     this.releaseHorn(by)
+    if (!this.hornHolds.size && this.onInteract?.()) return
     this.hornHolds.add(by)
     if (this.hornHolds.size === 1) {
       this.hornStarted = performance.now()

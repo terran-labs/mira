@@ -1,4 +1,6 @@
 import type { NoticeAction } from './parallelUniverse'
+import { interact, interactionAt } from '../core/interaction'
+import type { Rey } from '../vehicles/rey/Rey'
 import { noticeIcon } from '../core/noticeAction'
 import { postAAMode, postTaauPreset, postTemporal } from "../fx/post/params"
 import { formatWorldRowSummary, localHourOr, solarClockMinute } from "../world/sky/localHour"
@@ -713,6 +715,11 @@ export class Shell implements System {
     this.lobbyTotals = mountLobbyTotals(totals)
     this.abort.signal.addEventListener('abort', () => this.lobbyTotals.dispose(), { once: true })
     this.game.input.onHorn = down => { if (down) this.audio.hornDown(); else this.audio.hornUp() }
+    this.game.input.onInteract = () => {
+      const driver = this.drivenVehicle
+      if (!driver || !this.playing || this.game.input.suspended || this.game.input.typing) return true
+      return interact(driver, this.nearbyAction(driver), () => this.game.input.requestWave())
+    }
     this.toastStack = new ToastStack(this.element.querySelector<HTMLElement>('.shell-toast')!, text => { shellMsgEl.textContent = text })
     // The world's composition, named once as its music comes in (#848). Keyed, so a change of world replaces it.
     this.audio.onNowPlaying = title => this.firstLook.tell([`Now playing: ${title}`, { key: 'music', durationMs: 5000 }])
@@ -1648,7 +1655,7 @@ export class Shell implements System {
         match: matchesPortalSearch, activate: () => this.openPortalFromSearch() },
       command('settings', 'Settings', query => this.playing ? this.showCard('performance', query) : this.lobbySettings.open(query)),
       command('help', 'Help & Controls', showGuide),
-      command('scope', 'Quick Ride Scope', showGuide, 'Hold T and scroll to zoom'),
+      command('scope', 'Quick Ride Scope', showGuide, 'Hold O and scroll to zoom'),
       command('about', 'Welcome / About', () => this.playing ? this.openAbout() : this.showLobbyAbout()),
       command('updates', 'Updates', () => this.showUpdates()),
       command('invite', 'Invite players', () => this.openJoin()),
@@ -4208,7 +4215,7 @@ export class Shell implements System {
       this.inspector.element.querySelector<HTMLInputElement>('.wi-search')!.focus()
       return
     }
-    if (!editing && plainKey && this.started && !this.menuVisible && !event.repeat && event.key === '?') { event.preventDefault(); this.toggleHelp(); return }
+    if (!editing && plainKey && this.started && !this.menuVisible && !event.repeat && !event.altKey && (event.key === '?' || event.code === 'KeyH')) { event.preventDefault(); this.toggleHelp(); return }
     if (!editing && plainKey && this.started && !this.menuVisible && !this.userPaused && !event.repeat && event.code === INTERFACE_KEY && this.capturesCursor) { event.preventDefault(); setInterfaceMode(nextInterfaceMode(interfaceMode.value)); return }
     // A drive key outside any field means the player wants to drive: resume if paused, and
     // capture the cursor (a key press is a gesture). This is also the keyboard-only way back.
@@ -6412,6 +6419,10 @@ export class Shell implements System {
   private liftOffUntil = 0
   /** The vehicle being driven, for the accessory controls; set every frame by the bridge. */
   private drivenVehicle: Vehicle | null = null
+  private nearbyAction(driver: Vehicle, tethered = this.towing) {
+    if (this.menuVisible || this.transitioning || tethered) return
+    return interactionAt(this.game.scene, driver, this.ground?.wrapSize)
+  }
   private gearRack?: GearRack
   private gearView?: GearSource
   /** The rack, wrapped once so the drum gets every gear's player-facing name. */
@@ -6521,7 +6532,7 @@ export class Shell implements System {
   /**
    * The controls card, in the lower left so it never covers the vehicle. After Play it is the
    * short version: it leaves after five seconds or on the first key, click or touch, but stays
-   * at least a second and a half so an eager driver still gets to read it. ? opens the
+   * at least a second and a half so an eager driver still gets to read it. H or ? opens the
    * full list, which stays for its whole time because the player asked for it.
    */
   showHelp(full = true): void {
@@ -6536,7 +6547,7 @@ export class Shell implements System {
     renderHelp(hint.querySelector('div')!, this.activeVehicleKind, touch, !full, this.hasSeveralGear, Boolean(this.hoverSubModeParam?.value))
     hint.classList.remove('is-tips', 'is-fading'); this.tipsShown = ''
     hint.classList.toggle('is-full', full); this.touch.highlight(null)
-    fillHelpLine(hint.querySelector('small')!, touch ? '' : '?: hide')
+    fillHelpLine(hint.querySelector('small')!, touch ? '' : 'H or ?: hide')
     hint.hidden = false; clearTimeout(this.helpTimer); this.helpInput?.abort(); this.helpInput = undefined
     const hide = () => this.hideHelp()
     this.helpTimer = setTimeout(hide, full ? 8500 : 5000)
@@ -6723,6 +6734,7 @@ export class Shell implements System {
    * laptop leaves the column's rows up, so the help stays under them (#972).
    */
   private readonly helpStateCache: {
+    movement?: Rey['movementHint']; interaction?: string
     init: boolean; kind: string | null; touch: boolean; locked: boolean; zorbed: boolean; flight: boolean;
     nearPad: boolean; grappleAttached: boolean; tipsDisabled: boolean; canFlip: boolean; canLift: boolean; sunk: 'zorb' | 'wings' | null; wedged: boolean; liftOff: boolean; toFly: boolean; jetIntro: boolean
     subMode: 'dive' | 'sub' | null; whaleSharkInvite: boolean; daydream: boolean
@@ -6750,6 +6762,8 @@ export class Shell implements System {
     const nearPad = on && !this.menuVisible && this.nearVehiclePad()
     const net = this.sessionNet()
     const grappleAttached = Boolean(net?.gear.current === 'bungee' && net.bungee.attached)
+    const movement = kind === 'rey' ? (vehicle as Rey).movementHint : undefined
+    const interaction = on ? this.nearbyAction(vehicle, grappleAttached)?.prompt(vehicle) : undefined
     const tipsDisabled = disableContextTips.value
     const canFlip = Boolean(vehicle?.canFlip)
     const canLift = Boolean(vehicle?.canLift)
@@ -6772,11 +6786,13 @@ export class Shell implements System {
     const daydream = on && this.element.classList.contains('is-daydream')
     const c = this.helpStateCache
     if (
+      c.interaction !== interaction || c.movement !== movement ||
       !c.init || this.learnedCount !== performed.size || c.kind !== kind || c.touch !== touch || c.locked !== locked || c.zorbed !== zorbed ||
       c.flight !== flight || c.nearPad !== nearPad || c.grappleAttached !== grappleAttached || c.tipsDisabled !== tipsDisabled || c.canFlip !== canFlip || c.canLift !== canLift ||
       c.sunk !== sunk || c.wedged !== wedged || c.liftOff !== liftOff || c.toFly !== toFly || c.jetIntro !== jetIntro || c.subMode !== subMode || c.whaleSharkInvite !== whaleSharkInvite || c.daydream !== daydream
     ) {
       c.init = true; c.kind = kind; c.touch = touch; c.locked = locked; c.zorbed = zorbed
+      c.movement = movement; c.interaction = interaction
       c.flight = flight; c.nearPad = nearPad; c.grappleAttached = grappleAttached; c.tipsDisabled = tipsDisabled; c.canFlip = canFlip; c.canLift = canLift
       c.sunk = sunk; c.wedged = wedged; c.liftOff = liftOff; c.toFly = toFly; c.jetIntro = jetIntro
       c.subMode = subMode; c.whaleSharkInvite = whaleSharkInvite; c.daydream = daydream
@@ -6871,6 +6887,11 @@ export class Shell implements System {
   }
 
   private helpAction(action: HelpAction): void {
+    if (action === 'interact') {
+      const driver = this.drivenVehicle
+      if (driver) this.nearbyAction(driver)?.use(driver)
+      return
+    }
     if (action === 'vehicles') { this.openVehicleSwitcher(); return }
     if (action === 'dismiss') { this.jetIntro.done(); return }
     if (action === 'flight') this.game.input.pressSpecial()

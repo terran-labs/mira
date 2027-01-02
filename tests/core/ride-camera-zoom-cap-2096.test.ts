@@ -172,7 +172,7 @@ describe('ride camera 2x entry zoom cap (#2096)', () => {
     }
   })
 
-  it('clamps across KeyC, right-click, mira:toggleRide, and KeyT transitions into ride camera', () => {
+  it('clamps across KeyC, right-click, mira:toggleRide, and KeyO transitions into ride camera', () => {
     const win = new EventTarget()
     vi.stubGlobal('window', win)
     vi.stubGlobal('HTMLElement', class {})
@@ -212,12 +212,16 @@ describe('ride camera 2x entry zoom cap (#2096)', () => {
       expect(opticalZoom(camRideFov.value)).toBeCloseTo(2, 10)
       expect(opticalZoom(camera.fov)).toBeLessThanOrEqual(2 + 1e-6)
 
-      // KeyT quick ride/scope from outside ride clamps stale 8x base ride zoom to 2x
+      // Interacting leaves the stored zoom untouched. Only Scope enters ride.
       prime8xInOrbit()
       win.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyT', repeat: false }))
+      expect(chase.isScopeHeld).toBe(false)
+      expect(opticalZoom(camRideFov.value)).toBeCloseTo(8, 10)
+      win.dispatchEvent(Object.assign(new Event('keyup'), { code: 'KeyT' }))
+      win.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyO', repeat: false }))
       expect(chase.isScopeHeld).toBe(true)
       expect(opticalZoom(camRideFov.value)).toBeCloseTo(2, 10)
-      win.dispatchEvent(Object.assign(new Event('keyup'), { code: 'KeyT' }))
+      win.dispatchEvent(Object.assign(new Event('keyup'), { code: 'KeyO' }))
       expect(chase.isScopeHeld).toBe(false)
     } finally {
       chase.dispose()

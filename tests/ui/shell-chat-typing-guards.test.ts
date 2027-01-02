@@ -176,6 +176,7 @@ describe('Shell Chat-typing (input.typing) isolation guards', () => {
     keydown('KeyP', { shiftKey: true })
     keydown('KeyP')
     keydown('KeyJ')
+    keydown('KeyH')
     keydown('Slash', { key: '?', shiftKey: true })
     keydown('KeyB')
     keydown('Backquote')
@@ -199,11 +200,15 @@ describe('Shell Chat-typing (input.typing) isolation guards', () => {
     // Once input.typing is cleared, hotkeys resume cleanly.
     input.typing = false
     keydown('KeyV')
-    keydown('KeyH')
+    keydown('KeyT')
+    keydown('KeyH', { ctrlKey: true })
+    keydown('KeyH', { repeat: true })
     expect(toggleHelp).not.toHaveBeenCalled()
+    keydown('KeyH')
+    expect(toggleHelp).toHaveBeenCalledTimes(1)
     keydown('Slash', { key: '?', shiftKey: true })
     expect(openVehicleSwitcher).toHaveBeenCalledTimes(1)
-    expect(toggleHelp).toHaveBeenCalledTimes(1)
+    expect(toggleHelp).toHaveBeenCalledTimes(2)
   })
 
   it('dismisses chatLink.escape() before pausing, respects IME/paused text-field Escape, and gates overlays + Spotlight cleanly', async () => {

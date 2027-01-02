@@ -8,7 +8,7 @@
 import * as T from 'three/webgpu'
 import { wrapDelta } from '../../../shared/wrap'
 import { forEachWildlifeNear } from '../../world/wildlifeRegistry'
-import { camps, deliveries, greeter, NpcContact, partnerAt, type HearthDelivery } from '../../world/npcContact'
+import { camps, deliveries, greeter, NpcContact, partnerAt, type ContactPartner, type HearthDelivery } from '../../world/npcContact'
 import type { WaterWheel } from '../Vehicle'
 import { wildlifeFaceY } from './attention'
 
@@ -28,7 +28,7 @@ const MAX_YAW_RATE = 3.4
 
 export type ReySocialMode = 'none' | 'greet-walk' | 'greet-face' | 'hearth-walk' | 'hearth-sit'
 
-export type ReyGreetingCue = (ReyHearthSpec | { hearth?: never }) & { skipHighFive?: boolean }
+export type ReyGreetingCue = (ReyHearthSpec | { hearth?: never }) & { skipHighFive?: boolean; partner?: ContactPartner }
 
 export interface ReyHearthSpec {
   readonly hearth: Readonly<{ x: number; y: number; z: number }>
@@ -159,7 +159,7 @@ export class ReySocial {
   private truck?: T.Object3D
   private greetedPalm = false
   private skipHighFive = false
-  private waved = false
+  private invited?: ContactPartner
   private greetClock = 0
   private greetFaceClock = 0
   private hearthClock = 0
@@ -268,6 +268,7 @@ export class ReySocial {
     this.contact.end()
     this.greetedPalm = false
     this.skipHighFive = !!cue?.skipHighFive
+    this.invited = cue?.partner
     if (cue?.hearth) this.explicitHearth = cue
     this.explicitCommand = true
     this.mode = 'greet-walk'
@@ -278,6 +279,7 @@ export class ReySocial {
 
   /** Explicitly walk Rey smoothly into an open seat inside the Yeti campfire circle (#1673). */
   startHearth(hearthOverride?: ReyHearthSpec): void {
+    this.invited = undefined
     this.releaseSeat()
     this.contact.end()
     if (hearthOverride) this.explicitHearth = hearthOverride
@@ -290,6 +292,7 @@ export class ReySocial {
 
   /** Smoothly leave greeting or hearth mode and return to normal idle/walking. */
   leave(): void {
+    this.invited = undefined
     this.releaseSeat()
     this.contact.end()
     this.greetedPalm = false
@@ -337,7 +340,6 @@ export class ReySocial {
     this.greetFaceClock = 0
     this.hearthClock = 0
     this.greetedThisIdle = false
-    this.waved = false
     this.postTransferGrace = 0
     this.cachedCamp = null
     this.hasHearth = false
@@ -588,6 +590,7 @@ export class ReySocial {
 
     // Any manual player input or ineligible state (hoverboard, zorb, airborne, climbing, liquid) cancels cleanly.
     if (!eligible || playerBusy) {
+      this.invited = undefined
       this.releaseSeat()
       this.contact.end()
       this.greetedPalm = false
@@ -620,7 +623,8 @@ export class ReySocial {
       : Infinity
 
     const player = scene?.userData.playerVehicleCache?.active
-    const host = this.contact.partner ?? greeter(scene, rx, rz)
+    if (this.invited && (!this.invited.root.visible || !this.invited.root.parent?.visible)) this.leave()
+    const host = this.contact.partner ?? this.invited ?? greeter(scene, rx, rz)
     if (host) {
       const pos = host.root.position
       this.targetYetiPos.copy(pos)
@@ -628,9 +632,6 @@ export class ReySocial {
       this.targetYetiDist = Math.hypot(pos.x - rx, pos.z - rz)
       this.hasTargetYeti = true
     }
-    const wave = !!player?.waving
-    if (wave && !this.waved && this.targetYetiDist <= 2.1 && !this.contact.partner) this.startGreeting()
-    this.waved = wave
     // Natural in-world auto-triggers when player is idle on foot near Yetis or the Yeti hearth.
     if (this.mode === 'none') {
       const greetDelay = this.postTransferGrace > 0 ? 0.16 : 0.45

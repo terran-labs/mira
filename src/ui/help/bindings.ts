@@ -21,7 +21,7 @@ export const KEYS = {
   jetDown: ['KeyQ'],
   hoverStrafeLeft: ['KeyQ'],
   hoverStrafeRight: ['KeyE'],
-  horn: ['KeyH'],
+  horn: ['KeyT'],
 } as const satisfies Record<string, readonly string[]>
 export type KeyAction = keyof typeof KEYS
 

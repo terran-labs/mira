@@ -1,6 +1,6 @@
 /**
  * #506: a key toggles Pause for screenshots (releasing pointer lock via requestPause),
- * hold-to-zoom Scope moves to KeyT (preserving Ctrl/Cmd+F inspector search), and help copy stays in sync.
+ * hold-to-zoom Scope moves to KeyO (preserving Ctrl/Cmd+F inspector search), and help copy stays in sync.
  * #711 (the owner, 14 December 2026: "The Z key should toggle the Zorb. X to pause."): Pause
  * moved from Z to X, and the Zorb from X to Z.
  */
@@ -26,7 +26,7 @@ const baseState = () => ({
   modalOpen: false,
 })
 
-describe('#506 and #711: X toggles Pause, Z toggles the Zorb, T holds Scope', () => {
+describe('#506 and #711: X toggles Pause, Z toggles the Zorb, O holds Scope', () => {
   afterEach(() => {
     // Nothing global to restore beyond per-test ChaseCamera disposal.
   })
@@ -35,7 +35,7 @@ describe('#506 and #711: X toggles Pause, Z toggles the Zorb, T holds Scope', ()
     expect(PAUSE_KEY).toBe('KeyX')
     expect(shouldTriggerPauseKey(baseState())).toBe(true)
     expect(shouldTriggerPauseKey({ ...baseState(), code: 'KeyZ' })).toBe(false)
-    expect(shouldTriggerPauseKey({ ...baseState(), code: 'KeyT' })).toBe(false)
+    expect(shouldTriggerPauseKey({ ...baseState(), code: 'KeyO' })).toBe(false)
     expect(shouldTriggerPauseKey({ ...baseState(), repeat: true })).toBe(false)
     expect(shouldTriggerPauseKey({ ...baseState(), ctrlKey: true })).toBe(false)
     expect(shouldTriggerPauseKey({ ...baseState(), metaKey: true })).toBe(false)
@@ -46,7 +46,7 @@ describe('#506 and #711: X toggles Pause, Z toggles the Zorb, T holds Scope', ()
     expect(shouldTriggerPauseKey({ ...baseState(), modalOpen: true })).toBe(false)
   })
 
-  it('holds Scope on KeyT (ignoring Ctrl/Cmd/Alt chords) and ignores KeyZ in ChaseCamera', () => {
+  it('holds Scope on KeyO (ignoring Ctrl/Cmd/Alt chords) and ignores KeyZ in ChaseCamera', () => {
     const listeners = new Map<string, ((e: unknown) => void)[]>()
     const prevWindow = globalThis.window
     const prevHTMLElement = (globalThis as Record<string, unknown>).HTMLElement
@@ -81,20 +81,23 @@ describe('#506 and #711: X toggles Pause, Z toggles the Zorb, T holds Scope', ()
       emit('keydown', { code: 'KeyZ', ctrlKey: false, metaKey: false, altKey: false })
       expect(chase.isScopeHeld).toBe(false)
 
-      // F remains available to the throttle. Modified T belongs to shortcuts.
+      // F remains available to the throttle. Modified O belongs to shortcuts.
       emit('keydown', { code: 'KeyF' })
       expect(chase.isScopeHeld).toBe(false)
-      emit('keydown', { code: 'KeyT', altKey: true })
+      emit('keydown', { code: 'KeyO', altKey: true })
       expect(chase.isScopeHeld).toBe(false)
-      emit('keydown', { code: 'KeyT', ctrlKey: true, metaKey: false, altKey: false })
+      emit('keydown', { code: 'KeyO', ctrlKey: true, metaKey: false, altKey: false })
       expect(chase.isScopeHeld).toBe(false)
-      emit('keydown', { code: 'KeyT', ctrlKey: false, metaKey: true, altKey: false })
+      emit('keydown', { code: 'KeyO', ctrlKey: false, metaKey: true, altKey: false })
       expect(chase.isScopeHeld).toBe(false)
 
-      // Plain KeyT holds Scope and keyup releases it.
-      emit('keydown', { code: 'KeyT', ctrlKey: false, metaKey: false, altKey: false })
-      expect(chase.isScopeHeld).toBe(true)
+      emit('keydown', { code: 'KeyT' })
+      expect(chase.isScopeHeld).toBe(false)
       emit('keyup', { code: 'KeyT' })
+      // Plain KeyO holds Scope and keyup releases it.
+      emit('keydown', { code: 'KeyO', ctrlKey: false, metaKey: false, altKey: false })
+      expect(chase.isScopeHeld).toBe(true)
+      emit('keyup', { code: 'KeyO' })
       expect(chase.isScopeHeld).toBe(false)
     } finally {
       chase.dispose()
@@ -103,9 +106,9 @@ describe('#506 and #711: X toggles Pause, Z toggles the Zorb, T holds Scope', ()
     }
   })
 
-  it('documents T: hold for Quick Ride Scope and X: pause in cameraHelp and wires the pause key in Shell.keydown', () => {
+  it('documents O: hold for Quick Ride Scope and X: pause in cameraHelp and wires the pause key in Shell.keydown', () => {
     const joined = cameraHelp.join(' ')
-    expect(joined).toContain('T: hold for Quick Ride Scope')
+    expect(joined).toContain('O: hold for Quick Ride Scope')
     expect(joined).toContain('X: pause')
     expect(joined).not.toContain('Z: pause')
     expect(joined).not.toContain('Z: scope')

@@ -76,6 +76,8 @@ import { CAMP_COOLDOWN, campContact, cushionCampBounce } from './yetiPassage'
 import { coatSlots, yetiCoats } from './yetiCoats'
 import { greetingClearance } from '../../npcContact'
 import { greetingHands } from './highFive'
+import { registerInteraction } from '../../../core/interaction'
+import type { Rey } from '../../../vehicles/rey/Rey'
 import { campHands, foldKnees, restHands } from './yetiHands'
 import { PoseFade } from '../fade'
 import { DrumPlay } from './yetiDrumPlay'
@@ -1053,8 +1055,20 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   })
   // Everyone is in the neutral wildlife registry (#795), so bots keep a respectful distance and the
   // field guide (#885) finds a page for each by its id.
-  const greetings = greetingHands(scene, group, bodies.flatMap(b =>
-    b.yeti && b.one ? [b.yeti.bones] : []))
+  const family = bodies.filter(b => b.yeti && b.one)
+  const greetings = greetingHands(scene, group, family.map(b => b.yeti!.bones))
+  const stopGreetings = greetings.partners.map((partner, i) => registerInteraction(scene, {
+    root: partner.root, range: 2.1,
+    prompt(driver) {
+      if (partner.contact || partner.welcome === 'walking' || family[i].yeti!.carries) return
+      if (driver.kind === 'rey') return (driver as Rey).canHighFive ? 'High-five Yeti' : undefined
+      if (waver < 0) return 'Greet Yeti'
+    },
+    use(driver) {
+      if (driver.kind === 'rey') (driver as Rey).greetYeti({ partner })
+      else { waver = bodies.indexOf(family[i]); waveSince = last }
+    },
+  }))
   const unregisterWildlife = registerWildlifeSource((visit, refX, refZ, queryRadius, wrap) => {
     if (!(residentsOn.value > 0) || !(faunaRange.value > 0)) return
     const bounded = refX != null && refZ != null && queryRadius != null
@@ -1081,6 +1095,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     if (disposed) return
     disposed = true
     greetings.dispose()
+    for (const stop of stopGreetings) stop()
     delivery?.dispose()
     unregisterMarks(); unregisterWildlife(); unhear()
     group.removeFromParent()

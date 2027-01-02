@@ -41,8 +41,8 @@ it('equips Grapple on entry and reentry and respects a manual change in between'
   for (const touch of [false, true]) {
     const rows = helpEntries({ kind, touch, locked: false, zorbed: false, flight: false, canFlip: false,
       sunk: null, liftOff: false, jetIntro: false })
-    expect(rows[0].text).toMatch(/Grapple.*default/)
-    expect(rows.flatMap(row => row.caps)).toContain(touch ? 'WAVE' : 'N')
+    expect(rows.flatMap(row => row.caps)).not.toContain(touch ? 'WAVE' : 'N')
+    expect(rows.some(row => /Yeti|reel|slingshot/i.test(row.text))).toBe(false)
   }
 })
 
@@ -265,7 +265,7 @@ it('meets on the same pad with opposed palms, bursts once and clears contact on 
   scene.add(group, rig.object)
   group.add(root)
   rig.object.position.y = .92
-  scene.userData.playerVehicleCache = { active: { rig, waving: true } }
+  scene.userData.playerVehicleCache = { active: { rig } }
   const b = yetiSkeleton(root, [], 1.05, { tall: 1, girth: 1, head: 1, eye: 1, arm: 1, shag: .05, stoop: .25, grey: 0 }, 1)
   root.position.z = -1.24
   root.rotation.y = -Math.PI / 2
@@ -278,8 +278,9 @@ it('meets on the same pad with opposed palms, bursts once and clears contact on 
   }
   vi.stubGlobal('mira', { audio: { cueOutput: { context } } })
   onTestFinished(() => { vi.unstubAllGlobals() })
-  const off = registerWildlifeSource(visit => visit(0, 0, -1.24, 1, 2, 'glacial-yeti', 'a Yeti family', true, 14))
-  onTestFinished(() => { off(); hands.dispose(); rig.dispose() })
+  onTestFinished(() => { hands.dispose(); rig.dispose() })
+  // The interaction selects a specific partner before the first contact step.
+  social.startGreeting({ partner: hands.partners[0] })
   const tick = (busy = false) => {
     const sc = social.step(.01, true, busy, 0, .92, 0, 0, -1, rig.object.quaternion, scene, 0)
     rig.update({ ...pose, greet: sc.greetWeight, socialClock: sc.socialClock })
@@ -291,6 +292,7 @@ it('meets on the same pad with opposed palms, bursts once and clears contact on 
   expect(greetingClearance(root, rig.object, 16, 1.24 ** 2, .6)).toBe(false)
   expect(greetingClearance(root, rig.object, 1, .6 ** 2, .6)).toBe(false)
   const contact = riderContact(rig.object)!
+  expect(contact.partner).toBe(hands.partners[0])
   expect(contact.hop).toBeCloseTo(.14)
   const pad = rig.rightArm.wrist.localToWorld(new T.Vector3(0, -.027, -.029))
   const other = b.arms[1].foot.localToWorld(palmPad(b, new T.Vector3()))

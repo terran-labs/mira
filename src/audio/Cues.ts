@@ -1,4 +1,5 @@
 import { clampAudioHz } from './nyquist'
+import { CHIRP_RATE, reyChirp } from './reyChirp'
 import { splashVolume } from './params'
 export type GearCue = 'yoinkGrab' | 'yoinkFling' | 'yoinkGust' | 'bigRedCharge' | 'bigRedReady' | 'bigRedFizzle' | 'pesterLaunch' | 'pesterCatch' | 'thunderFire' | 'thunderBurst' | 'thunderCrackle'
 type ReyCue = 'reyHello' | 'reyJump' | 'reyLand'
@@ -87,19 +88,14 @@ function reyVoice(ctx: BaseAudioContext, output: AudioNode, cue: ReyCue, noise: 
   const nodes: AudioNode[] = [gain]
   let source: AudioScheduledSourceNode
   if (cue === 'reyHello') {
-    const voice = ctx.createOscillator()
+    const samples = reyChirp()
+    const voice = ctx.createBufferSource()
     source = voice
-    for (const [offset, hz, length] of [[0, 1140, .083], [.112, 1500, .135]]) {
-      const at = now + offset
-      voice.frequency.setValueAtTime(hz * .71, at)
-      voice.frequency.exponentialRampToValueAtTime(hz, at + .023)
-      voice.frequency.exponentialRampToValueAtTime(hz * .81, at + length)
-      touch(gain.gain, at, level * .075, .009, length * .24)
-      gain.gain.linearRampToValueAtTime(0, at + length)
-    }
+    voice.buffer = ctx.createBuffer(1, samples.length, CHIRP_RATE)
+    voice.buffer.getChannelData(0).set(samples)
+    gain.gain.value = level
     voice.connect(gain)
     voice.start(now)
-    voice.stop(now + .26)
   } else {
     const inhale = cue === 'reyJump'
     const air = ctx.createBufferSource(), mouth = ctx.createBiquadFilter()

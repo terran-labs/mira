@@ -266,10 +266,10 @@ try {
             // Through the scope, and with Plasma Thunder charged.
             await hour(page, 13)
             await page.evaluate(() => window.lookAside(0))
-            await page.keyboard.down('KeyT'); await ticks(page, 60)
+            await page.keyboard.down('KeyO'); await ticks(page, 60)
             let path = `${out}/${vehicle}-${size}-day-scope.png`
             await page.screenshot({ path }); shots.push(path)
-            await page.keyboard.up('KeyT'); await ticks(page, 40)
+            await page.keyboard.up('KeyO'); await ticks(page, 40)
             await hour(page, 23)
             await page.evaluate(() => window.holdCharge(1)); await ticks(page, 60)
             path = `${out}/${vehicle}-${size}-night-charge.png`

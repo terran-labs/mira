@@ -1582,6 +1582,7 @@ export class GameAudio implements System {
     return IMPACT_SURFACE[surface]
   }
   setPlayer(vehicle:Vehicle,terrain:AudioTerrain):void {
+    if (this.local !== vehicle) this.hornUp()
     if (terrain !== this.terrain) {
       this.terrain?.alienBase?.silence()
       this.shoreNear = 0
@@ -1658,6 +1659,7 @@ export class GameAudio implements System {
    * you say to other players, and they have not muted you.
    */
   hornDown(): void {
+    if (this.local?.kind === 'rey') return
     const running = this.context?.state === 'running'
     if (this.paused) return
     if (this.local) wildlifeHorn(this.local.object.position)
@@ -1680,6 +1682,10 @@ export class GameAudio implements System {
     this.onHornUp?.(ms)
   }
   private hornDownAt?: number
+  /** The wave bit reaches everyone, even when closer engines fill the mix. */
+  remoteReyHello(position: Position): void {
+    if (this.enabled && !this.paused && this.context?.state === 'running') this.cue('reyHello', position, undefined, true)
+  }
   /** Called as the local horn starts, or would have with the sound unmuted, with its pitch: networking relays it from here. */
   onHornDown?: (hz: number) => void
   /** Called as it is let go, with how long it was held, ms. */
@@ -2157,9 +2163,9 @@ export class GameAudio implements System {
       history.jumps = rider.jumps
       history.landings = rider.landings
       if (previous && this.enabled && !this.paused && !v.zorbed && this.context?.state === 'running') {
-        if (hello && now - (history.helloAt ?? -Infinity) > .55) {
+        if (hello && v === this.local && now - (history.helloAt ?? -Infinity) > .55) {
           history.helloAt = now
-          this.cue('reyHello', p, undefined, v !== this.local)
+          this.cue('reyHello', p)
         }
         if ((jump || land) && v === this.local && now - (history.breathAt ?? -Infinity) > .22) {
           history.breathAt = now

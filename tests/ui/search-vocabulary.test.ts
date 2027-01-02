@@ -24,9 +24,9 @@ it('offers commands for the current scene and runs the registered control behind
   }) as { searchCommands(): SearchAction[]; menuVisible: boolean }
   const actions = shell.searchCommands()
   const first = (q: string) => rankedActions(actions, q)[0]
-  for (const q of ['help', 'controls', 'keys', 'keybinds', 'shortcuts', 'how to play', 'manual', 'guide'])
+  for (const q of ['H', 'help', 'controls', 'keys', 'keybinds', 'shortcuts', 'how to play', 'manual', 'guide'])
     expect(first(q).label).toBe('Help & Controls')
-  for (const q of ['T', 'scope', 'snipe zoom', 'quick ride']) expect(first(q).detail).toContain('Hold T')
+  for (const q of ['O', 'scope', 'snipe zoom', 'quick ride']) expect(first(q).detail).toContain('Hold O')
   expect(first('ufo')).toBe(callFriends)
   expect(first('friends')).toBe(callFriends)
   expect(rankedActions(actions, 'badlands')).toEqual([])
@@ -63,7 +63,7 @@ it.each([
   ['hovercraft', 'boat|float|ufo|glide'], ['buggy-syn3h', 'dune buggy'], ['cyber', 'ev|cybertruck|tracks|pickup'],
   ['omega', 'suv|hummer|4x4|offroad'], ['behemoth', 'monster truck|lifted'], ['leviathan', '6x6|six wheel'],
   ['standard', 'stock'], ['palette', 'paint|livery|skin|color'], ['randomize', 'random paint'],
-  ['flip', 'unstuck|upside down|rollover|recover'], ['zorb', 'bubble|shield|hamster ball'], ['horn', 'h|horn key|honk|beep'],
+  ['flip', 'unstuck|upside down|rollover|recover'], ['zorb', 'bubble|shield|hamster ball'], ['horn', 't|horn key|honk|beep|interact'],
   ['roof', 'sunroof|convertible'], ['crab', 'sideways|diagonal'], ['bungee', 'tow|rope|pull|grapple'],
   ['yoink', 'fling'], ['daydream', 'autopilot|cinematic|cruise'], ['pause', 'menu'],
   ['photo', 'camera|free cam|freecam|drone|selfie'], ['shot', 'picture|snap|capture'],

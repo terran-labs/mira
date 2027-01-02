@@ -149,7 +149,7 @@ describe('Input focus-loss, Chat typing, and Gamepad resilience', () => {
     off()
   })
 
-  it('clears ChaseCamera scopeHeld on input.releaseHeld, suspended, and releaseAll so shortcut-swallowed KeyT never sticks', () => {
+  it('clears ChaseCamera scopeHeld on input.releaseHeld, suspended, and releaseAll so shortcut-swallowed KeyO never sticks', () => {
     const { win, doc } = makeWindowWithDoc()
     vi.stubGlobal('window', win)
     vi.stubGlobal('document', doc)
@@ -161,21 +161,21 @@ describe('Input focus-loss, Chat typing, and Gamepad resilience', () => {
     const terrain = { heightAt: () => 0 } as unknown as Terrain
     const chase = new ChaseCamera(game, terrain)
 
-    // 1. Opening Search (Cmd+K) calls input.releaseHeld() when macOS swallows KeyT keyup.
-    win.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyT', repeat: false }))
+    // 1. Opening Search (Cmd+K) calls input.releaseHeld() when macOS swallows KeyO keyup.
+    win.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyO', repeat: false }))
     expect(chase.isScopeHeld).toBe(true)
     input.releaseHeld()
     expect(chase.isScopeHeld).toBe(false)
 
     // 2. Suspending input (Pause / Settings / modal) clears held scope synchronously.
-    win.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyT', repeat: false }))
+    win.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyO', repeat: false }))
     expect(chase.isScopeHeld).toBe(true)
     input.suspended = true
     expect(chase.isScopeHeld).toBe(false)
     input.suspended = false
 
     // 3. World entry (releaseAll) notifies onClear so scope and camera drag reset cleanly.
-    win.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyT', repeat: false }))
+    win.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyO', repeat: false }))
     expect(chase.isScopeHeld).toBe(true)
     input.releaseAll(true)
     expect(chase.isScopeHeld).toBe(false)

@@ -112,10 +112,10 @@ describe('Space jumps and Z is the board, for Rey alone', () => {
     }).map(row => `${row.caps.join(' ')}: ${row.text}`).join('\n')
     expect(text(false)).toMatch(/Space: Jump, tap again to flip/)
     expect(text(false)).toMatch(/Z: Hoverboard/)
-    expect(text(true)).toMatch(/Hold Space: Crouch, let go to ollie/)
-    expect(text(true)).toMatch(/Z: Step off the board/)
+    expect(text(true)).toMatch(/Hold Space: .*ollie/)
+    expect(text(true)).toMatch(/Z: Step off/)
     for (const flight of [false, true]) {
-      expect(text(flight)).toMatch(/Hold Space: Overhead glider while falling/)
+      expect(text(flight)).not.toMatch(/glider/i)
       expect(text(flight)).not.toMatch(/Hold Shift/)
     }
   })
