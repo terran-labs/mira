@@ -25,6 +25,7 @@
  *      landings and balanced rail grinds. See `boardPhysics.ts`, `railGrind.ts`, `boardGlider.ts`.
  */
 import * as THREE from 'three/webgpu'
+import type { MovingOmegaTransfer } from './movingOmegaTransfer'
 import { parkourFor } from './parkour'
 import { ReySwim, WATERLINE } from './swim'
 import { registerDiver } from '../buoyancy'
@@ -182,6 +183,16 @@ export class Rey extends Vehicle {
   get climbing(): boolean { return this.ledge.active }
   parkedSupport?: readonly RAPIER.Collider[]
   onBoardingReset?: () => void
+  movingExit?: MovingOmegaTransfer
+
+  beginMovingExit(exit: MovingOmegaTransfer): void {
+    this.movingExit = exit
+    this.resetRideFeel()
+    this.gliderPose.reset()
+    this.autoBoardTimer = this.maglevFlare = this.glideBlend = this.towTimer = 0
+    this.boardActive = this.groundedNow = false
+    this.resetMotion = true
+  }
   onParkedShift?: (dx: number, dz: number) => void
   private bodyWriter: BodyWriter | null = null
   private get writer(): BodyWriter {
@@ -782,6 +793,14 @@ export class Rey extends Vehicle {
     const g = Math.max(0.5, Number.isFinite(rawG) && rawG > 0 ? rawG : worldGravity.value)
     const m = REY_MASS
 
+    const exit = this.movingExit
+    const diving = exit?.step(dt, g, this.groundedNow, v, this.game.input.state)
+    if (exit && this.movingExit) {
+      this.writer.applyImpulse(exit.impulse.multiplyScalar(m), true)
+      // Deploying underfoot is not a fresh request for the overhead wing.
+      this.gliderDeploy.special = this.input.special
+    }
+
     if (this.jumpCooldown > 0) this.jumpCooldown = Math.max(0, this.jumpCooldown - dt)
     if (this.autoBoardTimer > 0) this.autoBoardTimer = Math.max(0, this.autoBoardTimer - dt)
     if (this.wasGlidingTimer > 0) this.wasGlidingTimer = Math.max(0, this.wasGlidingTimer - dt)
@@ -850,6 +869,14 @@ export class Rey extends Vehicle {
     this.wakeEdge.step(wake, this.groundedNow && wasGrounded, reyWakeRampBoost.value, reyHoverOllie.value)
     this.grab.step(dt, this.isWakeboarding && !this.groundedNow && this.tmpUp.y > .45,
       clearance - reyHoverHeight.value - .55, v.y - surfaceVy, g)
+    // Keep live contact probes, but do not apply walking brakes in flight.
+    if (diving && !isLiquid) {
+      this.ledge.reset()
+      this.stabilizeUpright(dt, 0, 14)
+      this.updateWaterWheelContract(Math.hypot(v.x, v.z))
+      return
+    }
+    if (diving) exit?.cancel()
     // A press on foot is the jump (and the vault, the wall run). Held on through the air it
     // stays that jump: the glider wants a press made in the air. Otherwise holding the key at
     // rest, the way every vehicle holds its brake, would hop him up and fly him away (#1019).
@@ -1988,7 +2015,7 @@ export class Rey extends Vehicle {
       waterDepth: depth,
       diving: this.isLocal ? this.diving : depth > .5,
       reset: this.resetMotion,
-      overlay: this.poseOverlay,
+      overlay: this.movingExit?.layer ?? this.poseOverlay,
     } satisfies ReyPoseInput
     // Balance into the bend and show the lean across the rail, independently of the steering input.
     if (grinding) pose.steer = Math.max(-1, Math.min(1, this.grindTurn + this.railLean * 0.8))
