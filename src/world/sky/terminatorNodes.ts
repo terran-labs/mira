@@ -14,7 +14,7 @@
  *  - The sky and the cloud shells are drawn in the picture's own space, where the sun's
  *    direction is the same everywhere: they need only `drawnSunHeight` and `placeLight`.
  */
-import { DirectionalLight, DirectionalLightNode, HemisphereLight, HemisphereLightNode, Matrix3, type Matrix4, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, Node as ThreeNode, Vector3, Vector4, type Node, type NodeBuilder } from 'three/webgpu'
+import { DirectionalLight, DirectionalLightNode, HemisphereLight, HemisphereLightNode, type LightingModel, Matrix3, type Matrix4, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, Node as ThreeNode, Vector3, Vector4, type Node, type NodeBuilder } from 'three/webgpu'
 import {
   Fn, If, abs, acos, cameraViewMatrix, normalize, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, nodeObject, normalView, normalWorld, positionViewDirection, positionWorld, renderGroup, select, sin,
   smoothstep, sqrt, uniform, uniformArray, vec2, vec3, vec4, length,
@@ -611,6 +611,11 @@ export class TerminatorSkyLight extends HemisphereLight {
   /** Whether hills shade this light. Environment.ts multiplies its colour by landSkylightHere; the node below does the same for the light from below. */
   land = false
 }
+/**
+ * Materials that mirror this light after all, each with its share of it from 0 to 1: a car under rock, which mirrors no sky
+ * there. Metal shows nothing else of this light and would be black between lit walls (#1551).
+ */
+export const mirrorsSkyLight = new WeakMap<object, N>()
 class TerminatorSkyLightNode extends HemisphereLightNode {
   static get type() { return 'TerminatorSkyLightNode' }
   private readonly dirVal = new Vector3(0, 1, 0)
@@ -636,6 +641,16 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     const skyWeight = normalWorld.dot(this.lightDirectionNode as Node<'vec3'>).mul(0.5).add(0.5)
     const ground = light?.land ? (groundColorNode.mul(landGroundlightHere) as unknown as Node<'vec3'>) : groundColorNode
     irradiance.addAssign(mix(ground, colorNode, skyWeight))
+    const mirrored = builder.material ? mirrorsSkyLight.get(builder.material) : undefined
+    if (mirrored) {
+      // Three's own setup for its reflection, at that share. Its diffuse part is added above and goes nowhere here.
+      const context = builder.context as { irradiance: N; lightingModel: LightingModel }, model = context.lightingModel, reflect = model.indirectRadiance
+      context.irradiance = { addAssign: () => {} } as unknown as N
+      model.indirectRadiance = (radianceAt, b) => reflect.call(model, (direction, roughness) => radianceAt(direction, roughness).mul(mirrored), b)
+      try { (HemisphereLightNode.prototype.setup as unknown as (this: unknown, builder: NodeBuilder) => void).call(this, builder) } finally {
+        context.irradiance = irradiance; model.indirectRadiance = reflect
+      }
+    }
     if (!occlusion) return undefined as never
     // The place's share of the sky light, and inside a cave its sky access (#715): both are on the
     // occlusion, which three multiplies into the sky light and the sky reflection alike. three also multiplies
