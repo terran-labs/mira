@@ -673,3 +673,34 @@ export const skyGlacialRing = defineParam({
   max: 1,
   step: 0.05,
 })
+
+/**
+ * Mire glowing flora far draw distance in metres (#2108).
+ * Driven by PRESET_TABLE in src/core/quality.ts so High / Cinematic / Ultra extend far-tier
+ * glowing plants across distant hilltops while Low, Medium, and phone profiles stay unchanged.
+ */
+export const mireFloraReach = defineParam<number>({
+  id: 'flora.mireReach',
+  label: 'Mire glowing flora draw distance (m)',
+  group: 'Graphics',
+  scope: 'client',
+  default: 400,
+  min: 80,
+  max: 900,
+  step: 10,
+})
+
+/**
+ * Multiplier on biome flora far draw distance across Tropic, Desert, Fire, and Glacial (#2108).
+ * Driven by PRESET_TABLE in src/core/quality.ts; Low, Medium, and phone profiles remain at 1.0.
+ */
+export const biomeFloraReach = defineParam<number>({
+  id: 'flora.biomeReach',
+  label: 'Biome flora draw distance scale',
+  group: 'Graphics',
+  scope: 'client',
+  default: 1,
+  min: 0.5,
+  max: 2.5,
+  step: 0.05,
+})

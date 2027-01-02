@@ -111,7 +111,7 @@ export function coniferHandoverBand(mobile: boolean, midReach: number): number {
   return Math.min(CONIFER_HANDOVER_BAND, Math.max(CONIFER_PHONE_BAND.least, midReach * CONIFER_PHONE_BAND.share))
 }
 
-export const IMPOSTOR_FAR = { mobile: 1600, desktop: 2000 } as const
+export const IMPOSTOR_FAR = { mobile: 1600, desktop: 2600 } as const
 export function coniferImpostorFar(mobile: boolean, drawDistance: number): number {
   return Math.min(drawDistance, mobile ? IMPOSTOR_FAR.mobile : IMPOSTOR_FAR.desktop)
 }

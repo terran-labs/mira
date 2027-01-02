@@ -21,6 +21,7 @@ import type { HeightSampler } from '../sampler'
 import { growPlant, type Tier } from './plants'
 import { emberSprouts } from './sprouts'
 import { LAVA_CLEAR, SHORE_CLEAR, OBSIDIAN_KINDS, obsidianPlantSiteSteps, type ObsidianKind, type ObsidianSite } from './sites'
+import { outerDistanceFade } from '../mireFlora/reach'
 import { obsidianSurface } from './surface'
 
 /**
@@ -289,8 +290,8 @@ function* build(made: { drop: () => void }, ...[scene, sampler, grottos, ground,
         if (left < b.cost) break
         if (b.count >= CAPACITY) continue
         left -= b.cost
-        // The outer edge grows in out of the ground instead of appearing.
-        const grown = 1 - smooth(last * 0.84, last, d), slot = b.count++
+        // The outer edge grows in smoothly over the outer ~22% of reach instead of popping in (#2108).
+        const grown = outerDistanceFade(d, last), slot = b.count++
         if (b.held[slot] === plant && grown >= 1) continue
         b.held[slot] = grown >= 1 ? plant : undefined
         matrix.copy(item.matrix)

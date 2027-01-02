@@ -1532,7 +1532,7 @@ export const terrainMarsPebbleDust = defineParam<number>({
 /** Metres from the camera the stones reach; they shrink away over the outer fifth. Set by the graphics level. */
 export const marsPebbleReach = defineParam<number>({
   id: 'terrain.marsPebbleReach', label: 'Mars pebble reach (m)', group: 'Graphics', scope: 'client',
-  default: 50, min: 0, max: 80, step: 1,
+  default: 50, min: 0, max: 110, step: 1,
 })
 /** Share of the stones drawn, the same ones for everyone at a share. Set by the graphics level. */
 export const marsPebbleShare = defineParam<number>({

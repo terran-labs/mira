@@ -11,6 +11,7 @@ import { paintAtlas } from './atlas'
 import { badlandsFloraReach, badlandsFloraTriangles } from './params'
 import { growPlant, type Tier } from './plants'
 import { badlandsSiteSteps, KINDS, SHAPE, type Disc, type Kind, type PlantSite } from './sites'
+import { outerDistanceFade } from '../mireFlora/reach'
 import { createSurface } from './surface'
 
 /** Metres to which a species is drawn at each level: beside the camera, across a clearing, far off. */
@@ -177,10 +178,10 @@ export function createGrove(scene: THREE.Scene, sampler: HeightSampler, keepOut:
         if (stats.triangles + b.cost > budget) break
         stats.triangles += b.cost
         stats.plants++
-        // Plants rise out of the ground over the last eighth of their reach, never appear whole.
-        const edge = Math.min(1, (far - item.d) / (far * .12))
+        // Plants emerge smoothly over the outer ~22% of their reach, never popping in whole (#2108).
+        const edge = outerDistanceFade(item.d, far)
         b.mesh.setColorAt(b.mesh.count, item.colour)
-        b.mesh.setMatrixAt(b.mesh.count++, plantMatrix(item.p, item.x, item.z, Math.max(.02, edge * (2 - edge)), matrix))
+        b.mesh.setMatrixAt(b.mesh.count++, plantMatrix(item.p, item.x, item.z, Math.max(.02, edge), matrix))
       }
       for (const row of batches) for (const [tier, { mesh }] of row.entries()) {
         mesh.visible = mesh.count > 0

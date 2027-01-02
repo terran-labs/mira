@@ -1,15 +1,16 @@
 import * as T from 'three/webgpu'
-import { attribute, float, mix, smoothstep, texture, vec3 } from 'three/tsl'
+import { attribute, float, length, mix, positionView, smoothstep, texture, vec3 } from 'three/tsl'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { applyCurve } from '../../curve'
 import { lodDitherKeep } from '../../lod/lodFadeNode'
 import { MIRE_LOOK } from '../../water/mireGlow'
 import { BarkMaterial } from '../barkGround'
 import { rootInGround } from '../vegBlend'
+import { FLORA_OUTER_FADE_FRACTION } from './reach'
 import type { surface } from './surface'
 
 /** The cup, seed and wood share the grove's painted vessels and clock. `masked` as in `surface`. */
-export function lobeSurface(atlas: T.Texture, { daylight }: ReturnType<typeof surface>, masked = false) {
+export function lobeSurface(atlas: T.Texture, { daylight, farReach }: ReturnType<typeof surface>, masked = false) {
   const material = new BarkMaterial()
   material.name = 'Mire rain cups'
   material.userData.foliage = true
@@ -40,8 +41,9 @@ export function lobeSurface(atlas: T.Texture, { daylight }: ReturnType<typeof su
   const under = smoothstep(.21, .54, skin.y.add(across.mul(.31))).oneMinus()
   const pad = mix(under.mul(.22), heel.mul(.18), top)
   const spill = blade.mul(mix(pad, heel.mul(top.mul(.29).add(.15)), bowl))
+  const farGlow = smoothstep(farReach.mul(1 - FLORA_OUTER_FADE_FRACTION), farReach, length(positionView)).oneMinus()
   material.emissiveNode = vec3(1, .29, .06).mul(seed.mul(skin.w).mul(1.55).add(spill))
-    .add(pigment.mul(threads).mul(1.95)).mul(daylight.oneMinus())
+    .add(pigment.mul(threads).mul(1.95)).mul(daylight.oneMinus()).mul(farGlow)
   // Beside the foot's share of the sky, in one input, as in `surface`.
   if (masked) material.maskNode = lodDitherKeep(material.sharedInput(vec3(attribute<'float'>('lodFade', 'float'), 0, 0)).x)
   // On wood `segment` is no vein but how high the ground's colour climbs (lobeGrove.ts).

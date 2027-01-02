@@ -223,9 +223,13 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'fauna.residentMid': [14, 20, 32, 55, 70, 90],
   // Mountain goats of the nearest band (issue 820): fewer goats at the lowest levels, never plainer ones.
   'fauna.goatsDrawn': [2, 3, 4, 4, 4, 4],
-  // The Badlands' plants (#864, src/world/terrain/badlandsFlora/): most triangles drawn, and how far.
-  'flora.badlandsTriangles': [12000, 18000, 45000, 85000, 130000, 180000],
-  'flora.badlandsReach': [0.5, 0.6, 0.8, 1, 1.15, 1.3],
+  // The Badlands' plants (#864, #2108, src/world/terrain/badlandsFlora/): most triangles drawn, and how far.
+  'flora.badlandsTriangles': [12000, 18000, 45000, 110000, 180000, 260000],
+  'flora.badlandsReach': [0.5, 0.6, 0.8, 1.25, 1.6, 1.95],
+  // Mire glowing flora far reach in metres and shared biome flora reach scale (#2108):
+  // Low/Medium and all mobile levels remain unchanged; Desktop High/Cinematic/Ultra extend far tiers smoothly.
+  'flora.mireReach': [160, 160, 160, 400, 620, 760],
+  'flora.biomeReach': [1, 1, 1, 1.3, 1.65, 2],
   'water.whaleSharkDrawn': [0, 2, 4, 6, 6, 6],
   'water.whaleSharkNear': [0, 0, 40, 60, 60, 60],
   'water.whaleSharkMid': [90, 90, 120, 160, 160, 160],
@@ -405,13 +409,13 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Ground cover. The numbers are Vegetation's COVER_LEVELS rows (src/world/terrain/groundcover.ts);
   // the shared amount, terrain.groundCover, is a world parameter and is not touched.
   'cover.density': [0, 0.3, 0.5, 0.8, 1, 1],
-  'cover.reach': [0, 0.45, 0.6, 0.8, 1, 1],
+  'cover.reach': [0, 0.45, 0.6, 1.1, 1.35, 1.55],
   'cover.detail': [0, 12, 18, 24, 24, 40],
-  // Alpine conifers (issue 762): full-detail trees nearest the camera, mesh trees out to the
+  // Alpine conifers (issue 762, #2108): full-detail trees nearest the camera, mesh trees out to the
   // mid reach, baked impostors beyond (src/world/terrain/conifers/coniferForest.ts).
-  'trees.coniferHeroReach': [0, 16, 22, 28, 32, 40],
+  'trees.coniferHeroReach': [0, 16, 22, 32, 40, 52],
   'trees.coniferHeroCount': [0, 4, 6, 10, 12, 16],
-  'trees.coniferMidReach': [60, 90, 110, 140, 170, 200],
+  'trees.coniferMidReach': [60, 90, 110, 190, 260, 340],
   'trees.coniferDeepCrowns': [true, true, true, true, true, true],
   'trees.coniferImpostorViews': [3, 3, 3, 3, 3, 3],
   'trees.coniferPictureSheen': [0, 0, 0, 0, 0, 0],
@@ -442,14 +446,14 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Bufferless wind-transport sand gusts on Desert and Mars (src/world/weather/SandGusts.ts, #1430):
   // zero per-frame JS uploads, zero fragment samplers. Light at Desktop Medium, full from High; off on Mobile <= Medium.
   'weather.sandGusts': [0, 0, 1, D, D, D],
-  // Mars pebbles and cobbles (issue 486 Phase 2, src/world/terrain/MarsPebbles.ts): none at
+  // Mars pebbles and cobbles (issue 486 Phase 2, #2108, src/world/terrain/MarsPebbles.ts): none at
   // Minimal and Low; two draws from Medium, more and farther each level up.
-  'terrain.marsPebbleReach': [0, 0, 30, 40, 50, 60],
+  'terrain.marsPebbleReach': [0, 0, 30, 50, 70, 90],
   'terrain.marsPebbleShare': [0, 0, 0.5, 0.7, 1, 1],
   'terrain.marsPebbleBudget': [0, 0, 600, 1200, 2400, 3600],
-  // The native plants of Fire's obsidian country (issue 864, src/world/terrain/obsidianFlora/): how far and how many triangles.
-  'flora.obsidianReach': [60, 80, 110, 140, 170, 200],
-  'flora.obsidianBudget': [12000, 25000, 45000, 90000, 130000, 180000],
+  // The native plants of Fire's obsidian country (issue 864, #2108, src/world/terrain/obsidianFlora/): how far and how many triangles.
+  'flora.obsidianReach': [60, 80, 110, 220, 320, 420],
+  'flora.obsidianBudget': [12000, 25000, 45000, 120000, 190000, 260000],
   // Mars Phase 2 (issue 486): the sky's thin ice wisps on Mars (src/world/sky/marsSky.ts). A few noise
   // lookups on sky pixels above the horizon, on Mars only; none at Minimal and Low.
   'sky.marsWispsDrawn': [0, 0, D, D, D, D],
@@ -509,6 +513,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'fauna.residentMid': [10, 14, 20, 30, 42, 55],
   'flora.badlandsTriangles': [8000, 14000, 24000, 36000, 60000, 90000],
   'flora.badlandsReach': [0.45, 0.5, 0.6, 0.75, 0.9, 1],
+  'flora.mireReach': [160, 160, 160, 160, 160, 160],
+  'flora.biomeReach': [1, 1, 1, 1, 1, 1],
   'water.whaleSharkDrawn': [0, 0, 2, 4, 6, 6],
   'water.whaleSharkNear': [0, 0, 0, 40, 60, 60],
   'water.whaleSharkMid': [90, 90, 90, 120, 160, 160],

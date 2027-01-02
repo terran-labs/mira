@@ -27,6 +27,7 @@ import { SpringFlora } from './springFlora'
 import { chainShape, geometryPoints, plantChain, plantChainContact, type ChainShape } from './plantChain'
 import { stationaryHistory } from './chainSlots'
 import { addPartingPlants, landPartingPosition, partInMeshes, refreshPartingKeys, type PartingPlant } from './landParting'
+import { resolvedBiomeReach } from './mireFlora/reach'
 
 export { buildFernGeometry }
 
@@ -262,6 +263,7 @@ export class ArchipelagoFerns implements System {
     this.ring.start(this.group)
     this.shadows.update(this.camera)
     const cam = this.camera.position, size = this.ground.data.size, { field } = this
+    const reach = REACH * resolvedBiomeReach()
     const zoom = lodViewFactor((this.camera as THREE.PerspectiveCamera).fov), reaches = FERN_LOD.reaches()
     field.begin()
     for (const { x, z, first, sites, slots, meshes } of this.stands) {
@@ -269,7 +271,7 @@ export class ArchipelagoFerns implements System {
       const wx = nearestImage(x, cam.x, size), wz = nearestImage(z, cam.z, size)
       for (const [slot, p] of sites.entries()) {
         const distance = Math.hypot(wx + p.x - x - cam.x, p.y - cam.y, wz + p.z - z - cam.z)
-        const left = lodEdge(distance, REACH, first + slot)
+        const left = lodEdge(distance, reach, first + slot)
         if (left > 0) field.step(first + slot, distance * zoom * MIDDLING / p.scale, dt, reaches)
         slots.draw(slot, left, this.ring.ready, this.masked)
       }

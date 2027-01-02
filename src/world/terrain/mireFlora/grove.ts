@@ -27,7 +27,7 @@ import { padMovers } from '../padMovers'
 import { paintVeins, surface } from './surface'
 import type { FloraWheels } from '../springFlora'
 import { mireEdges } from './mireEdges'
-import { MIRE_PHONE_REACH, MIRE_DESKTOP_REACH } from './reach'
+import { resolvedMireReach } from './reach'
 import { lobeSurface } from './lobeSurface'
 import { lobeBeds, lobeGrove } from './lobeGrove'
 import { madeGround, type WaterIn } from '../madeGround'
@@ -303,7 +303,8 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
         skin.daylight.value = T.MathUtils.clamp(sun * 5, 0, 1)
       }
       const small = resolvedQualityProfile() === 'mobile' || qualityLevel.value <= 2
-      const far = small ? MIRE_PHONE_REACH : MIRE_DESKTOP_REACH, farSq = far * far
+      const far = resolvedMireReach(), farSq = far * far
+      skin.farReach.value = far
       view.small = small
       view.detail = qualityBudget(resolvedQualityProfile()).detail
       const reaches = MIRE_LOD.reaches(), zoom = lodViewFactor(fov)
