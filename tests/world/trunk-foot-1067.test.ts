@@ -290,7 +290,7 @@ describe('trunks rooted in the ground (#1067)', () => {
       for (spot of photo ? SPOTS : [1]) {
         const on = photo ? `, photograph ${spot}` : ''
         const ground = bright(runShader(() => {
-          if (photo) diffuseColor.assign(vec4(photo.over(vec3(soil)), 1))
+          if (photo) diffuseColor.assign(vec4(photo.over(vec3(soil.r, soil.g, soil.b)), 1))
           return outdoorMinimum(normalView).floor.add(vec3(diffuseColor.rgb).mul(dimReflectance(diffuseColor.rgb).div(diffuseColor.rgb.dot(weights))).mul(direct().add(heaven().mul(HIDDEN))))
         }, pixel()))
         for (bark of [0.01, 0.4]) {
