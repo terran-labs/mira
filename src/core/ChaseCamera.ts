@@ -2014,10 +2014,11 @@ export class ChaseCamera implements System {
     let lo = 0, hi = Math.max(0, this.shownPitch)
     const h0x = px + backX * baseMin, h0z = pz + backZ * baseMin
     if (py < ringHeight(this.terrain, h0x, h0z, ringRadius, subLava, unified ? py : undefined, allowUnderwater) + clearance) {
-      const bankBlend = THREE.MathUtils.smoothstep(this.shownPitch, 0, 0.12)
-      const bankReach = THREE.MathUtils.lerp(len, baseMin, bankBlend)
-      this.desired.set(px + backX * bankReach, py, pz + backZ * bankReach)
-      return { reach: bankReach, clamped: true }
+      // Rising bank behind the vehicle already sits above the pivot: pulling inward into the
+      // upslope forces the lens higher and tilts the view downward, so hold the outer arm length
+      // horizontally and let ground clearance + aimOrbitCamera frame the vehicle cleanly (#2104).
+      this.desired.set(px + backX * len, py, pz + backZ * len)
+      return { reach: len, clamped: true }
     }
     for (let b = 0; b < 10; b++) {
       const mid = (lo + hi) * 0.5
@@ -2139,23 +2140,15 @@ export class ChaseCamera implements System {
       this.escapeCorner(vehicle, radius, underwater, length)
       if (best.score === -Infinity) return
     }
-    if (!reset && Math.abs(best.yaw) < 0.5) {
-      // Smooth escape transitions without a 2nd-order spring overshoot during manual drag (#2104):
-      // first-order exponential easing keeps upward sweeps over rising banks strictly monotonic
-      // while avoiding single-frame snaps when returning from a bank escape on the first manual drag.
-      let pitch: number
-      let yaw: number
-      if (manual) {
-        this.escapeRates[0] = 0
-        this.escapeRates[1] = 0
-        const alpha = ease(dt, 10)
-        pitch = THREE.MathUtils.lerp(this.escapePitch, best.pitch, alpha)
-        yaw = THREE.MathUtils.lerp(this.escapeYaw, best.yaw, alpha)
-      } else {
-        const time = blocked ? camRockPullTime.value : this.lookingUp && underwater ? 0.08 : 0.42
-        pitch = this.damp(this.escapePitch, best.pitch, this.escapeRates, 0, time, dt, false)
-        yaw = this.damp(this.escapeYaw, best.yaw, this.escapeRates, 1, time, dt, false)
-      }
+    const escapeNeedsDamp = !manual || Math.abs(this.escapePitch - best.pitch) > 0.02 || Math.abs(this.escapeYaw - best.yaw) > 0.02
+    if (!reset && escapeNeedsDamp && Math.abs(best.yaw) < 0.5) {
+      // The view already smooths the drag. A second long spring over water
+      // can miss a shallow pool entirely and snap back at the horizon; when
+      // returning from an escape on the first manual pixel, damp smoothly
+      // so the eye never teleports in one frame (#2104).
+      const time = manual ? 0.24 : blocked ? camRockPullTime.value : this.lookingUp && underwater ? 0.08 : 0.42
+      const pitch = this.damp(this.escapePitch, best.pitch, this.escapeRates, 0, time, dt, false)
+      const yaw = this.damp(this.escapeYaw, best.yaw, this.escapeRates, 1, time, dt, false)
       // Never ease through a wall. Accept the intermediate angle only if
       // it can carry the current arm or the chosen alternative is shorter.
       if (Math.abs(pitch - best.pitch) + Math.abs(yaw - best.yaw) > 1e-5) {
@@ -3098,7 +3091,7 @@ export class ChaseCamera implements System {
     }
     // The escape angle is stored relative to the view. Keep the last
     // physical boom angle as the spring's starting point while pivoting.
-    if (this.lookingUp && Math.abs(this.escapePitch) > 1e-5) this.escapePitch += previousPitch - this.shownPitch
+    if (this.lookingUp) this.escapePitch += previousPitch - this.shownPitch
     if (this.pitch <= 0 && this.shownPitch < 1e-5) this.lookingUp = false
     if (Math.abs(this.shownYaw) > Math.PI * 4) {
       const turns = Math.round(this.shownYaw / (Math.PI * 2)) * Math.PI * 2
