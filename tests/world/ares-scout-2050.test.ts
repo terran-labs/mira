@@ -30,6 +30,7 @@ import { planAres, TUMBLER_RADIUS, TUMBLERS, type AresPlan } from '../../src/wor
 import { followRoll, newTumblerState, tumblerPose } from '../../src/world/creatures/aresFauna/pose'
 import { atHome, duneLegs, newScoutState, SCOUT, ScoutCompany, stageOf, worthATrip, type ScoutLeg, type ScoutWorld } from '../../src/world/creatures/aresFauna/scoutCompany'
 import { laid, onTrail, trail, type Trail } from '../../src/world/creatures/aresFauna/trail'
+import { WayBack } from '../../src/world/creatures/aresFauna/wayBack'
 import { creatureFinds } from '../../src/world/guide/worldIndex'
 import { forEachWildlife } from '../../src/world/wildlifeRegistry'
 import { forEachWildlifeMark } from '../../src/world/wildlifeMarks'
@@ -479,6 +480,32 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
       expect(trip({ x: met.x, z: met.z, vx: speed * Math.cos(way), vz: speed * Math.sin(way), at: met.t }).least, `${speed} m/s, ${angle}`).toBeGreaterThan(.5)
     }
   }, 60_000)
+})
+
+it('never stops in a pocket that only a hairpin leads out of', () => {
+  // Free ground is two lanes, one on from the other right back in a sharp corner.
+  const lanes = [[0, 0, 50, 0], [50, 0, 30, 20]], off = (x: number, z: number) => Math.min(...lanes.map(([ax, az, bx, bz]) => {
+    const dx = bx - ax, dz = bz - az, u = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)))
+    return Math.hypot(x - ax - u * dx, z - az - u * dz)
+  }))
+  const back = new WayBack({ ground: () => 0, liquid: () => -9, clear: (x, z, radius) => off(x, z) + radius < 1.5 }, { x: 0, z: 0 }, 60)
+  drain(back.fill())
+  expect(back.reaches({ x: 40, z: 0 })).toBe(true)
+  expect(back.between({ x: 45, z: 0 }, { x: 0, z: 0 })).toBeDefined()
+  for (const at of [{ x: 45, z: 5 }, { x: 40, z: 10 }, { x: 30, z: 20 }]) expect(back.reaches(at), `${at.x}, ${at.z}`).toBe(false)
+})
+
+it('goes on in the middle of a hop when it has to swerve', () => {
+  // The hop was taken for a climb, which used up every frame: it hung in the air and let Rey run away.
+  const drawn = { x: 0, y: SCOUT.hop, z: 0 }, pose = newScoutState()
+  for (let n = 1; n <= 30; n++) {
+    pose.x = n * SCOUT.sprint * FRAME; pose.z = 1.5; pose.y = SCOUT.hop
+    followRoll(pose, drawn, 0, [], FRAME, () => 0, 1.3 * SCOUT.sprint)
+    drawn.x = pose.x; drawn.y = pose.y; drawn.z = pose.z
+  }
+  expect(drawn.x).toBeCloseTo(30 * SCOUT.sprint * FRAME, 3)
+  expect(drawn.z).toBeCloseTo(1.5, 3)
+  expect(drawn.y).toBeCloseTo(SCOUT.hop, 3)
 })
 
 it('stays with Rey to the end on most worlds', () => {

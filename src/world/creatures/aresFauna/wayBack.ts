@@ -29,6 +29,8 @@ export class WayBack {
   /** Which of the eight steps are good from each place, a bit for each, and whether it has a way home at all. */
   private readonly steps: Uint8Array
   private readonly reached: Uint8Array
+  /** In which of the eight directions it can come to each place from home, a bit for each. Backwards it gets home that way. */
+  private readonly comes: Uint8Array
   /** The share of the ground within reach that it can get to, 0 to 1. */
   share = 0
   private readonly quick: Notes
@@ -42,7 +44,7 @@ export class WayBack {
     this.half = ceil(reach / CELL)
     this.n = 2 * this.half + 1
     const all = this.n * this.n
-    this.steps = new Uint8Array(all); this.reached = new Uint8Array(all)
+    this.steps = new Uint8Array(all); this.reached = new Uint8Array(all); this.comes = new Uint8Array(all)
     this.quick = notes(all)
   }
 
@@ -50,7 +52,7 @@ export class WayBack {
   private z(i: number) { return this.home.z + (floor(i / this.n) - this.half) * CELL }
 
   *fill(): Generator<SliceStep, void> {
-    const { n, half, steps, reached, world } = this, all = n * n, ground = new Float32Array(all).fill(NaN), tried = new Uint8Array(all)
+    const { n, half, steps, reached, comes, world } = this, all = n * n, ground = new Float32Array(all).fill(NaN), tried = new Uint8Array(all)
     /** The height of a place it can stand on, else -Infinity. */
     const height = (i: number) => {
       if (!Number.isNaN(ground[i])) return ground[i]
@@ -78,7 +80,23 @@ export class WayBack {
         if (!reached[j]) { reached[j] = 1; list.push(j) }
       }
     }
-    this.share = list.length / all
+    // A ball comes about in a bend. Out of some pockets only a hairpin leads, and there it must never stop: it would
+    // stand there until its time is up. So each place is come to again, in every direction that a bend allows.
+    const bends: number[] = []
+    const into = (i: number, k: number) => {
+      const j = i + DZ[k] * n + DX[k]
+      if (!(comes[j] & 1 << k)) { comes[j] |= 1 << k; bends.push(8 * j + k) }
+    }
+    for (let k = 0; k < 8; k++) if (steps[root] & 1 << k) into(root, k)
+    for (let at = 0; at < bends.length; at++) {
+      if (at % 4000 === 3999) yield
+      const i = bends[at] >> 3, k = bends[at] & 7
+      for (let on = 0; on < 8; on++) if (steps[i] & 1 << on && DX[k] * DX[on] + DZ[k] * DZ[on] >= 0) into(i, on)
+    }
+    let places = 0
+    comes[root] = 255
+    for (const i of list) if (comes[i]) places++; else reached[i] = 0
+    this.share = places / all
   }
 
   /** The nearest place with a way home that it gets to from there, or just the nearest one. */
@@ -92,11 +110,18 @@ export class WayBack {
       for (let j = 1; j < tries.length; j++) if (this.off(p, tries[j]) < this.off(p, tries[k])) k = j
       const i = tries[k]
       tries[k] = tries[tries.length - 1]; tries.pop()
-      if (this.straight(p.x, p.z, this.x(i), this.z(i))) { this.gets = true; return i }
+      if (this.goesOn(p, i) && this.straight(p.x, p.z, this.x(i), this.z(i))) { this.gets = true; return i }
       if (first < 0) first = i
     }
     this.gets = false
     return first
+  }
+  /** Whether it gets home from there without a hairpin, if it comes to there from `p`. */
+  private goesOn(p: Spot, i: number) {
+    const x = this.x(i) - p.x, z = this.z(i) - p.z
+    if (hypot(x, z) < CELL / 2) return true
+    for (let k = 0; k < 8; k++) if (this.comes[i] & 1 << k && x * DX[k] + z * DZ[k] <= .01) return true
+    return false
   }
   private off(p: Spot, i: number) { return hypot(this.x(i) - p.x, this.z(i) - p.z) }
 

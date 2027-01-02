@@ -89,12 +89,18 @@ export function tumblerSlope({ x, z, yaw, curl }: TumblerState, ground: Ground):
   return atan((ground(x + fx * .4, z + fz * .4) - ground(x - fx * .4, z - fz * .4)) / .8) * (1 - curl)
 }
 
+const sand = { x: 0, y: 0, z: 0 }
 /** A parked car can leave the body several metres from the scheduled
  * point, even when the heading already matches. Tilt at the actual feet. */
 export function followRoll(state: TumblerState, from: { x: number; y: number; z: number }, heading: number,
   parks: readonly Park[], dt: number, ground: Ground, limit?: number) {
   const { x, z, yaw } = state
+  // The scout rolls in long hops. Its way is joined along the sand, and the height of the hop goes on top: a hop
+  // counted as a climb would use up the whole frame and hold it in the air.
+  const hop = limit === undefined ? 0 : state.y - ground(x, z)
+  if (limit !== undefined) { state.y -= hop; sand.x = from.x; sand.y = ground(from.x, from.z); sand.z = from.z; from = sand }
   joinRoll(state, from, parks, dt, ground, limit)
+  state.y += hop
   state.yaw = turnAtMost(heading, state.yaw, dt * ARES.tumbleTurn)
   if (x !== state.x || z !== state.z || yaw !== state.yaw) state.slope = tumblerSlope(state, ground)
 }

@@ -818,8 +818,8 @@ export class ScoutCompany {
       this.ask(start, rey, parked, pos, COMPANY.goodbye, rey.heading ?? 0, prior)
       return
     }
-    // It stands where somebody is about to drive.
-    if (crossing && s.speed === 0 && (!walking || (apart < SCOUT.reach && this.refused % 4 < 2))) { if (s.tuck === 0) this.giveWay(start, rey, parked, prior, crossing, s); return }
+    // It stands where somebody is about to drive, or is about to stop there. Then it stops somewhere else.
+    if (crossing && (s.speed === 0 || !walking) && (!walking || (apart < SCOUT.reach && this.refused % 4 < 2))) { if (s.tuck === 0 || s.speed > 0) this.giveWay(start, rey, parked, prior, crossing, s); return }
     if (walking) {
       const runs = this.runs > 0
       // A stumble or a tight corner is no walk yet.
@@ -928,7 +928,7 @@ export class ScoutCompany {
       after: prior?.event.start ?? 0, x: toQuarters(there.x + dx * share), z: toQuarters(there.z + dz * share),
     }
     const first = outbound(aresPlan, world, e, prior)
-    if (!first || (goesAlong(cue) && this.strays(first.course, from, min(2, 1 + this.refused / 4), e))) return
+    if (!first || (goesAlong(cue) && this.strays(first.course, from, min(from.speed ? 2 : 4, 1 + this.refused / 4), e))) return
     yield
     // The soonest it can be home. At goodbye it takes the time for its dune, when that is free.
     let best: ScoutLeg | undefined, second: ScoutLeg | undefined, haste: ScoutLeg | undefined
@@ -977,9 +977,11 @@ export class ScoutCompany {
     this.next = t + .5
   }
 
-  /** Whether it is the long way round the rocks. It turns in a wide bend, and a moment of doubt costs more than a detour. */
-  private strays({ reach, arrives }: Course, from: Spot, patience: number, { x, z }: CreatureEvent): boolean {
-    return reach > (DETOUR * hypot(x / 4 - from.x, z / 4 - from.z) + TURNING) * (arrives ? patience : 1)
+  /** Whether it is the long way round the rocks. It turns in a wide bend, and a moment of doubt costs more than a detour.
+   * One that ends on the way there is no good to a ball that rolls well, but better than to stop and watch them go. */
+  private strays({ reach, arrives }: Course, from: ScoutState, patience: number, { x, z }: CreatureEvent): boolean {
+    const { speed } = from
+    return reach > (DETOUR * hypot(x / 4 - from.x, z / 4 - from.z) + TURNING) * (arrives || !speed || this.refused > 1 ? patience : 1)
   }
 
   /** Nobody has built in the way, or shaped the ground there so that it could not roll, since the world was made. */
