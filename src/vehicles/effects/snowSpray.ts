@@ -1,4 +1,5 @@
 import { Color, MathUtils, Vector3 } from 'three/webgpu'
+import { snowWakeDensity } from '../../../shared/params'
 import type { ParticleBatch } from './ParticleBatch'
 import { DUST_AMOUNTS, dustAmount, type DustSource } from './dustSource'
 import { LOOK_GLACIAL } from '../../world/terrain/glacialFields'
@@ -17,6 +18,7 @@ export function tyrePowderGain(hour: number, night: number): number {
 export function snowLoad(look: number, source: DustSource): number {
   if (look !== LOOK_GLACIAL) return 0
   if (source.surface === 'snow') return source.amount / DUST_AMOUNTS.snow
+  if (source.surface === 'track') return .63 * source.amount / DUST_AMOUNTS.track * dustAmount('snow') / DUST_AMOUNTS.snow
   if (source.surface === 'ice') return .55 * dustAmount('snow') / DUST_AMOUNTS.snow
   return 0
 }
@@ -27,59 +29,79 @@ interface SprayWorld {
   noise(): number
 }
 
-/** One stream per contact. Distance carries across frames, including frames shorter than one
- * step. Each sample has its own birth time so a slow frame never leaves a row of identical puffs. */
+/** Samples are measured along the wheel path. Keep the unspent fraction between
+ * frames and distribute even the capped births across the full swept segment. */
 export class SnowSpray {
   readonly previous = new Vector3()
   private last = -Infinity
   private fraction = 0
+  private spray = 0
   private phase = 0
 
   reset() { this.last = -Infinity }
 
   sweep(world: SprayWorld, dt: number, point: Vector3, motion: Vector3, side: number,
-    rear: boolean, slip: number, load: number, rate: number, source: DustSource, gain = 1) {
+    rear: boolean, slip: number, load: number, source: DustSource, gain = 1, night = 0,
+    braking = false, cushion = false) {
     const speed = Math.hypot(motion.x, motion.z)
-    if (!(dt > 0 && load > 0 && speed > 1)) { this.reset(); return }
+    const rate = snowWakeDensity.value
+    if (!(dt > 0 && load > 0 && rate > 0 && speed > 1)) { this.reset(); return }
     const distance = point.distanceTo(this.previous)
     const continuous = Math.abs(world.clock - dt - this.last) < 1e-5 && distance <= speed * dt * 2.5 + 1
     this.last = world.clock
     if (!continuous) {
       this.previous.copy(point)
       this.fraction = 0
+      this.spray = world.noise()
       this.phase = world.noise() * Math.PI * 2
       return
     }
     const slide = saturate(slip / 9)
-    const drive = saturate((speed - 1) / 22)
-    const power = saturate(drive + slide * .45)
-    const density = Math.min(1.5, Math.sqrt(load * rate))
-    // The front tyres brush a low sideways veil. The trailing axle feeds the rising wake.
-    // Cap the work of a hitch and spend the samples evenly along the entire segment.
-    const samples = Math.min(12, distance * density * (rear ? 2.8 + slide : 1.7 + slide * .6))
+    const power = saturate((speed - 1) / 28 + slide * .36)
+    const density = Math.min(1.3, Math.sqrt(load)) * Math.sqrt(rate)
+    const sprayRate = cushion ? 0 : (rear ? .68 : .14) * power * rate
+    const samples = Math.min(6, distance * density * (rear ? 2.35 + slide : 1.6 + slide * .6))
     const total = this.fraction + samples
-    const size = (.48 + .61 * power) * Math.min(1.25, Math.pow(load, .35)) / Math.sqrt(rate)
-    const x = motion.x / speed, z = motion.z / speed
+    const scale = (.54 + .54 * power) * Math.min(1.2, Math.pow(load, .3))
+    const dx = motion.x / speed, dz = motion.z / speed
+    const packed = source.surface === 'track'
+    // Glacial road albedo describes compacted ice. Loose crystals above it catch sky light.
+    if (packed) tint.setRGB(.87, .93, 1)
+    else tint.fromArray(source.rgb)
+    tint.multiplyScalar(gain * (1.08 + .34 * night))
+    tint.g *= 1.04
+    tint.b *= 1.12
+    if (!cushion && rear) tint.r *= 1 + (braking ? .5 : .12) * night
     for (let i = 1; i <= total; i++) {
       const u = (i - this.fraction) / samples
+      const delay = -dt * (1 - u)
+      // A correlated roll over several metres breaks up both the height and the
+      // entrainment of the sheet. Rear streams converge, front ones skim outwards.
       const roll = Math.sin(this.phase)
-      this.phase += .29 + .19 * world.noise()
-      const spread = side * (rear ? .55 + slide : 1.7 + slide) + roll * .75
-      const back = (1 + power * 4) * (.85 + world.noise() * .3)
-      const rise = (rear ? 1 + 3.4 * power : .6 + power) * (1 + .34 * roll)
-      const life = (rear ? .54 + .38 * power : .28) * (.9 + world.noise() * .2)
-      const width = size * (rear ? 1.14 : .68) * (.87 + world.noise() * .26 + .12 * roll)
+      this.phase += (.27 + .18 * world.noise()) / density
+      const spread = side * (rear ? -1.45 * power + .95 * roll : 1.35 + slide) + .46 * roll
+      const back = (.7 + power * 2.8) * (.8 + world.noise() * .4)
+      const rise = (rear ? .68 + 1.64 * power : .42 + .58 * power) * (1 + .39 * roll)
+      const life = (rear ? .48 + .5 * power : .27) * (.83 + world.noise() * .32)
+      const width = scale * (rear ? 1 : .72) * (.88 + world.noise() * .26 + .1 * roll)
       birth.lerpVectors(this.previous, point, u)
-      birth.y += width * .12
-      kick.set(-x * back - z * spread, rise, -z * back + x * spread)
-      // Cool skylight in lifted powder counters the warm soil bounce built into dust lighting.
-      tint.fromArray(source.rgb).multiplyScalar((1.32 + .32 * world.noise() + .15 * roll) * gain)
-      tint.g *= 1.11
-      tint.b *= 1.29
-      // Start on the rising shoulder of the dust shader's fade, close to the tread. Wind,
-      // drag, two scales of rotating noise, soft depth, shared air and both water halves
-      // are already in the covered dust batch.
-      world.dust.emit(birth, kick, life, width, width * 2.15 / life, tint, -dt * (1 - u) - .08 * life, true)
+      birth.y += .12 * width
+      kick.set(-dx * back - dz * spread, rise, -dz * back + dx * spread)
+      world.dust.emit(birth, kick, life, width, width * 1.78 / life, tint, delay, true)
+      if (cushion) continue
+      // Six sheets and at most one crystal fan per sheet bound a long frame
+      // to twelve births per contact. Carry the fractional spray into the next step.
+      this.spray += sprayRate
+      if (this.spray >= 1) {
+        this.spray--
+        const launch = (.65 + power * 4.7) * (.62 + .66 * world.noise())
+        const eject = (.8 + power * 10) * (.6 + world.noise() * .65)
+        const lateral = side * (1.1 + power * 3.6) * world.noise() + (world.noise() - .5) * 2
+        kick.set(-dx * eject - dz * lateral, launch, -dz * eject + dx * lateral)
+        const flight = (2 * launch / (9.81 + launch)) * (.67 + world.noise() * .32)
+        const fan = (.075 + .115 * world.noise()) * scale
+        world.dust.emit(birth, kick, flight, fan, fan * .55 / flight, tint, delay, 'spray')
+      }
     }
     this.fraction = total - Math.floor(total)
     this.previous.copy(point)
