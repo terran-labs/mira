@@ -251,8 +251,8 @@ export type FindTerrain = Pick<Terrain, 'size' | 'heightAt'> & Partial<Pick<Terr
 
 const GATHERINGS: Record<GatheringSite['kind'], readonly [string, string, string, number]> = {
   hearth: ['Yeti Campfire', 'Village hearth', 'yeti camp family fire', 12],
-  town: ['Town Plaza', 'Rift colony', 'town centre hub settlement', 24],
-  port: ['Spaceport', 'Rift colony', 'space port landing pad', 30],
+  town: ['Town Plaza', 'Rift settlement', 'town centre hub settlement', 24],
+  port: ['Spaceport', 'Rift settlement', 'space port landing pad', 30],
   choir: ['Chime Choir', 'Ash court', 'singers sanctuary music glass', 14],
 }
 
