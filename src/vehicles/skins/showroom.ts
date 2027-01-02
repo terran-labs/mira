@@ -2093,6 +2093,9 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
   const exteriorBloom = select(isOutside, float(1).add(luminousEnergyNode().mul(0.3)), float(1))
   material.colorNode = canopyTint.mul(strength).mul(exteriorBloom)
   material.opacityNode = clamp(strength.mul(CANOPY_COVER), 0, .6).mul(select(isOutside, float(1), float(.2)))
+  // A clear windscreen still writes the Buggy's velocity over the world in Ride
+  // view (#2007). Discard zero coverage only, keeping the rim and exterior intact.
+  material.alphaTestNode = float(0)
   // Unfogged (premultiplied): light and cover dim with the water as the hull does (issue 501).
   return applyInlineRideFade(fadeGlowWithWater(material, 'premultiplied'), 'premultiplied')
 }

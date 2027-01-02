@@ -56,6 +56,11 @@ describe('showroom shaders compile as whole stages', () => {
           try {
             for (const mesh of rig.meshes()) {
               const { vertex, fragment } = buildStages(mesh, Builder)
+              if (rig.name === 'single canopy') {
+                // A clear Ride windscreen must discard before writing any target,
+                // including the velocity used to reproject the world behind it (#2007).
+                expect(fragment).toMatch(/\.[aw]\s*<=\s*0\.0\s*\)+\s*\{\s*discard\b/)
+              }
               built++
               names.push((mesh.material as T.Material).name)
               for (const e of shaderScopeErrors(vertex, fragment, lang)) errors.push(`tier ${tier} ${rig.name} (${(mesh.material as T.Material).name}): ${e}`)
