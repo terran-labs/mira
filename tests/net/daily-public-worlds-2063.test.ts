@@ -9,7 +9,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   canonicalNameSeed, canonicalSeed, dailyNameSeed, dailyPublicPlanet, dailySeed,
-  nextUtcMidnightMs, randomPublicPlanet, UTC_DAY_MS, utcDayKey,
+  msUntilNextUtcDay, nextUtcMidnightMs, randomPublicPlanet, UTC_DAY_MS, utcDayKey,
 } from '../../shared/publicWorldIdentity'
 import { PUBLIC_EMPTY_MS, type PublicRoomSummary } from '../../shared/publicRooms'
 import { RECIPE_IDS } from '../../shared/recipes'
@@ -82,6 +82,9 @@ describe('deterministic UTC daily public planet identity (#2063)', () => {
     expect(nextUtcMidnightMs(start)).toBe(next)
     expect(nextUtcMidnightMs(end)).toBe(next)
     expect(nextUtcMidnightMs(next)).toBe(next + UTC_DAY_MS)
+    expect(msUntilNextUtcDay(start)).toBe(UTC_DAY_MS)
+    expect(msUntilNextUtcDay(end)).toBe(1)
+    expect(msUntilNextUtcDay(start + UTC_DAY_MS / 2)).toBe(UTC_DAY_MS / 2)
   })
 
   it('produces valid, deterministic, per-biome seeds that rotate cleanly at 00:00 UTC', () => {

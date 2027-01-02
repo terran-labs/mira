@@ -15,7 +15,7 @@
 import { canonicalRoom, isDefaultRoom } from './roomAddress'
 import { linkSeed } from './resume'
 import {
-  dailyNameSeed, dailyPublicPlanet, dailySeed, nextUtcMidnightMs, publicRecipeOf, randomPublicPlanet, utcDayKey,
+  dailyPublicPlanet, publicRecipeOf, randomPublicPlanet, utcDayKey,
 } from '../../shared/publicWorldIdentity'
 import { exactPublicBase, exactPublicRoom, type PublicPlanetSeeds, type PublicRoomSummary } from '../../shared/publicRooms'
 import { isParallelRoom } from '../net/parallel'
@@ -104,7 +104,7 @@ export const PUBLIC_PREFIX = 'public-'
 /** The internal name of `recipe`'s public room. */
 export const publicRoomFor = (recipe: string): string => PUBLIC_PREFIX + recipe.toLowerCase().replace(/[^a-z0-9]+/g, '')
 export {
-  canonicalNameSeed, canonicalSeed, dailyNameSeed, dailyPublicPlanet, dailySeed, nextUtcMidnightMs, publicRecipeOf, utcDayKey,
+  canonicalNameSeed, canonicalSeed, dailyNameSeed, dailyPublicPlanet, dailySeed, msUntilNextUtcDay, nextUtcMidnightMs, publicRecipeOf, utcDayKey,
 } from '../../shared/publicWorldIdentity'
 
 /**

@@ -43,6 +43,12 @@ export function nextUtcMidnightMs(nowMs = Date.now()): number {
   return (Math.floor(ms / UTC_DAY_MS) + 1) * UTC_DAY_MS
 }
 
+/** Milliseconds remaining until the next 00:00:00.000 UTC rollover (always in `1..UTC_DAY_MS`). */
+export function msUntilNextUtcDay(nowMs = Date.now()): number {
+  const ms = Number.isFinite(nowMs) ? nowMs : Date.now()
+  return nextUtcMidnightMs(ms) - ms
+}
+
 /** FNV-1a, 32 bits. Stable reference worlds for legacy links and offline tools. */
 function hash(text: string): number {
   let h = 0x811c9dc5
