@@ -70,9 +70,6 @@ export function stand(p:Pose, site:Site, move:Move, t:number, ground:Ground, wat
     const k=Math.abs(move.v)<=width/2 ? ease((move.u-head.u)/.19)*ease((foot.u-move.u)/.19) : 0
     p.slopeX=k*grade*Math.cos(move.heading)
     p.slopeZ=-k*grade*Math.sin(move.heading)
-  } else {
-    p.slopeX=p.wet ? 0 : (ground(x+.22*dx,z+.22*dz)-ground(x-.22*dx,z-.22*dz))/.44
-    p.slopeZ=p.wet ? 0 : (ground(x-.14*dz,z+.14*dx)-ground(x+.14*dz,z-.14*dx))/.28
   }
   p.run=clamp(pace/4)
   p.joy=move.joy
@@ -94,6 +91,18 @@ export function stand(p:Pose, site:Site, move:Move, t:number, ground:Ground, wat
       else lo=mid
     }
     rise=Math.max(rise,ease(1-lo))
+  }
+  // Follow the bank only while the feet still bear weight there. The
+  // ramp ends level, so pick up the sand's grade over the next footfall.
+  if (!p.onStone || !rock) {
+    let weight=1-rise
+    if (rock) {
+      const {foot,width}=rock.ramp
+      const side=Math.max(0,Math.abs(move.v)-width/2)
+      weight*=ease(Math.hypot(move.u-foot.u,side)/.44)
+    }
+    p.slopeX=weight && weight*(ground(x+.22*dx,z+.22*dz)-ground(x-.22*dx,z-.22*dz))/.44
+    p.slopeZ=weight && weight*(ground(x-.14*dz,z+.14*dx)-ground(x+.14*dz,z-.14*dx))/.28
   }
   p.rise=rise
   const flat=.035+.082*move.nod+.06*p.run+.13*p.press-.294*p.stretch+.31*p.scan-.045*p.rest

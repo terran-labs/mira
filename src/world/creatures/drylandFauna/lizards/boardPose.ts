@@ -49,7 +49,7 @@ export function boardPose(root:T.Group,frame:T.Group,head:T.Group) {
     toBlade.copy(toBody).invert()
   }
 
-  function grasp(l:Leg,x:number,y:number,z:number,wrist:number,f:number) {
+  function grasp(l:Leg,x:number,y:number,z:number,wrist:number,turn:number,pole:number,under:number,f:number) {
     placeOf(l.arm,frame,aim)
     const s=l.side
     // Two tips under the near rim. As the leaf comes in, each hand
@@ -60,7 +60,8 @@ export function boardPose(root:T.Group,frame:T.Group,head:T.Group) {
     const pitch=.22+raised*(.76+.34*(1-across)), yaw=-1.4*(1-across)
     aim.set(5,.12,0).applyEuler(turns.set(0,yaw,pitch,'YZX'))
     point.sub(aim)
-    l.plant(x+(point.x-x)*f,y+(point.y-y)*f,z+(point.z-z)*f,wrist+(pitch-wrist)*f,yaw*f,1)
+    l.plant(x+(point.x-x)*f,y+(point.y-y)*f,z+(point.z-z)*f,wrist+(pitch-wrist)*f,
+      turn+(yaw-turn)*f,pole+(1-pole)*f,under*(1-f))
   }
 
   function stand(l:Leg,x:number,z:number,f:number,seated:number) {
