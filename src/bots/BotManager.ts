@@ -169,6 +169,16 @@ export class BotManager implements System {
     return Math.max(0, MAX_WORLD_VEHICLES - this.playerCount)
   }
   get vehicles(): readonly Vehicle[] { return this.bots }
+  private readonly seamVehiclesScratch: Vehicle[] = []
+  /** Every bot still simulated in the physics world, including those playing out a departure cloud (#1954). */
+  get physicalVehicles(): readonly Vehicle[] {
+    if (this.leaving.size === 0) return this.bots
+    const out = this.seamVehiclesScratch
+    out.length = 0
+    for (let i = 0; i < this.bots.length; i++) out.push(this.bots[i])
+    for (const bot of this.leaving.keys()) out.push(bot)
+    return out
+  }
   /** The player's own vehicle, as the bots see it (choreography places it only when a scene asks). */
   get localPlayer(): Vehicle { return this.player }
   /**

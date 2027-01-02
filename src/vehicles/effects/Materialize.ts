@@ -58,7 +58,7 @@ import type {CoveredWarm,Game,System} from '../../core/Game'
 import {GROUP_VEHICLE,GROUP_WHEEL,RAPIER} from '../../core/physics'
 import {holdWheelContacts,spillWheelContacts} from '../chassis/VehicleContact'
 import type {Terrain} from '../../world/Terrain'
-import {activeVehicles,REST_HEIGHT,VehicleHidden,type Vehicle} from '../Vehicle'
+import {activeVehicles,REST_HEIGHT,VehicleHidden,type TileShiftEvent,type Vehicle,type VehicleObjectEvents} from '../Vehicle'
 import {STACK_SPILL_SPEED,stackSpill} from '../../world/terrain/spawn'
 import {presetCell,type QualityLevel} from '../../core/quality'
 import {effectNoise} from './index'
@@ -132,6 +132,8 @@ interface Hold {
   departing:boolean
   /** performance.now() at `begin`: every hold ends by wall-clock time too (see WALL_SLACK). */
   wallStart:number
+  /** Carries the hold pose across a toroidal world seam shift so `pin()` never snaps a wrapped bot back (#1954). */
+  onTileShift?:(e:TileShiftEvent)=>void
   /**
    * How the cloud's centre is moving, m/s, eased from its frame to frame motion (a remote copy's
    * too): every puff inherits it, so the cloud travels with a vehicle that arrives at speed.
@@ -465,7 +467,17 @@ export class Materialize implements System {
       hold.holds=false
     }
     if(!hold){
-      hold={vehicle,staged:false,concealed:false,type:body.bodyType(),colliderGroups:[],holds,point:new T.Vector3(),rotation:new T.Quaternion(),elapsed:0,seconds,done:[],owed:0,shown:0,linvel:new T.Vector3(),angvel:new T.Vector3(),look:null,silent:false,departing:false,wallStart:0,motion:new T.Vector3(),last:new T.Vector3(NaN,NaN,NaN)}
+      const next:Hold={vehicle,staged:false,concealed:false,type:body.bodyType(),colliderGroups:[],holds,point:new T.Vector3(),rotation:new T.Quaternion(),elapsed:0,seconds,done:[],owed:0,shown:0,linvel:new T.Vector3(),angvel:new T.Vector3(),look:null,silent:false,departing:false,wallStart:0,motion:new T.Vector3(),last:new T.Vector3(NaN,NaN,NaN)}
+      const events=vehicle.object as T.Object3D<VehicleObjectEvents>|undefined
+      if(typeof events?.addEventListener==='function'){
+        next.onTileShift=e=>{
+          next.point.x+=e.dx;next.point.z+=e.dz
+          if(Number.isFinite(next.last.x)){next.last.x+=e.dx;next.last.z+=e.dz}
+          if(next.look){next.look.centre.x+=e.dx;next.look.centre.z+=e.dz}
+        }
+        events.addEventListener('tileshift',next.onTileShift)
+      }
+      hold=next
       this.holds.push(hold)
     }
     hold.silent=options.silent??false
@@ -918,6 +930,11 @@ export class Materialize implements System {
     // Every interrupted hold must stop its looping sound, including removed bodies.
     if(!released)this.cue('materializeCancel',hold)
     if(!this.spills.has(hold.vehicle))this.restoreHoldColliders(hold)
+    if(hold.onTileShift){
+      const events=hold.vehicle.object as T.Object3D<VehicleObjectEvents>|undefined
+      if(typeof events?.removeEventListener==='function')events.removeEventListener('tileshift',hold.onTileShift)
+      hold.onTileShift=undefined
+    }
     hold.look?.cancel();hold.look=null
     const i=this.holds.indexOf(hold)
     if(i>=0)this.holds.splice(i,1)
