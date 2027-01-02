@@ -5,7 +5,9 @@ import { Cyber, cyberBuildFor } from '../../src/vehicles/cyber/Cyber'
 import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { LEVIATHAN_CARRY } from '../../src/vehicles/cyber/leviathanCarry'
-import { CANTRAIL_WIDTH, deckEdge, OFFROAD_GLASS_END, OFFROAD_PEAK, OFFROAD_TAIL, sideGlassX } from '../../src/vehicles/cyber/shape'
+import {
+  BAJA_LIP, BAJA_ROCKER_X, bajaRocker, CANTRAIL_WIDTH, deckEdge, OFFROAD_GLASS_END, OFFROAD_PEAK, OFFROAD_TAIL, sideGlassX,
+} from '../../src/vehicles/cyber/shape'
 import { belt, cowl, outer, roof } from '../../src/vehicles/cyber/variantPanels'
 import { loadCyberShape } from '../../src/vehicles/cyber/stockBase'
 import { lampPoseFor } from '../../src/vehicles/effects/lamps'
@@ -97,6 +99,24 @@ it.each([knobby, tracks, leviathan])('keeps the cabin, lights and gear aligned o
     // across the finished truck catches accidental widening by the 6x6 carry.
     const carry = config === leviathan ? LEVIATHAN_CARRY : new T.Matrix4()
     checkSideWindows(near, carry, spec.shape.ground)
+    if (config === knobby) {
+      // Intersect the mounted truck across both doors and over each wheel.
+      // Even a correctly sized sill can hide a jog underneath the window.
+      for (const y of [-1.8, -0.42, 0.76, 1.91]) {
+        const door = Math.abs(y) < 1
+        const samples = [belt(y) + 0.028, belt(y) - 0.028, door ? bajaRocker(y) + 0.004 : 1.062]
+        for (const s of [-1, 1]) {
+          for (const z of samples) {
+            const from = new T.Vector3(s * 2, z - spec.shape.ground, -y)
+            const [hit] = new T.Raycaster(from, new T.Vector3(-s, 0, 0)).intersectObject(near, true)
+            expect(hit.point.x * s).toBeCloseTo(sideGlassX(y, z), 5)
+          }
+        }
+        if (door) expect(sideGlassX(y, bajaRocker(y))).toBeCloseTo(BAJA_ROCKER_X, 6)
+      }
+      expect(BAJA_ROCKER_X).toBeGreaterThan(spec.chassis.wheel.x + spec.tyreHalfWidth)
+      expect(BAJA_LIP).toBeGreaterThanOrEqual(BAJA_ROCKER_X)
+    }
     for (const y of [OFFROAD_PEAK - 0.2, OFFROAD_GLASS_END + 0.04, OFFROAD_GLASS_END - 0.04, -OFFROAD_TAIL + 0.25]) {
       for (const s of [-1, 1]) {
         const edge = new T.Vector3(s * deckEdge(y), 4, -y).applyMatrix4(carry)

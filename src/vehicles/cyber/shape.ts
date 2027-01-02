@@ -55,7 +55,8 @@ export const OFFROAD_GLASS_END = -0.858
 /** One straight fold from the tailgate to the ridge, including the glass seam. */
 export const deckHeight = (y: number) => 1.358 + (y + OFFROAD_TAIL) * (CYBER_HEIGHT - 1.358) / (OFFROAD_PEAK + OFFROAD_TAIL)
 export const beltHeight = (y: number) => 1.358 + (y + OFFROAD_TAIL) * (1.110 - 1.358) / (2.56 + OFFROAD_TAIL)
-export const sideGlassX = (y: number, z: number) => 1 - 0.395 * (z - beltHeight(y))
+const TUMBLEHOME = 0.395
+export const sideGlassX = (y: number, z: number) => 1 - TUMBLEHOME * (z - beltHeight(y))
 export const deckEdge = (y: number) => sideGlassX(y, deckHeight(y))
 export const coverHalf = (y: number, scaleX: number) => deckEdge(y) - (CANTRAIL_WIDTH + CANTRAIL_SEAL) / scaleX
 export const BAJA_TYRE_SCALE = 1.17
@@ -144,19 +145,27 @@ export const LEVIATHAN_SHAPE: CyberShape = {
 export const CYBER_BAJA_TYRE_HALF_WIDTH = 0.21
 export const BAJA_WHEEL_OUTSET = 0.14 - (CYBER_BAJA_TYRE_HALF_WIDTH - OFFROAD_SHAPE.tyreHalfWidth) * (1 + (BAJA_TYRE_SCALE - 1) * 0.5)
 export const BAJA_LIP = OFFROAD_SHAPE.hub.x + BAJA_WHEEL_OUTSET + CYBER_BAJA_TYRE_HALF_WIDTH + 0.037
+// The window plane continues to the rocker. Intersect it with a constant
+// half width so the bottom of the steel follows the slope of the belt.
+export const BAJA_ROCKER_X = 1.22
+export const bajaRocker = (y: number) => beltHeight(y) - (BAJA_ROCKER_X - 1) / TUMBLEHOME
 
-// Follow the folded shoulders at both wheel crowns and tuck the rear
-// collision ramp into the deep step beam. The cabin anchors stay fixed.
+// The knobby chassis follows the steel at both crowns and rocker edges.
+// Preserve the cab indices and the approach and departure ramps.
 const bumperZ = OFFROAD_TAIL - 0.24
 const rearCrown = 2.1
+const rockerStation = (station: Station): Station => ({
+  ...station, belt: [BAJA_ROCKER_X, bajaRocker(-station.z)],
+})
 const BAJA_SHAPE: CyberShape = {
   ...OFFROAD_SHAPE,
   stations: [
-    ...OFFROAD_SHAPE.stations.slice(0, 2),
-    { ...OFFROAD_SHAPE.stations[2], belt: [BAJA_LIP, 1.034] },
-    ...OFFROAD_SHAPE.stations.slice(3, 5),
-    { z: rearCrown, belt: [BAJA_LIP, 1.034], top: [deckEdge(-rearCrown), deckHeight(-rearCrown)] },
-    OFFROAD_SHAPE.stations[5],
+    OFFROAD_SHAPE.stations[0],
+    { ...OFFROAD_SHAPE.stations[1], belt: [sideGlassX(2.56, 0.76), 0.76] },
+    { ...OFFROAD_SHAPE.stations[2], belt: [sideGlassX(2.18, 1.034), 1.034] },
+    ...OFFROAD_SHAPE.stations.slice(3, 5).map(rockerStation),
+    { z: rearCrown, belt: [sideGlassX(-rearCrown, 1.034), 1.034], top: [deckEdge(-rearCrown), deckHeight(-rearCrown)] },
+    rockerStation(OFFROAD_SHAPE.stations[5]),
     { z: bumperZ, belt: [BAJA_LIP - 0.065, 0.65], top: [deckEdge(-bumperZ), deckHeight(-bumperZ)], sill: 0.435 },
     { ...OFFROAD_SHAPE.stations.at(-1)!, sill: 0.585 },
   ],
