@@ -174,8 +174,10 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
   // The first flex plate slots between the turned lower breastplate edges.
   const bridge = panel([[-.128, .208], [-.078, .231], [-.026, .256], [.026, .256], [.078, .231], [.128, .208],
     [.108, .188], [.054, .182], [0, .176], [-.054, .182], [-.108, .188]], .009)
-  for (const side of [-1, 1]) {
-    trace('cyan', [[side * .079, .217], [side * .072, .22], [side * .064, .222]], .005, inset(bridge))
+  if (level === 0) {
+    for (const side of [-1, 1]) {
+      trace('cyan', [[side * .079, .217], [side * .072, .22], [side * .064, .222]], .005, inset(bridge))
+    }
   }
   for (const face of faces) add('enamel', face)
   if (level === 1) return
