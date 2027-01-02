@@ -14,7 +14,7 @@ import { presetCell } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import { FLORA, type LayerSpec } from '../../src/world/terrain/flora'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
-import { GroundCover, coverHeights, grassDetailEnd, layerShapes, narrows, plantAxis, plantSize, plantTop, standing } from '../../src/world/terrain/groundcover'
+import { GroundCover, coverHeights, grassDetailEnd, layerShapes, narrows, plantAxis, plantCoverage, plantSize, plantTop, standing } from '../../src/world/terrain/groundcover'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { unpackTrackFoot } from '../../src/world/terrain/swish'
@@ -35,6 +35,29 @@ function checkGrowth(spec: LayerSpec, height: number, lake: boolean, name: strin
 }
 
 describe('visible ground cover keeps its height while it comes into reach', () => {
+  it('keeps the inner 60% of every plant solid, even at the shortest phone reach', () => {
+    // All shapes in a layer share the reach distribution. Exercise both ends of it.
+    const ends = new Set<number>()
+    for (const look of LOOKS) for (const lake of look === 2 ? [false, true] : [false]) {
+      for (const spec of FLORA[look].layers(510, lake)) {
+        if (spec.motes || spec.stands === 'stone') continue
+        for (const profile of ['mobile', 'desktop'] as const) for (const level of [0, 1, 2, 3, 4, 5] as const) {
+          const reach = spec.n * spec.spacing * 0.5 * Number(presetCell('cover.reach', level, profile))
+          if (!reach) continue
+          const thin = lake ? Math.min(0.9, Math.max(0.5, Number(presetCell('cover.lakeThin', level, profile)))) : 0.5
+          ends.add(reach * thin)
+          ends.add(reach * 0.95)
+        }
+      }
+    }
+    expect(ends.size).toBeGreaterThan(0)
+    for (const end of ends) {
+      const [solid, gone] = runShader(() => vec2(plantCoverage(float(end), float(end * 0.6)), plantCoverage(float(end), float(end))))
+      expect(solid, `reach ${end} m`).toBeCloseTo(1, 6)
+      expect(gone).toBe(0)
+    }
+  })
+
   // The glacial Alpine plants by the ground's own rules, so its plants are measured where they stand, below.
   it('never shrinks a layer taller than six dots on either screen', () => {
     for (const look of LOOKS) {

@@ -133,7 +133,7 @@ it('goes on where one stroke follows another before the first is planted', () =>
   } finally { cover.dispose(); fresh.dispose() }
 }, 60_000)
 
-it('gets round to every plant though one stroke follows another sooner than it can, while the camera moves on', () => {
+it.each([0, 0.001])('gets round to every plant during repeated strokes and camera travel with a %s ms slice', slice => {
   applyPlanet('swamp', 562949, { fresh: true })
   snapSeaLevel()
   const data = sharedTerrain(562949, currentTerrainSettings()), start = meadow(new HeightSampler(data))
@@ -144,7 +144,7 @@ it('gets round to every plant though one stroke follows another sooner than it c
   try {
     cover.sliceMs = Infinity
     cover.update()
-    cover.sliceMs = 0
+    cover.sliceMs = slice
     const plots = layers().map(l => l.cellX.length), all = plots.reduce((a, b) => a + b), visited = plots.map(n => new Uint8Array(n))
     expect(plots.length).toBeGreaterThan(1)
     for (let stroke = 0; stroke < 4 * plots.length; stroke++) {

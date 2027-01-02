@@ -589,7 +589,8 @@ distance: plants, vehicles, creatures, structures, terrain and effects.
 - **The shadow is chosen apart from the drawn level.** The drawn level never casts it.
 - **Edges thin out.** Where a kind ends with distance, its instances fade one by one across a
   band. No stand appears at a line.
-  Ground cover (#1838) uses the same screen mask for broad leaves over the final 20 m,
+  Ground cover (#1838) uses the same screen mask for broad leaves over the final 40%
+  of each plant's own reach (up to 20 m),
   for the 3 m handover between plant shapes and for a cell first drawn after entry.
   A late cell opens over `lod.fadeSeconds`. Both shapes share the cell's clock and split
   its remaining pixels. The merged draw stores the clock and switch distance in the unused
