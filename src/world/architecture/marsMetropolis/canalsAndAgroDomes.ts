@@ -157,9 +157,13 @@ class GeomBuilder {
     color: RGB, m: MatProps,
   ): number {
     const id = this.pos.length / 3
-    const len = Math.hypot(nx, ny, nz) || 1
+    const len = Math.hypot(nx, ny, nz)
     this.pos.push(px, py, pz)
-    this.norm.push(nx / len, ny / len, nz / len)
+    if (len > 1e-8) {
+      this.norm.push(nx / len, ny / len, nz / len)
+    } else {
+      this.norm.push(0, 1, 0)
+    }
     this.col.push(color[0], color[1], color[2])
     this.mat.push(m[0], m[1], m[2], m[3])
     return id
@@ -177,6 +181,7 @@ class GeomBuilder {
     const nx = uy * vz - uz * vy
     const ny = uz * vx - ux * vz
     const nz = ux * vy - uy * vx
+    if (Math.hypot(nx, ny, nz) < 1e-9) return
     const i0 = this.pushVertex(ax, ay, az, nx, ny, nz, color, m)
     const i1 = this.pushVertex(bx, by, bz, nx, ny, nz, color, m)
     const i2 = this.pushVertex(cx, cy, cz, nx, ny, nz, color, m)
@@ -401,12 +406,18 @@ function emitGeodesicDome(
         [pos.getX(i + 2), pos.getY(i + 2), pos.getZ(i + 2)],
       ]
       edgePts.length = 0
+      const pushUnique = (x: number, y: number, z: number) => {
+        for (const q of edgePts) {
+          if (Math.hypot(x - q[0], y - q[1], z - q[2]) < 1e-4) return
+        }
+        edgePts.push([x, y, z])
+      }
       for (let j = 0; j < 3; j++) {
         const a = tri[j], b = tri[(j + 1) % 3]
-        if (a[1] >= 0) edgePts.push([a[0], a[1], a[2]])
+        if (a[1] >= 0) pushUnique(a[0], a[1], a[2])
         if (a[1] * b[1] < 0) {
           const t = a[1] / (a[1] - b[1])
-          edgePts.push([a[0] + (b[0] - a[0]) * t, 0, a[2] + (b[2] - a[2]) * t])
+          pushUnique(a[0] + (b[0] - a[0]) * t, 0, a[2] + (b[2] - a[2]) * t)
         }
       }
       if (edgePts.length < 3) continue
