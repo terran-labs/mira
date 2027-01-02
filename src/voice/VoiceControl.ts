@@ -127,6 +127,8 @@ const SELF_STEP_MS = 100
 export class VoiceControl {
   private readonly body = document.createElement('div')
   private readonly blurb = document.createElement('p')
+  private readonly soundNotice = document.createElement('div')
+  private readonly unmuteSound = document.createElement('button')
   private readonly status = document.createElement('p')
   private readonly join = document.createElement('button')
   private readonly mic = document.createElement('button')
@@ -190,6 +192,7 @@ export class VoiceControl {
   private rangeAt = 0
   private readonly onVoiceChange?: () => void
   private readonly unsubscribe: () => void
+  private readonly unwatchAudio: () => void
   private readonly pageExit = () => this.stop(true, 'page')
   /**
    * The page is hidden: another tab, another app, or a locked phone. The player cannot hear the
@@ -239,6 +242,18 @@ export class VoiceControl {
     this.blurb.textContent = 'Talk with players in this room. Nearby players hear you louder the closer they are; Everyone reaches the whole room. Voice goes through Mira’s voice server, so other players never see your network address. Nothing is recorded.'
     this.status.className = 'voice-status'
     this.status.setAttribute('aria-live', 'polite')
+    this.soundNotice.className = 'voice-sound-notice'
+    this.soundNotice.setAttribute('role', 'status')
+    this.soundNotice.setAttribute('aria-live', 'polite')
+    this.soundNotice.hidden = true
+    const soundNoticeText = document.createElement('span')
+    soundNoticeText.className = 'voice-sound-notice-text'
+    soundNoticeText.textContent = 'Mira’s sound is off, so you cannot hear anyone.'
+    this.unmuteSound.type = 'button'
+    this.unmuteSound.className = 'voice-sound-unmute'
+    this.unmuteSound.textContent = 'Turn sound on'
+    this.unmuteSound.onclick = () => this.turnSoundOn()
+    this.soundNotice.append(soundNoticeText, this.unmuteSound)
     const actions = document.createElement('div')
     actions.className = 'wi-actions voice-actions'
     this.join.type = this.mic.type = this.room.type = this.chip.type = 'button'
@@ -270,7 +285,7 @@ export class VoiceControl {
     const hostRow = document.createElement('div')
     hostRow.className = 'wi-actions voice-host'
     hostRow.append(this.room)
-    this.body.append(this.blurb, actions, this.channels, this.inputRow, this.status, this.roster, hostRow, this.readout.element)
+    this.body.append(this.blurb, actions, this.channels, this.inputRow, this.soundNotice, this.status, this.roster, hostRow, this.readout.element)
 
     this.join.onclick = () => {
       if (this.session || this.starting || this.wanted) { this.wanted = false; this.message = ''; this.stop(true, 'player') }
@@ -286,6 +301,7 @@ export class VoiceControl {
     this.onVoiceChange = host.mountVoice?.(this.body, () => this.summary()) ?? undefined
     ;(host.overlay ?? document.body).append(this.chip)
     this.unsubscribe = host.onMuteChange(() => { this.sendMutes(); this.positionSpeakers(); this.render() })
+    this.unwatchAudio = params.onChange(id => { if (id === muted.def.id || id === masterVolume.def.id) this.render() })
     window.addEventListener('pagehide', this.pageExit)
     window.addEventListener('keydown', this.onKeyDown)
     // A headset plugged in or pulled out while voice is on updates the list.
@@ -297,7 +313,16 @@ export class VoiceControl {
 
   /** What the controls show that no message announces: a change in it draws them again. */
   private get lookKey(): number {
-    return (this.host.isHost() ? 1 : 0) | (voiceOn.value ? 2 : 0) | (this.driving ? 4 : 0) | (this.panelsShown ? 8 : 0) | (this.host.paused?.() === true ? 16 : 0)
+    return (this.host.isHost() ? 1 : 0) | (voiceOn.value ? 2 : 0) | (this.driving ? 4 : 0) | (this.panelsShown ? 8 : 0) | (this.host.paused?.() === true ? 16 : 0) | (this.soundOff ? 32 : 0)
+  }
+  /** True while Mira's own sound is silenced (matches GameAudio.silenced in src/audio/index.ts). */
+  private get soundOff(): boolean { return muted.value || !(masterVolume.value > 0) }
+  /** Switch Mira's sound back on without touching the player's own microphone (#2148). */
+  private turnSoundOn(): void {
+    if (muted.value) params.set(muted.def.id, false)
+    if (!(masterVolume.value > 0)) params.set(masterVolume.def.id, masterVolume.def.default)
+    void this.host.audio.unlock().catch(() => {})
+    this.render()
   }
   /** The Voice tab can be seen, so the chip steps aside. A pause hides the panels, open or not, and keeps the chip. */
   private get panelsShown(): boolean { return this.host.panelsOpen?.() === true && this.host.paused?.() !== true }
@@ -824,6 +849,7 @@ export class VoiceControl {
       button.classList.toggle('is-on', on)
       setAttr(button, 'aria-pressed', on ? 'true' : 'false')
     }
+    this.soundNotice.hidden = !live || !this.soundOff
     let line = this.message
     if (!this.connected) line = this.wanted ? this.message || 'Voice returns with the connection.' : 'Voice is available once you are in a room.'
     else if (!allowed && !live) line = 'The host has turned voice off in this room.'
@@ -930,6 +956,7 @@ export class VoiceControl {
     this.wanted = false
     this.connected = false
     this.unsubscribe()
+    this.unwatchAudio()
     window.removeEventListener('pagehide', this.pageExit)
     window.removeEventListener('keydown', this.onKeyDown)
     globalThis.navigator?.mediaDevices?.removeEventListener?.('devicechange', this.onDevices)
