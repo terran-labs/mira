@@ -544,10 +544,44 @@ export function sandGustVariantVertexAt(params: {
   return { vx, vy, vz, groundY, slope, slopeFade, clearance: vy - groundY, halfLen, halfThick }
 }
 
-/** Desert and Mars linear sand albedo tints (warm dune gold vs iron-oxide butterscotch). */
+/**
+ * Pure CPU mirror of the minimum sunlit irradiance ratio on Variants A/B/C (#2129):
+ * guarantees suspended airborne sand receives isotropic direct-sun scatter + sunlit dune bounce
+ * strictly brighter than a flat sunlit dune (`sinElev / PI`) at noon (`hour 11.8`, `forward = 0`)
+ * and near sunset while decaying cleanly to 0 at night (`sinElev <= 0`).
+ */
+export function sandGustDirectScatterFactor(sunY: number, forward: number, coreShade = 0.92): number {
+  const sinElev = clamp01(sunY)
+  const fwd = clamp01(forward)
+  const mie = Math.pow(fwd, 3.5) * 0.78 + Math.pow(fwd, 1.4) * 0.24
+  const directBase = 0.34 + 0.12 * sinElev
+  return coreShade * (directBase + mie) + 0.06 * sinElev
+}
+
+const clearanceFwd = new T.Vector3()
+/**
+ * Keep the narrow corridor between the camera and Rey or the player's vehicle free of close-up
+ * blown-sand veils (#2129, matching `Spindrift.ts` `snowClearance`). Eases smoothly back to the
+ * default `2.4 m` foreground when framing open dunes or looking away from the player.
+ */
+export function sandClearance(camera: T.Camera, player?: T.Vector3 | null): number {
+  if (!player) return 2.4
+  const dx = player.x - camera.position.x
+  const dy = player.y - camera.position.y
+  const dz = player.z - camera.position.z
+  const dist = Math.hypot(dx, dy, dz)
+  if (!(dist > 2.0 && dist < 18.0)) return 2.4
+  clearanceFwd.set(0, 0, -1).applyQuaternion(camera.quaternion)
+  const cos = (clearanceFwd.x * dx + clearanceFwd.y * dy + clearanceFwd.z * dz) / dist
+  const inView = smooth01(0.75, 0.96, cos)
+  const clearDist = Math.min(dist + 0.85, 11.5)
+  return 2.4 + (clearDist - 2.4) * inView * (1 - smooth01(12.0, 18.0, dist))
+}
+
+/** Desert and Mars linear sand albedo tints (sunlit airborne quartz gold vs iron-oxide butterscotch). */
 export const SAND_GUST_TINTS = {
-  desert: [0.88, 0.69, 0.40] as readonly [number, number, number],
-  mars: [0.78, 0.44, 0.25] as readonly [number, number, number],
+  desert: [0.92, 0.75, 0.46] as readonly [number, number, number],
+  mars: [0.84, 0.50, 0.30] as readonly [number, number, number],
 } as const
 
 /** Warm sunset backlit rim tints for Desert (amber gold) and Mars/Rift (butterscotch copper, #2090). */
@@ -608,6 +642,8 @@ export class SandGusts implements System {
   private readonly uStorm = uniform(new T.Vector4(0.13, 1.5, 1.12, 0.45)).setGroup(renderGroup)
   // Uniform look selector (`0` baseline, `1` Variant A, `2` Variant B, `3` Variant C): zero shader builds on switch (#2090).
   private readonly uLook = uniform(sandGustLookIndex()).setGroup(renderGroup)
+  // Dynamic foreground player/Rey corridor near-fade start (m) for Looks 1..3 (#2129).
+  private readonly uNearClear = uniform(2.4).setGroup(renderGroup)
 
   private clockSec = 0
   private stormClockSec = 0
@@ -986,7 +1022,8 @@ export class SandGusts implements System {
     const toVert = worldPos.sub(cameraPosition)
     const dist = toVert.length().toVar()
     const grainNearFade = smoothstep(SAND_GRAIN_NEAR_FADE_START, SAND_GRAIN_NEAR_FADE_END, dist)
-    const veilNearFade = smoothstep(2.4, 5.8, dist)
+    const veilNearStart = mix(float(2.4), this.uNearClear, isNewLook)
+    const veilNearFade = smoothstep(veilNearStart, veilNearStart.add(3.4), dist)
     const nearFade = mix(grainNearFade, veilNearFade, isVeil)
 
     // Grazing edge-on fade for slanted wind-aligned ribbons (Variants A/B/C): prevents wire-thin edge
@@ -1117,38 +1154,45 @@ export class SandGusts implements System {
     const fragBillow = vExtra.z
     const fragFwd = vExtra.x
 
-    // Fragment color: Look 0 stays exact baseline `vColor.xyz`; Looks 1..3 add warm ground-bounce fill,
-    // volumetric self-shadowing, Mie forward scatter, and low-sun backlit amber/butterscotch rims (#2090).
+    // Fragment color: Look 0 stays exact baseline `vColor.xyz`; Looks 1..3 apply sunlit-dune-matched
+    // airborne sand radiometry (#2129: never darker than the sunlit dune behind Rey/vehicles at noon
+    // or sunset in Desert or Rift), Mie forward scatter, and sun-elevation-gated backlit sunset rims (#2090).
+    const sinElev = clamp(this.uSunDir.y, 0, 1)
     const lowSun = smoothstep(0.42, 0.04, this.uSunDir.y).mul(smoothstep(-0.06, 0.04, this.uSunDir.y))
     const dayAmt = smoothstep(-0.05, 0.18, this.uSunDir.y)
-    const mie = pow(fragFwd, float(3.5)).mul(0.95).add(pow(fragFwd, float(1.4)).mul(0.28))
-    const groundBounce = this.uTint.mul(dayAmt.mul(0.28).add(lowSun.mul(0.12)))
-    const ambientFill = this.uSkyCol.mul(0.34).add(groundBounce)
+    const mie = pow(fragFwd, float(3.5)).mul(0.78).add(pow(fragFwd, float(1.4)).mul(0.24))
+    // Isotropic direct sunlight + upward bounce from the bright sunlit dune beneath the ribbon:
+    // strictly scales with `uSunCol` and `sinElev` so noon (`sun.intensity=12`) stays luminous and
+    // night (`sinElev=0`) decays cleanly to calm moonlit darkness (#2129).
+    const directSun = float(0.34).add(sinElev.mul(0.12)).add(mie)
+    const sunlitBounce = this.uTint.mul(this.uSunCol).mul(sinElev.mul(0.06))
+    const ambientFill = this.uSkyCol.mul(0.72).add(sunlitBounce)
     const coreDens = fragField.y
     const fineAccent = fragField.z
 
-    // Variant A: crisp sunlit silky filaments with delicate golden sunlit grain shimmer & wispy rim.
+    // Variant A: crisp sunlit silky filaments with delicate sunlit grain shimmer & low-sun golden rim.
     const rimA = this.uRimTint.mul(float(1).sub(coreDens.mul(0.45))).mul(lowSun).mul(float(0.16).add(fragFwd.mul(0.36)))
-    const colA = this.uTint.mul(ambientFill.add(this.uSunCol.mul(float(0.34).add(mie.mul(0.65)).add(fineAccent.mul(dayAmt).mul(0.18))))).add(rimA)
+    const colA = this.uTint.mul(ambientFill.add(this.uSunCol.mul(directSun.add(fineAccent.mul(dayAmt).mul(0.14))))).add(rimA)
 
-    // Variant B: crisp bright low saltation veil + volumetric two-tone Mie rolling dust billows.
-    const colBs = this.uTint.mul(ambientFill.mul(1.05).add(this.uSunCol.mul(float(0.40).add(mie.mul(0.55)).add(fineAccent.mul(dayAmt).mul(0.26)))))
+    // Variant B: crisp bright low saltation veil + airy sunlit rolling dust billows (core floor >= 0.94,
+    // achieving sculptural depth by lifting sunlit upper curls rather than darkening below the dune, #2129).
+    const colBs = this.uTint.mul(ambientFill.mul(1.04).add(this.uSunCol.mul(directSun.mul(1.05).add(fineAccent.mul(dayAmt).mul(0.20)))))
       .add(this.uRimTint.mul(lowSun).mul(float(0.10).add(fragFwd.mul(0.24))))
-    const coreShadeBb = mix(float(1.12), float(0.76), coreDens.mul(float(1).sub(fragV.mul(0.65))))
+    const curlLiftBb = mix(float(1.16), float(0.94), coreDens.mul(float(1).sub(fragV.mul(0.70))))
     const mieRimBb = this.uRimTint.mul(smoothstep(0.15, 0.85, fragV)).mul(lowSun).mul(float(0.24).add(pow(fragFwd, float(2.2)).mul(0.68)))
-    const colBb = this.uTint.mul(coreShadeBb).mul(ambientFill.add(this.uSunCol.mul(float(0.30).add(mie.mul(0.88))))).add(mieRimBb)
+    const colBb = this.uTint.mul(curlLiftBb).mul(ambientFill.add(this.uSunCol.mul(directSun.add(mie.mul(0.22))))).add(mieRimBb)
     const colB = mix(colBs, colBb, fragBillow)
 
-    // Variant C: sculptural high-contrast Dune chiaroscuro with blazing backlit amber/butterscotch sunset rims
-    // while remaining grounded and natural at high noon (`lowSun == 0`) and night (`lowSun == 0, dayAmt == 0`).
-    const coreShadeC = mix(float(1.08), float(0.68), coreDens.mul(float(1).sub(fragV.mul(0.55))))
+    // Variant C: sculptural Dune wind streamers — core stays strictly >= 0.92 of sunlit sand radiance (#2129)
+    // while sunlit crests & backlit amber/butterscotch rims blaze at sunset and stay grounded at noon & night.
+    const crestLiftC = mix(float(1.18), float(0.92), coreDens.mul(float(1).sub(fragV.mul(0.65))))
     const rimMaskC = smoothstep(0.20, 0.88, fragV).mul(float(1).sub(coreDens.mul(0.42))).mul(float(0.38).add(fragFwd.mul(0.62))).mul(lowSun)
-    const colC = this.uTint.mul(coreShadeC).mul(ambientFill.add(this.uSunCol.mul(float(0.32).add(mie.mul(0.78)))))
+    const colC = this.uTint.mul(crestLiftC).mul(ambientFill.add(this.uSunCol.mul(directSun.add(mie.mul(0.18)))))
       .add(this.uRimTint.mul(rimMaskC).mul(0.92))
       .add(this.uRimTint.mul(fineAccent).mul(lowSun).mul(0.22))
 
     const newCol = colA.mul(fragLook1).add(colB.mul(fragLook2)).add(colC.mul(fragLook3))
-    const grainNewCol = this.uTint.mul(ambientFill.add(this.uSunCol.mul(float(0.42).add(mie.mul(0.62)))))
+    const grainNewCol = this.uTint.mul(ambientFill.add(this.uSunCol.mul(directSun.mul(1.06))))
     this.material.colorNode = mix(mix(grainNewCol, newCol, vMeta.y), vColor.xyz, fragLook0)
 
     // Fragment opacity: ZERO textures, ZERO samplers. Look 0 preserves exact baseline; Looks 1..3 render
@@ -1396,6 +1440,9 @@ export class SandGusts implements System {
     this.uStorm.value.set(profile.storm, profile.liftScale, profile.veilScale, profile.gustPace)
     this.uWorld.value.z = seaLevel()
     this.uLook.value = sandGustLookIndex(sandGustLook.value)
+    const playerPos = (this.game.scene as T.Scene & { userData?: { playerVehicleCache?: { active?: { object?: { position?: T.Vector3 } } } } })
+      .userData?.playerVehicleCache?.active?.object?.position ?? null
+    this.uNearClear.value = sandClearance(this.game.camera, playerPos)
     const tint = SAND_GUST_TINTS[biome]
     this.uTint.value.set(tint[0], tint[1], tint[2])
     const rimTint = SAND_GUST_RIM_TINTS[biome]

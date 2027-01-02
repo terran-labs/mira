@@ -22,9 +22,10 @@ import { waterSortOf } from '../../src/world/water/acrossSurface'
 import {
   SAND_FLOW_RATES, SAND_GUST_COUNTS, SAND_GUST_HALF_SPAN, SAND_GUST_LOOKS, SAND_GUST_RIM_TINTS,
   SAND_GUST_TINTS, SAND_HEIGHT_RES, SAND_HEIGHT_SPAN, SAND_MIN_CLEARANCE, SAND_RIBBON_SEGMENTS,
-  SandGusts, sampleSandHeightPatch, sandGustBillowRole, sandGustLookIndex, sandGustVariantVertexAt,
-  type SandGustLookId,
+  SandGusts, sampleSandHeightPatch, sandClearance, sandGustBillowRole, sandGustDirectScatterFactor,
+  sandGustLookIndex, sandGustVariantVertexAt, type SandGustLookId,
 } from '../../src/world/weather/SandGusts'
+import { PALETTES } from '../../src/world/terrain/palettes'
 import { validateShaderMesh, wgslReservedKeywordErrors, wgslSyntaxErrors } from '../lib/shaderScope'
 
 const savedSandGusts = sandGusts.value
@@ -134,7 +135,6 @@ describe('#2090 SandGusts 3-variant procedural wind-streamer overhaul', () => {
         expect(wgslReservedKeywordErrors(built.fs, 'fragment')).toEqual([])
       }
       expect(baseF16.fs).toContain('simplex3F16')
-      expect(validateShaderMesh(gusts.mesh)).toEqual([])
 
       for (const lookId of [1, 2, 3, 0, 2, 1] as const) {
         params.set(sandGustLook.def.id, lookId)
@@ -146,9 +146,11 @@ describe('#2090 SandGusts 3-variant procedural wind-streamer overhaul', () => {
         expect(posAttr.version).toBe(posVer)
       }
 
+      // Verify compiled WGSL stays byte-identical before running WebGL validateShaderMesh (which mutates TextureNode flipY).
       const afterF16 = compileGustWgsl(gusts.mesh, true)
       expect(afterF16.vs).toBe(baseF16.vs)
       expect(afterF16.fs).toBe(baseF16.fs)
+      expect(validateShaderMesh(gusts.mesh)).toEqual([])
 
       // Both Rift (look=9) and Desert (look=1) stay active; Alpine/Glacial release VRAM to 0 B.
       look = LOOK_DESERT_SAND
@@ -318,5 +320,49 @@ describe('#2090 SandGusts 3-variant procedural wind-streamer overhaul', () => {
     } finally {
       gusts.dispose()
     }
+  })
+
+  it('prevents dark-brown smudges over sunlit dunes and Rey at noon and sunset across Desert and Rift (#2129)', () => {
+    const linLum = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b
+    const srgbHexLinLum = (hex: number) => {
+      const c = new T.Color(hex)
+      return linLum(c.r, c.g, c.b)
+    }
+
+    // Suspended airborne sand albedo stays strictly brighter than both Desert and Rift sunlit dune groundLight.
+    const desertGustLum = linLum(...SAND_GUST_TINTS.desert)
+    const desertDuneLum = srgbHexLinLum(PALETTES[LOOK_DESERT_SAND].groundLight)
+    const marsGustLum = linLum(...SAND_GUST_TINTS.mars)
+    const marsDuneLum = srgbHexLinLum(PALETTES[LOOK_MARS].groundLight)
+    expect(desertGustLum).toBeGreaterThan(desertDuneLum)
+    expect(marsGustLum).toBeGreaterThan(marsDuneLum)
+
+    // Even at worst-case forward=0 (noon looking horizontally away from sun, hour 11.8, sunY=0.98)
+    // and sunset (sunY=0.15, forward=0), direct airborne scatter + dune bounce stays strictly above
+    // flat sunlit dune Lambertian direct irradiance (sunY / PI), while night stays grounded without glow.
+    const noonScatter = sandGustDirectScatterFactor(0.98, 0.0, 0.92)
+    const noonDuneLambert = 0.98 / Math.PI
+    expect(noonScatter).toBeGreaterThan(noonDuneLambert * 1.45)
+
+    const sunsetScatter = sandGustDirectScatterFactor(0.15, 0.0, 0.92)
+    const sunsetDuneLambert = 0.15 / Math.PI
+    expect(sunsetScatter).toBeGreaterThan(sunsetDuneLambert * 2.0)
+
+    const nightScatter = sandGustDirectScatterFactor(-0.3, 0.0, 0.92)
+    expect(nightScatter).toBeLessThan(noonScatter)
+    expect(nightScatter).toBeCloseTo(0.92 * 0.34, 4)
+
+    // Camera-to-Rey close-up corridor (3 m, #2129) clears foreground veils past Rey while easing back
+    // to 2.4 m when looking away across open dunes.
+    const cam = new T.PerspectiveCamera(60, 16 / 9, 0.1, 1000)
+    cam.position.set(-71, 20, -766)
+    cam.lookAt(-71, 20, -769)
+    const reyClose = new T.Vector3(-71, 20, -769) // 3.0 m straight ahead
+    expect(sandClearance(cam, reyClose)).toBeGreaterThan(3.5)
+
+    // Looking 90 degrees away across open dunes eases cleanly back to 2.4 m.
+    cam.lookAt(-60, 20, -766)
+    expect(sandClearance(cam, reyClose)).toBeCloseTo(2.4, 4)
+    expect(sandClearance(cam, null)).toBe(2.4)
   })
 })
