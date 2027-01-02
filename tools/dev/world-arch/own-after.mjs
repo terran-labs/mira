@@ -6,6 +6,7 @@
  *   node tools/dev/world-arch/own-after.mjs <out-dir> ground <volcanic|ice> <desktop|phone> [day] [low] [night]
  *   node tools/dev/world-arch/own-after.mjs <out-dir> wet <desktop|phone> [--day]
  *   node tools/dev/world-arch/own-after.mjs <out-dir> <ways|circle|faces|approach> <desktop|phone>
+ *   node tools/dev/world-arch/own-after.mjs <out-dir> strip <desktop|phone> [worlds, by commas]
  *   node tools/dev/world-arch/own-after.mjs <out-dir> drive <volcanic|archipelago> <held|on>
  *   node tools/dev/world-arch/own-after.mjs <out-dir> film <volcanic|archipelago> <held|on> <desktop|phone>
  *   node tools/dev/world-arch/own-after.mjs <out-dir> entry <before> <after> [alpine|volcanic] [level] [--loads 3] [--rest 5]
@@ -986,7 +987,7 @@ else process.exit(await main())
 async function main() {
   const base = (process.env.NEXUS_URL ?? '').replace(/\/$/, ''), [dir, kind, ...rest] = process.argv.slice(2)
   const ownBuilds = kind === 'entry' || kind === 'shaders'
-  if (!dir || !['sky', 'pair', 'ground', 'wet', 'ways', 'circle', 'faces', 'approach', 'drive', 'film', 'entry', 'shaders', 'worlds'].includes(kind) || (!ownBuilds && !base)) { console.error('name a folder and a run: sky, pair, ground, wet, ways, circle, faces, approach, drive, film, entry, shaders or worlds; and set NEXUS_URL for all but entry and shaders'); return 2 }
+  if (!dir || !['sky', 'pair', 'ground', 'wet', 'ways', 'circle', 'faces', 'strip', 'approach', 'drive', 'film', 'entry', 'shaders', 'worlds'].includes(kind) || (!ownBuilds && !base)) { console.error('name a folder and a run: sky, pair, ground, wet, ways, circle, faces, approach, drive, film, entry, shaders or worlds; and set NEXUS_URL for all but entry and shaders'); return 2 }
   let ending = false
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGALRM']) process.on(signal, async () => {
     // A stop may come twice, from the clock round this and from the job's own shell.
@@ -1000,7 +1001,7 @@ async function main() {
   const out = path.resolve(dir), checks = [], errors = new Set(), heard = []
   await mkdir(out, { recursive: true })
   const check = (ok, what) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${what}`); checks.push(!!ok) }
-  if (!['sky', 'pair', 'ground', 'wet', 'ways', 'circle', 'faces', 'approach', 'worlds'].includes(kind)) {
+  if (!['sky', 'pair', 'ground', 'wet', 'ways', 'circle', 'faces', 'strip', 'approach', 'worlds'].includes(kind)) {
     if (ownBuilds) await entry(out, rest, check, kind === 'shaders').catch(error => check(false, `${kind}: ${error?.message ?? error}`))
     else await drive(base, out, rest, kind === 'film', check).finally(() => { for (const child of started) if (child.exitCode === null) child.kill() })
     return checks.every(Boolean) && checks.length ? 0 : 1
@@ -1092,6 +1093,7 @@ async function main() {
   try {
     if (kind === 'ways' || kind === 'circle') await ways(rest[0], kind === 'circle')
     else if (kind === 'faces') await faces(...rest)
+    else if (kind === 'strip') await strip(...rest)
     else if (kind === 'approach') await approach(...rest)
     else if (kind === 'sky') await sky(...rest)
     else if (kind === 'pair') await pair(...rest)
@@ -1400,6 +1402,52 @@ async function main() {
           `Still phone at ${d} m, summit, knoll and right hill within 2 px. Rows before ${before}, now ${now}`)
       }
     }
+  }
+
+  /** The land close behind the ring, painted, from 1 to 25 m: this build, the same opening drawn live as the truth, and OWN_BEFORE. */
+  async function strip(size, asked = 'moon,volcanic,ice,desert,ares,swamp,archipelago,alpine') {
+    const seeds = { moon: 594610, volcanic: 982014, ice: 526290, desert: 558900, ares: 102488, swamp: 562949, archipelago: 8526, alpine: 373048 }
+    const worlds = asked.split(','), eyes = [[1, 2.2], [2, 2.2], [3, 2.2], [3.5, 4.5], [9, 3], [9, 4.5], [25, 3]]
+    if (!SIZES[size] || !worlds.every(w => seeds[w])) throw new Error(`no such strip: ${size} ${asked}`)
+    const shoot = async (server, called, tiers) => {
+      const { page } = await enter(`strip-${size}-${called}`, alpine, size, 3, null, { at: server })
+      await ringUp(page)
+      await park(page, 40, 0)
+      await page.evaluate(() => {
+        const { params, worldArch: arch } = window.mira
+        params.set('sun.dayLength', 0); params.set('sun.timeOfDay', 13); params.set('arch.shimmer', 0)
+        arch.options.hour = () => 13
+      })
+      let saved = 0
+      for (const [tier, kind] of tiers) {
+        for (const recipe of worlds) {
+          await stand(page, { eye: [9, 0, 3], look: [0, 0, 4], fov: EYE.fov[size] })
+          await page.evaluate(({ tier, recipe, seed }) => {
+            const { params, worldArch: arch } = window.mira
+            params.set('arch.farView', tier)
+            arch.destinations[0] = { recipe, seed }
+            arch.viewFor(true).setDestination({ recipe, seed })
+          }, { tier, recipe, seed: seeds[recipe] })
+          await sleep(1000)
+          const whole = await openingWhole(page)
+          const seen = await page.evaluate(() => { const { view } = window.mira.worldArch; return { ...view.pictured, tier: view.tier, width: view.layers?.width ?? null } })
+          check(whole && seen.recipe === recipe && seen.seed === seeds[recipe] && seen.tier === tier, `strip ${recipe} ${kind}: whole, the world asked for, drawn as asked (${JSON.stringify(seen)})`)
+          for (const [away, over] of eyes) {
+            const frame = `strip-${recipe}-${away}m-${over}-${kind}`
+            await stand(page, { eye: [away, 0, over], look: away < 9 ? [-25, 0, 0] : [0, 0, away === 25 ? 8 : 4], fov: EYE.fov[size] })
+            await page.evaluate(() => window.__stage.frames(6))
+            await openingWhole(page)
+            await page.evaluate(async name => { window.__stage.wanted.push(name); await window.__stage.frames(3) }, frame)
+            const shot = await saveOne(page, saved++, a => `level ${a.level}`)
+            check(shot.name === frame && !shot.error, `${frame} saved`)
+          }
+        }
+      }
+      await page.context().close()
+    }
+    await shoot(base, 'now', [[0, 'now'], [2, 'live']])
+    try { await shoot((await serveBuild('before', process.env.OWN_BEFORE ?? 'db11eb29424cf71d7b2e269a08fb4ed835ecd208')).url, 'before', [[0, 'before']]) }
+    finally { for (const child of [...started]) await end(child) }
   }
 
   /** Keep the ground jobs at the starting line until the same car is in place. */

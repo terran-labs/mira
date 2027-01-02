@@ -13,6 +13,8 @@
 #   ways    Alpine to the Moon, then back through the same face or round the ring and on to Ice
 #   faces   both sides at 25 m, plus the old and new phone paintings at 25 and 9 m
 #   faces-phone   phone comparison only, including the front with shimmer off
+#   strip-phone, strip-desktop   the painted land close behind the ring from 1 to 25 m, all eight worlds or OWN_WORLDS, next to
+#           the same opening drawn live and to OWN_BEFORE
 #   approach 12 seconds driving toward the ring with one picture and with two
 #   sky     no planet a plain disc as a cover lifts: Medium to High in play, and first entries, desktop and phone
 #   into    still crossings into Tropic, Alpine and Fire, held, in this build and in OWN_WAS: how long each held and its longest frame
@@ -48,7 +50,7 @@ total=${OWN_SECONDS:-5200}
 export ARCH_BUILD_S="${ARCH_BUILD_S:-480}"
 groups=${*:-sky drives pair wet film entry}
 serve=no
-for group in $groups; do case $group in entry | shaders) ;; circle-desktop | circle-phone | ways | faces | faces-phone | approach | sky | into | drives | pair | ground-fire-desktop | ground-fire-phone | ground-ice-desktop | ground-ice-phone | wet | wet-day | film | worlds) serve=yes ;; *) echo "no such group: $group"; exit 2 ;; esac; done
+for group in $groups; do case $group in entry | shaders) ;; circle-desktop | circle-phone | ways | faces | faces-phone | strip-phone | strip-desktop | approach | sky | into | drives | pair | ground-fire-desktop | ground-fire-phone | ground-ice-desktop | ground-ice-phone | wet | wet-day | film | worlds) serve=yes ;; *) echo "no such group: $group"; exit 2 ;; esac; done
 mkdir -p "$out" || exit 2
 trap arch_stop EXIT
 trap 'limit_stop; exit 130' INT TERM
@@ -82,6 +84,7 @@ for group in $groups; do
   case $group in
     circle-desktop | circle-phone) run 2400 circle "${group#circle-}" ;;
     faces-phone) run 1500 faces phone ;;
+    strip-phone | strip-desktop) run 2400 strip "${group#strip-}" ${OWN_WORLDS:-} ;;
     ways | faces | approach) for size in desktop phone; do run 1500 "$group" "$size"; done ;;
     sky)
       # The desktop runs find the hour the phone's use.
