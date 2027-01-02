@@ -22,6 +22,7 @@ import { fbm, hash2, rng, subSeed } from '../noise'
 import type { HeightSampler } from '../sampler'
 import { permitsRoot } from '../surface'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
+import { inLaunch } from '../launchCorridor'
 import { materializationPointOf } from '../spawn'
 import { LOOK_OBSIDIAN } from '../regionalGeology'
 import { fireRegionGroveDensity } from '../fireFlora/fireRegionWeights'
@@ -117,7 +118,9 @@ export function* obsidianPlantSiteSteps(
   const start = materializationPointOf(sampler)
   const atStart = (p: { x: number; z: number }) => wrapDelta(start.x, p.x, size) ** 2 + wrapDelta(start.z, p.z, size) ** 2 <= 1
   // The shared table reserves 80 m round a pad, and 36 m round a base's landing. These plants keep their own distances instead.
-  const occupied = structuralOccupancy({ ...data, layout: { ...layout, spawns: [] }, spaceBases: [] })
+  // Low ferns and moss can grow through the landing. Only spires have
+  // an upright stem, so check their footprint separately below.
+  const occupied = structuralOccupancy({ ...data, fireShelves: undefined, layout: { ...layout, spawns: [] }, spaceBases: [] })
   occupied.reserveInsets(data)
   yield
   const forest = forestOccupancy(data)
@@ -203,6 +206,7 @@ export function* obsidianPlantSiteSteps(
       const plane = y - (normal.x * ox + normal.z * oz) / normal.y
       if (Math.abs(ground(x + ox, z + oz) - plane) > 0.1 + 0.12 * flat) return null
     }
+    if (kind === 'spire' && inLaunch(data, x, z, radius)) return null
     if (occupied.overlaps(x, z, radius, 2) || forest.overlaps(x, z, radius)) return null
     if (nearEnclosurePlan(data, x, z, radius + 6, y)) return null
     if (bankAt(banks, x, z, LAVA_CLEAR + radius, bank)) return null

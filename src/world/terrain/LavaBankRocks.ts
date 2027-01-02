@@ -34,6 +34,7 @@ import { lodLevelMesh, type LodLevelMesh, placeLod, uploadLod } from '../lod/lod
 import { lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '../lod/lodTransitions'
 import type { TerrainData } from './generate'
 import { builtOn, keepPlants } from './madeGround'
+import { inLaunch } from './launchCorridor'
 import { hash2 } from './noise'
 import { type GroundTiles, sameValue } from './groundTiles'
 import { BANK_LOOKS, type BankDisc, type BankSources, type BankStrip, bankGround, bankStyleNow } from './lavaBanks'
@@ -134,6 +135,9 @@ function bankMoved(bank: Bank, moved: GroundTiles): boolean {
 
 /** The stones of one river or pool, a few steps along it at a time. */
 function* plantBank(bank: Bank, ground: BankGround, seed: number, out: BankStone[]): Generator<SliceStep, void> {
+  const add = (stone: BankStone) => {
+    if (!ground.world || !inLaunch(ground.world, stone.x, stone.z, lies(stone))) out.push(stone)
+  }
   const place = (x: number, z: number, nx: number, nz: number, surface: number, start: number, reach: number, along: number, nth: number, lane: number, edge: number) => {
     let contact = bankContact(ground, x, z, nx, nz, surface, start, reach)
     if (contact < 0) {
@@ -161,7 +165,7 @@ function* plantBank(bank: Bank, ground: BankGround, seed: number, out: BankStone
       const px = bx + nx * out0 - nz * (unit(h, 17) - 0.5) * 0.7, pz = bz + nz * out0 + nx * (unit(h, 17) - 0.5) * 0.7
       const big = unit(h, 2) * unit(h, 9)
       const height = 0.3 + 0.5 * strength * (0.35 + 0.65 * big)
-      out.push({
+      add({
         x: px, y: ground.heightAt(px, pz) - height * 0.42, z: pz,
         yaw: tangent + (unit(h, 20) - 0.5) * 0.9, tilt: (unit(h, 5) - 0.5) * 0.22,
         sx: 0.4 + 0.75 * big + 0.2 * unit(h, 12), sy: height, sz: 0.6 + 1.5 * big + 0.3 * unit(h, 6),
@@ -176,7 +180,7 @@ function* plantBank(bank: Bank, ground: BankGround, seed: number, out: BankStone
       const px = bx + nx * back - nz * side, pz = bz + nz * back + nx * side
       if (ground.roadDistanceAt(px, pz) < ROAD_CLEAR) continue
       const size = 0.16 + 0.34 * unit(g, 4) * unit(g, 14)
-      out.push({
+      add({
         x: px, y: ground.heightAt(px, pz) - size * 0.3, z: pz,
         yaw: unit(g, 2) * Math.PI * 2, tilt: (unit(g, 12) - 0.5) * 0.7,
         sx: size * (0.8 + 0.5 * unit(g, 6)), sy: size * (0.55 + 0.35 * unit(g, 16)), sz: size * (0.8 + 0.6 * unit(g, 8)),

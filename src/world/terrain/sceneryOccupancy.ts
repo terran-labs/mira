@@ -5,6 +5,7 @@ import { archClearingDiscs } from '../arch/archClearing'
 import { SPAWN_BLEND_RADIUS, type TerrainData } from './generate'
 import { sillSites } from './obsidianBlades/obstacles'
 import { length2D } from './noise'
+import { launchHalfWidth, type LaunchCorridor } from './launchCorridor'
 import { ROAD_FLAT_HALF } from './roadConstants'
 import { underInsetRoof } from './terrainInsets'
 import { spaceBaseDiscs } from '../architecture/baseFootprint'
@@ -180,6 +181,25 @@ export class SceneryOccupancy<T extends Footprint = Footprint> {
   }
 }
 
+/** Cover the trapezoid in short strips. A disc through the far corners
+ * contains every point in that strip, including between steering lines. */
+export function reserveLaunch(occupancy: SceneryOccupancy, c: LaunchCorridor) {
+  const steps = Math.ceil((c.end + c.run) / 10), step = (c.end + c.run) / steps
+  for (let i = 0; i < steps; i++) {
+    const back = i * step - c.run, d = back + step / 2
+    const half = launchHalfWidth(c, back)
+    const lanes = Math.ceil(half / 6), band = half / lanes
+    for (let j = 0; j < lanes; j++) {
+      const side = (2 * j + 1) * band - half
+      occupancy.register({
+        x: c.x + c.dirX * d + c.dirZ * side,
+        z: c.z + c.dirZ * d - c.dirX * side,
+        radius: length2D(band, step / 2), category: 'launch', clearance: 0,
+      })
+    }
+  }
+}
+
 /** Permanent structures reserve first, independently of visual system rebuild order. `pad` is how much ground round each arrival pad they take. */
 export function structuralOccupancy(data: TerrainData, wrecks: readonly { x: number; z: number; radius: number }[] = [], pad: number = SPAWN_BLEND_RADIUS): SceneryOccupancy {
   const occupancy = new SceneryOccupancy(data.size, data)
@@ -189,17 +209,7 @@ export function structuralOccupancy(data: TerrainData, wrecks: readonly { x: num
   for (const spawn of data.layout.spawns) reserve(spawn, pad, 'pad')
   for (const cluster of data.bladeClusters ?? []) reserve(cluster, cluster.radius, 'obsidian')
   for (const sill of sillSites(data.lava?.rivers)) reserve(sill, sill.radius, 'obsidian')
-  // The ground beneath the decks is flat enough to grow trees. Leave both
-  // the deck and the run onto its toe open, including the outer corners.
-  for (const s of data.fireShelves ?? []) {
-    const dx = s.dirX, dz = s.dirZ
-    const step = s.length / 2
-    const radius = length2D(s.width / 2 + 6, step / 2)
-    for (let i = 0; i < 3; i++) {
-      const d = (i + .5) * step
-      reserve({ x: s.x - d * dx, z: s.z - d * dz }, radius, 'obsidian')
-    }
-  }
+  for (const s of data.fireShelves ?? []) if (s.corridor) reserveLaunch(occupancy, s.corridor)
   for (const arch of data.arches ?? []) reserve(arch, arch.halfSpan + 2 * arch.pierRadius, 'arch')
   for (const structure of data.architectures ?? []) reserve(structure, structure.radius * structure.scale, 'architecture')
   for (const base of data.spaceBases ?? []) {

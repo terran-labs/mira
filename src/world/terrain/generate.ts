@@ -398,6 +398,8 @@ export interface TerrainData {
   benchLinks?: BenchLink[]
   /** Original exclusion shapes for the seeded Fire groves. No terrain buffers. */
   firePlantingSites?: CavernPlacement[]
+  /** Undisturbed ledges and sparse (grid index, elevation) pairs used for grove placement. */
+  firePlantingBed?: { ledges: Shelf[]; cells: Float32Array }
   /** Rock transforms on the original Martian surface, shared by drawing and collision. */
   marsRocks?: MarsRock[]
   /** A shared first view from the worker. The base, its slots and the world plan stay put. */

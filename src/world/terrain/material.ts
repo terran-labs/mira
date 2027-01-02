@@ -4613,7 +4613,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const fadeMetres = max(float(0.03), smoothFootprint().mul(2.6))
           const laid = pbrLayeredGroundSurface(terrainPbrPackNode(biomeLayeredPack), ground.look, {
             flow: flow?.flow,
-            p, pN, dpx: pDx, dpy: pDy, normal: surfaceNormal, aboveWater: aboveSea, big, mid, fine,
+            p, pN: flow && clipmap ? pN.add(vec3(clipmap.launchOffset.x, 0, clipmap.launchOffset.y)) : pN,
+            dpx: pDx, dpy: pDy, normal: surfaceNormal, aboveWater: aboveSea, big, mid, fine,
             bed: broken ? broken.x : bedHeight.add(sin(bedHeight.mul(uneven.k).add(uneven.p)).mul(uneven.a)),
             // A few centimetres either side of a bed's edge, two pixels at least, a quarter of the bed at most.
             bedFade: min(biomeMars ? fadeMetres.mul(MARS_BEDS.perMetre) : fadeMetres.div(broken ? geologyRock.x.mul(broken.y) : geologyRock.x), 0.25),
