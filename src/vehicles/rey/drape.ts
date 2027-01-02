@@ -1057,7 +1057,7 @@ export class ReyDrape {
     const sweep = bounded(p.sweep ?? 0, -1, 1)
     const grab = bounded(p.grab ?? 0, 0, 1)
     const arch = brace + grab * (.24 + .22 * sweep) + .63 * run + (.45 - .17 * run) * this.arc.value + .65 * this.tailRise
-    // Bury the first ring under the belt and sweep out of the hip
+    // Bury the first ring in the fabric and sweep out of the hip
     // before hanging down. The cap must stay inside the suit.
     const rest = Math.max(this.rest, hearth * 0.85)
     this.spine[0].set(0, -.043 + rest * .058, .115 - rest * .075)
@@ -1151,11 +1151,16 @@ export class ReyDrape {
       while (link < LINKS - 1 && arc[link + 1] < distance) link++
       const f = (distance - arc[link]) / Math.max(1e-6, arc[link + 1] - arc[link])
       const a = chain[link], b = chain[link + 1]
-      this.tangent.subVectors(b, chain[Math.max(0, link - 1)]).normalize()
-      this.up.subVectors(chain[Math.min(LINKS, link + 2)], a).normalize()
-      this.tangent.lerp(this.up, f).normalize()
-      this.cross.addScaledVector(this.tangent, -this.tangent.dot(this.cross)).normalize()
-      this.up.crossVectors(this.tangent, this.cross)
+      // Carry one frame across the narrow fabric-to-skin transition.
+      // Rotating two loops only millimetres apart can turn the inside of
+      // a bend backwards. The next full span resumes parallel transport.
+      if (t !== CUFF_END) {
+        this.tangent.subVectors(b, chain[Math.max(0, link - 1)]).normalize()
+        this.up.subVectors(chain[Math.min(LINKS, link + 2)], a).normalize()
+        this.tangent.lerp(this.up, f).normalize()
+        this.cross.addScaledVector(this.tangent, -this.tangent.dot(this.cross)).normalize()
+        this.up.crossVectors(this.tangent, this.cross)
+      }
       const { x, y, z } = this.point.lerpVectors(a, b, f)
       const radius = tailRadius(t)
       for (let side = 0; side < sides; side++) {
