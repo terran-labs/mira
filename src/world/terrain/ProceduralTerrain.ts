@@ -2379,7 +2379,9 @@ export class ProceduralTerrain implements Terrain {
    * piece at a time: finished in one go it would stop the picture for as long as all that is left takes.
    */
   spreadSlowWork(on: boolean, covered?: () => boolean): void {
-    if (!on) { this.finishPart?.(false); comesOutAt(null) }
+    if (!on) this.finishPart?.(false)
+    // What is still to be made keeps asking for the exit, until the rebuild has ended.
+    if (!on && this.ready) comesOutAt(null)
     this.crossingCovered = on ? covered : undefined
     this.spreadsLast = !on && !this.ready
     this.spreadsSlowWork = on || this.spreadsLast
@@ -2425,7 +2427,10 @@ export class ProceduralTerrain implements Terrain {
     this.oldRails = false
     // A tide that settled between two pieces must not start another cast beside the first.
     if (this.spreadsSlowWork && this.ready && this.data.settings.look === LOOK_MIRE) this.replantShore()
-    if (this.spreadsLast) this.spreadsLast = this.spreadsSlowWork = false
+    if (this.spreadsLast) {
+      this.spreadsLast = this.spreadsSlowWork = false
+      comesOutAt(null)
+    }
   }
   private *slowSteps(name: string, system: SlowSystem): Generator<SliceStep> {
     if (this.spreadsSlowWork) yield* this.pieces(name, system.slowSteps())
@@ -2797,6 +2802,8 @@ export class ProceduralTerrain implements Terrain {
 
   private *rebuildSteps(token: number, atOnce = false): Generator<SliceStep> {
     this.fireRefresh?.drop()
+    // The exit of a world given up on the way is no place in the next one.
+    comesOutAt(null)
     const superseded = () => token !== 0 && this.building !== token
     // Overtaken in the frame it was asked in, as build mode's own ask does to a change of world: the
     // heights prepared for this ground are the other's to take, or they are all made a second time.
@@ -3260,12 +3267,15 @@ export class ProceduralTerrain implements Terrain {
     else this.glacialFlora.rebuild()
     this.fireRefresh?.drop()
     if (pause && !watched) yield
-    // Where the driver comes out: at the ring, or at the pad of a room that has none.
-    const ring = this.data.worldArch?.pose.p, at = !covered() ? null : ring ? { x: ring[0], y: ring[1], z: ring[2] } : this.materializationPoint().position
+    // Where the driver comes out: at the ring, or at the pad of a room that has none. Said with no picture too, or one
+    // that is taken away on the way: only the pieces end with it.
+    const ring = this.data.worldArch?.pose.p, at = !crossing || !this.spreadsSlowWork ? null : ring ? { x: ring[0], y: ring[1], z: ring[2] } : this.materializationPoint().position
     comesOutAt(at && { x: at.x, y: at.y, z: at.z })
     if (at) {
-      yield* this.underCover(this.faunaSteps(null, { x: at.x, z: at.z }))
-      yield* this.underCover(this.goatExitSteps(at.x, at.z))
+      for (const job of [() => this.faunaSteps(null, { x: at.x, z: at.z }), () => this.goatExitSteps(at.x, at.z)]) {
+        if (covered()) yield* this.underCover(job())
+        else drain(job())
+      }
     } else if (crossing) drain(this.faunaSteps())
     else if (watched) { yield* this.faunaSteps(changed); yield }
     // Under the galaxy, yield for input and cancellation without spending a

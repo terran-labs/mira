@@ -329,7 +329,7 @@ describe('a staged terrain rebuild', () => {
   /** With the goats' worn rock and their trail, which an ordinary entry finishes as its cover lifts. Also in a room with no ring. */
   it('tells the animals where a covered crossing comes out, and forgets it with the picture', async () => {
     await initPhysics()
-    const rebuild = (how: 'plain' | 'covered' | 'interrupted') => {
+    const rebuild = (how: 'plain' | 'covered' | 'uncovered' | 'interrupted' | 'cast cut short') => {
       const world = createWorld(9.81), seen: string[] = []
       const say = (what: string, at: { x: number; z: number } | null = comingOut()) => { seen.push(`${what} ${at ? `${at.x} ${at.z}` : '-'}`) }
       const goats = { bands: () => undefined, *seamSteps(x: number, z: number) { say('seam', { x, z }); yield; say('laid') } }
@@ -339,13 +339,18 @@ describe('a staged terrain rebuild', () => {
           Object.assign(this, { fauna: { goats }, goatTrails: { *entrySteps() { say('trail') }, wearSeams() { seen.push('worn') } } })
         } })
       t.unseen = new UnseenSolids(world)
-      if (how !== 'plain') t.spreadSlowWork(true, () => true)
+      if (how !== 'plain') t.spreadSlowWork(true, () => how !== 'uncovered')
       const steps = t.rebuildSteps(1)
       try {
-        while (!seen.some(s => s.startsWith('seam')) && !steps.next().done) { /* reach the goats */ }
-        if (how === 'interrupted') t.spreadSlowWork(false)
-        else for (const _ of steps) { /* to the end */ }
-        if (how === 'covered') { expect(comingOut()).not.toBeNull(); t.spreadSlowWork(false) }
+        while (!seen.some(s => s.startsWith(how === 'cast cut short' ? 'cast' : 'seam')) && !steps.next().done) { /* reach them */ }
+        const gone = how === 'interrupted' || how === 'cast cut short'
+        if (gone) t.spreadSlowWork(false)
+        for (const _ of steps) { /* to the end */ }
+        if (how !== 'plain') expect(comingOut()).not.toBeNull()
+        const end = t as unknown as { building: number; rebuildEnded(): void }
+        end.building = 0
+        end.rebuildEnded()
+        if (!gone) t.spreadSlowWork(false)
         expect(comingOut()).toBeNull()
       } finally {
         steps.return(undefined)
@@ -355,8 +360,8 @@ describe('a staged terrain rebuild', () => {
     }
     const covered = ['cast 5 7', 'told 5 7', 'seam 5 7', 'laid 5 7', 'trail 5 7', 'worn']
     expect(rebuild('covered')).toEqual(covered)
-    // What was begun is finished while the picture still stands.
-    expect(rebuild('interrupted')).toEqual(covered)
+    // With no picture, or with one that goes before they are whole, they are still those of the exit.
+    for (const how of ['uncovered', 'interrupted', 'cast cut short'] as const) expect(rebuild(how), how).toEqual(covered)
     expect(rebuild('plain').filter(s => !s.endsWith(' -'))).toEqual([])
   }, 60_000)
 
