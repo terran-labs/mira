@@ -73,7 +73,7 @@ function ringIndex(): Uint16Array {
 
 export class BrushGlow implements System {
   private made?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicNodeMaterial>
-  private readonly points = new THREE.BufferAttribute(new Float32Array(SIDE * SIDE * 3), 3).setUsage(THREE.DynamicDrawUsage)
+  private readonly points = new THREE.BufferAttribute(new Float32Array(SIDE * SIDE * 3), 3).setUsage(THREE.StreamDrawUsage)
   private readonly origin: N = uniform(new THREE.Vector3())
   private readonly middle: N = uniform(new THREE.Vector2())
   private readonly radius: N = uniform(1)
@@ -203,7 +203,9 @@ export class BrushGlow implements System {
     for (let iz = -rings + first; iz <= rings; iz += every) {
       for (let ix = -rings, i = ((iz + RINGS) * SIDE + ix + RINGS) * 3; ix <= rings; ix++, i += 3) {
         const h = surface(x + ix * step, z + iz * step), up = Number.isFinite(h) ? h - y : 0
-        if (!moved && Math.abs(up - array[i + 1]) > 0.01) moved = true
+        // What is not sent to the graphics card is not noted either, or ground that moves slowly would never be.
+        if (!moved && Math.abs(up - array[i + 1]) <= 0.01) continue
+        moved = true
         array[i] = ix * step
         array[i + 1] = up
         array[i + 2] = iz * step

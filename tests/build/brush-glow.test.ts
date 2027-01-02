@@ -98,4 +98,28 @@ describe('the light of a Land brush', () => {
     for (let frame = 0; frame < 8; frame++) light.show(at, ground, CELL, SIZE)
     expect(off()).toBeLessThan(0.02)
   })
+
+  // The bugs these catch: every point sent to the graphics card in every frame, and a light left behind by ground that moves slowly.
+  it('is sent to the graphics card only when the ground moved, however slowly it does', () => {
+    const { light, ready } = glow()
+    ready()
+    let up = 0, sent = -1, copies = 0, card = new Float32Array(0)
+    const points = light.mesh.geometry.getAttribute('position') as THREE.BufferAttribute, index = light.mesh.geometry.index!
+    const ground = (x: number, z: number) => hills(x, z) + up
+    const frame = () => {
+      light.show({ x: 5, z: 5, r: 40 }, ground, CELL, SIZE)
+      // As the renderer does.
+      if (points.version !== sent) { sent = points.version; card = (points.array as Float32Array).slice(); copies++ }
+    }
+    for (let i = 0; i < 40; i++) frame()
+    expect(copies).toBe(1)
+    for (let i = 0; i < 200; i++) { up += 0.002; frame() }
+    const { position, geometry } = light.mesh
+    let off = 0
+    for (let i = 0; i < geometry.drawRange.count; i++) {
+      const k = index.getX(i) * 3
+      off = Math.max(off, Math.abs(card[k + 1] + position.y - ground(card[k] + position.x, card[k + 2] + position.z)))
+    }
+    expect(off).toBeLessThan(0.04)
+  })
 })
