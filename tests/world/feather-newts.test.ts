@@ -3,7 +3,7 @@ import { Matrix4, Vector3 } from 'three/webgpu'
 import { buildNewt, newtLevel, newtParams } from '../../src/world/creatures/featherNewts/model'
 import { newtShelf, type NewtHabitat } from '../../src/world/creatures/featherNewts/habitat'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
-import { walkStroke, walkSpeed, newtStep, swimStroke, poseNewt } from '../../src/world/creatures/featherNewts/motion'
+import { walkStroke, newtStep, swimStroke, poseNewt } from '../../src/world/creatures/featherNewts/motion'
 import { slotsOf } from './skinSlots'
 
 it.each([false,true])('binds every newt vertex and keeps four feet on the bed (mobile %s)', mobile => {
@@ -53,13 +53,13 @@ it('holds toes still through stance and returns to the same pose after swimming'
     const fixed = new Map<number,Vector3>()
     let pairs = 0
     for (let i=0;i<64;i++) {
-      const time = i/48, d = time*walkSpeed
-      root.position.x = d
-      walkStroke(rig,time,seed)
+      const time = i/48
+      const {distance,phase} = walkStroke(rig,time,seed)
+      root.position.x = distance
       root.updateMatrixWorld(true)
       const at = skinPlacer(mesh,new Matrix4())
       for (const [j,{fore,side}] of rig.legs.entries()) {
-        if (!newtStep(d,seed,fore===(side>0)).planted) { fixed.delete(j); continue }
+        if (!newtStep(phase,fore,side).planted) { fixed.delete(j); continue }
         at(tips[j],p)
         const previous = fixed.get(j)
         if (previous) { expect(p.distanceTo(previous)).toBeLessThan(1e-6); pairs++ }
@@ -105,4 +105,19 @@ it('keeps the near shape through the encounter and binds every level to the same
       }
     }
   }
+})
+
+it('keeps all feet down while the newt pauses to look up', () => {
+  const {rig} = buildNewt()
+  let last = -1, pause = false
+  for (let i=0;i<=240;i++) {
+    const {distance,phase} = walkStroke(rig,i/10,0)
+    expect(distance).toBeGreaterThanOrEqual(last)
+    if (distance===last) {
+      for (const leg of rig.legs) expect(newtStep(phase,leg.fore,leg.side).planted).toBe(true)
+      pause = true
+    }
+    last = distance
+  }
+  expect(pause).toBe(true)
 })

@@ -52,13 +52,17 @@ export async function stand(phone) {
       scene.add(root)
     }
   }
-  window.shot = async ({coat,view,action}) => {
+  window.shot = async ({coat,view,action,frame}) => {
     for (const levels of Object.values(models)) for (const m of levels) m.root.visible = false
     const [x,y,z,tx,ty,tz,fov] = view
     const [near,middle] = models[coat]
     const {scale} = near
     near.root.visible = true
     near.root.position.set(0,0,0)
+    if (frame!==undefined) {
+      const {period} = walkStroke(near.rig,0,0,scale)
+      walkStroke(near.rig,period*(.18+frame/8),0,scale)
+    }
     const compare = action==='compare'
     const reach = compare ? newtParams.near+.01 : 1.5
     if (compare) {

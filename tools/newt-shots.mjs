@@ -51,6 +51,15 @@ try {
         const uri = await page.evaluate(args=>window.shot(args),{coat,action,view})
         await writeFile(out+'/'+prefix+'-'+action+'.png',Buffer.from(uri.split(',')[1],'base64'))
       }
+      if (!phone) {
+        const frames = []
+        for (let frame=0;frame<8;frame++) {
+          const uri = await page.evaluate(args=>window.shot(args),{coat,view:views.side,frame})
+          frames.push('step'+frame)
+          await writeFile(out+'/'+prefix+'-step'+frame+'.png',Buffer.from(uri.split(',')[1],'base64'))
+        }
+        await sheet(prefix,frames,'walk')
+      }
       await sheet(prefix,['front','side','rear','above','face','skin'],'sheet')
       await sheet(prefix,['feet','hind','gills','fin'],'detail')
     }

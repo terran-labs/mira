@@ -43,38 +43,60 @@ export function fanGills(rig: NewtRig, phase: number, flow: number, fan: number)
   }
 }
 
-export const walkSpeed = .12, swimSpeed = .5
-const stride = .096, stance = .6
-export const cycle = (value: number) => value - Math.floor(value)
+export const swimSpeed = .5
+export const walking = { stride:.144, stance:.7, lakeSpeed:.12, caveSpeed:.09 }
+const cycle = (value: number) => value - Math.floor(value)
 
-/** World distance is the independent variable. Subtract the body's travel
- * until lift, then ease the paw exactly one stride ahead in world space. */
-export function newtStep(distance: number, seed: number, diagonal: boolean) {
-  const u = cycle(distance/stride + seed*.381966 + (diagonal ? .5 : 0))
-  const t = Math.max(0,(u-stance)/(1-stance))
-  return { advance:stride*(stance/2-u+t*t*(3-2*t)), lift:.012*sin(PI*t)**2, planted:u<=stance }
+/** Start and finish in the short interval when all four soles are down.
+ * A ramp integrates to half its duration in travel. Including both ramps
+ * leaves an integer number of strides between two stops. */
+export function bottomWalk(seconds:number, seed:number, scale:number) {
+  const stride = walking.stride*scale
+  const speed = scale<1 ? walking.caveSpeed : walking.lakeSpeed
+  const period = stride/speed, count = 5+Math.floor(cycle(seed*.381966)*4)
+  const ease = .18*period, moving = count*period+ease
+  const span = moving+2.8+1.6*cycle(seed*.717)
+  const start = cycle(seed*.1327)*span
+  const ramp = (t:number) => t<ease ? t*t/(2*ease) : t-ease/2
+  const travel = (t:number) => {
+    const lap = Math.floor(t/span), u = Math.min(moving,t-lap*span)
+    return lap*count + (u<moving/2 ? ramp(u)/period : count-ramp(moving-u)/period)
+  }
+  const elapsed = seconds+start
+  const u = cycle(elapsed/span)*span
+  const strides = travel(elapsed)
+  const pause = MathUtils.smoothstep(u,moving-.12,moving+.65)*(1-MathUtils.smoothstep(u,span-.63,span))
+  return {distance:(strides-travel(start))*stride, phase:cycle(strides+.02), pause, period}
 }
 
-const walkingBend = [.086,.042,-.032,-.088,-.075,.012,.15,.31,.44,.38,.15]
+/** Diagonal partners lift a little apart. For 64 percent of the stride
+ * one foot swings, for 28 percent two swing, and the rest is a full plant. */
+export function newtStep(phase:number, fore:boolean, side:number) {
+  const u = cycle(phase+(fore===(side>0) ? .5 : 0)+(fore ? 0 : .16))
+  const {stance,stride} = walking
+  const t = Math.max(0,(u-stance)/(1-stance))
+  return {advance:stride*(stance/2-u+t*t*(3-2*t)),lift:.014*sin(PI*t)**2,planted:u<=stance}
+}
 
+const walkingBend = [-.15,-.088,.019,.125,.15,.088,-.11,-.29,-.46,-.39,-.19]
 export function walkStroke(rig: NewtRig, seconds: number, seed: number, scale = 1) {
-  const distance = seconds*walkSpeed/scale
-  const phase = tau*cycle(distance/stride + seed*.381966)
-  const bend = sin(phase-.46)
-  const angles = walkingBend
+  const step = bottomWalk(seconds,seed,scale)
+  const phase = tau*step.phase, drift = seconds*1.25+seed
+  const bend = cos(phase+.45)
   let last = 0
-  rig.chest.position.y = .058-.0018*cos(2*phase)
+  rig.chest.position.y = .057-.0016*cos(2*phase)
   for (const [i,bone] of rig.back.entries()) {
-    const angle = angles[i]*bend
+    const angle = walkingBend[i]*bend
     bone.rotation.set(0,angle-last,0)
     last = angle
   }
-  rig.head.rotation.set(0,-.064*bend,.027)
+  rig.head.rotation.set(0,.108*bend+.06*step.pause*sin(drift),.027+.126*step.pause)
   for (const {fore,side,plant,foot} of rig.legs) {
-    const {advance,lift} = newtStep(distance,seed,fore===(side>0))
-    plant(foot.x+advance,lift,foot.z)
+    const {advance,lift} = newtStep(step.phase,fore,side)
+    plant(foot.x+(fore?-.012:.019)+advance,lift,foot.z-side*.008)
   }
-  fanGills(rig,phase,.27,.42*cos(phase*2-.65))
+  fanGills(rig,phase,.26*(1-step.pause),.41*cos(phase*2-.65)+.36*step.pause*sin(drift))
+  return step
 }
 
 export type NewtAction = 'walk' | 'swim' | 'rest' | 'sip'
@@ -88,8 +110,7 @@ export function poseNewt({rig,scale}: {rig:NewtRig;scale:number}, action:NewtAct
   root.position.set(0,0,0)
   root.rotation.set(0,0,0)
   if (action==='walk') {
-    walkStroke(rig,seconds,seed,scale)
-    root.position.x = seconds*walkSpeed
+    root.position.x = walkStroke(rig,seconds,seed,scale).distance
   } else if (action==='swim') {
     swimStroke(rig,seconds,seed)
     root.position.set(seconds*swimSpeed,.45*depth,0)
