@@ -22,7 +22,9 @@ import * as T from 'three/webgpu'
 import { defineParam, params } from '../../../shared/params'
 import { seaLevel } from '../../world/seaLevel'
 import { headlampOptics, underwaterReachScale } from '../../../shared/previewParams'
-import { CYBER_DRAWING_GROUND } from '../cyber/shape'
+import { CYBER_DRAWING_GROUND, LEVIATHAN_DRAWING_GROUND, OFFROAD_PROJECTOR, offroadNoseAt, TRACK_LAMP_RISE } from '../cyber/shape'
+import { CYBER_CONFIG } from '../cyber/params'
+import { LEVIATHAN_CARRY } from '../cyber/leviathanCarry'
 import { NACELLE } from '../buggygen/nacelle'
 import { JET_RIBBON } from '../jetgen/headlightBay'
 
@@ -94,11 +96,20 @@ export const JET_RIBBON_POSE: LampPose = {
 
 const cachedBuggyPose = { ...LAMP_POSES.buggy }
 
-const cyberOffroad = { ...LAMP_POSES.cyber, x: .7, y: .12, z: -2.76, restHeight: .93 }
+const projector = new T.Vector3(OFFROAD_PROJECTOR.x, OFFROAD_PROJECTOR.h,
+  OFFROAD_PROJECTOR.inset - offroadNoseAt(OFFROAD_PROJECTOR.x) - 0.006)
+const cyberBaja = { ...LAMP_POSES.cyber, x: projector.x, y: projector.y - CYBER_DRAWING_GROUND,
+  z: projector.z, restHeight: projector.y + 0.2165 }
+const cyberTracks = { ...cyberBaja, y: cyberBaja.y + TRACK_LAMP_RISE, restHeight: projector.y + TRACK_LAMP_RISE + 0.275 }
+const carried = projector.clone().applyMatrix4(LEVIATHAN_CARRY)
+const cyberSix = { ...LAMP_POSES.cyber, x: carried.x, y: carried.y - LEVIATHAN_DRAWING_GROUND,
+  z: carried.z, restHeight: carried.y }
 
 /** The pose for a vehicle kind (the buggy's landing from the registry; the Jet's ribbon with physical optics on). */
 export function lampPoseFor(kind: string, config = 0): LampPose {
-  if (kind === 'cyber' && config !== 0) return cyberOffroad
+  if (kind === 'cyber' && config !== 0) {
+    return config === CYBER_CONFIG.leviathan ? cyberSix : config === CYBER_CONFIG.tracks ? cyberTracks : cyberBaja
+  }
   if (kind === 'buggy' || kind.startsWith('buggy')) {
     cachedBuggyPose.landing = Number(buggyBeamLanding.value)
     return cachedBuggyPose

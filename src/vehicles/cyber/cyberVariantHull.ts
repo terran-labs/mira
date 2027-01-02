@@ -1,197 +1,432 @@
 import * as T from 'three/webgpu'
-import { cyberArches } from './shape'
+import { StockParts, type Point } from '../omega/stockGeometry'
 import { CYBER_CONFIG } from './params'
-import { LEVIATHAN_CARRY } from './leviathanCarry'
-import { solidGroup, transform, type Solid } from './cyberSolid'
 import {
-  cladding,
-  distant,
-  farFoldedShell,
-  prism,
-  steelShell,
-  stockCyberEnvelope,
-  stockTubGuards,
-  type CladdingShape,
-  type FarFolds,
-  type Pair
-} from './stockHull'
+  BAJA_LIP,
+  BAJA_ROCKER_X,
+  BAJA_TUB_X,
+  bajaRocker,
+  CANTRAIL_WIDTH,
+  TRACK_WHEEL_OUTSET,
+  LEVIATHAN_WHEEL_OUTSET,
+  OFFROAD_SHAPE,
+  LEVIATHAN_SHAPE,
+  cyberArches,
+  coverHalf,
+  sideGlassX,
+} from './shape'
+import { LEVIATHAN_CARRY } from './leviathanCarry'
+import { TRACK_POD_HALF_WIDTH } from '../trackPod'
+import { fitCyberCabin } from './stockHardware'
+import { fascia } from './variantFascia'
+import { bajaBumper } from './bajaBumper'
+import { bajaOutline, bajaReturns, bajaSection } from './bajaFlank'
+import {
+  back,
+  belt,
+  cowl,
+  dark,
+  greenhouse,
+  nose,
+  outer,
+  part,
+  peak,
+  roof,
+  satin,
+  shadeReturns,
+  sheet,
+  steel,
+  tail,
+  trim,
+  type Pair,
+} from './variantPanels'
 
-/** Extend each sloping edge through the sill for the track pods. The inner
- * wall of the rear well retains its original foot beside the diffuser bells. */
-function chamfer(points: Pair[], rear: boolean, inner: boolean): Pair[] {
-  const i = rear ? 0 : 1
-  const [a, b, c, d] = points.slice(i, i + 4)
-  const foot = (top: Pair, knee: Pair): Pair => [
-    top[0] + ((0.2 - top[1]) * (knee[0] - top[0])) / (knee[1] - top[1]),
-    0.2
-  ]
-  return [rear && inner ? a : foot(b, a), b, c, foot(c, d)]
-}
+const joints: Pair[] = [
+  [-0.89, -0.9],
+  [0.145, 0.116],
+  [1.31, 1.34],
+]
 
-/** Move each edge out along its normal and intersect the adjacent offset
- * lines. This preserves the angle of the two running surfaces of a track. */
-function growChamfer(points: Pair[], amount: number): Pair[] {
-  if (!amount) return points
-  const lines = points.slice(1).map(([y, z], i) => {
-    const [py, pz] = points[i]
-    const dy = y - py,
-      dz = z - pz,
-      run = Math.hypot(dy, dz)
-    return { y: py - (amount * dz) / run, z: pz + (amount * dy) / run, dy, dz }
-  })
-  return points.map((_, i): Pair => {
-    if (i === 0) return [lines[0].y, lines[0].z]
-    const a = lines[i - 1],
-      b = lines[i]
-    if (!b) return [a.y + a.dy, a.z + a.dz]
-    const t = ((b.y - a.y) * b.dz - (b.z - a.z) * b.dy) / (a.dy * b.dz - a.dz * b.dy)
-    return [a.y + t * a.dy, a.z + t * a.dz]
-  })
-}
-
-function variantShape(config: number): CladdingShape {
+/** Convert the wheel openings into the cabin's drawing frame exactly once.
+ * Unlike the bed and glazing, they are measured on the finished chassis. */
+function frame(config: number) {
   const six = config === CYBER_CONFIG.leviathan,
-    tracked = config === CYBER_CONFIG.tracks
-  const matrix = LEVIATHAN_CARRY.elements
-  const width = six ? matrix[0] : 1,
-    height = six ? matrix[5] : 1
-  const length = six ? matrix[10] : 1,
-    shift = six ? -matrix[14] : 0
-  const hub = six ? 0.54 : tracked ? 0.27 : 0.31
-  const openings = cyberArches(config).map(({ axleZ, points }) => ({
-    axle: -(axleZ[0] + axleZ[axleZ.length - 1]) / 2,
-    points: points.map(([z, h]): Pair => [-z, h])
-  }))
-  const arches = openings.map((arch, i) => ({
-    ...arch,
-    points: tracked ? chamfer(arch.points, i === 1, false) : arch.points
-  }))
-  const cuts = new Map<number, Solid[]>()
-  function clearances(grow: number) {
-    const built = cuts.get(grow)
-    if (built) return built
-    const result = openings.flatMap(({ points }, index) => {
-      const mid = points.reduce((sum, p) => sum + p[0], 0) / points.length
-      const profile = tracked
-        ? growChamfer(chamfer(points, index === 1, true), grow)
-        : points.map(([y, z]): Pair => [y + Math.sign(y - mid) * grow, z > hub ? z + grow : z])
-      const die = (path: Pair[], inner: number, side: number) =>
-        prism(
-          [[path[0][0], -1], ...path, [path[path.length - 1][0], -1]],
-          side * (inner * width - grow),
-          side * 2 * width,
-          'CyberLiner'
-        )
-      return [-1, 1].flatMap((side) => {
-        const well = die(profile, 0.54, side)
-        if (!tracked || index === 0) return [well]
-        return [well, die(growChamfer(arches[index].points, grow - 0.002), 0.72, side)]
-      })
-    })
-    cuts.set(grow, result)
-    return result
+    tracks = config === CYBER_CONFIG.tracks
+  const carry = six ? LEVIATHAN_CARRY : new T.Matrix4()
+  const m = carry.elements
+  const arch = cyberArches(config).map(({ points }, i) => {
+    const path = points.map(([z, h]): Pair => [(m[14] - z) / m[10], h / m[5]])
+    // End the front flare at the bumper, leaving the tire or idler exposed
+    // below it. The rear wheel openings keep their vertical mud guards.
+    if (!i) {
+      const [y, h] = path[3],
+        [end, low] = path[4]
+      const tip = Math.min(end, 2.546)
+      path.splice(4, 2, [tip, h + ((low - h) * (tip - y)) / (end - y)])
+    }
+    return path
+  })
+  const lip = six
+    ? (LEVIATHAN_SHAPE.hub.x + LEVIATHAN_WHEEL_OUTSET + LEVIATHAN_SHAPE.tyreHalfWidth + 0.095) / m[0]
+    : tracks ? OFFROAD_SHAPE.hub.x + TRACK_WHEEL_OUTSET + TRACK_POD_HALF_WIDTH + 0.047 : BAJA_LIP
+  return { six, tracks, carry, arch, lip }
+}
+type Frame = ReturnType<typeof frame>
+
+
+function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
+  const [front, rear] = f.arch
+  const baja = !f.tracks && !f.six
+  if (baja) bajaBumper(kit, f.lip, rear[0][0], near)
+  // The liner laps the leading and trailing returns. Keep the steel
+  // behind the lip and leave room for the fold into the vertical legs.
+  const wing = (path: Pair[]): Pair[] => path.map(([y, h], i) => {
+    const spread = i === 0 ? -0.042 : i === path.length - 1 ? 0.042 : 0
+    return [y + spread, h]
+  })
+  const line: Pair[] = baja ? bajaOutline(f.arch)
+    : [[tail + 0.012, 0.69], ...wing(rear), ...wing(front).slice(0, -1), [2.56, f.tracks ? 0.835 : 0.62]]
+  // A continuous folded side, parted at the door gaps. Interpolate across
+  // the well so the rear door can wrap over the first axle on the 6x6.
+  function bottom(y: number) {
+    const k = Math.max(
+      1,
+      line.findIndex(p => p[0] >= y)
+    )
+    const [a, h] = line[k - 1],
+      [b, z] = line[k]
+    const height = h + ((z - h) * (y - a)) / (b - a)
+    return baja ? height : Math.max(0.46, height + 0.007)
   }
-  return {
-    width,
-    height,
-    length,
-    shift,
-    hub,
-    arches,
-    clearances,
-    bells: !six,
-    chamfer: tracked,
-    plateEnds: [openings[1].points.at(-1)![0], openings[0].points[0][0]]
+  const edges = [line[0][0], ...(near ? joints.map(p => p[0]) : []), 2.56]
+  const xAt = (h: number) => 0.987 + (h - 0.622) * (h < 0.622 ? 0.24 : 0.022)
+  for (const s of [-1, 1]) {
+    function cross(y: number, tuck: number): Point[] {
+      const lo = bottom(y)
+      if (baja) return bajaSection(y, lo, tuck, s, near)
+      const fold = Math.max(0.622, lo + 0.04),
+        top = belt(y)
+      const path = near
+        ? [
+            [0.999, top],
+            [0.999707, top - 0.000293],
+            [1, top - 0.001],
+            [xAt(fold), fold],
+            [xAt(lo), lo + 0.002],
+            [xAt(lo) - 0.000586, lo + 0.000586],
+            [xAt(lo) - 0.002, lo],
+            [xAt(lo) - 0.018, lo],
+            [xAt(fold) - 0.019, fold],
+            [0.982, top],
+          ]
+        : [
+            [1, top],
+            [xAt(fold), fold],
+            [xAt(lo), lo],
+            [xAt(lo) - 0.018, lo],
+            [0.982, top],
+          ]
+      return path.map(([x, z]) => [s * (x - tuck), y, z])
+    }
+    for (let i = 1; i < edges.length; i++) {
+      const a = edges[i - 1] + (i > 1 ? 0.0015 : 0),
+        b = edges[i] - (i < edges.length - 1 ? 0.0015 : 0)
+      const rows = [cross(a, near ? 0.001 : 0)]
+      if (near) rows.push(cross(a + 0.000293, 0.000293), cross(a + 0.001, 0))
+      for (const [y] of line) if (y > a + 0.001 && y < b - 0.001) rows.push(cross(y, 0))
+      if (near) rows.push(cross(b - 0.001, 0), cross(b - 0.000293, 0.000293))
+      rows.push(cross(b, near ? 0.001 : 0))
+      body.rings(steel, rows, 26)
+      if (i > 1)
+        kit.rings(
+          dark,
+          [a - 0.011, a + 0.009].map(y => cross(y, 0.006)),
+          0
+        )
+    }
+    if (baja) {
+      bajaReturns(body, kit, s, f.arch, near)
+      continue
+    }
+    for (const [i, path] of f.arch.entries()) {
+      const section = (j: number, x: number, d: number): Point => {
+        const [y, h] = path[j]
+        const a = path[Math.max(0, j - 1)],
+          b = path[Math.min(path.length - 1, j + 1)]
+        const angle = Math.atan2(b[1] - a[1], b[0] - a[0])
+        // Run both the rolled edge and its highlight in to the same
+        // narrow return. A full-width end cap reads as a hanging block.
+        if (i === 0 && j === path.length - 1) {
+          x = Math.min(x, 1.011) + Math.max(0, x - 1.011) * 0.12
+          d *= 0.25
+        }
+        return [s * x, y - Math.sin(angle) * d, h + Math.cos(angle) * d]
+      }
+      const width = f.tracks ? 0.088 : 0.078
+      const { lip } = f
+      kit.rings(
+        trim,
+        path.map((_, j) => {
+          const p = (x: number, u: number) => section(j, x, width * u)
+          return near
+            ? [
+                p(0.55, 0),
+                p(lip - 0.013, 0),
+                p(lip - 0.004, 0.04),
+                p(lip, 0.13),
+                p(lip, 0.54),
+                p(lip - 0.004, 0.65),
+                p(lip - 0.014, 0.71),
+                p(1.011, 1),
+                p(0.979, 1),
+                p(0.55, 0.45),
+              ]
+            : [p(0.55, 0), p(lip, 0), p(lip, 0.56), p(0.972, 1), p(0.55, 0.4)]
+        }),
+        0
+      )
+      if (!near) continue
+      // Hard anodized edge inset on the outer facet of the flare.
+      kit.rings(
+        satin,
+        path.map((_, j) => [
+          section(j, lip - 0.003, 0.018),
+          section(j, lip + 0.002, 0.018),
+          section(j, lip + 0.002, 0.024),
+          section(j, lip - 0.003, 0.024),
+        ]),
+        0
+      )
+      const [a, z] = path[2],
+        [b] = path[3]
+      const span = b - a
+      for (const y of [a + 0.035, b - 0.035]) {
+        kit.box('CyberRotor', [0.005, 0.015, 0.015], [s * (lip + 0.001), y, z + 0.034], 0, [Math.PI / 4, 0, 0], 0)
+      }
+      const marker = i ? 'CyberRunningLamp' : 'CyberAmberLamp'
+      kit.box(marker, [0.007, 0.112, 0.014], [s * (lip + 0.002), a + span * (i ? 0.22 : 0.78), z + 0.033], 0.002)
+    }
+    const a = rear.at(-1)![0],
+      b = front[0][0]
+    kit.rings(
+      trim,
+      [a, b].map(y => [
+        [s * 0.972, y, 0.459],
+        [s * 1.014, y, 0.424],
+        [s * 0.994, y, 0.366],
+        [s * 0.827, y, 0.337],
+        [s * 0.526, y, 0.346],
+        [s * 0.526, y, 0.474],
+      ]),
+      0
+    )
+    if (near) {
+      const ext = f.tracks ? 0.101 : 0.074
+      kit.rings(
+        satin,
+        [a + 0.062, b - 0.062].map(y => [
+          [s * 0.981, y, 0.425],
+          [s * (1 + ext), y, 0.417],
+          [s * (1 + ext), y, 0.394],
+          [s * (0.976 + ext), y, 0.378],
+          [s * 0.955, y, 0.378],
+        ]),
+        0
+      )
+      const steps = f.tracks ? 5 : 2
+      for (let k = 0; k < steps; k++) {
+        const y = a + ((b - a) * (k + 0.5)) / steps
+        kit.box(dark, [ext, 0.21, 0.012], [s * (1 + ext / 2), y, 0.418], 0.003, [0, 0, 0], 0)
+      }
+    }
+  }
+  const panWidth = baja ? 2 * BAJA_TUB_X : f.tracks ? 0.996 : 1.1
+  kit.box(dark, [panWidth, 5.12, 0.108], [0, -0.028, 0.397], 0, [0, 0, 0], 0)
+  // Inboard walls close the wheel tubs on the linkage seat line.
+  for (const [a, b, h] of [
+    // The tandem wheel tub sits below the aft end of the solar cassette.
+    [-2.71, -0.892, f.six ? 1.108 : 1.218],
+    [1.36, 2.65, 0.992],
+  ]) {
+    kit.box(dark, [f.six ? 1.09 : panWidth, b - a, h - 0.438], [0, (a + b) / 2, (h + 0.438) / 2], 0, [0, 0, 0], 0)
   }
 }
 
-/** At the far level, the folded rocker meets the lower corners of each
- * opening. The long chassis collapses toward its pan instead of its rocker,
- * leaving a lower door crease and a narrower stainless nose. */
-function farFolds(arches: CladdingShape['arches'], shape: CladdingShape): FarFolds {
-  const long = shape.width > 1,
-    tracked = shape.chamfer
-  const [front, rear] = arches
-  const v = (x: number, y: number, z: number) => new T.Vector3(x, y, z)
-  // A tracked arch extends down into free space. End the outer shell at the
-  // station where that diagonal reaches the underside of the sheet metal.
-  function foot(pts: Pair[], z: number, back: boolean) {
-    const [a, b] = back ? pts : [pts.at(-1)!, pts.at(-2)!]
-    return a[0] + ((z - a[1]) * (b[0] - a[0])) / (b[1] - a[1] || 1)
-  }
-  const frontFoot = tracked ? foot(front.points, 0.46, true) : front.points[0][0]
-  const rearFoot = tracked ? foot(rear.points, 0.5, false) : rear.points.at(-1)![0]
-  const rearEdge = tracked ? foot(rear.points, 0.64, true) : rear.points[0][0]
-  const rearHaunch = v(long ? 0.81 : tracked ? 0.74 : 0.93, rearEdge, long ? 0.66 : tracked ? 0.64 : 0.72)
-  const noseFloor = long ? v(0.63, 2.6, 0.44) : tracked ? v(0.58, 2.64, 0.43) : v(0.52, 2.58, 0.42)
-  return {
-    noseFloor,
-    nose: long || tracked ? noseFloor : v(0.92, 2.53, 0.46),
-    frontSill: v(long ? 0.87 : 0.94, frontFoot, long ? 0.43 : 0.46),
-    rearSill: v(long ? 0.76 : 0.92, rearFoot, long ? 0.4 : tracked ? 0.5 : 0.56),
-    rearHaunch,
-    tailCorner: long ? rearHaunch : v(0.889, -2.74, 0.729),
-    doorDrop: long ? 0.11 : 0,
-    plateEnds: [(shape.plateEnds[0] - shape.shift) / shape.length, (shape.plateEnds[1] - shape.shift) / shape.length],
-    chin: v(long ? 0.62 : tracked ? 0.56 : 0.78, 2.56, 0.43),
-    archFacet(fore) {
-      const arch = fore ? front : rear
-      const lipY = fore
-        ? arch.axle + (tracked ? 0.29 : long ? 0.21 : 0.08)
-        : long
-          ? arch.points.at(-2)![0] - 0.24
-          : arch.axle - (tracked ? 0.09 : 0.02)
-      const lipZ = Math.max(...arch.points.map((p) => p[1])) + (tracked ? 0.1 : 0.06)
-      if (fore)
-        return [
-          v(1, frontFoot - 0.02, tracked ? 0.82 : long ? 0.51 : 0.62),
-          v(1.11, lipY, lipZ),
-          v(long ? 0.94 : 0.91, 2.51, 0.81),
-          v(0.83, arch.axle - 0.2, lipZ - 0.07)
-        ]
-      return [
-        v(1.0, rearFoot, tracked || long ? 0.74 : 0.64),
-        v(1.1, lipY, lipZ),
-        v(1.02, rearEdge + 0.1, long ? 1 : 0.89),
-        v(0.88, arch.axle, lipZ - 0.1)
-      ]
+function deck(kit: StockParts, f: Frame, near: boolean) {
+  const scaleX = f.carry.elements[0]
+  const half = (y: number) => coverHalf(y, scaleX)
+  const slats: Pair[] = [[tail + 0.032, 0]]
+  // A single folded surface, as on Standard. Separate vertical slat edges
+  // alias to black stripes from the chase camera.
+  if (near)
+    for (let i = 0; i < 40; i++) {
+      const y = tail + 0.057 + i * 0.048
+      slats.push([y - 0.009, 0], [y, 0.00018], [y + 0.009, 0])
+    }
+  slats.push([back - 0.004, 0])
+  kit.rings(
+    near ? 'CyberTonneau' : satin,
+    slats.map(([y, h]) => [
+      [half(y), y, roof(y) + h - 0.009],
+      [-half(y), y, roof(y) + h - 0.009],
+      [-half(y), y, roof(y) - 0.022],
+      [half(y), y, roof(y) - 0.022],
+    ]),
+    0
+  )
+  for (const s of [-1, 1]) {
+    if (!near || !(f.six || f.tracks)) continue
+    // Low tie-down channels outside the solar cassette. The arctic truck
+    // has raised grab rails, the tandem has four recessed rack cleats.
+    function rail(a: number, b: number, lift: number, w: number, h: number, role: string) {
+      kit.rings(
+        role,
+        [a, b].map(y => {
+          const x = half(y) + 0.013 / scaleX,
+            z = roof(y) + lift
+          return [
+            [s * (x - w), y, z],
+            [s * (x + w), y, z],
+            [s * (x + w), y, z + h * 0.64],
+            [s * (x + w * 0.7), y, z + h],
+            [s * (x - w), y, z + h],
+          ]
+        }),
+        0
+      )
+    }
+    rail(tail + 0.081, back - 0.052, -0.006, 0.012 / scaleX, 0.014, dark)
+    if (f.tracks) rail(tail + 0.135, back - 0.113, 0.051, 0.01, 0.032, satin)
+    for (const y of [tail + 0.171, back - 0.149]) {
+      rail(y - 0.034, y + 0.034, 0.002, 0.012 / scaleX, f.six ? 0.017 : 0.06, trim)
+      if (f.six) rail(y - 0.047, y + 0.047, 0.018, 0.011 / scaleX, 0.01, satin)
     }
   }
 }
 
-/** Cut the cabin and glazing in the original sheet-metal frame. Fit the
- * arches, bumpers and sill against the carried truck, where their return,
- * clearance and stamping depths are specified in metres. */
-export function buildCyberVariantHull(config: number, hardware: readonly T.Group[]): T.Group[] {
-  const shape = variantShape(config)
-  const { width, height, length, shift, bells } = shape
-  const six = config === CYBER_CONFIG.leviathan
-  const carry = (solid: Solid) =>
-    six ? transform(solid, (p) => new T.Vector3(p.x * width, p.y * length + shift, p.z * height)) : solid
-  const local = (solid: Solid) =>
-    six ? transform(solid, (p) => new T.Vector3(p.x / width, (p.y - shift) / length, p.z / height)) : solid
-  const { hull, rough, cabin } = stockCyberEnvelope()
-  const wells = shape.clearances(0).map(local),
-    guards = shape.clearances(0.03).map(local)
-  // The authored cabin already clears the stock wells before it is carried.
-  // On the long chassis those original wheel tubs extend beyond the new cuts.
-  if (six) guards.push(...stockTubGuards())
-  // Finish the near apertures, hood and vault in the same local frame as the
-  // shared hardware. Carry the finished faces and the corresponding hardware
-  // by the same affine map on Leviathan.
-  const body = (surface: Solid, detail: boolean) => carry(steelShell(surface, cabin, wells, detail, guards, bells))
-  const carryHardware = six ? LEVIATHAN_CARRY : undefined
-  const trim = cladding(carry(hull), 0, shape)
-  const middle = distant([body(rough, false), ...cladding(carry(rough), 1, shape)], hardware, 1, carryHardware)
-  const localArches = shape.arches.map(({ axle, points }) => ({
-    axle: (axle - shift) / length,
-    points: points.map(([y, z]): Pair => [(y - shift) / length, z / height])
-  }))
-  const far = distant(
-    farFoldedShell(localArches, bells, farFolds(localArches, shape)).map(carry),
-    hardware,
-    2,
-    carryHardware
-  )
-  return [solidGroup('LOD0_Steel', [body(hull, true)]), solidGroup('LOD0_Cladding', trim), middle, far]
+/** Keep the well silhouettes and the folded roof far away. The panes and
+ * the cover become opaque so the whole truck can share one draw. */
+function distant(f: Frame) {
+  const p = new StockParts()
+  const railWidth = CANTRAIL_WIDTH / f.carry.elements[0]
+  const outline: Pair[] = [
+    [tail, belt(tail)],
+    [2.56, belt(2.56)],
+    [nose, roof(nose)],
+    [nose - 0.02, 0.65],
+    ...f.arch[0].slice().reverse(),
+    ...f.arch[1].slice().reverse(),
+    [tail + 0.042, 0.6],
+  ]
+  if (!f.six && !f.tracks) {
+    const rows = bajaOutline(f.arch).map(([y, h]) => {
+      const x = sideGlassX(y, h)
+      return [[-1, y, belt(y)], [-x, y, h], [x, y, h], [1, y, belt(y)]] as Point[]
+    })
+    rows.unshift([[-1, tail, belt(tail)], [-1, tail, 0.694], [1, tail, 0.694], [1, tail, belt(tail)]])
+    rows.push([[-0.67, nose, roof(nose)], [-0.67, nose, 0.65], [0.67, nose, 0.65], [0.67, nose, roof(nose)]])
+    p.rings(steel, rows, 0)
+    p.rings(trim, [f.arch[1].at(-1)![0], f.arch[0][0][0]].map(y => [
+      [-BAJA_ROCKER_X, y, bajaRocker(y)], [-1.19, y, 0.392],
+      [1.19, y, 0.392], [BAJA_ROCKER_X, y, bajaRocker(y)],
+    ]), 0)
+  } else {
+    sheet(
+      p,
+      steel,
+      outline.map(([y, z]) => [-0.99, y, z]),
+      [1.98, 0, 0]
+    )
+  }
+  for (const s of [-1, 1]) {
+    sheet(
+      p,
+      steel,
+      [tail, peak, cowl, 2.56].map(y => [s * outer(y), y, roof(y)]),
+      [-s * railWidth, 0, 0]
+    )
+    sheet(
+      p,
+      satin,
+      [
+        [back, 1.354],
+        [back, 1.553],
+        [peak, 1.732],
+        [1.986, 1.21],
+      ].map(([y, z]) => [s * (sideGlassX(y, z) + 0.004), y, z]),
+      [-s * 0.012, 0, 0]
+    )
+  }
+  for (const [a, b] of [
+    [tail, peak],
+    [peak, cowl],
+    [cowl, 2.56],
+  ]) {
+    sheet(
+      p,
+      a === cowl ? steel : satin,
+      [
+        [1, a],
+        [-1, a],
+        [-1, b],
+        [1, b],
+      ].map(([s, y]) => [s * (outer(y) - railWidth), y, roof(y) - 0.002]),
+      [0, 0, -0.018]
+    )
+  }
+  p.box('CyberHeadLamp', [1.98, 0.03, 0.042], [0, nose - 0.013, roof(nose) - 0.025], 0, [0, 0, 0], 0)
+  // Closed triangular lenses keep all three stop regions visible at distance.
+  function lens(role: string, x: number, width: number, low: number, high: number) {
+    p.rings(role, [x - width / 2, x + width / 2].map(u => [
+      [u, tail - 0.003, low], [u, tail - 0.003, high], [u, tail + 0.019, (low + high) / 2],
+    ]), 0)
+  }
+  lens('CyberRunningLamp', 0, 1.662, 1.304, 1.326)
+  lens('CyberTailLamp', 0, 0.41, 1.268, 1.298)
+  for (const s of [-1, 1]) lens('CyberTailLamp', s * 0.92, 0.14, 1.25, 1.335)
+  p.box(trim, [1.91, 0.153, 0.196], [0, nose - 0.088, 0.558], 0, [0, 0, 0], 0)
+  if (f.tracks || f.six) {
+    p.box(trim, [1.98, 0.232, 0.213], [0, tail + 0.121, 0.559], 0, [0, 0, 0], 0)
+  } else {
+    p.rings(trim, [-f.lip, -1, 1, f.lip].map(x => {
+      const tuck = Math.abs(x) > 1 ? 0.218 : 0.01
+      return [
+        [x, tail + tuck, 0.7], [x, tail + tuck, 0.502], [x, tail + tuck + 0.103, 0.394],
+        [x, f.arch[1][0][0] - 0.012, 0.4], [x, f.arch[1][0][0] - 0.012, 0.697],
+      ]
+    }), 0)
+  }
+  return part('LOD2', p)
+}
+
+export function buildCyberVariantHull(config: number, needShared: boolean) {
+  const f = frame(config)
+  const panels = new StockParts(true),
+    kit = new StockParts(true)
+  const glass = new StockParts(),
+    front = new StockParts(),
+    rear = new StockParts()
+  const mid = new StockParts()
+  greenhouse(panels, kit, glass, true, joints, f.carry.elements[0])
+  fascia(panels, kit, front, rear, true, f.tracks, f.six)
+  wings(panels, kit, f, true)
+  deck(kit, f, true)
+  fitCyberCabin(config, kit)
+  greenhouse(mid, mid, mid, false, joints, f.carry.elements[0])
+  fascia(mid, mid, mid, mid, false, f.tracks, f.six)
+  wings(mid, mid, f, false)
+  deck(mid, f, false)
+
+  const skin = part('LOD0_Steel', panels),
+    armour = part('LOD0_Cladding', kit)
+  shadeReturns(skin)
+  shadeReturns(armour)
+  const body = new T.Group()
+  body.name = f.six ? 'cyber-leviathan' : f.tracks ? 'cyber-tracks' : 'cyber-baja'
+  for (const node of [skin, armour, part('LOD1', mid), distant(f)]) {
+    node.applyMatrix4(f.carry)
+    body.add(node)
+  }
+  const shared = needShared ? [part('Shared_Window', glass), part('Shared_FrontLight', front), part('Shared_RearLight', rear)] : []
+  return { body, shared }
 }
