@@ -177,8 +177,8 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
-import { castSteps, hasCast, reshapeCastSteps, type CastHandle } from '../creatures/cast'
-import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext } from '../creatures/worldFauna'
+import { castSteps, hasCast, isCastLoadedForWorld, loadCastForWorld, matchesAlpineFauna, prefetchCastForWorld, reshapeCastSteps, type CastHandle } from '../creatures/cast'
+import type { WorldFaunaContext } from '../creatures/worldFauna'
 import { headlightAnimals } from '../creatures/worldFauna/coatLight'
 
 interface SlowSystem { slowSteps(): Iterator<unknown> }
@@ -545,6 +545,16 @@ export class ProceduralTerrain implements Terrain {
   private fireRefresh?: LateJob
   /** `changed`: where a reshape moved the ground (null: another world). Animals whose own country is as they planned it live on (#542). */
   private refreshFauna(changed: GroundTiles | null = null): void {
+    const data = this.data
+    if (hasCast(data) && !isCastLoadedForWorld(data)) {
+      void loadCastForWorld(data).then(() => {
+        if (this.disposed || this.data !== data) return
+        const apply = () => { if (!this.disposed && this.data === data) this.refreshFauna(changed) }
+        if (this.game.quality) this.game.quality.preparePostChange('Loading wildlife', apply)
+        else apply()
+      })
+      return
+    }
     this.fireRefresh?.drop()
     // A stroke whose rebuild is still on its way to them, or half way through them, has moved ground of theirs too.
     if (changed && this.owed !== undefined) changed = this.owed && changed.add(this.owed)
@@ -611,7 +621,7 @@ export class ProceduralTerrain implements Terrain {
     const reserved = this.faunaReserved = [...chimeObstacles(world, 'steer'), ...singerClearings(world)]
     const free = (x: number, z: number, r: number) => reserved.every(p => (x - p.x) ** 2 + (z - p.z) ** 2 >= (r + p.radius) ** 2)
     const woods = forestOccupancy(world)
-    const shapedAlpine = data.made && ALPINE_FAUNA_RECIPE.matches(world)
+    const shapedAlpine = data.made && matchesAlpineFauna(world)
     const original = shapedAlpine ? this.outcroppings?.original : undefined
     let originalSolids: SceneryOccupancy | undefined
     if (shapedAlpine) {
@@ -1126,6 +1136,7 @@ export class ProceduralTerrain implements Terrain {
     }
     recordInitialTerrainGeneration(this.lastGenerateMs, ready ? 'worker' : 'main')
     this.sampler = new HeightSampler(this.data)
+    prefetchCastForWorld(this.data)
     if (this.data.riftTraffic) void import('../riftTraffic/colony').catch(() => {})
     ObsidianFlora.prefetch(this.data)
     takeSkySettings()
@@ -1567,6 +1578,7 @@ export class ProceduralTerrain implements Terrain {
     // the cloud on that path. WebGPU can plan the cast during the dive.
     if (game.backend !== 'webgpu' && boot?.cover) yield boot.cover
     // After the trees and the rocks: the animals plan their routes round both.
+    if (hasCast(this.data) && !isCastLoadedForWorld(this.data)) yield loadCastForWorld(this.data)
     yield* this.faunaSteps()
     yield
     this.marsPebbles = game.add(new MarsPebbles(game.scene, this.sampler, game.camera, this.look, () => this.clip?.field ?? null), 'Mars pebbles')
@@ -2899,6 +2911,7 @@ export class ProceduralTerrain implements Terrain {
     // The next camera callback would otherwise run the old animals against the new ground.
     if (!reshaping && this.spreadsSlowWork && this.fauna) this.dropFauna()
     if (this.faunaSampler) this.faunaSampler.data = this.data
+    prefetchCastForWorld(this.data)
     if (!reshaping || !this.starBlooms) {
       this.starBlooms?.dispose()
       this.starBlooms = null
@@ -3231,6 +3244,7 @@ export class ProceduralTerrain implements Terrain {
     else this.glacialFlora.rebuild()
     this.fireRefresh?.drop()
     if (pause && !watched) yield
+    if (hasCast(this.data) && !isCastLoadedForWorld(this.data)) yield loadCastForWorld(this.data)
     if (covered()) yield* this.underCover(this.faunaSteps())
     else if (crossing) drain(this.faunaSteps())
     else if (watched) { yield* this.faunaSteps(changed); yield }

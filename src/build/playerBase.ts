@@ -200,12 +200,12 @@ function seabedDomePrimitives(): ArchPrimitive[] {
  * by inside one (vehicles/buoyancy.ts canLeaveAirPocket). main.ts supplies it; this module stays
  * free of the vehicles.
  */
-let seabedVisitors: () => readonly string[] = () => []
-export function setSeabedVisitors(source: () => readonly string[]): void { seabedVisitors = source }
+import { getSeabedVisitors, setSeabedVisitors } from './seabedVisitors'
+export { setSeabedVisitors } from './seabedVisitors'
 
 /** The seabed dome's card line: what it is and who can get in. */
 export function seabedBlurb(): string {
-  const names = seabedVisitors()
+  const names = getSeabedVisitors()
   const who = names.length === 0 ? 'Only vehicles that sink or dive can visit.'
     : names.length === 1 ? `Only the ${names[0]} can visit: it sinks or dives.`
     : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} can visit: they sink or dive.`

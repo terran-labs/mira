@@ -683,6 +683,20 @@ export class Omega extends Vehicle {
   /** Rear tow-hitch receiver under the rear bumper: auto-attached when towing another vehicle (issue 475, synced to omega-*.glb v4). */
   override towHitchLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, -0.34, this.craft.rear + 0.04) }
 
+  override get awaitsCoveredBody(): boolean { return true }
+
+  override drawCoveredPlayerWarm(_parked: boolean, draw: () => void, drawShowroom: (inner: () => void) => void): void {
+    this.drawCoveredRunningGear(() => drawShowroom(draw))
+  }
+
+  override drawCoveredBotNear(draw: () => void, drawShowroom: (inner: () => void) => void): void {
+    this.drawCoveredRunningGear(() => drawShowroom(draw))
+  }
+
+  override drawCoveredBotDistant(draw: () => void): void {
+    this.drawCoveredRunningGear(draw)
+  }
+
   /**
    * Draw with every roof panel in place, the driver showing and every build's running gear
    * out, for a covered warm-up: after it, taking the roof off or changing build compiles nothing.

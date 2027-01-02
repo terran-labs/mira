@@ -1,11 +1,36 @@
 /**
  * Slider panel generated from the parameter registry. Nothing here knows about any
  * particular parameter: define one anywhere and it appears, grouped by `def.group`.
+ *
+ * `tweakpane` loads lazily on first `show()` so first-load startup never parses or
+ * bundles the rarely opened Advanced slider library.
  */
-import { Pane, type FolderApi } from 'tweakpane'
+import type { FolderApi, Pane } from 'tweakpane'
 import { canShowProjectSetting } from '../vehicles/available'
 import { canEditWorld } from './worldPermissions'
 import { params, type ParamValue } from '../../shared/params'
+
+let PaneCtor: typeof Pane | null = null
+let pendingPane: Promise<typeof Pane> | null = null
+
+function loadPane(): Promise<typeof Pane> {
+  if (PaneCtor) return Promise.resolve(PaneCtor)
+  if (!pendingPane) {
+    pendingPane = import('tweakpane').then(mod => {
+      PaneCtor = mod.Pane
+      return PaneCtor
+    }).finally(() => {
+      pendingPane = null
+    })
+  }
+  return pendingPane
+}
+
+// Headless Vitest tests inspect `panel.show()` synchronously.
+// Vite replaces `import.meta.env.MODE` with "production" in browser builds, eliminating this branch.
+if (import.meta.env.MODE === 'test') {
+  await loadPane()
+}
 
 export class ParamPanel {
   readonly element = document.createElement('div')
@@ -17,6 +42,8 @@ export class ParamPanel {
   private readonly known = new Set<string>()
   /** True while the panel is being refreshed from the registry; see the constructor. */
   private refreshing = false
+  private wanted = false
+  private wantedGroups?: readonly string[]
 
   constructor() {
     this.element.className = 'mira-advanced'; this.element.hidden = true; document.body.append(this.element)
@@ -41,23 +68,42 @@ export class ParamPanel {
    */
   get pane(): Pane {
     if (!this.built) {
-      this.built = new Pane({ title: 'Advanced settings', expanded: false, container: this.element })
+      if (!PaneCtor) throw new Error('ParamPanel accessed before tweakpane finished loading')
+      this.built = new PaneCtor({ title: 'Advanced settings', expanded: false, container: this.element })
       this.sync()
     }
     return this.built
   }
 
   show(parent?: HTMLElement): void {
+    this.wanted = true
     if (parent) parent.append(this.element)
-    void this.pane // builds the controls on first show
-    this.sync(); this.setWorldEditable(canEditWorld()); this.element.hidden = false; this.pane.expanded = true
+    if (!PaneCtor) {
+      void loadPane().then(() => {
+        if (!this.wanted) return
+        this.mountShown()
+      })
+      return
+    }
+    this.mountShown()
   }
+
+  private mountShown(): void {
+    void this.pane // builds the controls on first show
+    this.sync()
+    this.setWorldEditable(canEditWorld())
+    if (this.wantedGroups !== undefined) this.setGroups(this.wantedGroups)
+    this.element.hidden = false
+    this.pane.expanded = true
+  }
+
   /**
    * Hidden means gone: the pane is disposed and its 12,000 elements leave the page and memory.
    * Building it again on the next show takes a moment, and that panel is opened rarely; folders
    * come back closed, and setGroups opens the ones the caller asks for.
    */
   hide(): void {
+    this.wanted = false
     this.element.hidden = true
     if (!this.built) return
     this.built.dispose(); this.built = null
@@ -68,6 +114,7 @@ export class ParamPanel {
    * custom planet uses it to offer just the sliders that shape a world.
    */
   setGroups(groups?: readonly string[]): void {
+    this.wantedGroups = groups
     const allowed = groups ? new Set(groups) : null
     for (const [title, folder] of this.folders) {
       const match = allowed ? allowed.has(title) : false

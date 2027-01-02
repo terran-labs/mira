@@ -505,6 +505,20 @@ export class Cyber extends Vehicle {
     return !!(await this.mounting?.ready) && !this.disposed
   }
 
+  override get awaitsCoveredBody(): boolean { return true }
+
+  override drawCoveredPlayerWarm(_parked: boolean, draw: () => void, drawShowroom: (inner: () => void) => void): void {
+    this.drawCoveredParts(() => drawShowroom(draw))
+  }
+
+  override drawCoveredBotNear(draw: () => void, drawShowroom: (inner: () => void) => void): void {
+    drawShowroom(() => this.drawCoveredParts(draw))
+  }
+
+  override drawCoveredMinimal(draw: () => void): void {
+    this.drawCoveredParts(draw)
+  }
+
   /** Expose hidden mechanisms (thruster plumes, solar tonneau) for covered shader warm-up. */
   drawCoveredParts(draw: () => void): void {
     if (this.skin?.drawCoveredParts) this.skin.drawCoveredParts(draw)

@@ -20,7 +20,7 @@ import type { Game } from '../../../core/Game'
 import { emptyInput } from '../../../core/Input'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, RAPIER, createWorld, groups, initPhysics } from '../../../core/physics'
 import { detailDistances } from '../../../vehicles/skins/mergeStatic'
-import { VEHICLE_KINDS, createVehicle, type VehicleKind } from '../../../vehicles'
+import { VEHICLE_KINDS, createVehicle, ensureVehicleLoaded, type VehicleKind } from '../../../vehicles'
 import { Cyber } from '../../../vehicles/cyber/Cyber'
 import { lampPoseFor } from '../../../vehicles/effects/lamps'
 import { vehicleConfigs } from '../../../vehicles/configs'
@@ -114,6 +114,7 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
     async build(design, ctx): Promise<LabModel> {
       ctx.status(`Loading ${name}…`)
       await initPhysics()
+      await ensureVehicleLoaded(kind)
       const world = createWorld(9.81)
       world.createCollider(RAPIER.ColliderDesc.cuboid(200, 1, 200).setTranslation(0, -1, 0).setFriction(1).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
       // The vehicle measures detail distance from game.camera; the lab moves this stand-in.

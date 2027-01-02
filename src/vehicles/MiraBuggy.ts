@@ -929,6 +929,20 @@ export class MiraBuggy extends Vehicle {
   precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
   precompileFirstMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
 
+  override get awaitsCoveredBody(): boolean { return true }
+
+  override drawCoveredPlayerWarm(parked: boolean, draw: () => void): void {
+    this.drawCoveredMotorSparks(() => this.drawCoveredWings(parked, () => this.drawCoveredParts(draw)))
+  }
+
+  override drawCoveredBotNear(draw: () => void, drawShowroom: (inner: () => void) => void): void {
+    drawShowroom(() => this.drawCoveredStandIn(() => this.drawCoveredMotorSparks(draw)))
+  }
+
+  override drawCoveredMinimal(draw: () => void): void {
+    this.drawCoveredMotorSparks(draw)
+  }
+
   drawCoveredMotorSparks(draw: () => void): void {
     if (this.skin?.drawCoveredMotorSparks) this.skin.drawCoveredMotorSparks(draw)
     else draw()

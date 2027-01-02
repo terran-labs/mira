@@ -35,7 +35,8 @@ import { cssGlassLine, glassShaderSelected, liquidEligible, liquidSelected, rest
 import { glassStyle } from './ui/inspector/params'
 import { params, worldNameSeed, worldSeed } from '../shared/params'
 import { buildModeEnabled, worldSpaceBases } from '../shared/previewParams'
-import { BuildMode, buildWorkLight } from './build/BuildMode'
+import { buildWorkLight } from './build/buildParams'
+import { LazyBuildMode } from './build/lazyBuildMode'
 import { STAND, WAY_CELL, WAY_REACH, WayOut, climbOf } from './build/wayOut'
 import { buildKey, landFor, landInPlay } from './build/landStore'
 import { pathsFor, pathsInPlay } from './build/pathStore'
@@ -98,11 +99,11 @@ import { botIdentity, generateName } from './ui/data/names'
 import { attachGameShell, createLobby } from './ui/Shell'
 import { bootLoading } from './ui/LoadingScreen'
 import { readVehicleChoice, tintFor } from './ui/VehicleChoice'
-import { type VehicleKind, VEHICLE_KINDS, canonicalVehicleKind, createVehicle } from './vehicles'
+import { type VehicleKind, VEHICLE_KINDS, canonicalVehicleKind, createVehicle, ensureVehicleLoaded } from './vehicles'
 import { buggyTemplateSteps } from './vehicles/skins/MiraBuggySkin'
 import { canLeaveAirPocket } from './vehicles/buoyancy'
 import { DRY_POCKETS, pocketSurface } from './world/water/dryPocket'
-import { setSeabedVisitors } from './build/playerBase'
+import { setSeabedVisitors } from './build/seabedVisitors'
 import { PlayerSlot } from './vehicles/PlayerSlot'
 import { capturePlayerSwap, createVehicleSwapper } from './vehicles/swap'
 import { Materialize, worldEntryMaterializeOptions } from './vehicles/effects/Materialize'
@@ -575,6 +576,7 @@ async function main(): Promise<void> {
     const kind = deferredVehicle ? 'buggy' : requested
     const initialConfig = deferredVehicle ? 0 : requestedConfig
     if (kind === 'buggy' || kind === 'buggy-syn3h') await firstWorld.pieces(buggyTemplateSteps())
+    else await ensureVehicleLoaded(kind)
     player = createVehicle(game, terrain, kind, spawn.position, spawn.heading, initialConfig)
     player.isLocal = true
     const tint = { ...tintFor(choice, player.kind), skin: choice.skinColor }
@@ -1310,13 +1312,17 @@ async function main(): Promise<void> {
   shell.canyonArrival = canyonArrival
   // The place it will ask for is looked for beforehand, in pieces, while the cover is still down.
   shell.onSettleWorldArrival = () => {
+    const buildReady = build.load().then(() => {})
     const link = !preparedArrival && linkHold ? sessionNetwork?.settleAsCoverLifts() : undefined
     // A link has already placed the vehicle. A resume has yet to do so. Never consume either here.
     const p = !preparedArrival && !linkHold && saved && sessionResume?.canRestore() ? saved.p : undefined
     const hall = terrain.settleHalls?.(p ? { x: p[0], z: p[2] } : undefined)
-    const placed = link && hall ? Promise.all([link, hall]).then(() => {}) : link ?? hall
+    const tasks: Promise<unknown>[] = [buildReady]
+    if (link) tasks.push(link)
+    if (hall) tasks.push(hall)
+    const placed = Promise.all(tasks).then(() => {})
     if (preparedArrival || !linkStart.geckoVisit) return placed
-    return Promise.resolve(placed).then(() => terrain.prepareGeckoVisit?.())
+    return placed.then(() => terrain.prepareGeckoVisit?.())
   }
   shell.onSettleLandingHour = () => {
     if (landingHour.lift()) settleVisitLight(camera, environment)
@@ -1820,7 +1826,7 @@ async function main(): Promise<void> {
   // An upright screen is narrow, so from twice as far: at 55 m the vehicles beside it filled its width (a Pixel, 28 December 2026).
   const overVehicle = () => { const p = vehicleAt(slot.current); camera.buildCameraAt(p.x, p.y, p.z, 55 * Math.max(1, Math.min(1.8, 1 / game.camera.aspect))) }
   const botsNow = () => [...bots.vehicles.map(vehicleAt), ...[...(sessionNetwork?.remotes.values() ?? [])].filter(r => r.info.bot || isBotId(r.info.id)).map(r => vehicleAt(r.vehicle))]
-  const build = new BuildMode({
+  const build = new LazyBuildMode({
     canvas: game.canvas,
     camera: game.camera,
     heightAt: (x, z) => terrain.heightAt(x, z),

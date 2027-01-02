@@ -5,7 +5,11 @@
  * returns something to update each frame and dispose on world change. The Alpine valley animals
  * (`worldFauna`) are one family. A world mounts every family that matches it, so the sky, the sea
  * and the ground can each be peopled by a module of its own with no shared edits beyond one
- * import and one entry in `CAST` below.
+ * entry in `CAST` below.
+ *
+ * Biome creature families load lazily via dynamic `import()` keyed by world look/biome so first
+ * load never downloads unused wildlife chunks. Covered entry/rebuild awaits `loadCastForWorld`
+ * before mounting so zero meshes or shaders ever build in view.
  *
  * Families draw and animate only. Where each animal is comes from the world seed and the room
  * clock inside the family, the same for every player.
@@ -13,43 +17,24 @@
 import { wrapDelta } from '../../../shared/wrap'
 import { drain, finished, type SliceStep } from '../../core/sliced'
 import { acquireZorbShieldShared, releaseZorbShieldShared } from '../../vehicles/zorb'
+import { alpineRevision } from '../terrain/alpineVersion'
 import { forestOccupancy } from '../terrain/forest'
 import type { TerrainData } from '../terrain/generate'
 import { NotingSampler, pieceTouches, sameValue, type GroundTiles } from '../terrain/groundTiles'
-import { CANON_CAST_FEATURES, isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
-import { ALPINE_BIG_CAST, type createAlpineBig } from './alpineBig'
-import { ARES_CAST } from './aresFauna'
 import { keepInView } from '../terrain/madeGround'
+import { LOOK_DESERT, LOOK_GLACIAL } from '../terrain/settings'
+import { hasAlpineFaunaHabitat, hasGlacialBasin } from '../terrain/worldTraits'
+import { CANON_CAST_FEATURES, isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
+import type { createAlpineBig } from './alpineBig'
 import { Arrival } from './arrival'
-import { BIGFOOT_CAST } from './bigfootAlpine'
-import { DRYLANDS_CAST } from './drylandFauna'
-import { FLAMINGOS } from './drylandFauna/flamingos'
-import { DEW_CARRIERS } from './dewCarriers/desert'
-import { LIZARDS } from './drylandFauna/lizards'
-import { GOLDEN_TROUT } from './goldenTrout'
-import { GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from './glacialFauna'
-import { ICE_FAMILY } from './iceFauna'
-import { homeAhead } from './home'
+import type { GlacialResidentsHandle } from './glacialFauna'
 import type { Keepsakes } from './keepsakes'
 import type { Whereabouts } from './meet'
+import type { MonkFamily } from './monkSeals'
 import type { CreatureGroup } from './plan'
-import { MIRE_CAST } from './mireFauna'
-import { manateeSteps } from './mireFauna/manatees'
-import { MONK_SEALS, type MonkFamily } from './monkSeals'
-import type { SeaFamilyHandle } from './seaFauna/family'
-import type { TropicSeaPlan } from './seaFauna/world'
-import { lilySteps } from './mireFauna/waterLife'
-import { CHIME_CAST } from './obsidianFauna/chimeSite'
-import { FIRE_GLASS_BIRDS } from './obsidianFauna/fireBirds'
-import { TROPIC_SEA_FAMILY } from './seaFauna'
-import { ALPINE_SKY_FAMILY } from './skyFauna/alpineSky'
-import { TROPIC_SHORE_BIRDS } from './tropicBirds'
-import { VOLCANIC_CAST } from './volcanicFauna'
-import { gardenerSteps, type Gardeners } from './waft/garden'
-import { WAFT_HOME } from './waft/plant'
 import { crossesWay, type Way } from './ways'
-import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext, type WorldFaunaHandle } from './worldFauna'
-import { MOUNTAIN_GOATS_CAST, type MountainGoatsHandle } from './worldFauna/goats'
+import type { WorldFaunaContext, WorldFaunaHandle } from './worldFauna'
+import type { MountainGoatsHandle } from './worldFauna/goats'
 
 export interface CastMember {
   update(seconds: number): void
@@ -96,29 +81,178 @@ export interface CastFamily {
   readonly id: string
   matches(data: Pick<TerrainData, 'settings'>): boolean
   /** A family that takes long is made in pieces (#866). Closed early, it takes back what it had made. */
-  create(ctx: WorldFaunaContext): CastMember | Generator<SliceStep, CastMember>
+  create(ctx: WorldFaunaContext, neighbour?: CastMember): CastMember | Generator<SliceStep, CastMember>
   /** The long part of its planning, for a family made again in view: run first, with the context `create` is given next (ahead.ts). */
   ahead?(ctx: WorldFaunaContext): Generator<SliceStep, void>
   /** For a family that can live in sight of the start (arrival.ts): the length or height of its largest animal, metres. */
   readonly arrival?: number
 }
 
-const WAFT = { id: 'waft', matches: MIRE_CAST.matches, create: gardenerSteps, ahead: homeAhead(WAFT_HOME) }
-const MANATEES = { id: 'manatees', matches: MIRE_CAST.matches, create: manateeSteps }
+type BundleKey = 'alpineValley' | 'alpineRest' | 'glacial' | 'volcanic' | 'drylands' | 'mire' | 'tropic' | 'ares'
+type BundleModule = { readonly FAMILIES: Readonly<Record<string, CastFamily>> }
 
-/** Every family, in mount order. A new family adds its import above and one entry here. The ice animals come after the Yeti
+const BUNDLE_LOADERS: Readonly<Record<BundleKey, () => Promise<BundleModule>>> = {
+  alpineValley: () => import('./bundles/alpineValley'),
+  alpineRest: () => import('./bundles/alpineRest'),
+  glacial: () => import('./bundles/glacial'),
+  volcanic: () => import('./bundles/volcanic'),
+  drylands: () => import('./bundles/drylands'),
+  mire: () => import('./bundles/mire'),
+  tropic: () => import('./bundles/tropic'),
+  ares: () => import('./bundles/ares'),
+}
+
+const loadedBundles = new Set<BundleKey>()
+const pendingBundles = new Map<BundleKey, Promise<void>>()
+const resolvedFamilies = new Map<string, CastFamily>()
+const familyBundle = new Map<string, BundleKey>()
+
+function loadBundle(key: BundleKey): Promise<void> {
+  if (loadedBundles.has(key)) return Promise.resolve()
+  let pending = pendingBundles.get(key)
+  if (!pending) {
+    pending = BUNDLE_LOADERS[key]().then(mod => {
+      for (const [id, family] of Object.entries(mod.FAMILIES)) resolvedFamilies.set(id, family)
+      loadedBundles.add(key)
+    }).finally(() => {
+      pendingBundles.delete(key)
+    })
+    pendingBundles.set(key, pending)
+  }
+  return pending
+}
+
+/** Shared lightweight Alpine valley fauna predicate (also used by ProceduralTerrain reshape without importing worldFauna). */
+export function matchesAlpineFauna(data: Pick<TerrainData, 'settings'>): boolean {
+  return isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:alpine-valley-fauna')
+    && (hasAlpineFaunaHabitat(data) || (hasGlacialBasin(data) && alpineRevision(data.settings) >= 2))
+}
+
+const matchesMire = (data: Pick<TerrainData, 'settings'>): boolean =>
+  isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:mire-cast')
+
+const matchesTropicSea = (data: Pick<TerrainData, 'settings'>): boolean =>
+  isFeaturePermitted(resolveBiomeContext({ settings: data.settings, seaKind: 1, seaFrozen: false }), 'fauna:tropic-sea')
+
+const matchesDrylandsLight = (data: Pick<TerrainData, 'settings'>): boolean =>
+  isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:drylands-cast')
+
+function lazyFamily(
+  id: string,
+  bundle: BundleKey,
+  matches: (data: Pick<TerrainData, 'settings'>) => boolean,
+  options?: { arrival?: number; hasAhead?: boolean },
+): CastFamily {
+  familyBundle.set(id, bundle)
+  const family: CastFamily = {
+    id,
+    matches: data => {
+      const real = resolvedFamilies.get(id)
+      return real ? real.matches(data) : matches(data)
+    },
+    create(ctx, neighbour) {
+      const real = resolvedFamilies.get(id)
+      if (!real) throw new Error(`[cast] ${id} created before biome bundle '${bundle}' finished loading`)
+      return real.create(ctx, neighbour)
+    },
+    ...(options?.arrival !== undefined ? { arrival: options.arrival } : {}),
+    ...(options?.hasAhead ? {
+      *ahead(ctx: WorldFaunaContext): Generator<SliceStep, void> {
+        const real = resolvedFamilies.get(id)
+        if (!real) throw new Error(`[cast] ${id}.ahead called before biome bundle '${bundle}' finished loading`)
+        if (real.ahead) yield* real.ahead(ctx)
+      },
+    } : {}),
+  }
+  return family
+}
+
+/** Every family, in mount order. A new family adds its bundle entry and one descriptor here. The ice animals come after the Yeti
  * and the bears, whose homes they keep off. */
 export const CAST: readonly CastFamily[] = [
-  ALPINE_FAUNA_RECIPE, MOUNTAIN_GOATS_CAST, GLACIAL_RESIDENTS_RECIPE, ICE_FAMILY, VOLCANIC_CAST, DRYLANDS_CAST, LIZARDS, FLAMINGOS, MIRE_CAST,
-  DEW_CARRIERS, CHIME_CAST, FIRE_GLASS_BIRDS,
-  WAFT,
-  MANATEES,
-  { id: 'mire-water-life', matches: MIRE_CAST.matches, create: lilySteps },
-  TROPIC_SEA_FAMILY, MONK_SEALS, TROPIC_SHORE_BIRDS,
-  ALPINE_SKY_FAMILY,
-  ALPINE_BIG_CAST, BIGFOOT_CAST, GOLDEN_TROUT,
-  ARES_CAST,
+  lazyFamily('alpine-valley-fauna', 'alpineValley', matchesAlpineFauna, { hasAhead: true }),
+  lazyFamily('alpine-goats', 'alpineValley', matchesAlpineFauna),
+  lazyFamily('glacial-residents', 'glacial',
+    data => isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:glacial-residents') && data.settings.look === LOOK_GLACIAL,
+    { hasAhead: true }),
+  lazyFamily('glacial-ice', 'glacial',
+    data => isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:glacial-ice')),
+  lazyFamily('volcanic-cast', 'volcanic',
+    ({ settings }) => isFeaturePermitted(resolveBiomeContext({ settings }), 'fauna:volcanic-cast'),
+    { arrival: 1.7, hasAhead: true }),
+  lazyFamily('drylands-cast', 'drylands', matchesDrylandsLight, { arrival: 0.9, hasAhead: true }),
+  lazyFamily('desert-lizards', 'drylands', data => data.settings.look === LOOK_DESERT && matchesDrylandsLight(data)),
+  lazyFamily('desert-flamingos', 'drylands',
+    data => isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:desert-flamingos')),
+  lazyFamily('mire-cast', 'mire', matchesMire, { arrival: 1.3, hasAhead: true }),
+  lazyFamily('dew-carriers', 'drylands',
+    data => isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:dew-carriers')),
+  lazyFamily('chime', 'volcanic',
+    data => isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:chime')),
+  lazyFamily('fire-glass-birds', 'volcanic',
+    data => isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:fire-glass-birds')),
+  lazyFamily('waft', 'mire', matchesMire, { hasAhead: true }),
+  lazyFamily('manatees', 'mire', matchesMire),
+  lazyFamily('mire-water-life', 'mire', matchesMire),
+  lazyFamily('tropic-sea', 'tropic', matchesTropicSea),
+  lazyFamily('monk-seals', 'tropic', matchesTropicSea),
+  lazyFamily('tropic-shore-birds', 'tropic', matchesTropicSea),
+  lazyFamily('alpine-sky', 'alpineValley',
+    data => hasAlpineFaunaHabitat(data) || (hasGlacialBasin(data) && alpineRevision(data.settings) >= 2)),
+  lazyFamily('alpine-elk', 'alpineRest',
+    ({ settings }) => isFeaturePermitted(resolveBiomeContext({ settings }), 'fauna:alpine-elk')),
+  lazyFamily('alpine-bigfoot', 'alpineRest', hasAlpineFaunaHabitat),
+  lazyFamily('golden-trout', 'alpineRest', data => hasAlpineFaunaHabitat(data) && alpineRevision(data.settings) >= 2),
+  lazyFamily('ares-cast', 'ares', data => data.settings.look === 9),
 ]
+
+const CAST_BY_ID = new Map(CAST.map(family => [family.id, family]))
+
+function bundlesNeededFor(families: readonly CastFamily[]): BundleKey[] {
+  const needed = new Set<BundleKey>()
+  for (let i = 0; i < families.length; i++) {
+    const family = families[i]
+    // Custom mock families passed by tests are not lazy proxies and need no bundle load.
+    if (CAST_BY_ID.get(family.id) !== family) continue
+    const bundle = familyBundle.get(family.id)
+    if (bundle && !loadedBundles.has(bundle)) needed.add(bundle)
+  }
+  return [...needed]
+}
+
+/** True when every creature bundle needed for `data` is already loaded in memory. */
+export function isCastLoadedForWorld(data: Pick<TerrainData, 'settings'>, cast: readonly CastFamily[] = CAST): boolean {
+  const suited = cast.filter(family => familyPermitted(family, data))
+  return bundlesNeededFor(suited).length === 0
+}
+
+/** Load only the biome creature bundle(s) matching `data`. Safe to call multiple times in parallel. */
+export async function loadCastForWorld(data: Pick<TerrainData, 'settings'>, cast: readonly CastFamily[] = CAST): Promise<void> {
+  const suited = cast.filter(family => familyPermitted(family, data))
+  const bundles = bundlesNeededFor(suited)
+  if (bundles.length) await Promise.all(bundles.map(loadBundle))
+}
+
+/** Non-blocking prefetch of the biome creature bundle(s) matching `data`. */
+export function prefetchCastForWorld(data: Pick<TerrainData, 'settings'>, cast: readonly CastFamily[] = CAST): void {
+  const suited = cast.filter(family => familyPermitted(family, data))
+  for (const bundle of bundlesNeededFor(suited)) void loadBundle(bundle).catch(() => {})
+}
+
+/** Preload every biome creature bundle (used by headless tests and SolarForge). */
+export async function loadAllCastFamilies(): Promise<void> {
+  await Promise.all((Object.keys(BUNDLE_LOADERS) as BundleKey[]).map(loadBundle))
+}
+
+// Headless Vitest tests invoke `createCast` and `drain(faunaSteps())` synchronously.
+// Vite statically replaces `import.meta.env.MODE` with "production" in browser builds, so this
+// branch is completely dead-code-eliminated from production chunks.
+if (import.meta.env.MODE === 'test') {
+  await loadAllCastFamilies()
+} else if (typeof location !== 'undefined' && /\/(?:lab|forge)(?:\.html|\/|$)/.test(location.pathname)) {
+  // SolarForge animal stands load families on demand without awaiting `loadCastForWorld`.
+  void loadAllCastFamilies().catch(() => {})
+}
 
 export interface CastHandle extends Omit<CastMember, 'round'> {
   /** The mounted families' ids, in mount order, for tools and tests. */
@@ -206,10 +340,10 @@ function walkingGrounds(groups: CreatureGroup[]): NonNullable<WorldFaunaContext[
 /** The world as one family is given it: each keeps off the whole walking ground, detours too, of those mounted before it. */
 function besideTheValley(world: WorldFaunaContext, family: CastFamily, alpine: WorldFaunaHandle | undefined, elk: CastHandle['elk'], seals?: MonkFamily): WorldFaunaContext {
   // The birds keep this context for their next beach search, even when stays returns true.
-  if (family === TROPIC_SHORE_BIRDS && seals) return reserve(world, seals.clear)
-  if (family !== ALPINE_BIG_CAST && family !== BIGFOOT_CAST) return world
+  if (family.id === 'tropic-shore-birds' && seals) return reserve(world, seals.clear)
+  if (family.id !== 'alpine-elk' && family.id !== 'alpine-bigfoot') return world
   const taken = alpine ? [...alpine.creatures.groups, ...alpine.smallCreatures.groups] : []
-  if (elk && family === BIGFOOT_CAST) taken.push(...elk.valley.plan.groups)
+  if (elk && family.id === 'alpine-bigfoot') taken.push(...elk.valley.plan.groups)
   const { data, asMade, unbuilt } = world
   return {
     ...world, beside: walkingGrounds(taken), clear: besideValley(world, taken),
@@ -233,6 +367,8 @@ export function createCast(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
 /** `createCast`, a piece at a time (#866). Closed early, it takes back the families it had mounted. */
 export function* castSteps(ctx: WorldFaunaContext, cast: readonly CastFamily[] = CAST, keep?: Keepsakes): Generator<SliceStep, CastHandle | undefined> {
   const suited = cast.filter(family => familyPermitted(family, ctx.data))
+  const bundles = bundlesNeededFor(suited)
+  if (bundles.length) yield Promise.all(bundles.map(loadBundle))
   return yield* mount(ctx, suited, keep, new Map(), new Map(), () => false)
 }
 
@@ -256,13 +392,13 @@ export function* reshapeCastSteps(old: CastHandle, ctx: WorldFaunaContext, asked
   // Two halves planned on two worlds: which ground has changed since is not one question any more.
   const spared = old.halfway ? () => false : asked
   const moved = new Set<Living>(), ground = noted(ctx), looked = new Map<CastFamily, GroundTiles>(), world = { ...ctx, arrival: old.arrival }
-  const seals = old.living.find(one => one.family === MONK_SEALS)?.member as MonkFamily | undefined
+  const seals = old.living.find(one => one.family.id === 'monk-seals')?.member as MonkFamily | undefined
   // All of them are asked: each may keep the world it is shown. One that planned again to answer read other ground than before, and
   // what the rest ask for between two pieces of that is not on its list.
   ground?.settle()
   for (const one of old.living) {
     const { family, member } = one, here = () => !!one.asked && spared(one.asked)
-    const current = family === ICE_FAMILY && old.glacial ? besideResidents(world, old.glacial) : world
+    const current = family.id === 'glacial-ice' && old.glacial ? besideResidents(world, old.glacial) : world
     // Asked inside the job: what one that answers at once asks of the ground is noted like the rest.
     const answer = function* () { return yield* finished(member.stays?.(besideTheValley(current, family, old.alpine, old.elk, seals), here, spared)) }
     const { made: stays, asked: now } = ground ? yield* ground.during(answer, true) : { made: yield* answer(), asked: undefined }
@@ -284,8 +420,8 @@ export function* reshapeCastSteps(old: CastHandle, ctx: WorldFaunaContext, asked
   // Every animal's shield is drawn with one material, which goes with the last of them. Hold it while there may be none.
   acquireZorbShieldShared()
   const goes = (one: Living) => again && !one.member.reseat
-  const replaceReef = old.living.some(one => one.family === TROPIC_SEA_FAMILY && goes(one))
-  for (const one of old.living) (goes(one) || (replaceReef && one.family === MONK_SEALS) ? leaving : here).set(one.family, one)
+  const replaceReef = old.living.some(one => one.family.id === 'tropic-sea' && goes(one))
+  for (const one of old.living) (goes(one) || (replaceReef && one.family.id === 'monk-seals') ? leaving : here).set(one.family, one)
   const suited = old.living.map(one => one.family)
   try {
     const making = mount(ctx, suited, keep, here, looked, one => moved.has(one), again ? undefined : old.arrival.taken, { old, leaving })
@@ -323,22 +459,22 @@ function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Kee
     const i = shown?.indexOf(gone) ?? -1
     if (i >= 0) shown!.splice(i, 1, ...(next ? [next] : []))
   }
-  const mounted = new Map<CastFamily, Living>(), away = new Set<Living>(), ground = noted(ctx), first = ground?.ask()
+  const mounted = new Map<CastFamily, Living>(), mountedById = new Map<string, Living>(), away = new Set<Living>(), ground = noted(ctx), first = ground?.ask()
   // As if nothing were built: a piece in the first view counts once it stands in somebody's way (ways.ts), and for that family alone.
   const arrival = ctx.arrival ?? new Arrival(ctx.data, ctx.sampler, (ctx.unbuilt ?? ctx).clear, ctx.plants)
   arrival.taken ??= taken
   let world: WorldFaunaContext = { ...ctx, arrival }
   let alpine: WorldFaunaHandle | undefined, elk: CastHandle['elk'], glacial: GlacialResidentsHandle | undefined, whole = false
   const habitatOf = (family: CastFamily) =>
-    besideTheValley(world, family, alpine, elk, mounted.get(MONK_SEALS)?.member as MonkFamily | undefined)
+    besideTheValley(world, family, alpine, elk, mountedById.get('monk-seals')?.member as MonkFamily | undefined)
   const made = (family: CastFamily, habitat: WorldFaunaContext) => {
     // The tortoises chose their bank first. The glass flock must not land on their walk.
-    if (family === FIRE_GLASS_BIRDS) return FIRE_GLASS_BIRDS.create(habitat, mounted.get(VOLCANIC_CAST)?.member)
-    if (family === MANATEES) return manateeSteps(habitat, mounted.get(WAFT)?.member as Gardeners | undefined)
-    if (family === MONK_SEALS) return MONK_SEALS.create(habitat, mounted.get(TROPIC_SEA_FAMILY)?.member as SeaFamilyHandle<TropicSeaPlan> | undefined)
+    if (family.id === 'fire-glass-birds') return family.create(habitat, mountedById.get('volcanic-cast')?.member)
+    if (family.id === 'manatees') return family.create(habitat, mountedById.get('waft')?.member)
+    if (family.id === 'monk-seals') return family.create(habitat, mountedById.get('tropic-sea')?.member)
     return family.create(habitat)
   }
-  const turn = (family: CastFamily) => family === GLACIAL_RESIDENTS_RECIPE ? 1e9 : family.arrival ?? 0
+  const turn = (family: CastFamily) => family.id === 'glacial-residents' ? 1e9 : family.arrival ?? 0
   try {
     for (const family of suited.slice().sort((a, b) => turn(b) - turn(a))) {
       // Those who live on walk about between two steps. What they ask of the ground is on nobody's list.
@@ -363,7 +499,9 @@ function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Kee
           }
           if (gone) {
             if (reshape) reshape.old.halfway = true
-            const seals = family === TROPIC_SEA_FAMILY && reshape?.leaving.get(MONK_SEALS)
+            const seals = family.id === 'tropic-sea'
+              ? [...reshape!.leaving.values()].find(entry => entry.family.id === 'monk-seals')
+              : undefined
             if (seals && !away.has(seals)) { away.add(seals); seals.member.dispose() }
             if (!away.has(gone)) { away.add(gone); gone.member.dispose() }
           }
@@ -379,9 +517,10 @@ function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Kee
           }
         }
         mounted.set(family, one)
-        if (family === ALPINE_BIG_CAST) elk = one.member as CastHandle['elk']
-        if (family === ALPINE_FAUNA_RECIPE) alpine = one.member as WorldFaunaHandle
-        if (family === GLACIAL_RESIDENTS_RECIPE) world = besideResidents(world, glacial = one.member as GlacialResidentsHandle)
+        mountedById.set(family.id, one)
+        if (family.id === 'alpine-elk') elk = one.member as CastHandle['elk']
+        if (family.id === 'alpine-valley-fauna') alpine = one.member as WorldFaunaHandle
+        if (family.id === 'glacial-residents') world = besideResidents(world, glacial = one.member as GlacialResidentsHandle)
       } catch (error) {
         console.error(`[cast] ${family.id} failed to mount`, error)
         one?.member.dispose()
@@ -398,14 +537,14 @@ function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Kee
   if (!living.length) return undefined
   keepWays(living, ctx.data)
   // The next reshape puts others in the place of some of them, so each is looked up when it is asked for.
-  const member = <T>(family: CastFamily) => living.find(one => one.family === family)?.member as T | undefined
+  const member = <T>(id: string) => living.find(one => one.family.id === id)?.member as T | undefined
   return {
     ids, arrival, living,
-    get alpine() { return member<WorldFaunaHandle>(ALPINE_FAUNA_RECIPE) },
-    get elk() { return member<NonNullable<CastHandle['elk']>>(ALPINE_BIG_CAST) },
-    get glacial() { return member<GlacialResidentsHandle>(GLACIAL_RESIDENTS_RECIPE) },
-    get goats() { return member<MountainGoatsHandle>(MOUNTAIN_GOATS_CAST) },
-    get forest() { return member<NonNullable<CastHandle['forest']>>(BIGFOOT_CAST) },
+    get alpine() { return member<WorldFaunaHandle>('alpine-valley-fauna') },
+    get elk() { return member<NonNullable<CastHandle['elk']>>('alpine-elk') },
+    get glacial() { return member<GlacialResidentsHandle>('glacial-residents') },
+    get goats() { return member<MountainGoatsHandle>('alpine-goats') },
+    get forest() { return member<NonNullable<CastHandle['forest']>>('alpine-bigfoot') },
     update(seconds) { for (let i = 0; i < living.length; i++) living[i].member.update(seconds) },
     dispose() { for (let i = living.length - 1; i >= 0; i--) living[i].member.dispose() },
     whereabouts(animal, t) {

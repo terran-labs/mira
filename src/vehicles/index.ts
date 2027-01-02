@@ -2,24 +2,22 @@
  * Seam: vehicle construction. Networking calls this for remote players too, so a vehicle
  * must not assume it is the local player's.
  * Owner: vehicle work.
+ *
+ * Non-default vehicles (Jet, Hovercraft, Tank, Cyber, Omega, Rey) load lazily via dynamic
+ * `import()` on demand while the default Mira Buggy stays instant for first load and lobby.
+ * Callers awaiting a non-default kind call `ensureVehicleLoaded(kind)` under cover/transition
+ * before constructing it so zero shaders ever build in view and zero GLBs fetch in the lobby.
  */
 import type * as THREE from 'three/webgpu'
 import { longFrames } from '../core/longFrames'
 import type { Game } from '../core/Game'
 import type { Terrain } from '../world/Terrain'
-import { Hovercraft } from './Hovercraft'
-import { Jet } from './Jet'
-import { Tank } from './Tank'
 import { isVehicleAvailable } from './available'
 export { TANK_AVAILABLE, isVehicleAvailable, isVehicleSelectable } from './available'
 import { MiraBuggySkin } from './skins'
 import { MiraBuggy } from './MiraBuggy'
 import type { Vehicle } from './Vehicle'
 import { resolveVehicleConfig } from './configs'
-import { Cyber, cyberBuildFor } from './cyber/Cyber'
-import { CyberSkin } from './cyber/CyberSkin'
-import { Omega } from './omega/Omega'
-import { Rey } from './rey/Rey'
 
 /**
  * 'buggy' and 'buggy-syn3h' are the Mira buggy, the default. 'buggy-classic' was the Mars
@@ -48,6 +46,136 @@ export const VEHICLE_KINDS: readonly { kind: VehicleKind; name: string }[] = [
 
 /** Models load over HTTP, so only in a browser. Headless tests keep the primitive visuals. */
 const hasDom = typeof document !== 'undefined'
+
+type LazyVehicleKind = 'jet' | 'hovercraft' | 'tank' | 'cyber' | 'omega' | 'rey'
+type VehicleBuilder = (
+  game: Game,
+  terrain: Terrain,
+  position: THREE.Vector3,
+  heading: number,
+  config: number,
+  skins: boolean,
+) => Vehicle
+
+export interface ReyTransferHelpers {
+  readonly canTransfer: typeof import('./rey/omegaTransfer').canTransfer
+  readonly OmegaTransfer: typeof import('./rey/omegaTransfer').OmegaTransfer
+  readonly ParkedOmega: typeof import('./rey/omegaTransfer').ParkedOmega
+  readonly vehicleSpace: typeof import('./rey/vehicleSpace').vehicleSpace
+}
+
+const loadedBuilders = new Map<LazyVehicleKind, VehicleBuilder>()
+const pendingBuilders = new Map<LazyVehicleKind, Promise<void>>()
+let reyTransferHelpers: ReyTransferHelpers | null = null
+let pendingReyTransfer: Promise<void> | null = null
+
+function loadReyTransfer(): Promise<void> {
+  if (reyTransferHelpers) return Promise.resolve()
+  if (!pendingReyTransfer) {
+    pendingReyTransfer = Promise.all([
+      import('./rey/omegaTransfer'),
+      import('./rey/vehicleSpace'),
+    ]).then(([transfer, space]) => {
+      reyTransferHelpers = {
+        canTransfer: transfer.canTransfer,
+        OmegaTransfer: transfer.OmegaTransfer,
+        ParkedOmega: transfer.ParkedOmega,
+        vehicleSpace: space.vehicleSpace,
+      }
+    }).finally(() => {
+      pendingReyTransfer = null
+    })
+  }
+  return pendingReyTransfer
+}
+
+/** Synchronous access to Rey <-> Omega boarding helpers once either Rey or Omega is loaded. */
+export function getReyTransferHelpers(): ReyTransferHelpers | null {
+  return reyTransferHelpers
+}
+
+const VEHICLE_LOADERS: Readonly<Record<LazyVehicleKind, () => Promise<VehicleBuilder>>> = {
+  jet: async () => {
+    const { Jet } = await import('./Jet')
+    return (game, terrain, position, heading) => new Jet(game, terrain, position, heading)
+  },
+  hovercraft: async () => {
+    const { Hovercraft } = await import('./Hovercraft')
+    return (game, terrain, position, heading) => new Hovercraft(game, terrain, position, heading)
+  },
+  tank: async () => {
+    const { Tank } = await import('./Tank')
+    return (game, terrain, position, heading) => new Tank(game, terrain, position, heading)
+  },
+  cyber: async () => {
+    const [{ Cyber, cyberBuildFor }, { CyberSkin }] = await Promise.all([
+      import('./cyber/Cyber'),
+      import('./cyber/CyberSkin'),
+    ])
+    return (game, terrain, position, heading, config, skins) => {
+      const build = cyberBuildFor(config)
+      return new Cyber(game, terrain, position, heading, skins ? () => new CyberSkin(build.wheels, build.shape, build.config) : undefined, build.config)
+    }
+  },
+  omega: async () => {
+    const [{ Omega }] = await Promise.all([import('./omega/Omega'), loadReyTransfer()])
+    return (game, terrain, position, heading, config) => new Omega(game, terrain, position, heading, config)
+  },
+  rey: async () => {
+    const [{ Rey }] = await Promise.all([import('./rey/Rey'), loadReyTransfer()])
+    return (game, terrain, position, heading) => new Rey(game, terrain, position, heading)
+  },
+}
+
+function lazyKindFor(kind: VehicleKind): LazyVehicleKind | null {
+  const built = kind === 'cyber' || kind === 'omega' || kind === 'rey' ? kind : canonicalVehicleKind(kind)
+  if (built === 'buggy' || built === 'buggy-syn3h' || built === 'buggy-classic') return null
+  if (built === 'tank' && !isVehicleAvailable('tank')) return null
+  return built
+}
+
+/** True when `kind` can be constructed synchronously by `createVehicle`. Buggy is always ready. */
+export function isVehicleLoaded(kind: VehicleKind): boolean {
+  const lazy = lazyKindFor(kind)
+  return lazy === null || loadedBuilders.has(lazy)
+}
+
+/** Load the chunk for `kind` on demand (no-op for default buggy or already-loaded kinds). */
+export function ensureVehicleLoaded(kind: VehicleKind): Promise<void> {
+  const lazy = lazyKindFor(kind)
+  if (lazy === null || loadedBuilders.has(lazy)) return Promise.resolve()
+  let pending = pendingBuilders.get(lazy)
+  if (!pending) {
+    pending = VEHICLE_LOADERS[lazy]().then(builder => {
+      loadedBuilders.set(lazy, builder)
+    }).finally(() => {
+      pendingBuilders.delete(lazy)
+    })
+    pendingBuilders.set(lazy, pending)
+  }
+  return pending
+}
+
+/** Load multiple vehicle kinds concurrently. */
+export async function ensureVehiclesLoaded(kinds: readonly VehicleKind[]): Promise<void> {
+  const needed = new Set<VehicleKind>()
+  for (let i = 0; i < kinds.length; i++) if (!isVehicleLoaded(kinds[i])) needed.add(kinds[i])
+  if (needed.size) await Promise.all([...needed].map(ensureVehicleLoaded))
+}
+
+/** Preload all vehicle constructors (used in headless tests and lab pages). */
+export async function loadAllVehicles(): Promise<void> {
+  await Promise.all((Object.keys(VEHICLE_LOADERS) as LazyVehicleKind[]).map(ensureVehicleLoaded))
+}
+
+// Headless Vitest tests construct every vehicle kind synchronously.
+// Vite statically replaces `import.meta.env.MODE` with "production" in browser builds, so this
+// branch is completely dead-code-eliminated from production chunks.
+if (import.meta.env.MODE === 'test') {
+  await loadAllVehicles()
+} else if (typeof location !== 'undefined' && /\/(?:lab|forge|vehicle-lab)(?:\.html|\/|$)/.test(location.pathname)) {
+  void loadAllVehicles().catch(() => {})
+}
 
 /**
  * The kind `createVehicle` really builds for a requested kind. The Mars Explorer buggy was
@@ -83,33 +211,16 @@ function buildVehicle(game: Game, terrain: Terrain, kind: VehicleKind, position:
   const spanStart = longFrames.start()
   try {
     longFrames.event('vehicle.create')
-    switch (kind) {
-      case 'jet':
-        return new Jet(game, terrain, position, heading)
-      // The Mars Explorer tank, while it is offered (src/vehicles/available.ts); a hidden tank
-      // is built as the buggy below, whoever asked for it.
-      case 'tank':
-        if (isVehicleAvailable(kind)) return new Tank(game, terrain, position, heading)
-        return new MiraBuggy(game, terrain, position, heading, 'buggy', skins ? () => new MiraBuggySkin() : undefined)
-      case 'hovercraft':
-        return new Hovercraft(game, terrain, position, heading)
-      // Built whenever it is asked for by name. Whether a player or a remote announcement may
-      // ask is decided before this (canonicalVehicleKind, the picker), from vehicles.newTrucks.
-      case 'cyber': {
-        const build = cyberBuildFor(config)
-        return new Cyber(game, terrain, position, heading, skins ? () => new CyberSkin(build.wheels, build.shape, build.config) : undefined, build.config)
-      }
-      case 'omega':
-        return new Omega(game, terrain, position, heading, config)
-      case 'rey':
-        return new Rey(game, terrain, position, heading)
-      // 'buggy-classic' and anything unknown land here too: see `canonicalVehicleKind`.
-      case 'buggy':
-      case 'buggy-syn3h':
-      default:
-        return new MiraBuggy(game, terrain, position, heading, kind === 'buggy-syn3h' ? kind : 'buggy',
-          skins ? () => new MiraBuggySkin() : undefined)
+    const lazy = lazyKindFor(kind)
+    if (lazy !== null) {
+      const builder = loadedBuilders.get(lazy)
+      if (builder) return builder(game, terrain, position, heading, config, skins)
+      // Safety net if a synchronous caller bypassed ensureVehicleLoaded: kick off load and fall back to buggy.
+      void ensureVehicleLoaded(lazy).catch(() => {})
+      console.warn(`[vehicles] '${lazy}' requested before its lazy chunk finished loading; falling back to buggy`)
     }
+    return new MiraBuggy(game, terrain, position, heading, kind === 'buggy-syn3h' ? kind : 'buggy',
+      skins ? () => new MiraBuggySkin() : undefined)
   } finally {
     longFrames.end('vehicle.create', spanStart)
   }

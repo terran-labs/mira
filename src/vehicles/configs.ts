@@ -66,3 +66,20 @@ export function sanitizeInGameConfig(kind: string, raw: unknown): number {
   if (REGISTRY.has(kind as VehicleKind)) return resolveVehicleConfig(kind as VehicleKind, id)
   return LAB_ONLY_IDS[kind]?.includes(id) ? 0 : id
 }
+
+// Pre-register Cyber and Omega configurations so pickers and storage resolution work before
+// those lazy vehicle chunks are downloaded. Their own modules still call registerVehicleConfigs
+// with the exact same metadata when loaded.
+registerVehicleConfigs('cyber', [
+  { id: 0, name: 'Standard', about: 'Fastest top speed and sharpest turning: oversized all-terrain tyres, 4WS, and cold-gas thrusters.' },
+  { id: 1, name: 'Behemoth', about: 'Deeply-lugged oversized off-road tyres on long-travel suspension: slightly lower top speed, built to climb anything.' },
+  { id: 2, name: 'Tracks', labOnly: true, about: 'Articulated industrial rubber-track pods with 4-track steering, Q or E crab walk, and steep wall climbing.' },
+  { id: 3, name: 'Leviathan', about: 'Stretched six-wheel mega-chassis with tandem rear steering, wider turning circle, heavy torque, and deployable solar canopy.' },
+])
+
+registerVehicleConfigs('omega', [
+  { id: 0, name: 'Standard', about: 'Fastest top speed and sharpest turning: four driven, four steered wheels on road tyres.' },
+  { id: 1, name: 'Behemoth', about: 'Lifted on oversized knobbly tyres: slightly lower top speed than Standard, built to conquer rough terrain.' },
+  { id: 2, name: 'Tracks', labOnly: true, about: 'Four industrial rubber track pods with +/-15 deg 4-track steering, crab walk, and wall-climbing traction.' },
+  { id: 3, name: 'Leviathan', about: 'A third axle under a longer bay: six driven wheels, tandem rear steering, wider turning circle, and all-terrain power.' },
+])

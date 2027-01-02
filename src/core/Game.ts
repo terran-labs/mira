@@ -2086,6 +2086,8 @@ export class Game {
       }
     }
     progress('Preparing visible surfaces')
+    await this.postChain?.ensurePostNodes?.()
+    signal.throwIfAborted()
     await frame()
     signal.throwIfAborted()
     const batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
@@ -2293,6 +2295,8 @@ export class Game {
       if ((this.renderer as unknown as GuardedRenderer)._isDeviceLost) throw new Error('GPU device lost during entry')
       if (performance.now() >= deadline()) throw new Error('Entry warm-up timed out')
     }
+    await this.postChain?.ensurePostNodes?.()
+    check()
     const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     let sliceStart = performance.now()
     let confirmSliceStart = sliceStart
@@ -2979,6 +2983,7 @@ export class Game {
     drawCoveredVehicle?(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): boolean
     withoutGlass?<T>(draw: () => T): T
     warmCovered?(warm: CoveredWarm, preset: AdjacentRenderPreset): Promise<void>
+    ensurePostNodes?(preset?: AdjacentRenderPreset): Promise<void>
     coveredVariantKey?(preset: AdjacentRenderPreset): string | undefined
     hasRenderPreset?(preset: AdjacentRenderPreset): boolean
     needsLiveBuild?(shedOverride?: number): boolean

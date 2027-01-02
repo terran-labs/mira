@@ -589,8 +589,24 @@ export abstract class Vehicle implements System {
   get mountsUnseen(): boolean { return false }
   /** True once the body the player should see is mounted. Vehicles built whole are always ready. */
   get bodyReady(): boolean { return true }
+  /** True when covered warm-up should wait for `waitForCoveredBody()` before drawing. */
+  get awaitsCoveredBody(): boolean { return false }
   /** Settles when the body has mounted, or will not: false when the stand-in stays. Never rejects. */
   waitForCoveredBody(): Promise<boolean> { return Promise.resolve(true) }
+  /** Draw hidden mechanisms during covered local-player vehicle warm-up. */
+  drawCoveredPlayerWarm(parked: boolean, draw: () => void, drawShowroom: (inner: () => void) => void): void {
+    void parked; void drawShowroom; draw()
+  }
+  /** Draw during covered bot near warm-up (inside showroom pass). */
+  drawCoveredBotNear(draw: () => void, drawShowroom: (inner: () => void) => void): void {
+    drawShowroom(draw)
+  }
+  /** Draw during covered bot distant warm-up. */
+  drawCoveredBotDistant(draw: () => void): void { draw() }
+  /** Draw extra covered Minimal-level effects (motor sparks, sub, attachments). */
+  drawCoveredMinimal(draw: () => void): void { draw() }
+  /** Draw submarine mode under entry cover (Hovercraft only). */
+  drawEntrySubmarine?(draw: (root: THREE.Object3D) => void): void
 
   /**
    * True while a change to this vehicle's meshes would be seen: it is in the scene, the world is

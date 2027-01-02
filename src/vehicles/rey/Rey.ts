@@ -511,6 +511,10 @@ export class Rey extends Vehicle {
     this.shieldVisual.setTint(this.energyHex)
   }
 
+  override drawCoveredPlayerWarm(_parked: boolean, draw: () => void, drawShowroom: (inner: () => void) => void): void {
+    this.drawCoveredParts(() => drawShowroom(draw))
+  }
+
   /** Reveal hidden hoverboard and Dune shield meshes during covered boot warm-up (zero mid-play GPU builds). */
   drawCoveredParts(draw: () => void): void {
     const prevBoard = this.hoverboard.object.visible

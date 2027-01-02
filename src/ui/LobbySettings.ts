@@ -31,8 +31,8 @@ import { ACCORDION_ARROW } from './accordionArrow'
 import { params, type LobbySettingsGroup } from '../../shared/params'
 import type { QualitySource } from '../core/quality'
 import { createFrozenResourceResolver } from '../core/frozenResources'
-import { Inspector } from './inspector/Inspector'
-import { describe, type PropertyDef } from './inspector/model'
+import { LazyInspector } from './inspector/lazyInspector'
+import type { PropertyDef } from './inspector/model'
 import type { SpotlightResult } from './galaxy/LobbySpotlight'
 import { PerformancePanel } from './PerformancePanel'
 import { playWithMe } from '../bots/play/PlayDirector'
@@ -178,13 +178,14 @@ export class LobbySettings {
   readonly search = document.createElement('button')
   /** Holds the panel and its tooltip; attached to the page only while open. */
   private readonly host = document.createElement('div')
-  private readonly inspector: Inspector
+  private readonly inspector: LazyInspector
   private readonly performance: PerformancePanel
   private readonly abort = new AbortController()
   // The game inspector stays mounted in the lobby. Park its Me > Glass group
   // while Settings owns those controls, then restore the same live rows.
   private gameGlass?: { group: HTMLElement; slot: Comment }
   private shown = false
+  private openingQuery: string | null = null
   private closing?: Animation
   private readonly nameInput = document.createElement('input')
   private roomCard?: HTMLElement
@@ -282,7 +283,7 @@ export class LobbySettings {
     this.host.className = 'lobby-settings-host'
     // One section open at a time, and the card scrolls inside: on a short screen Graphics alone
     // may be taller than the card, and must not close itself to fit.
-    this.inspector = new Inspector(this.host, { summary: () => '', vehicles: () => ({ options: [], current: '' }), onVehicle() {}, sections: [], percent: isVolume, oneOpen: () => true, deferBuild: true })
+    this.inspector = new LazyInspector(this.host, { summary: () => '', vehicles: () => ({ options: [], current: '' }), onVehicle() {}, sections: [], percent: isVolume, oneOpen: () => true, deferBuild: true })
     const panel = this.inspector.element
     // One card, one glass surface: the class is on the card and on nothing inside it.
     panel.classList.add('lobby-settings', 'liquid-glass'); panel.id = 'lobby-settings'; panel.tabIndex = -1
@@ -515,9 +516,13 @@ export class LobbySettings {
       const label = row.querySelector('.wi-label')?.textContent?.trim() || def?.label
       const detail = row.closest('[data-section]')?.querySelector('h3')?.textContent?.trim() || 'Settings'
       if (label && def && !def.hidden) add(row, id, label, detail,
-        `${def.group} ${def.lobbyGroup ?? ''} ${describe(def as PropertyDef)}`)
+        `${def.group} ${def.lobbyGroup ?? ''} ${this.inspector.describeDef(def as PropertyDef)}`)
     }
     return settings
+  }
+
+  preloadInspector(): Promise<void> {
+    return this.inspector.load().then(() => {})
   }
 
   syncSearchControls(): void {
@@ -583,6 +588,21 @@ export class LobbySettings {
 
   open(query = ''): void {
     if (this.shown) return
+    if (!this.inspector.loaded) {
+      this.openingQuery = query
+      void this.inspector.load().then(() => {
+        if (this.abort.signal.aborted || this.openingQuery === null || this.shown) return
+        const q = this.openingQuery
+        this.openingQuery = null
+        this.openLoaded(q)
+      })
+      return
+    }
+    this.openLoaded(query)
+  }
+
+  private openLoaded(query = ''): void {
+    if (this.shown) return
     this.closeMenu()
     this.shown = true; this.closing?.cancel(); this.closing = undefined
     this.options.cue?.(); this.options.opening?.()
@@ -615,6 +635,7 @@ export class LobbySettings {
 
   /** `returnFocus` false: something else is taking over (a sheet or modal opening) and owns focus. */
   close(returnFocus = true, immediate = false): void {
+    this.openingQuery = null
     if (!this.shown) return
     this.shown = false
     this.closing?.cancel(); this.closing = undefined

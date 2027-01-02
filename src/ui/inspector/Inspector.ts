@@ -24,6 +24,7 @@ import { isMergedWorld, recipeIdForLook } from '../../../shared/recipes'
 import { applyPreset, matchPreset, presetsFor } from '../../../shared/presets'
 import { canEditWorld, resetRefusal, resetWorld } from '../worldPermissions'
 import { buildTree, migrateOpenCards, CARD_ORDER, INVERTED_SWITCH_IDS, RETIRED_CARDS, describe, shownDef, shownValue, storedValue, switchDisplayState, exportDefs, exportSection, exportWorld, fraction, limits, parseWorld, pasteSummary, show, type GroupNode, type PropertyDef, type SectionNode } from './model'
+export { describe } from './model'
 import './params'
 import { createDayPause, dayToPosition, fillDayLengthRow, showDay } from './dayLength'
 import { effectiveDayLength } from '../../world/sky/dayCycle'
@@ -288,6 +289,10 @@ export interface InspectorOptions {
   startClosed?: boolean
   /** Defer building cards until rebuild(), open = true, or an explicit query while shown. */
   deferBuild?: boolean
+  /** Reuse an existing `.world-inspector` skeleton created by `LazyInspector`. */
+  hostElement?: HTMLElement
+  /** Reuse the parked placeholder comment created by `LazyInspector`. */
+  hostPlaceholder?: Comment
 }
 export type InspectorSearchAction = SearchAction
 /** One row's reset, as the inspector keeps it. */
@@ -418,7 +423,7 @@ const PHONE_MOTION: KeyframeAnimationOptions = { duration: 220, easing: 'cubic-b
 const easeOut = (t: number): number => 1 - (1 - t) ** 3
 
 export class Inspector {
-  readonly element = document.createElement('aside')
+  readonly element: HTMLElement
   private tree: SectionNode[] = []
   private known = 0
   private selected = ''
@@ -450,7 +455,7 @@ export class Inspector {
    * because the shell's :has() rules walk hidden elements too. Its rows, resets and listeners
    * stay as they are, so opening it again puts back exactly what was there.
    */
-  private readonly placeholder = document.createComment('world inspector, closed')
+  private readonly placeholder: Comment
   /**
    * The shell, when this is the world inspector (the lobby's settings card sits in its own host).
    * It carries .has-inspector while the panel is not hidden, so CSS reads one class instead of
@@ -503,14 +508,18 @@ export class Inspector {
   }
 
   constructor(parent: HTMLElement, private readonly options: InspectorOptions) {
-    this.element.className = 'world-inspector'; this.element.setAttribute('aria-label', 'World inspector')
-    this.element.innerHTML = `<div class="wi-top wi-glass"><input class="wi-search" type="search" placeholder="Find" aria-label="Find actions, places and settings" autocomplete="off" spellcheck="false">
+    this.element = options.hostElement ?? document.createElement('aside')
+    this.placeholder = options.hostPlaceholder ?? document.createComment('world inspector, closed')
+    if (!options.hostElement) {
+      this.element.className = 'world-inspector'; this.element.setAttribute('aria-label', 'World inspector')
+      this.element.innerHTML = `<div class="wi-top wi-glass"><input class="wi-search" type="search" placeholder="Find" aria-label="Find actions, places and settings" autocomplete="off" spellcheck="false">
       </div>
       <div class="wi-cards"></div>
       <div class="wi-detail wi-glass" hidden></div>
       <div class="wi-sheet wi-glass" hidden><strong></strong><textarea spellcheck="false" aria-label="World as JSON"></textarea><div class="wi-actions"><button type="button" class="panel-action" data-wi="apply">Paste it in</button><button type="button" class="panel-action" data-wi="close">Close</button></div></div>
       <p class="wi-status" role="status" aria-live="polite"></p>`
-    parent.append(this.element)
+      parent.append(this.element)
+    }
     this.flagged = parent.classList.contains('mira-shell') ? parent : null
     this.flag()
     this.tooltip = this.element.querySelector<HTMLElement>('.wi-detail')!

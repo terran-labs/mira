@@ -67,13 +67,11 @@ import { BLOOM_MIPS, fastBloom } from './FastBloomNode'
 import { glowMarked, markGlow, marksWanted } from './glowMark'
 import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudHdrBackgroundScale, coveredSunGlare, coveredSunKept, coveredSunStep, easedDiscSeen, shaftShadeShareCpu, sierraCloudEdgeRadiance, sunProbeCloudOpen } from './sunGlare'
 import { effectiveAoScale, effectiveCloudScale } from '../../core/captureLimits'
-import { PreparedGTAONode } from './PreparedGTAONode'
 import { PreparedGTVBAONode } from './PreparedGTVBAONode'
 import { flashSwitches } from '../../core/flashSwitches'
 import { BilateralAONode, bilateralAoSample, heatShimmerFactor, setTemporalDitherActive, submergedAoFactor, temporalDitherOffset } from './aoFilter'
 import { contactShadow, type ContactShadowNode } from './ContactShadowNode'
-import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
-import { denoise } from 'three/addons/tsl/display/DenoiseNode.js'
+import { ensureAoNode, ensureGiNodes, getAoNode, getGiNodes } from './ultraNodes'
 import { taau } from './TAAUNode'
 import { CloudBackdrop } from './CloudBackdrop'
 import { CurvedVelocity } from './CurvedVelocity'
@@ -964,6 +962,22 @@ export class PostChain {
     return !(hit && !this.needsCoveredGlass(hit, spec))
   }
 
+  /** Preload Ultra/Cinematic-only post nodes (`SSGINode`, `DenoiseNode`, `PreparedGTAONode`) under cover before graph build. */
+  async ensurePostNodes(preset?: PostGraphPreset): Promise<void> {
+    if (this.disposed) return
+    const vPostOn = preset ? Boolean(postValue(P.postOn, preset)) : P.postOn.value
+    const qualityTier = preset?.tier ?? this.host.quality.postTier ?? 'full'
+    const shed = preset ? (preset.shed ? 1 : 0) : (1 - Math.min(1, Math.max(0, this.host.quality.postBudget ?? 1)))
+    const tier = postTier({ on: vPostOn, tier: qualityTier, shed })
+    if (!drawsEffects(tier)) return
+    const vPostGI = preset ? Number(postValue(P.postGI, preset)) : P.postGI.value
+    const vPostAO = preset ? Number(postValue(P.postAO, preset)) : P.postAO.value
+    const tasks: Promise<unknown>[] = []
+    if (vPostGI > 0 && !getGiNodes()) tasks.push(ensureGiNodes())
+    if (vPostAO > 0 && !(vPostGI > 0) && !flashSwitches.aoGtvbao && !getAoNode()) tasks.push(ensureAoNode())
+    if (tasks.length) await Promise.all(tasks)
+  }
+
   /** Submit one production draw under the target post graph, including on a graph cache hit. */
   async warmCovered(warm: Pick<CoveredWarm, 'draw' | 'yieldFrame'>, preset: PostGraphPreset): Promise<void> {
     if (this.disposed) return
@@ -971,6 +985,8 @@ export class PostChain {
     this.warming = true
     const generation = this.generation
     try {
+      await this.ensurePostNodes(preset)
+      if (this.disposed || this.generation !== generation) return
       await warm.yieldFrame('Preparing post effects')
       if (this.disposed || this.generation !== generation) return
       this.warmPreset = preset
@@ -1559,11 +1575,19 @@ export class PostChain {
     const flareOn = effects && vPostFlare > 0
     const shaftRework = shaftsOn && Number(vPostShaftRework) > 0
     const flareRework = flareOn && Number(vPostShaftRework) > 0
-    const aoOn = effects && vPostAO > 0
+    let aoOn = effects && vPostAO > 0
     const aoGtvbao = aoOn && flashSwitches.aoGtvbao
     const focusScale = Number(vPostUnderwaterFocusScale)
     const focusOn = effects && vPostUnderwaterFocus > 0
-    const giOn = effects && vPostGI > 0
+    let giOn = effects && vPostGI > 0
+    if (giOn && !getGiNodes()) {
+      giOn = false
+      if (!preset) void ensureGiNodes().then(() => { if (!this.disposed) this.host.quality.preparePostChange('Updating indirect light', () => {}) }).catch(() => {})
+    }
+    if (aoOn && !giOn && !aoGtvbao && !getAoNode()) {
+      aoOn = false
+      if (!preset) void ensureAoNode().then(() => { if (!this.disposed) this.host.quality.preparePostChange('Updating ambient occlusion', () => {}) }).catch(() => {})
+    }
     const clouds = this.sun.clouds
     // The governor shedding every effect (tier 'base' on a level whose own tier draws effects) used to
     // take the cloud volume with it: the sky's flat layer came back in one frame, and since flying into a
@@ -2422,8 +2446,9 @@ export class PostChain {
     const normals: N = prePass?.getTextureNode(giOn ? 'normal' : 'output')
     let giFilteredRef: N = null
     if (giOn) {
+      const giNodes = getGiNodes()!
       const sourceDepth: N = prePass!.getTextureNode('depth')
-      giNode = ssgi(prePass!.getTextureNode('output'), sourceDepth, normals, camera as THREE.PerspectiveCamera)
+      giNode = giNodes.ssgi(prePass!.getTextureNode('output'), sourceDepth, normals, camera as THREE.PerspectiveCamera)
       // Fixed sampling and a depth/normal-aware spatial filter work without temporal
       // history. Only visible surfaces contribute; the existing sky/ground fill remains.
       // SSGINode also outputs AO in the same half-res raymarch pass; pack denoised GI (.rgb)
@@ -2441,7 +2466,7 @@ export class PostChain {
         aoNode.covered = () => this.covered
         disposables.push(aoNode)
       }
-      const filter = denoise(giNode.getGINode(), { depth: sourceDepth, normal: normals, camera, quality: 'fast' })
+      const filter = giNodes.denoise(giNode.getGINode(), { depth: sourceDepth, normal: normals, camera, quality: 'fast' })
       const camNear = reference('near', 'float', camera)
       const camFar = reference('far', 'float', camera)
       const aoPacked: N = !aoOn
@@ -2470,9 +2495,10 @@ export class PostChain {
     if (giOn || giStub || aoOn || aoStub || light || contactStubLight) {
       if (aoOn && !giOn) {
         const preDepth = prePass!.getTextureNode('depth')
+        const AoNodeCtor = getAoNode()!.PreparedGTAONode
         aoNode = aoGtvbao
           ? new PreparedGTVBAONode(preDepth, normals, camera)
-          : new PreparedGTAONode(preDepth, normals, camera)
+          : new AoNodeCtor(preDepth, normals, camera)
         aoNode.resolutionScale = aoScale
         if (!aoGtvbao) aoNode.samples.value = 8
         aoNode.useTemporalFiltering = !!temporalNode

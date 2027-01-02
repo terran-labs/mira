@@ -10,7 +10,11 @@ import { clipmapSpacing, terrainClipmap } from '../../shared/previewParams'
 import { effectiveFrameCapHz, FRAME_CAP_CHOICES, frameCap, frameCapHz, presetFor, QUALITY, renderResolution, RENDER_RESOLUTION, topRatio, type QualitySource, type QualityState } from '../core/quality'
 import type { PerformanceSnapshot, PerformanceSource } from '../core/performance'
 import type { Inspector } from './inspector/Inspector'
-import { SETTINGS_TITLE, type PropertyDef } from './inspector/model'
+import type { LazyInspector } from './inspector/lazyInspector'
+import type { PropertyDef } from './inspector/model'
+
+type InspectorHost = Inspector | LazyInspector
+const SETTINGS_TITLE = 'Settings'
 import { createSwitch, type Switch } from './inspector/switch'
 import { resetButton, type ResetButton } from './resetControl'
 import { recordBlankFrames } from '../core/blankFrames'
@@ -152,7 +156,7 @@ export class PerformancePanel {
   private syncingHiddenDiagnostics = false
   private blankCount: HTMLElement | null = null
 
-  constructor(parent: HTMLElement, private readonly openRail: () => void, quality?: QualitySource, private readonly inspector?: Inspector, noticeStack?: HTMLElement, private readonly profiler?: FrameProfiler) {
+  constructor(parent: HTMLElement, private readonly openRail: () => void, quality?: QualitySource, private readonly inspector?: InspectorHost, noticeStack?: HTMLElement, private readonly profiler?: FrameProfiler) {
     const signal = this.abort.signal
     this.element.className = 'performance-card'
     this.element.innerHTML = `<div class="performance-hero">

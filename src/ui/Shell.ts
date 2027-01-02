@@ -94,11 +94,12 @@ import { isBelow, offsetTo, toGo, whereWord } from '../world/guide/worldIndex'
 import { inEditable, isSearchShortcut } from './searchShortcut'
 import type { PublicSearchResult } from './galaxy/publicSearch'
 import { CARD_CLOSE, trackFocusModality } from './cardClose'
-import { ColorPaletteModal } from './ColorPaletteModal'
+import type { ColorPaletteModal } from './ColorPaletteModal'
 import { PauseGestureTracker, attachPauseGestures } from './pauseGesture'
 import { PauseOrbitController, attachPauseOrbit } from './pauseOrbit'
 import { installTooltips } from './tooltip'
-import { Inspector, type ExtraCardOptions } from './inspector/Inspector'
+import type { ExtraCardOptions } from './inspector/Inspector'
+import { LazyInspector } from './inspector/lazyInspector'
 import { buggyForwardHeld, FocusHud, omegaRideDriveTelemetry } from './inspector/FocusHud'
 import { bindSwitch, switchWord } from './inspector/switch'
 import { RaceHud, type RaceRole } from './RaceHud'
@@ -134,8 +135,9 @@ import { markedText } from './playerMarks'
 import { canEditWorld, canManageBots, hostControls, resetRefusal, resetWorld } from './worldPermissions'
 import type { ParamPanel } from './ParamPanel'
 import { MatchHud, type MatchState } from './MatchHud'
-import { aboutHtml, fillUpdates, githubReleasesHtml, showAboutTab, updatesSheetHtml, type AboutTab } from './updates/about'
-import { mountWelcome, WELCOME_WIDTH, type Welcome } from './welcome/welcome'
+import type { AboutTab } from './updates/about'
+import type { Welcome } from './welcome/welcome'
+const WELCOME_WIDTH = 780
 import { KEEP_WIDTH, mountKeep, starField, type KeepView } from './keep/keep'
 import { mountMobileNudge, type MobileNudgeView } from './keep/mobileNudge'
 import { isMobilePwaPlatform, pwaInstall } from './pwa/install'
@@ -488,7 +490,7 @@ export class Shell implements System {
   /** Slider groups the advanced panel is limited to, when it was opened from the custom planet. */
   private advancedGroups?: readonly string[]
   private worldDirty = true
-  private readonly inspector: Inspector
+  private readonly inspector: LazyInspector
   private readonly focusHud: FocusHud
   private readonly forwardHold: HTMLElement
   private readonly launchPlate: HTMLElement
@@ -645,7 +647,7 @@ export class Shell implements System {
       </div>
       <div class="galaxy-ui" hidden><div class="galaxy-labels" role="group" aria-label="Worlds. Drag to look around; choose a world to go there."></div><nav class="lobby-links galaxy-links" aria-label="Lobby"${LOBBY_LINKS ? '' : ' hidden'}>${LOBBY_LINKS}</nav></div>
     </section>
-    <dialog class="in-play-about" tabindex="-1" aria-label="Welcome to Mira"><header><button type="button" class="about-back card-close" aria-label="Close" data-tip="Close">${CARD_CLOSE}</button></header><div class="in-play-about-body">${aboutHtml()}</div></dialog>
+    <dialog class="in-play-about" tabindex="-1" aria-label="Welcome to Mira"><header><button type="button" class="about-back card-close" aria-label="Close" data-tip="Close">${CARD_CLOSE}</button></header><div class="in-play-about-body"><div class="about-pane" data-about-pane="about"></div><div class="about-pane" data-about-pane="updates" hidden></div></div></dialog>
     <aside class="shell-hud" hidden><div class="shell-speed"><strong>0</strong><span>MPH</span></div><div class="hud-scoreboard"></div></aside>
     <small class="buggy-forward-hold" role="status" hidden>Forward throttle held</small>
     <div class="launch-plate" role="status" data-phase="0"><b>LAUNCH</b><span>ARMED</span></div>
@@ -782,7 +784,7 @@ export class Shell implements System {
     setNativeGameState(false, 'none')
     this.releaseCursor()
     // The world inspector and the display for when the cursor is captured (inspector/).
-    this.inspector = new Inspector(this.element, {
+    this.inspector = new LazyInspector(this.element, {
       summary: id => this.inspectorSummary(id),
       // Vehicles are chosen in play only (the lobby offers planets). One design each.
       vehicles: () => {
@@ -1075,8 +1077,8 @@ export class Shell implements System {
     // (While the view eases to bring the name into view, Galaxy.frameName, the edges are where
     // it will land, so the sheet holds still.)
     const following = () => !!this.galaxy && this.galaxy.liftShown !== (this.galaxy.markLift > 0 ? 1 : 0)
-    // The Welcome guide's content (src/ui/welcome): mounted on first open, its images loading on each.
-    this.aboutSheet = new LobbySheet(this.element, { name: 'about', title: 'Welcome to Mira', width: WELCOME_WIDTH, bleed: true, balance: true, edges, following, home: () => this.lobbySettings.about, closed, cue: () => this.audio.cue('click'), fill: body => { this.lobbyWelcome = mountWelcome(body, { where: 'lobby', signal }) }, opened: () => this.lobbyWelcome?.opened() })
+    // The Welcome guide's content (src/ui/welcome): loaded and mounted on first open, its images loading on each.
+    this.aboutSheet = new LobbySheet(this.element, { name: 'about', title: 'Welcome to Mira', width: WELCOME_WIDTH, bleed: true, balance: true, edges, following, home: () => this.lobbySettings.about, closed, cue: () => this.audio.cue('click'), fill: body => { this.lobbyWelcome = this.welcomeMod!.mountWelcome(body, { where: 'lobby', signal }) }, opened: () => this.lobbyWelcome?.opened() })
     const aboutHeading = this.aboutSheet.element.querySelector('h2')!
     bindPortalHeading(aboutHeading, signal, () => {
       openPortal(aboutHeading, signal, {
@@ -1088,13 +1090,13 @@ export class Shell implements System {
     this.updatesSheet = new LobbySheet(this.element, {
       name: 'updates', title: 'Updates', edges, following, home: () => this.lobbySettings.version, closed, cue: () => this.audio.cue('click'),
       fill: (body, panel) => {
-        panel.querySelector('.lobby-sheet-close')!.insertAdjacentHTML('beforebegin', githubReleasesHtml())
-        body.insertAdjacentHTML('beforeend', updatesSheetHtml())
+        panel.querySelector('.lobby-sheet-close')!.insertAdjacentHTML('beforebegin', this.updatesMod!.githubReleasesHtml())
+        body.insertAdjacentHTML('beforeend', this.updatesMod!.updatesSheetHtml())
       },
       opened: body => {
         const list = body.querySelector<HTMLElement>('.about-updates')!
         list.scrollTop = 0
-        void fillUpdates(list)
+        void this.updatesMod!.fillUpdates(list)
       },
     })
     this.lobbySettings.about.addEventListener('click', () => this.openLobbySheet(this.aboutSheet), { signal })
@@ -1202,15 +1204,8 @@ export class Shell implements System {
     exitConfirm.querySelector('.exit-leave')!.addEventListener('click', () => this.answerExit(true), { signal })
     players.querySelector('.rail-invite')!.addEventListener('click', () => this.openJoin(), { signal })
     players.querySelector('.rail-about')!.addEventListener('click', () => this.openAbout(), { signal })
-    // About and Updates as two tabs in the in-play guide; the lobby gives each its own sheet.
-    // The Welcome guide fills the About pane now; its pictures wait until the player shows it.
-    const aboutPane = this.element.querySelector<HTMLElement>('.in-play-about [data-about-pane="about"]')!
-    this.playWelcome = mountWelcome(aboutPane, { where: 'play', signal })
-    // In play the Welcome sheet has no title. Its opening line takes the same five taps.
-    const welcome = aboutPane.querySelector<HTMLElement>('.welcome-lede')!
-    bindPortalHeading(welcome, signal, () => openPortal(welcome, signal, {
-      onBeforeOpen: () => this.closeOpenPanelsForPortal(),
-    }))
+    // About and Updates as two panes in the in-play guide; both load and mount on first open
+    // so first-load startup never downloads their code, CSS, or stills.
     // A newer live version gets a lobby banner, a sidebar chip in play and a mark by Updates.
     this.updateNotice = new UpdateNotice(signal, () => { this.updateBand(); this.lobbySettings.markUpdate(this.updateNotice.version); this.mobileNudge?.sync() }, undefined,
       (current, pinned) => { this.apartFrom = { current, pinned }; if (this.playing) this.sayApart() }, () => this.rejoinCurrent())
@@ -1632,8 +1627,27 @@ export class Shell implements System {
   private lobbyKeep?: KeepView
   private readonly mobileNudge: MobileNudgeView
   private mobileNudgeTimer?: ReturnType<typeof setTimeout>
-  private readonly playWelcome: Welcome
+  private playWelcome?: Welcome
+  private playUpdatesMounted = false
+  private welcomeMod: typeof import('./welcome/welcome') | null = null
+  private welcomeLoading: Promise<typeof import('./welcome/welcome')> | null = null
+  private updatesMod: typeof import('./updates/about') | null = null
+  private updatesLoading: Promise<typeof import('./updates/about')> | null = null
   private readonly updatesSheet: LobbySheet
+  private loadWelcomeMod(): Promise<typeof import('./welcome/welcome')> {
+    if (this.welcomeMod) return Promise.resolve(this.welcomeMod)
+    if (!this.welcomeLoading) {
+      this.welcomeLoading = import('./welcome/welcome').then(mod => { this.welcomeMod = mod; return mod }).finally(() => { this.welcomeLoading = null })
+    }
+    return this.welcomeLoading
+  }
+  private loadUpdatesMod(): Promise<typeof import('./updates/about')> {
+    if (this.updatesMod) return Promise.resolve(this.updatesMod)
+    if (!this.updatesLoading) {
+      this.updatesLoading = import('./updates/about').then(mod => { this.updatesMod = mod; return mod }).finally(() => { this.updatesLoading = null })
+    }
+    return this.updatesLoading
+  }
   private get lobbySheets(): LobbySheet[] { return [this.aboutSheet, this.keepSheet, this.updatesSheet] }
   /** Build from live choices. The same commands serve the rail and Search Mira. */
   private searchCommands(): SearchAction[] {
@@ -1811,6 +1825,18 @@ export class Shell implements System {
     if (this.playing) return
     // Its own button again: close it, as the gear always has.
     if (sheet.isOpen) { sheet.close(); return }
+    const ready = sheet === this.aboutSheet && !this.welcomeMod
+      ? this.loadWelcomeMod()
+      : sheet === this.updatesSheet && !this.updatesMod
+        ? this.loadUpdatesMod()
+        : null
+    if (ready) {
+      void ready.then(() => {
+        if (this.abort.signal.aborted || this.playing || sheet.isOpen) return
+        this.openLobbySheet(sheet)
+      })
+      return
+    }
     const home = sheet === this.aboutSheet ? this.lobbySettings.about : sheet === this.keepSheet ? this.lobbySettings.keep : this.lobbySettings.version
     this.biomeBanner?.close(false)
     this.lobbySettings.close(false)
@@ -1848,15 +1874,39 @@ export class Shell implements System {
     if (this.aboutPaused) { if (this.pauseControl) this.pauseControl.pause('user'); else this.applyPause(true, 'user') }
     const guide = this.element.querySelector<HTMLDialogElement>('.in-play-about')!
     const view = tab ?? 'about'
-    showAboutTab(guide, view)
-    // No visible title: its name is said to screen readers.
-    guide.setAttribute('aria-label', view === 'updates' ? 'Updates' : 'Welcome to Mira')
-    if (view === 'about') this.playWelcome.opened()
-    guide.showModal()
-    guide.scrollTop = 0
-    guide.focus?.({ preventScroll: true })
-    appearModal(guide, { shell: this.element, key: 'in-play-about' })
-    this.syncPanels()
+    const finishOpen = () => {
+      if (!this.aboutOpen || this.abort.signal.aborted) return
+      if (view === 'about' && !this.playWelcome) {
+        const aboutPane = guide.querySelector<HTMLElement>('[data-about-pane="about"]')!
+        this.playWelcome = this.welcomeMod!.mountWelcome(aboutPane, { where: 'play', signal: this.abort.signal })
+        const welcome = aboutPane.querySelector<HTMLElement>('.welcome-lede')
+        if (welcome) {
+          bindPortalHeading(welcome, this.abort.signal, () => openPortal(welcome, this.abort.signal, {
+            onBeforeOpen: () => this.closeOpenPanelsForPortal(),
+          }))
+        }
+      }
+      if (view === 'updates' && !this.playUpdatesMounted) {
+        const updatesPane = guide.querySelector<HTMLElement>('[data-about-pane="updates"]')!
+        updatesPane.innerHTML = `<h2 class="about-updates-title">Updates</h2>${this.updatesMod!.githubReleasesHtml()}<div class="updates-notice"></div><div class="about-updates" aria-live="polite"></div>`
+        this.playUpdatesMounted = true
+      }
+      for (const pane of guide.querySelectorAll<HTMLElement>('[data-about-pane]')) pane.hidden = pane.dataset.aboutPane !== view
+      if (view === 'updates') void this.updatesMod!.fillUpdates(guide.querySelector<HTMLElement>('.about-updates')!)
+      // No visible title: its name is said to screen readers.
+      guide.setAttribute('aria-label', view === 'updates' ? 'Updates' : 'Welcome to Mira')
+      if (view === 'about') this.playWelcome!.opened()
+      guide.showModal()
+      guide.scrollTop = 0
+      guide.focus?.({ preventScroll: true })
+      appearModal(guide, { shell: this.element, key: 'in-play-about' })
+      this.syncPanels()
+    }
+    const loader = view === 'updates'
+      ? (this.updatesMod ? null : this.loadUpdatesMod())
+      : (this.welcomeMod ? null : this.loadWelcomeMod())
+    if (loader) void loader.then(finishOpen)
+    else finishOpen()
   }
   closeAbout(): void {
     if (!this.aboutOpen) return
@@ -2513,6 +2563,9 @@ export class Shell implements System {
     // bottom-centre stack (bottom-stack.css).
     ;(this.bottomStack?.isConnected ? this.bottomStack : this.element).append(progress)
     try {
+      // Load the full in-game Inspector and its stylesheets under cover before world reveal
+      // so zero CSS or UI chunks load in view.
+      await this.inspector.load()
       // Give the ground photographs their last second before covered shader preparation.
       await this.ground?.entryGround?.()
       recordEntryStep('ground files')
@@ -3361,21 +3414,26 @@ export class Shell implements System {
     if (this.colorPalette?.isOpen) return
     this.colorPaletteWasLocked = document.pointerLockElement === this.game.canvas
     this.releaseCursor()
-    this.colorPalette ??= new ColorPaletteModal({
-      host: this.element,
-      getColors: () => this.currentColors(),
-      onColor: (key, value) => this.setTint(key, value),
-      onApplyPair: (body, accent, signatureKind, trim) => this.applyTintPair(body, accent, signatureKind, trim),
-      onRandomize: () => this.randomizeTint(),
-      onVisibilityChange: open => {
-        this.syncThrottleBlock()
-        if (!open && this.colorPaletteWasLocked && !this.vehicleSwitcher && this.playing && !this.menuVisible && !this.userPaused) {
-          this.colorPaletteWasLocked = false
-          void this.captureCursor()
-        }
-      },
-    })
-    this.colorPalette.open()
+    const mountAndOpen = (Ctor: typeof import('./ColorPaletteModal').ColorPaletteModal) => {
+      if (this.abort.signal.aborted || this.colorPalette?.isOpen) return
+      this.colorPalette ??= new Ctor({
+        host: this.element,
+        getColors: () => this.currentColors(),
+        onColor: (key, value) => this.setTint(key, value),
+        onApplyPair: (body, accent, signatureKind, trim) => this.applyTintPair(body, accent, signatureKind, trim),
+        onRandomize: () => this.randomizeTint(),
+        onVisibilityChange: open => {
+          this.syncThrottleBlock()
+          if (!open && this.colorPaletteWasLocked && !this.vehicleSwitcher && this.playing && !this.menuVisible && !this.userPaused) {
+            this.colorPaletteWasLocked = false
+            void this.captureCursor()
+          }
+        },
+      })
+      this.colorPalette.open()
+    }
+    if (this.colorPalette) { this.colorPalette.open(); return }
+    void import('./ColorPaletteModal').then(({ ColorPaletteModal }) => mountAndOpen(ColorPaletteModal))
   }
   /** Instant Daydream trigger from the Pause screen (wired to bots.daydream.engageNow in main.ts). */
   onStartDaydream?: () => boolean | void
@@ -3959,6 +4017,7 @@ export class Shell implements System {
       // The lobby's own overlay is inert under the invite or a descent; in a world it always is.
       if (this.overlay.inert || this.biomeBanner?.open || this.lobbySettings.isOpen) return false
       this.lobbySettings.closeMenu()
+      void this.lobbySettings.preloadInspector()
       this.audio.cue('click')
       this.lobbySpotlight.show(opener)
       if (this.galaxy) this.galaxy.backdrop = SHEET_BACKDROP
@@ -6983,7 +7042,7 @@ export class Shell implements System {
       this.refreshSessionPlayers(net)
     }
     this.hudBoard.setStatus(this.sessionLines, this.sessionPlayers,
-      diagnostics.value && this.inspector.open && this.sessionCard.classList.contains('is-open'))
+      diagnostics.value && this.inspector.open && this.inspector.isCardOpen('players'))
     this.syncSessionBots()
   }
 

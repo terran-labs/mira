@@ -62,7 +62,7 @@ import {
   CLOSE_REPLACED,
 } from '../../shared/protocol'
 import type { Game, System } from '../core/Game'
-import { createVehicle, type VehicleKind } from '../vehicles'
+import { createVehicle, ensureVehicleLoaded, isVehicleLoaded, type VehicleKind } from '../vehicles'
 import { VehicleHidden, type Vehicle, type VehicleObjectEvents } from '../vehicles/Vehicle'
 import { RoundCull } from '../vehicles/roundCull'
 import type { Terrain, TerrainLandmark } from '../world/Terrain'
@@ -3032,6 +3032,11 @@ export class NetClient implements System {
 
   private makeReplica(info: PlayerInfo, position: THREE.Vector3): Vehicle {
     const kind = info.kind as VehicleKind
+    if (!isVehicleLoaded(kind)) {
+      void ensureVehicleLoaded(kind).then(() => {
+        if (this.remotes.has(info.id)) this.applyProfile(this.remotes.get(info.id)!.info)
+      }).catch(() => {})
+    }
     const prepared = isBotId(info.id) ? this.bots?.acquireBotVehicle?.(kind, position, 0, info.vcfg ?? 0) : undefined
     return prepared ?? createVehicle(this.ctx.game, this.ctx.terrain, kind, position, 0, info.vcfg ?? 0)
   }

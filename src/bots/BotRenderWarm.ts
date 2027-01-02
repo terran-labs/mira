@@ -5,13 +5,8 @@ import { recordEntryWarmIssue } from '../core/diagnostics'
 import { vehicleShading } from '../core/quality'
 import { RAPIER } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
-import { canonicalVehicleKind, createVehicle, isVehicleSelectable, VEHICLE_KINDS, type VehicleKind } from '../vehicles'
-import { Jet } from '../vehicles/Jet'
-import { Hovercraft } from '../vehicles/Hovercraft'
-import { MiraBuggy } from '../vehicles/MiraBuggy'
+import { canonicalVehicleKind, createVehicle, ensureVehicleLoaded, isVehicleSelectable, VEHICLE_KINDS, type VehicleKind } from '../vehicles'
 import { needsVehicleModel } from '../vehicles/available'
-import { Cyber } from '../vehicles/cyber/Cyber'
-import { Omega } from '../vehicles/omega/Omega'
 import { Vehicle, vehicleDetail } from '../vehicles/Vehicle'
 import { DETAIL_HYSTERESIS, detailDistances } from '../vehicles/skins/mergeStatic'
 import { drawCoveredShowroom } from '../vehicles/skins/showroom'
@@ -201,13 +196,15 @@ export class BotRenderWarm {
         if (!vehicle) {
           if (!warm.stage) await warm.yieldFrame(`Bot ${kind} setup`)
           if (!current()) break
+          await ensureVehicleLoaded(kind)
+          if (!current()) break
           vehicle = this.takeParked(kind) ?? createVehicle(this.game, this.terrain, kind, this.game.camera.position)
           vehicle.isLocal = false
           vehicle.setParked(true)
           this.reserve.set(kind, vehicle)
         }
         try {
-          if ((vehicle instanceof MiraBuggy || vehicle instanceof Cyber) && !vehicle.bodyReady) {
+          if ((vehicle.kind === 'buggy' || vehicle.kind === 'buggy-syn3h' || vehicle.kind === 'cyber') && !vehicle.bodyReady) {
             const body = vehicle.waitForCoveredBody()
             const ready = await (warm.wait ? warm.wait(body) : body)
             if (!current()) break
@@ -283,12 +280,12 @@ export class BotRenderWarm {
         // Jet.update can create a new gear pose after Vehicle.update has run the
         // detail callbacks. Let that pose select its actual remote materials
         // before the canopy enters the colour and shadow passes.
-        if (vehicle instanceof Jet && look.distance === medium.distance) vehicle.update(0, 1)
+        if (vehicle.kind === 'jet' && look.distance === medium.distance) vehicle.update(0, 1)
       } finally { vehicleDetail.holdNear = holdNear }
 
       if (!vehicle.object.parent) this.game.scene.add(vehicle.object)
       vehicle.object.position.copy(this.drawPosition)
-      if (look === near && vehicle instanceof MiraBuggy) {
+      if (look === near && (vehicle.kind === 'buggy' || vehicle.kind === 'buggy-syn3h')) {
         vehicle.object.traverse(object => {
           if (object instanceof Mesh && object.geometry.hasAttribute('wingPlan') && !object.visible) {
             object.visible = true
@@ -297,18 +294,13 @@ export class BotRenderWarm {
         })
       }
       const draw = () => warm.draw(vehicle.kind, vehicle.object, lookKey)
+      const drawShowroom = (inner: () => void) => drawCoveredShowroom(vehicle.object, this.game.scene, camera, inner)
       if (look.distance === near.distance) {
-        const record = () => drawCoveredShowroom(vehicle.object, this.game.scene, camera, draw)
-        if (vehicle instanceof Hovercraft) vehicle.drawCoveredSub(record)
-        else if (vehicle instanceof Omega) vehicle.drawCoveredRunningGear(record)
-        else drawCoveredShowroom(vehicle.object, this.game.scene, camera, () => {
-          if (look === near && vehicle instanceof MiraBuggy) vehicle.drawCoveredStandIn(() => vehicle.drawCoveredMotorSparks(draw))
-          else if (look === near && vehicle instanceof Cyber) vehicle.drawCoveredParts(draw)
-          else draw()
-        })
-      } else if (vehicle instanceof Hovercraft) vehicle.drawCoveredSub(draw)
-      else if (vehicle instanceof Omega) vehicle.drawCoveredRunningGear(draw)
-      else draw()
+        if (look === near) vehicle.drawCoveredBotNear(draw, drawShowroom)
+        else vehicle.drawCoveredBotDistant(() => drawShowroom(draw))
+      } else {
+        vehicle.drawCoveredBotDistant(draw)
+      }
     } finally {
       for (const mesh of hiddenWings) mesh.visible = false
       vehicle.object.scale.set(sx, sy, sz)
@@ -324,17 +316,17 @@ export class BotRenderWarm {
     const actors = VEHICLE_KINDS.map(({ kind }) => this.reserve.get(kind) ?? this.parked.get(kind)?.[0]?.vehicle).filter((v): v is Vehicle => !!v)
     if (!actors.length) { submit([]); return }
     const roots = actors.map(vehicle => vehicle.object)
-    const jetRoots = actors.filter(vehicle => vehicle instanceof Jet).map(vehicle => vehicle.object)
+    const jetRoots = actors.filter(vehicle => vehicle.kind === 'jet').map(vehicle => vehicle.object)
     const drawPose = (index: number, pose: Look, jetOnly: boolean): void => {
       if (index === actors.length) { submit(jetOnly ? jetRoots : roots); return }
       const vehicle = actors[index]
       const next = () => drawPose(index + 1, pose, jetOnly)
-      if (jetOnly && !(vehicle instanceof Jet)) next()
+      if (jetOnly && vehicle.kind !== 'jet') next()
       else this.draw(vehicle, pose, { draw: next, yieldFrame: async () => {} })
     }
     try {
       drawPose(0, near, false)
-      if (actors.some(v => v instanceof Jet)) drawPose(0, jetLooks[1], true)
+      if (actors.some(v => v.kind === 'jet')) drawPose(0, jetLooks[1], true)
       if (allLooks) {
         if (vehicleShading.value < 1) {
           drawPose(0, plain, false)

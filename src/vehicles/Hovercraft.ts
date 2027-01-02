@@ -87,6 +87,9 @@ export const hoverLiquidPush = defineParam({id:'hover.liquidPush',label:'Pad pus
  * at 100 m/s on rough ground and somersaulted off a 30 m cliff.
  */
 export const hoverStabiliser = defineParam({id:'hover.stabiliser',label:'Pitch and roll damper (per s)',group:'Hovercraft',scope:'world',default:1,min:0,max:5,step:.05})
+import { gravityScale, hoverBrakeForce, hoverCoastDecel, hoverCoastDrag, hoverDragCoefficient, hoverThrust, hoverTopSpeedParam, hoverTurnRate } from './hoverParams'
+export { gravityScale, hoverBrakeForce, hoverCoastDecel, hoverCoastDrag, hoverDragCoefficient, hoverThrust, hoverTopSpeedParam, hoverTurnRate } from './hoverParams'
+
 /** Centre of mass height in the craft's frame, metres (the pads sit at 0.04, the rear duct at 0.40). Lower pitches more under thrust and brakes. */
 export const hoverComHeight = defineParam({id:'hover.comHeight',label:'Centre of mass height (m)',group:'Hovercraft',scope:'world',default:0,min:-.3,max:.6,step:.01})
 /**
@@ -95,14 +98,7 @@ export const hoverComHeight = defineParam({id:'hover.comHeight',label:'Centre of
  * rather than flipping over backward. 0 puts the drag at the centre, with no fin effect.
  */
 export const hoverFinArm = defineParam({id:'hover.finArm',label:'Fin arm: drag behind the centre (m)',group:'Hovercraft',scope:'world',default:.6,min:0,max:2,step:.05})
-/** Rear duct thrust at full throttle, newtons, along the hull at the duct. Sets acceleration and the steepest hill: about asin(thrust / weight). */
-export const hoverThrust = defineParam({id:'hover.thrust',label:'Thrust (N)',group:'Hovercraft',scope:'world',default:48,min:10,max:600,step:1})
-/** Top speed on the flat, m/s: air drag is set so full thrust balances it there. 112 m/s (400 km/h) is about a tenth above the buggy's (the owner, issue 98: slower to accelerate, a somewhat higher top speed). */
-export const hoverTopSpeedParam = defineParam({id:'hover.topSpeed',label:'Top speed (m/s)',group:'Hovercraft',scope:'world',default:112,min:10,max:200,step:1})
-/** Coasting drag when throttle is off (g), scaled with gravity: stops multi-kilometre coasting without altering full-throttle top speed. */
-export const hoverCoastDrag = defineParam({id:'hover.coastDrag',label:'Coast drag (g)',group:'Hovercraft',scope:'world',default:.15,min:0,max:1.5,step:.05})
-/** Reverse thrust on brakes, newtons, at the duct; it fades out below 2 m/s, so Shift braking never drives backward. */
-export const hoverBrakeForce = defineParam({id:'hover.brakeForce',label:'Brake reverse thrust (N)',group:'Hovercraft',scope:'world',default:72,min:10,max:800,step:2})
+// hoverThrust, hoverTopSpeedParam, hoverCoastDrag, hoverBrakeForce live in ./hoverParams (re-exported above).
 /**
  * Precision creep speed (m/s) when both brake and throttle are held at slow speed or standstill
  * (issue 463), keeping tightened yaw turn authority for docks and ramps. 0 disables creep.
@@ -129,8 +125,7 @@ export const hoverBounce = defineParam({id:'hover.bounce',label:'Collision bounc
 export const hoverJumpSpeed = defineParam({id:'hover.jumpSpeed',label:'Maglev jump impulse (m/s)',group:'Hovercraft',scope:'world',default:7.5,min:0,max:20,step:.5})
 /** Minimum seconds between Space maglev jumps. */
 export const hoverJumpCooldown = defineParam({id:'hover.jumpCooldown',label:'Maglev jump cooldown (s)',group:'Hovercraft',scope:'world',default:.8,min:.1,max:3,step:.05})
-/** Yaw rate the rudders settle at with full steering, in degrees per second. */
-export const hoverTurnRate = defineParam({id:'hover.turnRate',label:'Turn rate (deg/s)',group:'Hovercraft',scope:'world',default:100,min:20,max:180,step:1})
+// hoverTurnRate lives in ./hoverParams (re-exported above).
 /** Tracking gain and acceleration cap bringing hull yaw smoothly onto the ramped yaw command (#676). */
 const YAW_TRACK = 11
 const YAW_ACCEL_MAX = 34
@@ -234,9 +229,7 @@ export const HOVER_PRESETS = definePresets('Hovercraft', [
  * grades and keeps its top speed on the Moon. Unscaled, its Earth pads floated it at the edge of
  * their range there and the duct's thrust somersaulted it (tests/bots/island-drive, moon).
  */
-export function gravityScale(gravityY: number): number {
-  return Math.max(.01, -gravityY) / 9.81
-}
+// gravityScale lives in ./hoverParams (re-exported above).
 
 /**
  * On a light world (issue 523: on the Moon the jet flies nicely and the hovercraft was comically
@@ -254,10 +247,7 @@ export function hoverDriveScale(scale: number, keep = hoverLowGravityDrive.value
   return scale + (1 - scale) * Math.max(0, Math.min(1, keep))
 }
 
-/** Air drag coefficient, newtons per (m/s)^2: full thrust balances it at the top speed. */
-export function hoverDragCoefficient(): number {
-  return hoverThrust.value / Math.max(1, hoverTopSpeedParam.value) ** 2
-}
+// hoverDragCoefficient lives in ./hoverParams (re-exported above).
 
 /** Dense-atmosphere aero slope above Earthlike air (`world.atmosphere > 1`), matching Jet and Winged Buggy (#37). */
 const HOVER_DENSE_AIR_SLOPE = 0.45
@@ -287,10 +277,7 @@ export function hoverAirDragScale(air: number, airBlend: number): number {
   return 1 + (aero - 1) * blend
 }
 
-/** Smooth off-throttle deceleration (m/s^2) before `(1 - throttle)`: linear at low speed, capped at `hover.coastDrag * g`. */
-export function hoverCoastDecel(speed: number, scale = 1): number {
-  return hoverCoastDrag.value * Math.min(9.81 * scale, Math.max(0, speed))
-}
+// hoverCoastDecel lives in ./hoverParams (re-exported above).
 
 /**
  * One pad's push, newtons, at `gap` metres opening at `rate` m/s (negative closing), from the
@@ -785,6 +772,26 @@ export class Hovercraft extends Vehicle {
     if (this.terrain.liquidKindAt?.(pos.x, pos.z) === 'lava') return false
     return Number.isFinite(waterSurface(this.terrain, pos.x, pos.z))
       || (!this.wheelsGrounded && headsIntoWater(this.terrain, pos, this.body.linvel(), this.game.world.gravity.y))
+  }
+
+  override drawCoveredPlayerWarm(_parked: boolean, draw: () => void, drawShowroom: (inner: () => void) => void): void {
+    this.drawCoveredSub(() => drawShowroom(draw))
+  }
+
+  override drawCoveredBotNear(draw: () => void, drawShowroom: (inner: () => void) => void): void {
+    this.drawCoveredSub(() => drawShowroom(draw))
+  }
+
+  override drawCoveredBotDistant(draw: () => void): void {
+    this.drawCoveredSub(draw)
+  }
+
+  override drawCoveredMinimal(draw: () => void): void {
+    this.drawCoveredSub(draw)
+  }
+
+  override drawEntrySubmarine(draw: (root: THREE.Object3D) => void): void {
+    this.drawCoveredSub(() => draw(this.object), true)
   }
 
   drawCoveredSub(draw: () => void, subOnly = false): void {

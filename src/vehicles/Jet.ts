@@ -33,6 +33,9 @@ import {
   type OmniWheelContact,
 } from './chassis/OmniTireContact'
 
+import { HOVER_RIGHTING_MIN_DEG, HOVER_RIGHTING_PER_MASS, hoverRightingTorque, jetControlResponse, jetDrag, jetFlightThrust, jetHoverYaw, jetLift, jetStall, jetSteer } from './jetParams'
+export { HOVER_RIGHTING_MIN_DEG, HOVER_RIGHTING_PER_MASS, hoverRightingTorque, jetControlResponse, jetDrag, jetFlightThrust, jetHoverYaw, jetLift, jetStall, jetSteer } from './jetParams'
+
 export const jetHoverDrag = defineParam({id:'jet.hoverDrag',label:'Hover drag',group:'Jet',scope:'world',default:.01,min:.005,max:.015,step:.0001})
 /**
  * Flight drag, the original's per-step coefficient (VhiclJet.cs 195: a velocity change of
@@ -41,9 +44,7 @@ export const jetHoverDrag = defineParam({id:'jet.hoverDrag',label:'Hover drag',g
  * Original Syn3h shipped 0.0001 (about 3 km/s: no practical limit), Mars Explorer 0.001 (about 320 m/s).
  * The default puts full throttle near 110 m/s and hands-off half throttle near 55.
  */
-export const jetDrag = defineParam({id:'jet.drag',label:'Flight drag',group:'Jet',scope:'world',default:.0029,min:.0001,max:.01,step:.0001})
-export const jetSteer = defineParam({id:'jet.steer',label:'Steering',group:'Jet',scope:'world',default:28,min:5,max:45,step:1})
-export const jetLift = defineParam({id:'jet.lift',label:'Lift',group:'Jet',scope:'world',default:.75,min:.1,max:.9,step:.01})
+// jetDrag, jetSteer, jetLift live in ./jetParams (re-exported above) so bot pilots stay decoupled from Jet.ts.
 /**
  * Pitch and roll authority of the reaction thrusters in a vacuum, in the units of the control
  * surfaces' authority (which reach about 0.86 at the stall speed at sea level). Scaled by the
@@ -65,11 +66,7 @@ const JET_LIFT_BAND_BELOW=.05
  * stall and the wing keeps its lift, so a vectored pull still flies a loop.
  */
 const JET_VECTOR_STALL_EASE=.35
-export const jetStall = defineParam({id:'jet.stall',label:'Stall speed',group:'Jet',scope:'world',default:20,min:1,max:39,step:1})
-// Digital keys otherwise demand a near-loop from a half-second tap in the full-size port.
-// 1 is the original's authority. 0.3 was chosen before the jet had any damping (a half-second
-// tap pitched the nose about 100 degrees); with pitch and roll damping it is safe this high.
-export const jetControlResponse = defineParam<number>({id:'jet.controlResponse',label:'Control response',group:'Jet',scope:'world',default:.75,min:.1,max:1,step:.05})
+// jetStall and jetControlResponse live in ./jetParams (re-exported above).
 // Not in Mira: its Throttle axis was momentary (VhiclMe.cs 16), so keyboard hover was climb or fall.
 // Hands-off hover thrust always balances weight. This damps vertical speed on top: 1 holds
 // altitude when no throttle key is down, 0 keeps the momentum. 0 by default since issue 74
@@ -78,7 +75,7 @@ export const jetControlResponse = defineParam<number>({id:'jet.controlResponse',
 export const jetHoverHold = defineParam<number>({id:'jet.hoverHold',label:'Hover altitude hold',group:'Jet',scope:'world',default:0,min:0,max:1,step:.05})
 // terra.jet.prefab flightThrustFactor=2: full throttle pushes at twice the jet's weight, and
 // Mira's drag barely opposes it, so speed keeps building. Lower this for a slower jet.
-export const jetFlightThrust = defineParam<number>({id:'jet.flightThrust',label:'Flight thrust',group:'Jet',scope:'world',default:2,min:.25,max:3,step:.05})
+// jetFlightThrust lives in ./jetParams (re-exported above).
 export const jetNeutralThrottle = defineParam<number>({id:'jet.neutralThrottle',label:'Neutral flight throttle',group:'Jet',scope:'world',default:.5,min:0,max:1,step:.05})
 /**
  * Stability (not in the original, whose sideslip block VhiclJet.cs 185-189 is commented out).
@@ -142,39 +139,15 @@ export const JET_LIFT_KEYS: 1 | -1 = 1
 /** Seconds between two taps of E or Q that latch the flight throttle at full or idle. */
 export { jetDoubleTap } from '../core/ThrottleLatch'
 /** Hover mode yaw torque factor per kilogram (doubled from 4 so hover turning stays nimble). */
-export const jetHoverYaw = defineParam<number>({ id: 'jet.hoverYaw', label: 'Hover yaw rate', group: 'Jet', scope: 'world', default: 8, min: 1, max: 20, step: .5 })
+// jetHoverYaw lives in ./jetParams (re-exported above).
 /** Height above ground at which jet landing gear deploys at low speed or in hover (metres). */
 export const jetGearDeployHeight = defineParam<number>({ id: 'jet.gearDeployHeight', label: 'Gear deploy height (m)', group: 'Jet', scope: 'world', default: 8, min: 2, max: 30, step: .5 })
 /** Forward trajectory lookahead (s) that deploys landing gear before intersecting terrain. */
 export const jetGearLookahead = defineParam<number>({ id: 'jet.gearLookahead', label: 'Gear landing lookahead (s)', group: 'Jet', scope: 'world', default: 2.5, min: .5, max: 6, step: .1 })
 const clamp = THREE.MathUtils.clamp
 const lerp = (a:number,b:number,t:number)=>THREE.MathUtils.lerp(a,b,clamp(t,0,1))
-/** Hover self-righting torque per degree of tilt per kg, with a small-angle floor. */
-export const HOVER_RIGHTING_PER_MASS = 0.2
-export const HOVER_RIGHTING_MIN_DEG = 15
-const HOVER_RIGHTING_COS_SQ = Math.cos(HOVER_RIGHTING_MIN_DEG * (Math.PI / 180)) ** 2
 const RIGHTING_SCRATCH = new THREE.Vector3()
-/**
- * Hover self-righting torque toward world up. Clamping the degree factor at
- * HOVER_RIGHTING_MIN_DEG keeps small wave tilts linear rather than quadratic
- * (|cross| * deg) without changing large-angle manoeuvring above that threshold.
- */
-export function hoverRightingTorque(up: THREE.Vector3, mass: number, out = new THREE.Vector3()): THREE.Vector3 {
-  const lenSq = up.x * up.x + up.y * up.y + up.z * up.z
-  let deg = HOVER_RIGHTING_MIN_DEG
-  if (!(lenSq > 0)) {
-    deg = 90
-  } else if (!(up.y > 0 && up.y * up.y >= lenSq * HOVER_RIGHTING_COS_SQ)) {
-    const rad = Math.acos(clamp(up.y / Math.sqrt(lenSq), -1, 1))
-    const d = rad * (180 / Math.PI)
-    if (d > deg) deg = d
-  }
-  // Hover and low speed handover share this assist. Never overpower the
-  // fixed strength of the pilot's thrust controls, even in dense air.
-  const scale = deg * HOVER_RIGHTING_PER_MASS * mass * Math.min(1, worldAtmosphere.value)
-  // up x (0, 1, 0) = (-up.z, 0, up.x)
-  return out.set(-up.z * scale, 0, up.x * scale)
-}
+// hoverRightingTorque lives in ./jetParams (re-exported above).
 
 export function nextJetCatch(remaining: number, wasFlying: boolean, carrying: boolean, dt: number): number {
   if (!carrying) return 0
@@ -1255,6 +1228,10 @@ export class Jet extends Vehicle {
     // Under water each thruster turns to a propulsor as it goes under (issue 81).
     this.model.plume.setWater(this.terrain, dt)
   }
+  override drawCoveredPlayerWarm(parked: boolean, draw: () => void): void {
+    this.drawCoveredLandingGear(parked, draw)
+  }
+
   /** The existing gear batch and plume can be submitted even when gameplay hides them. */
   drawCoveredLandingGear(deploy: boolean, draw: () => void): void {
     const near = this.model.near
