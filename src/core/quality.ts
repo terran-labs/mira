@@ -517,7 +517,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'water.whaleSharkFar': [220, 220, 220, 260, 320, 320],
   'water.whaleSharkBubbles': [0, 0, 0, 0.34, 1, 1],
   'water.skyFloor': [0, 0, 1, 1, 1, 1],
-  'water.skyFloorDetail': [0, 0, 0, 1, 1, 1],
+  // Phones start Tropic at Medium and draw the full sky floor coral chart there (#1938); Minimal and Low stay at 0.
+  'water.skyFloorDetail': [0, 0, 1, 1, 1, 1],
   'water.skyFloorLights': [80, 110, 140, 180, D, D],
   // Phone Cinematic takes phone High's grid spacing (#1047, owner 24 December 2026): the finer grid cost
   // a Pixel 11 Pro about 3.2 ms a frame, and a drive on High's terrain values showed no pop.

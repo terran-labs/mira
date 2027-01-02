@@ -10,9 +10,11 @@ import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { isMergedWorld } from '../../shared/recipes'
 import { params } from '../../shared/params'
-import { skyFloorDrawn, skyFloorRadius } from '../../shared/skyFloorParams'
+import { skyFloorDetail, skyFloorDrawn, skyFloorRadius } from '../../shared/skyFloorParams'
 import type { Game } from '../../src/core/Game'
+import { presetCell, presetFor, type QualityLevel } from '../../src/core/quality'
 import { placeFinds, searchFinds, type FindTerrain } from '../../src/world/guide/worldIndex'
+import { chartKnobs } from '../../src/world/seabed/skyFloor/layout'
 import { LIGHTS_END } from '../../src/world/seabed/skyFloor/lights'
 import { mountSkyFloor } from '../../src/world/seabed/skyFloor/mount'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
@@ -175,5 +177,50 @@ it.each([3, 7, 17])('Tropic seed %i: the lights, the map and Search lead to the 
     params.set(worldSeaKind.def.id, kind)
     applyPlanet('volcanic', 1)
     snapSeaLevel()
+  }
+})
+
+/**
+ * The bug it catches: Tropic starts at Medium on phones, where setting water.skyFloorDetail to 0
+ * strips the inner rings and compass spokes from the whales' sky floor chart (#1938).
+ */
+it('enables full sky floor chart detail on mobile Medium+ while keeping Minimal and Low at 0 (#1938)', () => {
+  for (const level of [0, 1] as QualityLevel[]) {
+    expect(presetCell('water.skyFloorDetail', level, 'mobile'), `mobile level ${level} cell`).toBe(0)
+    expect(presetFor(level, 'mobile')['water.skyFloorDetail'], `mobile level ${level} preset`).toBe(0)
+  }
+  for (const level of [2, 3, 4, 5] as QualityLevel[]) {
+    expect(presetCell('water.skyFloorDetail', level, 'mobile'), `mobile level ${level} cell`).toBe(1)
+    expect(presetFor(level, 'mobile')['water.skyFloorDetail'], `mobile level ${level} preset`).toBe(1)
+  }
+
+  const prevDrawn = skyFloorDrawn.value, prevDetail = skyFloorDetail.value
+  const scene = new THREE.Scene()
+  const floor = new SkyFloor(scene)
+  try {
+    const mobileMedium = presetFor(2, 'mobile')
+    expect(mobileMedium['water.skyFloor']).toBe(1)
+    expect(mobileMedium['water.skyFloorDetail']).toBe(1)
+    skyFloorDrawn.value = Number(mobileMedium['water.skyFloor'])
+    skyFloorDetail.value = Number(mobileMedium['water.skyFloorDetail'])
+
+    const radius = skyFloorRadius.value, seed = 7, sea = 0, bedY = -60
+    const site = { x: 120, y: bedY, z: -80, depth: sea - bedY, relief: 0, crowded: 0 }
+    const outerOnly = chartKnobs(radius, seed, 0)
+    const fullChart = chartKnobs(radius, seed, 1)
+    expect(fullChart.length).toBeGreaterThan(outerOnly.length)
+    expect(new Set(outerOnly.map(k => k.part))).toEqual(new Set(['horizon', 'north']))
+    expect(new Set(fullChart.map(k => k.part))).toEqual(new Set(['horizon', 'north', 'ring', 'spoke']))
+
+    floor.place(site, { seed, size: 2048, recipe: 'archipelago', sea, heightAt: () => bedY }, radius)
+    floor.update(new THREE.Vector3(site.x, bedY + 24, site.z + 0.5), sea)
+    expect(floor.group.visible).toBe(true)
+    expect(floor.near.visible).toBe(true)
+    expect(floor.near.count).toBe(fullChart.length)
+    expect(floor.near.count).toBeGreaterThan(outerOnly.length)
+  } finally {
+    floor.dispose()
+    skyFloorDrawn.value = prevDrawn
+    skyFloorDetail.value = prevDetail
   }
 })
