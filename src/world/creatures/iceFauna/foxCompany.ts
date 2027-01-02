@@ -110,6 +110,7 @@ function build(round: FoxRound, file: PenguinFile, world: IceWorld, e: CreatureE
 
 export class FoxCompany {
   inviting = false
+  readonly friends = 'the Arctic foxes'
   private hop?: Hop
   private pending?: Hop
   private here = newBody()

@@ -81,6 +81,8 @@ export interface HelpState {
   readonly toFly?: boolean
   readonly subMode?: 'dive' | 'sub' | null
   readonly foxInvite?: boolean
+  /** Who invites Rey, with the article: the Arctic foxes. */
+  readonly friends?: string
   /** True while a nearby whale shark has greeted the player and is inviting a grapple tow (#1150). */
   readonly whaleSharkInvite?: boolean
   /** The game is driving for an idle player (Daydream): the corner holds only the way out and the notice. */
@@ -136,8 +138,8 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   if (s.locked) out.push({ id: 'unlock', kind: 'keys', priority: 99, caps: CAPS_ESC, text: 'Unlock controls' })
   // Daydream: nobody is driving, so no key list or prompt applies. The notice is plain words, no cap.
   if (s.daydream) { out.push({ id: 'daydream', kind: 'keys', priority: 100, caps: CAPS_EMPTY, text: 'Daydreaming', quiet: true }); return out }
-  if (s.foxInvite && !s.tipsDisabled && s.kind === 'rey' && !s.zorbed && !s.flight && !s.grappleAttached) {
-    out.push({ id: 'fox.wave', kind: 'prompt', priority: 10, caps: [s.touch ? 'WAVE' : 'T'], text: 'Wave to the Arctic foxes', action: 'wave' })
+  if (s.foxInvite && s.friends && !s.tipsDisabled && s.kind === 'rey' && !s.zorbed && !s.flight && !s.grappleAttached) {
+    out.push({ id: 'fox.wave', kind: 'prompt', priority: 10, caps: [s.touch ? 'WAVE' : 'T'], text: `Wave to ${s.friends}`, action: 'wave' })
     out.push({ id: 'fox.sit', kind: 'prompt', priority: 11, caps: [s.touch ? 'SIT' : 'C'], text: 'Sit quietly with them', action: 'sit' })
     return out.sort((a,b) => a.priority-b.priority)
   }

@@ -23,7 +23,8 @@ describe('contextual help', () => {
     }
   })
   it.each([false,true])('offers both fox gestures on foot (touch %s)', touch => {
-    const state = {...base,kind:'rey',foxInvite:true,touch}
+    const state = {...base,kind:'rey',foxInvite:true,friends:'the Arctic foxes',touch}
+    expect(helpEntries(state)[0].text).toBe('Wave to the Arctic foxes')
     expect(helpEntries(state).map(row => [row.action,...row.caps])).toEqual([
       ['wave',touch ? 'WAVE' : 'T'], ['sit',touch ? 'SIT' : 'C'],
     ])
