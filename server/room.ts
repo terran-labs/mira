@@ -107,7 +107,7 @@ import { wrapDistance } from '../shared/wrap'
 import { logError, logEvent, roomTag, sha256Hex } from './log'
 import { KeyFailures, cleanKeyHash, cleanRole, isReservedName, keyMatches, parseReservedNames, stripBadgeLookalikes } from './creator'
 import { KIND_ALPINE, TERRAIN_PARAM_IDS } from '../src/world/terrain/settings'
-import { sunDayLength } from '../src/world/sky/dayParams'
+import { DEFAULT_PLANET_HOUR, sunDayLength } from '../src/world/sky/dayParams'
 import { laserInterval, laserLifetime, laserSpeed, laserWaterRange, laserWaterSpeed, lasersAllowed, underwaterSeconds } from '../src/gear/params'
 import { hornsPerMinute, hornSecondsPerMinute } from '../src/audio/hornLimits'
 import { bungeeAllowed, bungeeLength, bungeeSnap, bungeeVehicles } from '../src/gear/bungee/params'
@@ -187,7 +187,7 @@ export interface RoomOptions {
   voice?: VoiceProvider | null
   /**
    * The clock an arriving driver would find in another private room holding the world `recipe` (#993), or null: never
-   * starts that room. Absent: rings lead to worlds nobody can ask about.
+   * starts that room, and gives up soon. Absent: rings lead to worlds nobody can ask about.
    */
   askClock?: (room: string, recipe: string) => Promise<unknown>
   /** Register asynchronous work (SFU/TURN calls) so a Durable Object keeps it alive across teardown. */
@@ -401,9 +401,6 @@ interface Player {
 
 const ID_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/
 const FORBIDDEN_PARAM_IDS = new Set(['__proto__', 'constructor', 'prototype'])
-
-/** How long a far room may take to tell its clock, ms, before it counts as one that tells none. */
-const ARCH_CLOCK_WAIT_MS = 2000
 
 const MAX_STATES_PER_SECOND = 70
 const MAX_JSON_PER_SECOND = 40
@@ -805,13 +802,14 @@ export class Room {
 
   /**
    * The clock a driver of this group would find on coming through a ring into this private world (#993), or null where they
-   * would start a new one: nobody is here, and no place is kept for anybody. Changes nothing.
+   * would start a new one: nobody is here, and no place is kept for anybody. A world without rings of its own tells nobody.
+   * Changes nothing.
    */
   archClock(recipe: string): PublicRoomClock | null {
     const value = (id: string) => this.values.get(id) ?? this.paramDefault(id)
     const now = this.now(), rejoin = this.rejoinOn()
-    if (this.vacant || this.kind() === 'public' || recipeIdForLook(value('terrain.look')) !== recipe) return null
-    for (const p of this.players.values()) if (!p.heldUntil || (rejoin && now < p.heldUntil)) return worldClock(value) ?? null
+    if (this.vacant) return null
+    for (const p of this.players.values()) if (!p.heldUntil || (rejoin && now < p.heldUntil)) return ringClock(value, recipe)
     return null
   }
 
@@ -822,22 +820,23 @@ export class Room {
   private tellArchClocks(peer: Peer, player: Player): void {
     const now = this.now(), ask = this.askClock
     if (!ask || !this.paramBool(worldArch.def) || this.kind() === 'public' || now - (player.clocksAskedAt ?? -Infinity) < ARCH_CLOCKS_GAP_MS) return
-    player.clocksAskedAt = now
     const recipe = recipeIdForLook(this.values.get('terrain.look') ?? this.paramDefault('terrain.look'))
-    if (!this.archClocks || this.archClocks.recipe !== recipe || now - this.archClocks.at >= ARCH_CLOCKS_GAP_MS) {
+    if (!this.archClocks || now - this.archClocks.at >= ARCH_CLOCKS_GAP_MS) {
       const ends = recipe === null ? [] : archDestinations(recipe, null, archGroupRecipe(this.name) ?? recipe)
       // A room that is empty, unknown, late or broken gives one and the same answer.
       const clockOf = async (to?: { recipe: string }): Promise<unknown> => {
         const far = recipe !== null && to ? archDestinationRoom(this.name, recipe, to.recipe) : null
-        if (!to || far?.shared !== 'private') return null
+        // A private name like public-alpine__21 leads to a public room, and those tell their hour in the directory only.
+        if (!to || far?.shared !== 'private' || moderationRoomKind(far.room) === 'public') return null
         try {
-          return publicRoomClock(await Promise.race([ask(far.room, to.recipe), new Promise<null>(done => this.later(ARCH_CLOCK_WAIT_MS, () => done(null)))])) ?? null
+          return publicRoomClock(await ask(far.room, to.recipe)) ?? null
         } catch {
           return null
         }
       }
       this.archClocks = { recipe, at: now, clocks: Promise.all([clockOf(ends[0]), clockOf(ends[1])]) }
-    }
+    } else if (this.archClocks.recipe !== recipe) return // Those are the hours of other worlds. The page asks again.
+    player.clocksAskedAt = now
     const told = this.archClocks.clocks.then(clocks => {
       if (this.players.get(peer) === player) this.sendTo(peer, { type: 'arch-clocks', clocks })
     })
@@ -2158,6 +2157,7 @@ export class Room {
       paramBatch: true,
       creatorSync: this.devOpenPortalCreator ? 'local' : 'strict',
       horn: true,
+      ...(this.askClock && this.kind() !== 'public' ? { archClocks: true as const } : {}),
       tunes: true,
       creatures: this.liveCreatures(),
       chimeVehicle: this.creatures.get(CHIME_KEY)?.e.chimeVehicle,
@@ -4811,17 +4811,22 @@ export function snapshotHoldDeadline(s: RoomSnapshot | undefined, now: number): 
 export function snapshotArchClock(s: RoomSnapshot | undefined, recipe: string, seated: boolean, now: number): PublicRoomClock | null {
   if (!s || s.vacant || (!seated && snapshotHoldDeadline(s, now) <= now)) return null
   const channel: Channel = s.channel === 'beta' ? 'beta' : 'production'
-  const value = (id: string) => {
-    const def = registry.get(id)?.def
-    return s.params?.[id] ?? (def && defaultForChannel(def, channel))
-  }
-  return recipeIdForLook(value('terrain.look')) === recipe ? worldClock(value) ?? null : null
+  return ringClock(id => {
+    const def = registry.get(id)?.def, stored = s.params?.[id]
+    // See RoomSnapshot.days, and Room.restore.
+    return stored === undefined || (id === sunDayLength.def.id && stored === 0 && s.days !== 2) ? def && defaultForChannel(def, channel) : stored
+  }, recipe)
+}
+
+/** What a world with somebody in it tells a ring that leads to `recipe`: its clock, if it is that world and has rings itself. */
+function ringClock(value: (id: string) => unknown, recipe: string): PublicRoomClock | null {
+  return value(worldArch.def.id) === true && recipeIdForLook(value('terrain.look')) === recipe ? worldClock(value) ?? null : null
 }
 
 /** A world's day, for its picture in an arch elsewhere. One that follows the orbit is never under this room's own floor, which a page elsewhere does not know. */
 function worldClock(value: (id: string) => unknown): PublicRoomClock | undefined {
   const day = Number(value('sun.dayLength'))
-  return publicRoomClock([value('sun.timeOfDay'), value('sun.dayEpoch'), day < 0 ? -Number(value('sun.dayFloor')) : day])
+  return publicRoomClock([value('sun.timeOfDay') ?? DEFAULT_PLANET_HOUR, value('sun.dayEpoch'), day < 0 ? -Number(value('sun.dayFloor')) : day])
 }
 
 /** A rejoin secret: long enough not to be guessed, plain characters only. */

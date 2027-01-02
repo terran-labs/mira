@@ -3692,9 +3692,13 @@ export class NetClient implements System {
     if (this.connected) this.sendCreatorKey()
   }
 
+  private roomArchClocks = false
   private archClocks?: (clocks: unknown) => void
 
-  /** Ask this private room for the hour in the two worlds its rings lead to (#993). Answered once or, by an older server, never. */
+  /** The room is there and tells the hours behind its rings. An older one does not know the question. */
+  get tellsArchClocks(): boolean { return this.connected && this.roomArchClocks }
+
+  /** Ask this private room for the hour in the two worlds its rings lead to (#993). Only while `tellsArchClocks`. */
   askArchClocks(told: (clocks: unknown) => void): void {
     this.archClocks = told
     this.send({ type: 'arch-clocks' })
@@ -3829,6 +3833,7 @@ export class NetClient implements System {
         this.roomFloes = msg.floes === true
         this.floeSync.reset()
         this.roomHorn = msg.horn === true
+        this.roomArchClocks = msg.archClocks === true
         this.roomTunes = msg.tunes === true
         this.roomCreatures = Array.isArray(msg.creatures)
         resetCreatureEvents((msg.creatures ?? []).flatMap(raw => agreedCreatureEvent(raw, msg.chimeVehicle) ?? []))

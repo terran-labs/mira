@@ -14,7 +14,9 @@
  * The test places the driver's vehicle at rest on the ring's deck. From there it drives, and the crossing is the game's own.
  * With ROOM_HOUR_GROUP=1 both are in one private group instead: the first drives through the ring, sets another hour
  * over there and makes room, and the second, who comes into the group's home world after them, follows. The public
- * list must then know nothing of the group.
+ * list must then know nothing of the group. In one pair the first sets no hour but brings the one every world has
+ * that nobody set, which a page leaves out of what it tells the room. For that the test gives its ring that hour,
+ * after waiting until the rule for an empty world is well away from it: both days pass at one pace.
  * before.png and after.png of each pair are the driver's own view. Prints PASS or FAIL lines. The two pages
  * share the machine: read no time from this run.
  */
@@ -31,7 +33,7 @@ const ENTER_MS = (Number(process.env.ARCH_ENTER_LIMIT_S) || 420) * 1000
 const GROUP = process.env.ROOM_HOUR_GROUP === '1'
 const PAIRS = [
   { from: 'archipelago', to: 'alpine', day: 'runs' },
-  { from: 'desert', to: 'ares', day: 'runs' },
+  { from: 'desert', to: 'ares', day: GROUP ? 'untouched' : 'runs' },
   ...(GROUP ? [] : [{ from: 'swamp', to: 'archipelago', day: 'stopped' }]),
 ].filter(pair => !process.env.ROOM_HOUR_TO || process.env.ROOM_HOUR_TO.split(' ').includes(pair.to))
 /** Game hours two readings may differ by: the clock's last digits. */
@@ -157,7 +159,18 @@ const arrival = page => page.evaluate(() => new Promise((done, fail) => {
   look()
 }))
 /** The first of a private group goes through the ring and then stands aside, for the second comes out there too. */
-async function goThrough(page, name) {
+async function goThrough(page, name, untouched) {
+  if (untouched) for (const by = Date.now() + 900000; ;) {
+    const off = await page.evaluate(() => {
+      const { worldArch: arch, params } = window.mira, hour = params.get('sun.timeOfDay').def.default, rule = arch.hourOf(arch.destination(true))
+      const off = Math.abs(((rule - hour) % 24 + 36) % 24 - 12)
+      if (off >= 4) arch.hourOf = () => hour
+      return off
+    })
+    if (off >= 4) break
+    if (Date.now() > by) throw new Error(`${name}: the rule for an empty world stayed near the hour nobody set`)
+    await sleep(5000)
+  }
   await seat(page)
   await page.waitForFunction(() => window.mira.worldArch.pictureSite(true) !== null && window.mira.worldArch.view.settled, null, { timeout: 90000 })
   for (const by = Date.now() + 120000; !await page.evaluate(() => window.mira.archTransit.arriving === true || !!window.mira.archTransit.lastHold);) {
@@ -167,6 +180,7 @@ async function goThrough(page, name) {
   }
   await letGo(page)
   await arrival(page)
+  await page.evaluate(() => { delete window.mira.worldArch.hourOf })
   await sleep(3000)
   await page.evaluate(() => {
     const { player, terrain } = window.mira, { p, n } = terrain.worldArchSite().pose, x = p[0] + n[2] * 45, z = p[2] - n[0] * 45
@@ -176,13 +190,16 @@ async function goThrough(page, name) {
 }
 
 async function pass({ from, to, day: kind }) {
-  const name = `${GROUP ? 'private group, ' : ''}${from} to ${to}${kind === 'stopped' ? ', its day stopped' : ''}`, file = `${GROUP ? 'group-' : ''}${from}-${to}`
+  const name = `${GROUP ? 'private group, ' : ''}${from} to ${to}${kind === 'stopped' ? ', its day stopped' : kind === 'untouched' ? ', where nobody set an hour' : ''}`, file = `${GROUP ? 'group-' : ''}${from}-${to}`
   const group = GROUP ? `hour${Date.now().toString(36)}${to}` : ''
   const [hostBrowser, driverBrowser] = [await launch(), await launch()]
   try {
     const host = await enter(hostBrowser, GROUP ? from : to, group)
-    if (GROUP) await goThrough(host, name)
-    await setHour(host, to, kind === 'stopped')
+    if (GROUP) await goThrough(host, name, kind === 'untouched')
+    if (kind === 'untouched') {
+      const left = await host.evaluate(() => window.mira.params.snapshot('world', true)['sun.timeOfDay'] === undefined)
+      say(left, `${name}: the first player's page leaves the hour out of what it tells the room`)
+    } else await setHour(host, to, kind === 'stopped')
     const first = await day(host)
     console.log(`HOST in ${first.room}: seed ${first.seed}, ${first.hour} h at ${first.epoch.toFixed(1)}, a day of ${first.length} s`)
     await sleep(STAY_S * 1000)

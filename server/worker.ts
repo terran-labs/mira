@@ -1094,6 +1094,8 @@ function unknownVersion(req: Request, asked: string, versions: string[]): Respon
  * a-z, 0-9, _ and - (roomName), and this has neither only those nor comes from a URL.
  */
 const REGISTRY_ID = '#status'
+/** How long a far room may take to tell its clock, ms, before it counts as one that tells none (RoomDO.askClock). */
+const ARCH_CLOCK_WAIT_MS = 2000
 const OCCUPANCY_PREFIX = 'occupancy:'
 
 export class RoomDO {
@@ -1950,7 +1952,7 @@ export class RoomDO {
   private async askClock(far: string, recipe: string): Promise<unknown> {
     const { ROOMS } = this.env
     const res = await ROOMS.get(ROOMS.idFromName(this.release ? releaseRoomId(far, this.release) : far))
-      .fetch(new Request('https://arch/arch-clock', { method: 'POST', body: JSON.stringify({ recipe }) }))
+      .fetch(new Request('https://arch/arch-clock', { method: 'POST', body: JSON.stringify({ recipe }), signal: AbortSignal.timeout(ARCH_CLOCK_WAIT_MS) }))
     return res.ok ? res.json() : null
   }
 

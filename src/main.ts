@@ -1412,11 +1412,8 @@ async function main(): Promise<void> {
     if (!room || !(isDefaultRoom(room) || exactPublicRoom(room))) return undefined
     return archSeats ??= new ArchSeats(previews, loadSavedPublicSeat, forgetPublicSeat)
   }
-  const archClocks = new ArchClocks(() => ({ room: ringRoom(), recipe: currentPlanet().id }), told => {
-    if (!sessionNetwork?.connected) return false
-    sessionNetwork.askArchClocks(told)
-    return true
-  })
+  const archClocks = new ArchClocks(() => ({ room: ringRoom(), recipe: currentPlanet().id, open: sessionNetwork?.tellsArchClocks === true }),
+    told => sessionNetwork?.askArchClocks(told))
   /** The hour by the clock of the room a crossing would join, or null when nobody has told it. */
   const archRoomHour = (destination: ArchDestination): number | null => (archPublicSeats() ?? archClocks).hour(destination, dayNow())
   /** The hour of day a driver who crossed to `destination` now would find there, and brings to an empty room. */
@@ -1508,6 +1505,7 @@ async function main(): Promise<void> {
       if (leaving) archSeats?.remember(currentPlanet().id, leaving, {
         seed: worldSeed.value, nameSeed: worldNameSeed.value, clock: [sunTimeOfDay.value, sunDayEpoch.value, effectiveDayLength()],
       }, roomHumans())
+      if (!archPublicSeats() && roomHumans() > 0) archClocks.leave([sunTimeOfDay.value, sunDayEpoch.value, effectiveDayLength()])
       archHome = archHomeNow()
       if (archHome?.recipe === currentPlanet().id) archHomeDay = { hour: sunTimeOfDay.value, epoch: sunDayEpoch.value, length: effectiveDayLength() }
       joinedRoom = room

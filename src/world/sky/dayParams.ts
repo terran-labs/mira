@@ -7,6 +7,8 @@ import { defineParam } from '../../../shared/params'
 import './nocturnalParams'
 
 const w = 'world' as const
+/** What `sun.timeOfDay` (skyParams.ts) is where nobody set it. The room server does not know that setting, only what it was sent. */
+export const DEFAULT_PLANET_HOUR = 16.5
 /**
  * Real seconds per full day and night. ORBIT_DEFAULT (-1) follows the planet's distance from
  * the sun (dayCycle.ts); 0 stops the clock. Rooms and links that stored nothing get the orbit.

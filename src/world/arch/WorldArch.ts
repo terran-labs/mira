@@ -270,6 +270,7 @@ export class WorldArch implements System {
   fill(on: boolean, destination?: ArchDestination, front = this.front, atOnce = false): void {
     if (on) {
       this.closePreviews()
+      this.options.groupClocks?.()?.close()
       this.filling = true
       this.handingBack = false
       this.setSide(front)

@@ -3,7 +3,7 @@ import { releaseRoomId, RoomRegistry } from '../../server/registry'
 import worker, { RoomDO } from '../../server/worker'
 import { params } from '../../shared/params'
 import { encodeState, MAX_ROOM_PLAYERS, PROTOCOL_VERSION } from '../../shared/protocol'
-import type { RecipeId } from '../../shared/recipes'
+import { RECIPE_IDS, type RecipeId } from '../../shared/recipes'
 import { ArchClocks } from '../../src/world/arch/archClocks'
 import { archDestinationRoom } from '../../src/world/arch/archCrossing'
 import { archDestinations } from '../../src/world/arch/params'
@@ -19,11 +19,16 @@ beforeEach(() => {
   vi.useFakeTimers({ now: 1_767_312_345_000 })
   // The world the driver stands in has days of its own, and they are not the far world's.
   params.set('sun.dayFloor', 2700, 'preset')
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => {
+    const late = new AbortController()
+    setTimeout(() => late.abort(), ms)
+    return late.signal
+  })
 })
-afterEach(() => { params.applySnapshot(before, 'preset'); vi.useRealTimers() })
+afterEach(() => { params.applySnapshot(before, 'preset'); vi.restoreAllMocks(); vi.useRealTimers() })
 
 class Socket {
-  sent: { type: string; params?: Record<string, number>; clocks?: unknown[] }[] = []
+  sent: { type: string; params?: Record<string, number>; archClocks?: true; clocks?: unknown[] }[] = []
   constructor(private attachment: unknown) {}
   send(data: unknown): void { if (typeof data === 'string') this.sent.push(JSON.parse(data)) }
   close(): void {}
@@ -48,7 +53,7 @@ function server() {
           return new Response(null, { status: 204 })
         }
         asked.push(name)
-        if (stuck) return new Promise(() => {})
+        if (stuck) return new Promise((_, fail) => req.signal.addEventListener('abort', () => fail(new Error('late'))))
         return (await object(name)).fetch(req)
       } }),
     },
@@ -100,14 +105,15 @@ async function group(home: string, far: string, more: object = {}, release = '')
   if (release) s.stores.set(den, new Map([['release', release]]))
   const driver = await s.join(den, home, more)
   const room = archDestinationRoom('den', home, far)!.room, destinations = archDestinations(home, null, home), to = destinations.find(d => d.recipe === far)!
-  const ring = new ArchClocks(() => ({ room: 'den', recipe: home }), told => {
+  /** Where the driver's page is, and whether its line is up. */
+  const page = { room: 'den', recipe: home, online: true }
+  const ring = new ArchClocks(() => ({ room: page.room, recipe: page.recipe, open: page.online && driver.sent[0].archClocks === true }), told => {
     const had = driver.sent.length
     void s.say(den, driver, { type: 'arch-clocks' })
     waiting = () => {
       const answer = driver.sent.slice(had).find(m => m.type === 'arch-clocks')
       if (answer) { waiting = () => {}; told(answer.clocks) }
     }
-    return true
   }, () => Date.now())
   let waiting = () => {}
   /** Seconds the driver spends in front of the ring or away from it. */
@@ -128,16 +134,18 @@ async function group(home: string, far: string, more: object = {}, release = '')
     return hourAt(of('sun.timeOfDay'), of('sun.dayEpoch'), effectiveDayLength(of('sun.dayLength'), far, of('sun.dayFloor')), Date.now() / 1000)
   }
   const answers = () => driver.sent.filter(m => m.type === 'arch-clocks')
-  return { ...s, den, driver, room, ring, wait, pictured, found, answers }
+  return { ...s, den, driver, room, ring, page, wait, pictured, found, answers }
 }
 
 it.each([
   ['a world a friend is in', 'desert', 'ares', { 'sun.timeOfDay': 11.25 }, 'in it'],
   ['an Alpine, whose day is its own', 'archipelago', 'alpine', { 'sun.timeOfDay': 20.5, 'sun.dayLength': -1 }, 'in it'],
   ['the world behind the ring', 'ares', 'desert', { 'sun.timeOfDay': 21.5, 'sun.dayLength': 0 }, 'in it'],
+  ['a world where nobody ever set an hour', 'desert', 'ares', { 'sun.timeOfDay': undefined, 'sun.dayEpoch': undefined, 'sun.dayLength': undefined }, 'in it'],
+  ['such a world whose room sleeps', 'desert', 'ares', { 'sun.timeOfDay': undefined, 'sun.dayEpoch': undefined, 'sun.dayLength': undefined }, 'asleep'],
   ['a world whose room sleeps', 'desert', 'ares', { 'sun.timeOfDay': 11.25 }, 'asleep'],
   ['a world whose only player lost their connection', 'archipelago', 'alpine', { 'sun.timeOfDay': 20.5, 'sun.dayLength': -1 }, 'cut off'],
-  ['such a world whose room sleeps too', 'archipelago', 'alpine', { 'sun.timeOfDay': 20.5, 'sun.dayLength': -1 }, 'cut off, asleep'],
+  ['a world left that way whose room sleeps too', 'archipelago', 'alpine', { 'sun.timeOfDay': 20.5, 'sun.dayLength': -1 }, 'cut off, asleep'],
 ] as const)('shows %s at the hour the driver then finds there', async (_name, home, far, hour, friend) => {
   const g = await group(home, far), host = await g.join(g.room, far, hour)
   await vi.advanceTimersByTimeAsync(20_000)
@@ -168,6 +176,55 @@ it('follows an hour a friend sets while the driver waits there, and not while th
   g.ring.reserve(false)
   await g.wait(3)
   expect(g.pictured()!).toBeCloseTo(6 + 63 / 720 * 24, 1)
+})
+
+it('shows an hour it was told long ago no more, but keeps it while the driver goes in', async () => {
+  const g = await group('desert', 'ares')
+  await g.join(g.room, 'ares', { 'sun.timeOfDay': 11.25 })
+  await g.wait(5)
+  g.ring.reserve(true)
+  await g.wait(200)
+  expect(g.pictured()).not.toBeNull()
+  g.ring.reserve(false)
+  await g.wait(100, false)
+  expect(g.pictured()).toBeNull()
+})
+
+it('looks again as soon as a broken connection is back', async () => {
+  const g = await group('desert', 'ares'), host = await g.join(g.room, 'ares', { 'sun.timeOfDay': 11.25 })
+  await g.wait(5)
+  g.page.online = false
+  await g.say(g.room, host, { type: 'param', id: 'sun.timeOfDay', value: 23 })
+  await g.say(g.room, host, { type: 'param', id: 'sun.dayEpoch', value: Date.now() / 1000 })
+  await g.wait(10)
+  g.page.online = true
+  await g.wait(2)
+  expect(g.pictured()!).toBeCloseTo(23 + 12 / 720 * 24, 1)
+})
+
+it('shows the world just left at its own hour in the ring that leads back, before anybody has answered', async () => {
+  const g = await group('desert', 'ares')
+  await g.wait(5)
+  g.ring.leave([9, Date.now() / 1000, 720])
+  g.ring.close()
+  Object.assign(g.page, { room: g.room, recipe: 'ares' })
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(g.ring.hour({ recipe: 'desert', seed: 1 }, Date.now() / 1000)!).toBeCloseTo(10, 1)
+})
+
+it('takes no other world for the one behind the ring once the host has changed the planet', async () => {
+  const g = await group('desert', 'ares'), friend = await g.join(g.den, 'desert')
+  await g.join(g.room, 'ares', { 'sun.timeOfDay': 11.25 })
+  await g.wait(5)
+  const asked = g.asked.length
+  // The world on the other side of Mars, whose ring leads there too: to a room of another name.
+  g.page.recipe = archDestinations('ares', null, 'ares').find(d => d.recipe !== 'desert')!.recipe
+  expect(g.pictured()).toBeNull()
+  // A room asks the far ones no oftener for it, whoever changes what.
+  await g.say(g.den, g.driver, { type: 'param', id: 'terrain.look', value: RECIPE_IDS.indexOf(g.page.recipe as RecipeId) })
+  await g.say(g.den, friend, { type: 'arch-clocks' })
+  await g.wait(4)
+  expect(g.asked.length).toBe(asked)
 })
 
 it('tells a driver nothing but that it is not known where they would start a new world, and leaves no trace there', async () => {
@@ -203,6 +260,18 @@ it('tells a driver nothing but that it is not known where they would start a new
   expect(apart.answers()).toEqual(unknown)
 })
 
+it.each([['awake', false], ['asleep', true]] as const)('tells nobody the hour in a private world that has no rings itself, its room %s', async (_name, asleep) => {
+  const g = await group('desert', 'ares'), friend = await g.join(g.room, 'ares', { 'sun.timeOfDay': 11.25 })
+  await g.wait(2)
+  expect(g.pictured()).not.toBeNull()
+  // Its host switches them off. A world that never had any is the same.
+  await g.say(g.room, friend, { type: 'param', id: 'world.arch', value: false })
+  if (asleep) g.sleep(g.room)
+  await g.wait(50)
+  expect(g.pictured()).toBeNull()
+  expect(g.answers().at(-1)!.clocks).toEqual([null, null])
+})
+
 it('tells nobody outside the group, and never the public list', async () => {
   const g = await group('desert', 'ares')
   await g.join(g.room, 'ares', { 'sun.timeOfDay': 11.25 })
@@ -217,6 +286,16 @@ it('tells nobody outside the group, and never the public list', async () => {
     expect((await answer.text()).includes('11.25'), host + path).toBe(false)
   }
   expect(g.asked.length).toBe(asked)
+})
+
+it('does not ask a public room for its hour, whatever a private one is called', async () => {
+  const s = server(), code = (recipe: RecipeId) => RECIPE_IDS.indexOf(recipe).toString(36)
+  const room = `public-alpine__${code('alpine')}${code('archipelago')}`, driver = await s.join(room, 'archipelago')
+  expect(archDestinationRoom(room, 'archipelago', 'alpine')!.room).toBe('public-alpine')
+  await s.say(room, driver, { type: 'arch-clocks' })
+  await vi.advanceTimersByTimeAsync(100)
+  expect(driver.sent.some(m => m.type === 'arch-clocks')).toBe(true)
+  expect(s.asked.includes('public-alpine')).toBe(false)
 })
 
 it('does nothing at all where no ring stands', async () => {

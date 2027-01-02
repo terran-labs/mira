@@ -714,7 +714,7 @@ export type ClientMessage =
   | { type: 'voice-ice'; gen: number }
   /**
    * What hour is it in the two worlds this private world's rings lead to (#993)? It names no room: the server works out
-   * which two they are, so only somebody who could drive there is told. Older servers, and rooms without rings, say nothing.
+   * which two they are, so only somebody who could drive there is told. Only to a room whose welcome says `archClocks`. One without rings says nothing.
    */
   | { type: 'arch-clocks' }
   | { type: 'voice-channel'; channel: VoiceChannel }
@@ -967,6 +967,8 @@ export type ServerMessage =
       chargeAim?: true
       /** This room relays horns (`horn`, #847). Absent from older rooms. */
       horn?: true
+      /** This room answers `arch-clocks` (#993). Absent from older rooms, which would log the question as malformed. */
+      archClocks?: true
       /** This room relays the bots' horn tunes (`tune`, #1023). Absent from older rooms. */
       tunes?: true
       /** Voice is available in this room (configured and not switched off on the server). */

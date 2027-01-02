@@ -16,6 +16,8 @@ import { DEFAULT_LATITUDE, type SkyParams } from './skyMath'
 import { MARS_DUSK_TINT, marsSkyActive } from './marsSky'
 import { terrainLook } from '../terrain/settings'
 import { skyMarsDusk, skyMarsRealism } from '../../../shared/previewParams'
+// Last, as it was before: the order of these is the order the settings are declared in.
+import { DEFAULT_PLANET_HOUR } from './dayParams'
 
 const w = 'world' as const
 
@@ -87,7 +89,7 @@ export const skyIonoLayers = defineParam({ id: 'sky.ionoLayers', label: 'Ionosph
  * The hour at the room clock time `sun.dayEpoch`. The hour now runs on from it at the day's
  * pace, the same on every client: read it with `currentHour()` (dayCycle.ts), not from here.
  */
-export const sunTimeOfDay = defineParam({ id: 'sun.timeOfDay', label: 'Planet time (UTC, h)', group: 'Sun', scope: w, default: 16.5, min: 0, max: 24, step: 0.01 })
+export const sunTimeOfDay = defineParam({ id: 'sun.timeOfDay', label: 'Planet time (UTC, h)', group: 'Sun', scope: w, default: DEFAULT_PLANET_HOUR, min: 0, max: 24, step: 0.01 })
 // Day length, night share, and the day clock's anchor live in dayParams.ts, which the room server imports.
 export { sunDayEpoch, sunDayLength, sunNightShare } from './dayParams'
 export { sunSpatialScale } from '../../../shared/params'
