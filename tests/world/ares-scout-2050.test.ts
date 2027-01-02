@@ -470,9 +470,10 @@ it('is one scout for the picture, the map, Search and the link, near its ground 
     expect(pushed, 'coming along hardly ever pushes').toBeLessThan(2)
     pushed = 0
     // Who walks into it all the same meets the soft shield every tumbler has, and it stays where it is.
+    // After a run it rolls out past them, stops and comes back.
     walk.stop()
-    for (let n = 0; n < 60 * 4; n++) frame()
-    for (let n = 0; n < 60 * 5 && !pushed; n++) {
+    for (let n = 0; n < 60 * 15; n++) frame()
+    for (let n = 0; n < 60 * 8 && !pushed; n++) {
       const at = roots[0].position, far = Math.hypot(at.x - rey.x, at.z - rey.z) || 1
       rey.vx = 2 * (at.x - rey.x) / far; rey.vz = 2 * (at.z - rey.z) / far
       rey.x += rey.vx * FRAME; rey.z += rey.vz * FRAME; rey.y = ground(rey.x, rey.z) + .9
