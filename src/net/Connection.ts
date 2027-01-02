@@ -137,6 +137,14 @@ export class Connection {
     this.backoff = 500
     this.connect()
   }
+  /**
+   * The page is in view again while a retry is pending: try now, and start over with short waits.
+   * A locked phone cuts the page off from the network without saying it is offline, so the tries
+   * made meanwhile failed and the wait has grown to five seconds (#2028).
+   */
+  private readonly onVisible = (): void => {
+    if (!document.hidden && this.timer) this.onOnline()
+  }
   /** Attempts in a row that closed before opening (analytics: ws_fail, ws_connect). */
   private failedInARow = 0
   /** An attempt closed before it opened; `inARow` counts since the last open. */
@@ -172,12 +180,14 @@ export class Connection {
   private attachOnline(): void {
     if (this.listeningOnline || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
     window.addEventListener('online', this.onOnline)
+    if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', this.onVisible)
     this.listeningOnline = true
   }
 
   private detachOnline(): void {
     if (!this.listeningOnline || typeof window === 'undefined' || typeof window.removeEventListener !== 'function') return
     window.removeEventListener('online', this.onOnline)
+    if (typeof document !== 'undefined') document.removeEventListener?.('visibilitychange', this.onVisible)
     this.listeningOnline = false
   }
 
