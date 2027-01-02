@@ -1181,7 +1181,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         cover.assign(float(1).sub(smoothstep(0, .66, contact)))
         If(cover.greaterThan(0), () => {
           riverColour.assign(raftSurface(positionWorld.xz, uv(), bedFrame.x, stillDirection, speed.mul(clock), settle,
-            bank, distSq, bubble, bankCrustCol, crustFloorCol, hotCol, amberCol, whiteCol))
+            bank, distSq, bubble, bankCrustCol, crustFloorCol, hotCol, amberCol, whiteCol).mul(max(1, confluence.y)))
         })
       })
       If(cover.lessThan(.999), () => {
