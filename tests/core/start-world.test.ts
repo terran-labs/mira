@@ -6,7 +6,7 @@ import { params, voiceVolume, worldGravity, worldNameSeed, worldSeed } from '../
 import { ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
 import { applyPlanet, currentPlanet, encodeWorld, freshAlpineWorldCode, planetById } from '../../src/world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
-import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { canonicalSeed, dailySeed } from '../../shared/publicWorldIdentity'
 import { proposesNamedAlpine } from '../../src/core/publicWorlds'
 import { LobbyAddress } from '../../src/ui/LobbyAddress'
 import { applyRoomWorld } from '../../src/net/params'
@@ -38,11 +38,12 @@ describe('ordinary Alpine world version', () => {
     } finally { params.applySnapshot(before, 'preset') }
   })
 
-  it('opens bare Alpine on a fresh draw with standard planet curvature and a normal day', () => {
+  // Updated for #2063: bare ?planet=alpine opens today's UTC daily Alpine planet so startup matches public-alpine.
+  it('opens bare Alpine on today\'s daily seed with standard planet curvature and a normal day', () => {
     applyPlanet('alpine', canonicalSeed('alpine'), { source: 'preset' })
     params.set('sun.dayLength', 0, 'preset')
     applyStartWorld(new URLSearchParams('planet=alpine'), none, () => 44119)
-    expect(worldSeed.value).toBe(44119)
+    expect(worldSeed.value).toBe(dailySeed('alpine'))
     expect(params.get('terrain.alpineRelief')?.value).toBe(4)
     expect(ALPINE_SIERRA_SETTINGS['world.curve']).toBeUndefined()
     expect(params.get('world.curve')?.value).toBe(0.75)

@@ -14,37 +14,53 @@
  */
 import { canonicalRoom, isDefaultRoom } from './roomAddress'
 import { linkSeed } from './resume'
-import { worldName } from '../world/worldName'
-import { randomPublicPlanet } from '../../shared/publicWorldIdentity'
+import {
+  dailyNameSeed, dailyPublicPlanet, dailySeed, nextUtcMidnightMs, publicRecipeOf, randomPublicPlanet, utcDayKey,
+} from '../../shared/publicWorldIdentity'
 import { exactPublicBase, exactPublicRoom, type PublicPlanetSeeds, type PublicRoomSummary } from '../../shared/publicRooms'
 import { isParallelRoom } from '../net/parallel'
 
-/** One draw per empty room per lobby. A directory refresh never rerolls an unused preview. */
+export type PublicPreviewDraw = (room: string, now: number) => PublicPlanetSeeds
+
+function defaultDailyPreview(room: string, now: number): PublicPlanetSeeds {
+  const recipe = publicRecipeOf(room)
+  return recipe ? dailyPublicPlanet(recipe, now) : randomPublicPlanet()
+}
+
+/**
+ * Lobby and World Arch previews for default public biome rooms (#2063).
+ * Empty rooms resolve deterministically to today's UTC daily planet all day and roll over at
+ * 00:00 UTC. Occupied rooms follow the live server's reported seeds until empty.
+ */
 export class PublicPreviews {
   private readonly worlds = new Map<string, PublicPlanetSeeds>()
+  private readonly days = new Map<string, string>()
   private readonly live = new Map<string, number>()
 
-  constructor(private readonly draw = randomPublicPlanet) {}
+  constructor(private readonly draw: PublicPreviewDraw = defaultDailyPreview) {}
 
   get(room: string, now = Date.now()): PublicPlanetSeeds {
     const key = exactPublicRoom(room) ?? room
     const until = this.live.get(key)
     if (until !== undefined && until <= now) {
       this.live.delete(key)
-      const prior = this.worlds.get(key)!
-      const fresh = this.draw()
-      if (fresh.seed === prior.seed) fresh.seed = fresh.seed % 999998 + 1
-      while (worldName(fresh.nameSeed, fresh.seed) === worldName(prior.nameSeed, prior.seed)) {
-        fresh.nameSeed = fresh.nameSeed % 999999998 + 1
-      }
-      this.worlds.set(key, fresh)
+      this.worlds.set(key, this.draw(key, now))
+      this.days.set(key, utcDayKey(now))
+      return this.worlds.get(key)!
     }
-    if (!this.worlds.has(key)) this.worlds.set(key, this.draw())
+    const today = utcDayKey(now)
+    const staleDay = until === undefined && this.draw === defaultDailyPreview && this.days.get(key) !== today
+    if (!this.worlds.has(key) || staleDay) {
+      this.worlds.set(key, this.draw(key, now))
+      this.days.set(key, today)
+    }
     return this.worlds.get(key)!
   }
 
-  offer(room: string, pair: PublicPlanetSeeds): void {
-    this.worlds.set(exactPublicRoom(room) ?? room, pair)
+  offer(room: string, pair: PublicPlanetSeeds, now = Date.now()): void {
+    const key = exactPublicRoom(room) ?? room
+    this.worlds.set(key, pair)
+    this.days.set(key, utcDayKey(now))
   }
 
   show(room: string, { seed, nameSeed }: PublicPlanetSeeds, until = Infinity): void {
@@ -53,9 +69,8 @@ export class PublicPreviews {
     this.worlds.set(key, { seed, nameSeed })
   }
 
-  nextExpiry(): number {
+  nextExpiry(now = Date.now()): number {
     let next = Infinity
-    const now = Date.now()
     for (const [room, until] of this.live) {
       if (until <= now) this.get(room, now)
       else next = Math.min(next, until)
@@ -63,7 +78,7 @@ export class PublicPreviews {
     return next
   }
 
-  update(summary: PublicRoomSummary): void {
+  update(summary: PublicRoomSummary, now = Date.now()): void {
     const reported = new Set<string>()
     for (const { recipeId, sample } of summary.byRecipe) {
       if (!Array.isArray(sample)) continue
@@ -76,7 +91,7 @@ export class PublicPreviews {
     }
     for (const row of summary.returning ?? []) {
       const room = publicRoomFor(row.recipeId)
-      if (!reported.has(room) && row.until > Date.now()) this.show(room, row, row.until)
+      if (!reported.has(room) && row.until > now) this.show(room, row, row.until)
     }
     for (const [room, until] of this.live) {
       if (until === Infinity && !reported.has(room)) this.live.set(room, 0)
@@ -88,8 +103,9 @@ export const PUBLIC_PREFIX = 'public-'
 
 /** The internal name of `recipe`'s public room. */
 export const publicRoomFor = (recipe: string): string => PUBLIC_PREFIX + recipe.toLowerCase().replace(/[^a-z0-9]+/g, '')
-export { canonicalNameSeed, canonicalSeed, publicRecipeOf } from '../../shared/publicWorldIdentity'
-import { publicRecipeOf } from '../../shared/publicWorldIdentity'
+export {
+  canonicalNameSeed, canonicalSeed, dailyNameSeed, dailyPublicPlanet, dailySeed, nextUtcMidnightMs, publicRecipeOf, utcDayKey,
+} from '../../shared/publicWorldIdentity'
 
 /**
  * The room a join goes to. Any public request (no room, the old "lobby", or a public room's own

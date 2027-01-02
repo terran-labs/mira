@@ -3,7 +3,7 @@ import {
   createdPublicRoom, isPublicWorldAttempt, MAX_PUBLIC_DIRECTORY_SLOT, MAX_PUBLIC_ROOMS,
   type CreatedPublicWorld, type PublicWorldCreationError, type PublicWorldProposal,
 } from '../shared/publicRooms'
-import { canonicalNameSeed, canonicalSeed } from '../shared/publicWorldIdentity'
+import { canonicalNameSeed, canonicalSeed, dailyPublicPlanet } from '../shared/publicWorldIdentity'
 import { worldName } from '../src/world/worldName'
 
 const CLAIM_MS = 90_000
@@ -147,7 +147,10 @@ export class PublicWorldClaims {
       if (!this.isLive(room, now)) pending++
     }
     const name = worldName(proposal.nameSeed, proposal.seed)
-    conflicts.push({ seed: canonicalSeed(proposal.recipeId), nameSeed: canonicalNameSeed(proposal.recipeId) })
+    conflicts.push(
+      { seed: canonicalSeed(proposal.recipeId), nameSeed: canonicalNameSeed(proposal.recipeId) },
+      dailyPublicPlanet(proposal.recipeId, now),
+    )
     for (const world of this.worldsInBiome(proposal.recipeId, now)) {
       if (world.seed !== undefined && world.nameSeed !== undefined) conflicts.push({ seed: world.seed, nameSeed: world.nameSeed })
     }

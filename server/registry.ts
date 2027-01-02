@@ -1,6 +1,6 @@
 import { BIOME_NAMES, RECIPE_IDS, cleanRecipeId, isMergedWorld, type RecipeId } from '../shared/recipes'
 import { publicPlanetIdentity } from '../shared/publicPlanetNames'
-import { canonicalNameSeed, canonicalSeed } from '../shared/publicWorldIdentity'
+import { dailyPublicPlanet, nextUtcMidnightMs, UTC_DAY_MS, utcDayKey } from '../shared/publicWorldIdentity'
 import { worldName } from '../src/world/worldName'
 import { MAX_NAME_LENGTH } from '../shared/protocol'
 import type { PresenceSnapshot } from '../shared/presence'
@@ -89,11 +89,11 @@ export interface Totals {
 const SEARCH_BUCKET_SCAN = 64
 const SEARCH_LIVE_ROOMS = 4
 
-function publicWorldAliases(recipe: RecipeId, slot: number, entry?: RegistryEntry): string[] {
+function publicWorldAliases(recipe: RecipeId, slot: number, entry?: RegistryEntry, now = Date.now()): string[] {
   const identity = publicPlanetIdentity(recipe, slot)
   if (slot === 1) {
-    const name = entry?.seed !== undefined && entry.nameSeed !== undefined
-      ? worldName(entry.nameSeed, entry.seed) : worldName(canonicalNameSeed(recipe), canonicalSeed(recipe))
+    const daily = entry?.seed !== undefined && entry.nameSeed !== undefined ? null : dailyPublicPlanet(recipe, now)
+    const name = daily ? worldName(daily.nameSeed, daily.seed) : worldName(entry!.nameSeed!, entry!.seed!)
     // A merged world's public room still opens from an old link (#1093). Search does not offer
     // it as a world of its own: it is found by its own name, and only while someone is there.
     if (isMergedWorld(recipe)) return entry?.players ? [name] : []
@@ -125,12 +125,11 @@ export class RoomRegistry {
   private directoryCapacity = -1
   private readonly rankings = new Map<RecipeId, RankedSnapshot[]>()
   private readonly worldSearch = new PublicPrefixIndex()
+  private worldSearchDay = ''
   private readonly playerSearch = new PublicPrefixIndex()
 
   constructor(saved?: Record<string, RegistryEntry>) {
-    for (const recipe of RECIPE_IDS) {
-      this.worldSearch.replace(`public-${recipe}`, worldSearchKeys(publicWorldAliases(recipe, 1)))
-    }
+    this.syncDailySearch(Date.now())
     for (const [room, e] of Object.entries(saved ?? {})) {
       if (e && Number.isInteger(e.players) && e.players >= 0 && Number.isFinite(e.at) && e.players + cleanHeld(e.held) > 0) {
         this.setEntry(room, {
@@ -145,7 +144,19 @@ export class RoomRegistry {
     }
   }
 
-  private setEntry(room: string, entry: RegistryEntry | null): void {
+  private syncDailySearch(now: number): void {
+    const day = utcDayKey(now)
+    if (this.worldSearchDay === day) return
+    this.worldSearchDay = day
+    for (const recipe of RECIPE_IDS) {
+      const existing = this.publicEntries.get(recipe)?.get(1)
+      if (!existing?.entry.players) {
+        this.worldSearch.replace(`public-${recipe}`, worldSearchKeys(publicWorldAliases(recipe, 1, undefined, now)))
+      }
+    }
+  }
+
+  private setEntry(room: string, entry: RegistryEntry | null, now = Date.now()): void {
     if (entry) this.entries.set(room, entry)
     else this.entries.delete(room)
     const created = createdPublicRoom(room)
@@ -166,7 +177,7 @@ export class RoomRegistry {
         this.playerSearch.replace(previous.room, [])
       }
     } else if (rooms?.get(slot)?.room === room) rooms.delete(slot)
-    const aliases = entry?.players || slot === 1 ? publicWorldAliases(recipe, slot, entry ?? undefined) : []
+    const aliases = entry?.players || slot === 1 ? publicWorldAliases(recipe, slot, entry ?? undefined, now) : []
     this.worldSearch.replace(room, worldSearchKeys(aliases))
     if (!entry?.players) this.playerSearch.replace(room, [])
   }
@@ -186,12 +197,13 @@ export class RoomRegistry {
     if (entry?.room !== room && (occupied || slot !== 1)) return null
     const row = this.publicRow(recipeId, slot, now, capacity)
     if (occupied && !row?.active) return null
-    const aliases = publicWorldAliases(recipeId, slot, entry?.entry)
+    const aliases = publicWorldAliases(recipeId, slot, entry?.entry, now)
     if (!aliases.length) return null
     return { aliases, room: { room, recipeId, slot, joinable: row?.joinable ?? slot === 1 } }
   }
 
   searchPublicWorlds(query: string, now: number, capacity: number): PublicSearchHit[] {
+    this.syncDailySearch(now)
     const hits: PublicSearchHit[] = []
     const seen = new Set<string>()
     const keys = publicPlayerQuery(query) ? [`=${query}`, publicSearchPrefix(query)] : [`=${query}`]
@@ -259,13 +271,22 @@ export class RoomRegistry {
     if (recipe && room === 'public-' + recipe) {
       if (players > 0) this.returning.delete(recipe)
       else if (players === 0 && prior?.players && prior.seed !== undefined && prior.nameSeed !== undefined) {
-        this.returning.set(recipe, { seed: prior.seed, nameSeed: prior.nameSeed, until: now + PUBLIC_EMPTY_MS })
+        const today = dailyPublicPlanet(recipe, now)
+        const yesterday = dailyPublicPlanet(recipe, now - UTC_DAY_MS)
+        const staleYesterday = prior.seed === yesterday.seed && prior.nameSeed === yesterday.nameSeed
+          && (prior.seed !== today.seed || prior.nameSeed !== today.nameSeed)
+        const until = Math.min(now + PUBLIC_EMPTY_MS, nextUtcMidnightMs(now))
+        if (!staleYesterday && until > now) {
+          this.returning.set(recipe, { seed: prior.seed, nameSeed: prior.nameSeed, until })
+        } else {
+          this.returning.delete(recipe)
+        }
       }
       if (!prior || prior.players !== players || prior.seed !== seed || prior.nameSeed !== nameSeed) this.directory = null
     }
     if (!Number.isInteger(players) || players < 0 || players + h <= 0) {
       const deleted = this.entries.has(room)
-      this.setEntry(room, null)
+      this.setEntry(room, null, now)
       this.seats?.reported(room, Infinity, 0)
       return deleted ? 'save' : 'none'
     }
@@ -279,7 +300,7 @@ export class RoomRegistry {
       ...(h ? { held: h } : {}),
       ...worldSeeds(seed, nameSeed),
     }
-    this.setEntry(room, next)
+    this.setEntry(room, next, now)
     this.seats?.reported(room, before ? before.players + (before.held ?? 0) : 0, next.players + h)
     // Only the active count moved. Status and overflow seating depend on occupancy.
     const activeOnly = before !== undefined && before.players === next.players && (before.held ?? 0) === h &&
@@ -487,7 +508,8 @@ export class RoomRegistry {
         if (!row) continue
         if (search) {
           const identity = publicPlanetIdentity(recipe, index)
-          const name = row.name ?? identity?.name ?? worldName(canonicalNameSeed(recipe), canonicalSeed(recipe))
+          const daily = dailyPublicPlanet(recipe, now)
+          const name = row.name ?? identity?.name ?? worldName(daily.nameSeed, daily.seed)
           if (!name.toLowerCase().includes(search) && !identity?.code.toLowerCase().includes(search)) continue
           total++
           if (index <= after || rows.length > PUBLIC_ROOM_PAGE_SIZE) continue

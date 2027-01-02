@@ -1,4 +1,5 @@
 import { createdPublicRoom, exactPublicRoom, MAX_PUBLIC_ROOMS, PUBLIC_EMPTY_MS, type PublicPlanetSeeds, type PublicRoomRow } from '../../../shared/publicRooms'
+import { dailyPublicPlanet, nextUtcMidnightMs, UTC_DAY_MS } from '../../../shared/publicWorldIdentity'
 import { publicRoomFor, type PublicPreviews } from '../../core/publicWorlds'
 
 /** Registry order without a meet request. Only the server knows about later reservations and refusals. */
@@ -26,18 +27,26 @@ export class ArchSeats {
   ) {}
 
   remember(recipe: string, room: string, pair: PublicPlanetSeeds, others: number): void {
-    const base = publicRoomFor(recipe), until = Date.now() + PUBLIC_EMPTY_MS
+    const now = Date.now()
+    const base = publicRoomFor(recipe)
+    const today = dailyPublicPlanet(recipe, now)
+    const yesterday = dailyPublicPlanet(recipe, now - UTC_DAY_MS)
+    const staleYesterday = others === 0 && pair.seed === yesterday.seed && pair.nameSeed === yesterday.nameSeed
+      && (pair.seed !== today.seed || pair.nameSeed !== today.nameSeed)
+    const until = staleYesterday ? 0 : Math.min(now + PUBLIC_EMPTY_MS, nextUtcMidnightMs(now))
     room = exactPublicRoom(room) ?? room
     if (room !== base && (!room.startsWith(base + '#') || createdPublicRoom(room))) return
-    // The room keeps this planet for the grace period, whoever is sent to it: with the first room full, the driver is.
-    this.previews.show(room, pair, until)
+    // The room keeps this planet for the same-day return window; after midnight UTC an empty room rolls to today's planet (#2063).
+    if (until > now) this.previews.show(room, pair, until)
     if (room !== base && others === 0) {
       // The registry takes no wish for an empty overflow room. Leave the first room's own pair alone.
       if (this.saved(base) === room) this.forget?.(base)
-      this.left.set(base, { room: base, until })
+      if (until > now) this.left.set(base, { room: base, until })
+      else this.left.delete(base)
       return
     }
-    this.left.set(base, { room, until })
+    if (until > now) this.left.set(base, { room, until })
+    else this.left.delete(base)
   }
 
   pick(base: string) {
