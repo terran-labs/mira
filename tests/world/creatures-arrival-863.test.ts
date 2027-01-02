@@ -37,6 +37,7 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { plantGround, plantGrottos } from '../../tools/lib/plantGround'
 import { animalGround, firePlants } from './firePlants'
 import { sharedTerrain } from './sharedTerrain'
+import { tortoiseDiscs } from './tortoiseShape'
 
 // What a player would see as a bug: nobody in sight where the world has somebody to show, an animal standing on the pad, on a
 // road or right where the vehicle drives off, or two players who arrive together and meet the animals in different places.
@@ -154,9 +155,11 @@ it('Fire keeps its herd beside the vehicle in the first picture, off every plant
       for (let i = 0; i < members.length; i++) {
         volcanicPose(plan, i, t, 12, land, frame)
         const { x, z } = frame.body, { scale } = members[i].spec, where = `seed ${seed}, tortoise ${i} at ${t} s`
-        expect(arrival.open(x, z, 1.25), `${where} stands on the pad, a road, a building or the way ahead`).toBe(true)
+        for (const d of tortoiseDiscs(frame.body, scale)) {
+          if (!arrival.open(d.x, d.z, d.r)) expect.fail(`${where} stands on the pad, a road, a building or the way ahead`)
+          for (const p of plants) if (Math.hypot(wrapDelta(p.x, d.x, size), wrapDelta(p.z, d.z, size)) < p.reach + d.r) expect.fail(`${where} walks through a plant`)
+        }
         expect(land(x, z), `${where} is in the lava`).toBeGreaterThan(lavaSurfaceAt(lava, x, z, sea))
-        for (const p of plants) if (Math.hypot(wrapDelta(p.x, x, size), wrapDelta(p.z, z, size)) < p.reach + 1.25) expect.fail(`${where} walks through a plant`)
         if (t) expect(Math.hypot(x - last[i][0], z - last[i][1]), `${where} jumped`).toBeLessThan(1)
         last[i] = [x, z]
         best = Math.max(best, arrival.points(x, z, 1.7 * scale, .6 * scale))

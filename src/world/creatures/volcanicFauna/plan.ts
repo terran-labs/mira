@@ -5,7 +5,7 @@ import type { TerrainData } from '../../terrain/generate'
 import { lavaSurfaceAt } from '../../terrain/lava'
 import { ROAD_FLAT_HALF } from '../../terrain/roadConstants'
 import { hash2 } from '../../terrain/noise'
-import { legOn, turnOnSpot, type CreaturePlan, type GaitSpec, type MemberSpec } from '../plan'
+import { legOn, type CreaturePlan, type GaitSpec, type MemberSpec } from '../plan'
 import type { CreatureGround } from '../pose'
 import { plantClearance, type WorldPlant } from '../plantClearance'
 import { SHORT_DRIVE, type Arrival } from '../arrival'
@@ -31,7 +31,7 @@ const HALF_BANK = 6.5
 const YARD_ROOM = 20
 /** What is kept free of plants round an older home's walk, metres. The homes in the first picture need less (NEAR_ROOM). */
 export const BANK_ROOM = 5
-/** The furthest the side of a shell gets from the line of the bank, at any moment of the round, metres: the two that walk abreast, turning on the spot. */
+/** The furthest the side of a shell gets from the line of the bank, at any moment of the round, metres: the two that walk abreast, in the bend. */
 const ABREAST = 3.55
 /**
  * Beside the vehicle in the first picture (#863), half the way from one end of a bank to the other, the longest first, and what is kept
@@ -43,6 +43,28 @@ export const NEAR_FAR = 38
 const NEAR_POINTS = 20
 /** Where the three of them walk, from the middle of the herd: ahead, to the side, and how large each is. */
 export const HERD = [[1.95, 0, 1], [-1.1, -2.16, .91], [-.86, 2.22, .83]] as const
+
+/**
+ * They come about in a bend at the pace they walk, and go back on a line this far beside the one they came by (#2165), metres. All three
+ * bend the same way, so the herd moves over as one and nobody comes nearer to another. At this width it takes them about eight seconds.
+ */
+const BEND = 1.6
+/** The ones that walk abreast keep in by this much of their place in the herd, so that the bend fits in ABREAST. */
+const KEEP_IN = .93
+
+/** The bend from (0, 0), heading along x, to (0, BEND), heading back: how far along it, where, and which way. */
+interface Bend { s: number; x: number; z: number; hx: number; hz: number }
+const bend: Bend[] = []
+for (let i = 0; i <= 96; i++) {
+  // A curve of the fifth order that leaves and rejoins a straight line with no sudden turn of the body. Its tightest is a radius of 78 cm.
+  const t = i / 96, q = 1 - t
+  const x = 1.2 * t * q * (q * q * q + t * t * t) + 12.5 * t * t * q * q, z = BEND * t * t * t * (10 - 15 * t + 6 * t * t)
+  const dx = 1.2 * (q * q * q * q - 4 * t * q * q * q + 4 * t * t * t * q - t * t * t * t) + 25 * t * q * (q - t), dz = 30 * BEND * t * t * q * q
+  const long = Math.sqrt(dx * dx + dz * dz), last = bend[i - 1]
+  bend.push({ s: last ? last.s + Math.sqrt(distance2(last, { x, z })) : 0, x, z, hx: dx / long, hz: dz / long })
+}
+/** How far the bend reaches past the end of the straight. */
+const REACH = Math.max(...bend.map(p => p.x))
 
 // Two ends of a warm bank. Leave room for the ring, fully stretched necks, and
 // the whole flight envelope, including the turn at each end of the walk.
@@ -155,17 +177,29 @@ function* warmBank(data: TerrainData, land: CreatureGround, sea: number,
   }
 }
 
-function traverse(spec: MemberSpec, a: Point, b: Point, to: number) {
-  const length = Math.sqrt(distance2(a, b)), hx = (b.x - a.x) / length, hz = (b.z - a.z) / length
-  const n = Math.ceil(length * 4) + 1, ds = length / (n - 1)
-  const samples = (start: number, h: number) => Float64Array.from({ length: n }, (_, i) => start + i * ds * h)
-  const leg = legOn({ n, ds, length, x: samples(a.x, hx), z: samples(a.z, hz),
-    hx: new Float64Array(n).fill(hx), hz: new Float64Array(n).fill(hz), u: new Float64Array(n) },
-  walk, spec.scale, walk.speed, to)
-  const turn = turnOnSpot(spec, a.x, a.z, -hx, -hz, hx, hz, 1 - to)!
-  turn.start = spec.lag
-  leg.turn = turn
-  leg.start = turn.start + turn.pre + turn.move + turn.post
+/** Straight on from `a` the way (hx, hz) for `straight` metres, and round the bend to `b`, facing back. */
+function traverse(spec: MemberSpec, a: Point, b: Point, hx: number, hz: number, straight: number, to: number) {
+  const length = straight + bend[bend.length - 1].s, n = Math.ceil(length * 8) + 1, ds = length / (n - 1)
+  const path = { n, ds, length, x: new Float64Array(n), z: new Float64Array(n), hx: new Float64Array(n), hz: new Float64Array(n), u: new Float64Array(n) }
+  for (let i = 0, k = 0; i < n; i++) {
+    const on = i * ds - straight
+    let along = Math.min(on, 0), aside = 0, fore = 1, side = 0
+    if (on > 0) {
+      while (k < bend.length - 2 && bend[k + 1].s < on) k++
+      const p = bend[k], q = bend[k + 1], t = Math.min(1, (on - p.s) / (q.s - p.s))
+      along = p.x + (q.x - p.x) * t; aside = p.z + (q.z - p.z) * t
+      fore = p.hx + (q.hx - p.hx) * t; side = p.hz + (q.hz - p.hz) * t
+      const long = Math.sqrt(fore * fore + side * side)
+      fore /= long; side /= long
+    }
+    along += straight
+    path.x[i] = a.x + hx * along - hz * aside; path.z[i] = a.z + hz * along + hx * aside
+    path.hx[i] = hx * fore - hz * side; path.hz[i] = hz * fore + hx * side
+  }
+  // The next leg sets off from this very spot, to the last bit.
+  path.x[n - 1] = b.x; path.z[n - 1] = b.z; path.hx[n - 1] = -hx; path.hz[n - 1] = -hz
+  const leg = legOn(path, walk, spec.scale, walk.speed, to)
+  leg.start = spec.lag
   return leg
 }
 
@@ -183,16 +217,15 @@ export function* planVolcanicSteps(data: TerrainData, land: CreatureGround, sea:
   const hx = (b.x - a.x) / length, hz = (b.z - a.z) / length
   const members = HERD.map(([along, side, scale], i) => {
     const spec = { species, scale, side, lag: i * .76 }
-    const offset = (p: Point) => ({ x: p.x + hx * along - hz * side, z: p.z + hz * along + hx * side })
-    const start = offset(a), end = offset(b)
-    const legs = [traverse(spec, start, end, 1), traverse(spec, end, start, 0)]
+    // Out on one side of its line and back on the other, and no further at either end than the bend reaches.
+    const spot = (p: Point, on: number, aside: number) => ({ x: p.x + hx * on - hz * aside, z: p.z + hz * on + hx * aside })
+    const keep = side * KEEP_IN, start = spot(a, along + REACH, keep - BEND / 2), end = spot(b, along - REACH, keep + BEND / 2)
+    const straight = length - 2 * REACH
+    const legs = [traverse(spec, start, end, hx, hz, straight, 1), traverse(spec, end, start, -hx, -hz, straight, 0)]
     return { spec, legs, ...start, hx, hz, seed: hash2(i, 2, data.seed) }
   })
   const half = Math.max(...members.map(({ legs: [l] }) => l.start + l.pre + l.move + l.post)) + 27
-  for (const { legs: [, back] } of members) {
-    back.start += half
-    back.turn!.start += half
-  }
+  for (const { legs: [, back] } of members) back.start += half
   const stops = bank.map(p => ({ ...p, activity: 'rest' as const }))
   return { groups: [{ id: 0, stops, members, cycle: 2 * half, phase: hash2(0, 3, data.seed) / 0x100000000 * half }] }
 }
