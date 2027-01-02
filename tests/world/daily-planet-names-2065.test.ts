@@ -10,7 +10,8 @@ import { PublicPreviews } from '../../src/core/publicWorlds'
 import { generatedWorldName, worldName, worldNameCore } from '../../src/world/worldName'
 import { proposeNewWorld } from '../../src/ui/galaxy/newWorldForMe'
 import { nextPlanetLine } from '../../src/ui/parallelUniverse'
-import { Shell, planetLabelText } from '../../src/ui/Shell'
+import { Shell } from '../../src/ui/Shell'
+import type { GalaxyWorld } from '../../src/ui/galaxy/Galaxy'
 import { PublicWorldClaims } from '../../server/publicWorldCreation'
 import { RoomRegistry } from '../../server/registry'
 import { Room } from '../../server/room'
@@ -183,7 +184,7 @@ describe('#2065 daily public planet naming, overflow consistency, and generator 
 
   it('returns two-line daily planet name + biome labels for all 8 lobby worlds', () => {
     const now = Date.UTC(2027, 0, 1, 12, 0, 0)
-    const captionText = (world: Parameters<typeof planetLabelText>[0] & { land: number; sea: number; glow: boolean }) =>
+    const captionText = (world: GalaxyWorld) =>
       Shell.prototype['galaxyCaptionText'].call({}, world)
     const names = new Set<string>()
     for (const recipeId of WORLD_IDS) {
