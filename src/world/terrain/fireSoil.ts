@@ -10,7 +10,9 @@ import { isLandlocked } from './settings'
 
 // The landform pass supplies the unweathered deposit on the height lattice,
 // including its duplicate borders. Older generators supply only the bedrock.
-type Land = TerrainData
+type Land = TerrainData & { fireSoil?: Float32Array | Uint8Array }
+// The generator numbers the cut faces with the full height row stride.
+const cutFaces = (data: Land) => (data as { fireCountry?: { faces?: readonly number[] } }).fireCountry?.faces
 export const hasFireDeposit = (data: Land) => !!data.fireSoil
 
 // Legacy chunks have no atlas. Negative volcanic attributes carry both
@@ -35,7 +37,7 @@ export const ROOT_UP = .9396926207859084 // cos(20°)
  * visits the rest in strips. An edit replaces the height array. */
 export function fireSoilGrid(data: Land) {
   let grid = grids.get(data)
-  if (!grid || grid.heights !== data.heights || grid.deposit !== data.fireSoil) {
+  if (!grid || grid.heights !== data.heights || grid.deposit !== data.fireSoil || grid.faces !== cutFaces(data)) {
     grid = makeGrid(data)
     grids.set(data, grid)
   }
@@ -46,6 +48,8 @@ function makeGrid(data: Land) {
   const { size, cell, resolution: row, heights, volcanic, roadDist, fireSoil: deposit } = data
   const n = row - 1, half = size / 2
   const scale = deposit instanceof Uint8Array ? 1 / 255 : 1
+  const faces = cutFaces(data)
+  const cuts = faces?.length ? new Set(faces) : null
   const cache = new Uint8Array(n * n)
   const cavity = deposit ? null : cachedCavity(data).cavity
   const hasSea = !data.settings.dry && !isLandlocked(data.settings)
@@ -89,9 +93,13 @@ function makeGrid(data: Land) {
   for (const pool of data.lava?.pools ?? []) basin(pool)
   if (data.lava?.lake) basin(data.lava.lake)
 
+  function reserved(i: number) {
+    return (hasSea && heights[i] < 1) || roadDist?.[i] <= ROAD_WIDTH * .5 + .5 * cell
+  }
+
   function soil(ix: number, iz: number, i: number, k: number) {
     const y = heights[i]
-    if ((hasSea && y < 1) || roadDist?.[i] <= ROAD_WIDTH * .5 + .5 * cell) return 0
+    if (reserved(i)) return 0
     if (deposit ? !(deposit[i] > 0) : y > 46 || volcanic[i] > .36 || cavity![k] < -.05) return 0
     const dx = heights[ix ? i - 1 : i + n - 1] - heights[i + 1]
     const dz = heights[iz ? i - row : i + row * (n - 1)] - heights[i + row]
@@ -100,8 +108,10 @@ function makeGrid(data: Land) {
     // Cut banks show earth up to 43°, then expose the glass by 57°.
     // The planting limit is independent of the colour of these beds.
     let cover: number
-    if (deposit) cover = smoothstep(.544639, .731354, up) * Math.min(1, deposit[i] * scale)
-    else {
+    if (deposit) {
+      const exposed = cuts?.has(i) ? 1 : smoothstep(.544639, .731354, up)
+      cover = exposed * Math.min(1, deposit[i] * scale)
+    } else {
       if (up <= .91) return 0
       const weathered = volcanicSoilShare(y, up, volcanic[i], kalraithObsidianZone(x, z, size))
       cover = smoothstep(.77, .97, weathered) * smoothstep(-.05, .063, cavity![k])
@@ -109,11 +119,63 @@ function makeGrid(data: Land) {
     return cover > 0 && !nearWeldedRock(data, x, z) ? cover : 0
   }
 
+  // Follow the six edges of the same triangles that supply at(). A small
+  // glass pocket enclosed by soil is a gap in the deposit. Stop at any
+  // protected point or connected glass extending 12 m in either direction.
+  // Cache visited corners on early exits too, so large fields cost one walk.
+  const island: number[] = []
+  const boundary = 1 + Math.ceil(254 * FIRE_DRAWN_SOIL)
+  const steps = [[-1, 0], [1, 0], [0, -1], [0, 1], [1, -1], [-1, 1]]
+  function closePocket(k: number, ix: number, iz: number) {
+    // On a scan of exposed glass the preceding corner already belongs
+    // to a rejected component. Avoid a new search for each of its cells.
+    const previous = cache[ix ? k - 1 : k + n - 1]
+    if (previous && previous < boundary) return
+    let left = 0, right = 0, top = 0, bottom = 0
+    let enclosed = false
+    island.length = 0
+    island.push(k)
+    for (let j = 0; j < island.length; j++) {
+      const key = island[j], z = Math.floor(key / n), x = key - z * n, i = key + z
+      if (reserved(i) || cuts?.has(i)) return
+      for (const [dx, dz] of steps) {
+        const u = (x + n + dx) % n, v = (z + n + dz) % n, next = v * n + u
+        const known = cache[next]
+        if (!known) cache[next] = 1 + Math.round(254 * soil(u, v, next + v, next))
+        if (cache[next] >= boundary) {
+          enclosed = true
+          continue
+        }
+        if (known) {
+          // Previously rejected glass or a cleared bank, pad or pool.
+          if (!island.includes(next)) return
+          continue
+        }
+        const a = wrapDelta(ix, u, n), b = wrapDelta(iz, v, n)
+        left = Math.min(left, a)
+        right = Math.max(right, a)
+        top = Math.min(top, b)
+        bottom = Math.max(bottom, b)
+        if (Math.max(right - left, bottom - top) * cell >= 12) return
+        island.push(next)
+      }
+    }
+    if (!enclosed) return
+    for (const key of island) {
+      const z = Math.floor(key / n), x = key - z * n
+      if (nearWeldedRock(data, x * cell - half, z * cell - half)) return
+    }
+    for (const key of island) cache[key] = 255
+  }
+
   function corner(ix: number, iz: number) {
     if (ix === n) ix = 0
     if (iz === n) iz = 0
     const k = iz * n + ix
-    if (!cache[k]) cache[k] = 1 + Math.round(254 * soil(ix, iz, k + iz, k))
+    if (!cache[k]) {
+      cache[k] = 1 + Math.round(254 * soil(ix, iz, k + iz, k))
+      if (deposit && cache[k] < boundary) closePocket(k, ix, iz)
+    }
     return (cache[k] - 1) / 254
   }
 
@@ -128,5 +190,5 @@ function makeGrid(data: Land) {
       : corner(ix + 1, iz + 1) * (a + b - 1) + right * (1 - b) + down * (1 - a)
   }
 
-  return { corner, at, heights, deposit }
+  return { corner, at, heights, deposit, faces }
 }

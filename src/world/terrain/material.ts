@@ -4428,7 +4428,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // In legacy chunks only, split the two fields before interpolation.
       const chunks = biomeFire && !clipmap ? volcanicMask.negate() : null
       const basalt = chunks ? select(chunks.greaterThan(0), chunks.floor().sub(1).mul(1 / 4096), volcanicMask).toVarying() : volcanic
-      const loam = chunks ? chunks.max(0).fract().mul(2).toVarying() : clipmap?.soil ?? float(0)
+      const loam = chunks ? chunks.max(0).fract().mul(2).toVarying() : clipmap?.soil.x ?? float(0)
       curKalraithObs = volcanicGround ? exposedGlass(p.y, surfaceNormal.y, basalt, makeKalraithObsidian()) : float(0)
       makeBedNodes()
       base = ground(p, surfaceNormal.y, basalt, false, {
@@ -4596,7 +4596,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curGlassEdge = null
       const flow = biomeFire ? fireGround(terrainSlope, bakedCavity,
         clipmap ? clipmap.fold.mul(clipmap.native).mul(clipmap.open) : float(0),
-        big, mid, fine, curCloseGrain.y, smoothFootprint(.025), loam) : null
+        big, mid, fine, curCloseGrain.y, smoothFootprint(.025), loam, {
+          at: pN, distance: camDist, litter: clipmap?.soil.y ?? float(0),
+          normal: surfaceNormal,
+          shade: smoothstep(.04, .54, surfaceNormal.dot(sunDir)).oneMinus(),
+        }) : null
       if (flow) {
         const rock = coverShade && !biomeLayeredPack ? coverShade(p, flow.colour) : flow.colour
         const made = includeBasalt ? compactFireAsh(material.colorNode, material.roughnessNode, curLookPat, curRoadPad.rut, curCloseGrain.y) : null
@@ -4641,7 +4645,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const lean = vec3(laid.normalDelta).mul(laid.weight)
           const tangent = lean.sub(nW.mul(nW.dot(lean)))
           const dressed = flow
-            ? mix(laid.colour, laid.colour.mul(flow.tone).min(.09), laid.weight)
+            ? mix(laid.colour, laid.colour.mul(flow.tone).min(flow.flow.soil.mul(.18).add(.09)), laid.weight)
             : laid.colour
           material.colorNode = coverShade ? coverShade(p, dressed) : dressed
           material.roughnessNode = curDesertAeolian

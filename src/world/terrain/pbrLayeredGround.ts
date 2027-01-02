@@ -80,7 +80,7 @@ export interface LayeredGroundInputs {
   /** Left out, height and slope place the flat roles by the look's own bands. */
   zones?: LayeredGroundZones
   /** Authored flows carry roughness and relief together. The world decides where the rough surface breaks through. */
-  flow?: { soil: GroundNode; broken: GroundNode; coverDetail: GroundNode; fold: GroundNode; polish: number; grainRough: number; foot: GroundNode }
+  flow?: { soil: GroundNode; floorTint: GroundNode; broken: GroundNode; coverDetail: GroundNode; fold: GroundNode; polish: number; grainRough: number; foot: GroundNode }
 }
 
 export interface LayeredGroundResult {
@@ -417,12 +417,26 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
         laidTilt.assign(vec4(shape.tilted, shape.rough))
         If(flow.soil.greaterThan(0), () => {
           const slot = PACK_ROLE_SHORE
-          const duff = vec3(0).toVar(), clods = vec4(0).toVar()
-          read(slot, FLAT, 1 / look.tile[slot][1], warp.mul(.16), { colour: duff, tilt: clods })
-          const detail = duff.div(vec3(...look.mean[slot])).clamp(.18, 2.55)
-          const earth = vec3(...look.colour[slot]).mul(mix(vec3(luma(detail)), detail, look.hue[slot]))
+          const grain = flow.floorTint.w
+          const earth = flow.floorTint.rgb.toVar(), clods = vec4(0, 0, 0, .87).toVar()
+          If(grain.greaterThan(0), () => {
+            // Shift colour and normals together. As on the glass, only
+            // overlapping copies need two reads. At distance neither does.
+            const turn = smoothstep(.32, .68, betweens.x).toVar()
+            const duff = vec3(0).toVar(), tilt = vec4(0).toVar()
+            const sample = (copy: GroundNode, share: GroundNode) => {
+              const shift = sin(copy.mul(vec2(3, 7)).add(vec2(1, 2))).mul(.5)
+              read(slot, FLAT, 1 / look.tile[slot][1], warp.mul(.65).add(shift), { colour: duff, tilt, share })
+            }
+            If(turn.lessThan(1), () => { sample(copies.x, turn.oneMinus()) })
+            If(turn.greaterThan(0), () => { sample(copies.x.add(1), turn) })
+            const detail = duff.div(vec3(...look.mean[slot])).clamp(.18, 2.55)
+            const tint = mix(vec3(luma(detail)), detail, look.hue[slot])
+            earth.mulAssign(mix(vec3(1), tint, grain))
+            clods.assign(mix(clods, tilt, grain))
+          })
           laid.assign(mix(laid, earth, flow.soil))
-          const relief = clods.xyz.mul(look.relief[slot]).mul(fades.y)
+          const relief = clods.xyz.mul(look.relief[slot])
           laidTilt.assign(mix(laidTilt, vec4(relief, clods.w.max(.72)), flow.soil))
         })
       }

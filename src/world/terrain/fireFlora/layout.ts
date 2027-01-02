@@ -26,6 +26,7 @@ import type { Species } from './plants'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { fireRegionGroveDensity, fireRegionWeightsAt } from './fireRegionWeights'
+import { litterSites } from '../fireLitter'
 
 export interface FireSite {
   x: number
@@ -167,6 +168,7 @@ export function adoptFireArrival(data: TerrainData, plan: FireArrival): boolean 
   if (!plainFire(data)) return false
   adoptChimePlan(data, plan.court)
   freshForest.set(data, { grottos: [], sites: plan.sites, footprints: plan.footprints })
+  litterSites.set(data, plan.sites)
   return true
 }
 
@@ -183,7 +185,10 @@ export function* fireLaidSteps(now: HeightSampler, options: FireOptions = {}): G
     const known = freshForest.get(data)
     if (known && (known.grottos === grottos || (!known.grottos.length && !grottos.length))) return known.sites
     const sites = yield* layFire(now, options)
-    if (now.data === data) freshForest.set(data, { grottos, sites })
+    if (now.data === data) {
+      freshForest.set(data, { grottos, sites })
+      litterSites.set(data, sites)
+    }
     return sites
   }
   return yield* laidOnceSteps(now, `fire ${!!options.unfiltered} ${roundStands(grottos)}`, () => layFire(madeGround(now), options))

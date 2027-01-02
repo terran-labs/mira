@@ -118,7 +118,7 @@ export interface TerrainPbrPackSpec {
   readonly ground: TerrainPackGround
 }
 
-export const LOAM_COLOUR = [.075, .044, .026] as const
+export const LOAM_COLOUR = [.031, .021, .017] as const
 
 // Original volcanic maps, ordered as wall, broken flow, loam, cover.
 // The source measurements are linear. The terrain supplies the broad tone.
