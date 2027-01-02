@@ -29,7 +29,7 @@ import { Batch, craftMaterial, disposeCraft } from './craftKit'
 import { OMEGA, OMEGA_COLOURS } from './omegaBody'
 import type { OmegaRunningGear } from './omegaChassis'
 import { bakeGlbNode, outerRadius } from './omegaGlb'
-import { OmegaTrackBatches } from './omegaTrackBatches'
+import { TrackBatches } from '../tracks/trackBatches'
 import {
   TRACK_POD_HALF_WIDTH, TRACK_POD_TARGET_LENGTH,
   mountTrackPodCorner, updateTrackPodAnim, type TrackPodHandle,
@@ -191,7 +191,7 @@ export class OmegaWheels {
   /** Shared track pod handles when mounted in place of the headless fallback links. */
   private readonly glbPods: TrackPodHandle[] = []
   private readonly ownedPodGeos: T.BufferGeometry[] = []
-  private trackBatches: OmegaTrackBatches | null = null
+  private trackBatches: TrackBatches | null = null
   private static readonly X = new T.Vector3(1, 0, 0)
   private static readonly ONE = new T.Vector3(1, 1, 1)
 
@@ -431,7 +431,7 @@ export class OmegaWheels {
     }
     const template = this.glbPods[0]
     if (podScene.userData.compactTrackHardware === true && template?.belts.length === 1 && template.sprocket?.children.length) {
-      this.trackBatches = new OmegaTrackBatches(template, this.count)
+      this.trackBatches = new TrackBatches(template, this.count, 'omega')
       this.object.add(...this.trackBatches.meshes)
     } else {
       for (const pod of this.glbPods) this.object.add(pod.root)
