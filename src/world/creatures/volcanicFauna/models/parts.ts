@@ -92,10 +92,11 @@ export function volcanicMaterials(mobile: boolean) {
   const nightGain = hotExposureNode().mul(3.6)
   const { coat } = fireLight()
   const { pixel, spans, seam, coat: hair } = plateField(palette.fur,animal.y)
-  // A moth is ten pixels wide at nine metres, and its veins and hems are far finer than one (#2119). By then it wears the
-  // mean of its own colours, close to the stone it rests on, and its lanterns glow as one.
-  const blur = smoothstep(.007,.014,pixel).mul(animal.z)
-  palette.fur.colorNode = hair.mul(vec4(mix(seamPaint(tint,spans,seam),vec3(.115,.08,.09),blur),1))
+  // On a phone a moth is eight pixels wide at nine metres, and its veins and hems are far finer than one (#2119). By then it
+  // wears the mean of its own colours, a little paler than the stone it rests on, and its lanterns glow as one. Up to seven
+  // metres it keeps its pale wings. Both moths of a shell change together, so this is in metres of the world.
+  const blur = smoothstep(.0115,.0155,pixel.mul(animal.y)).mul(animal.z)
+  palette.fur.colorNode = hair.mul(vec4(mix(seamPaint(tint,spans,seam),vec3(.17,.115,.125),blur),1))
   const light = mix(seamLight(filament.mul(aaEnergy),spans,seam),float(.04),blur)
   palette.fur.emissiveNode = vec3(1, .31, .047).mul(light).mul(animal.x).mul(nightVisNode).mul(nightGain).add(coat)
   palette.polished.emissiveNode = coat

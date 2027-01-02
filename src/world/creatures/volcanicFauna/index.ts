@@ -203,7 +203,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
         const p = wing.pose
         wing.root.position.set(p.x, p.y, p.z)
         wing.root.rotation.set(p.bank, p.yaw, 0, 'YXZ')
-        p.wings.far = THREE.MathUtils.smoothstep(Math.sqrt(wing.root.userData.distance ?? 0) * pixel, .005, .01)
+        p.wings.far = THREE.MathUtils.smoothstep(Math.sqrt(wing.root.userData.distance ?? 0) * pixel, .008, .0125)
         wing.model.pose(p.wings)
       }
     }
