@@ -7,7 +7,7 @@ import { rng } from '../noise'
 const { sin, cos, PI } = Math
 const golden = 2.399963
 const heart = new Color(0x112e27), bronze = new Color(0x60462e)
-const jade = new Color(0x237052), teal = new Color(0x16615a), spring = new Color(0x8ebc64)
+const jade = new Color(0x345843), teal = new Color(0x2c504a), spring = new Color(0x8ebc64)
 // Parent colours from CRETACEOUS_FIRE_INK in surface.ts. Keep its texture
 // and shader dependencies out of the ground cover generator.
 const bark = new Color(0x25231e), sage = new Color(0x3b5733), young = new Color(0x687b46)
@@ -18,7 +18,7 @@ const tone = (c: Color, amount: number) => c.clone().multiplyScalar(amount)
 const polar = (a: number, r: number, y: number, across = 0) =>
   new V(r * cos(a) - across * sin(a), y, r * sin(a) + across * cos(a))
 
-type Vertex = [V, Color]
+type Vertex = [V, Color, number?]
 type Level = 'near' | 'middle' | 'far'
 
 // Ground cover lights with the local soil normal. Roll the colour gently
@@ -28,20 +28,26 @@ class Cover {
   col: number[] = []
   shape: number[] = []
 
+  private readonly height: number
+  private readonly tint: number
+
+  constructor(height: number, tint: number) {
+    this.height = height
+    this.tint = tint
+  }
+
   tri(...vertices: [Vertex, Vertex, Vertex]) {
-    for (const [p, c] of vertices) {
+    for (const [p, c, share = 1] of vertices) {
       this.pos.push(p.x, p.y, p.z)
       this.col.push(c.r, c.g, c.b)
+      const h = Math.min(1, Math.max(0, p.y / this.height))
+      const root = Math.min(1, h * 5)
+      this.shape.push(h * h, this.tint, 0, share * root * root * (3 - 2 * root))
     }
   }
 
-  build(height: number, tint: number) {
+  build() {
     const g = new InstancedBufferGeometry()
-    for (let i = 1; i < this.pos.length; i += 3) {
-      const h = Math.min(1, Math.max(0, this.pos[i] / height))
-      const root = Math.min(1, h * 5)
-      this.shape.push(h * h, tint, 0, root * root * (3 - 2 * root))
-    }
     g.setAttribute('position', new Float32BufferAttribute(this.pos, 3))
     g.setAttribute('color', new Float32BufferAttribute(this.col, 3))
     g.setAttribute('aShape', new Float32BufferAttribute(this.shape, 4))
@@ -53,9 +59,9 @@ class Cover {
 // divisions between joints and the smaller leaves change.
 function forms(seed: number, height: number, draw: (b: Cover, level: Level, rand: () => number) => void, tint = 0.55) {
   function make(level: Level) {
-    const b = new Cover()
+    const b = new Cover(height, tint)
     draw(b, level, rng(seed))
-    return b.build(height, tint)
+    return b.build()
   }
   return { geometry: make('near'), middle: make('middle'), far: make('far') }
 }
@@ -83,11 +89,11 @@ function feather(b: Cover, level: Level, a: number, spine: (t: number) => V, wid
   const hue = (t: number) => {
     const base = mix(palm ? new Color(0x142218) : fernHeart, ink, Math.min(1, t * 3))
     if (old && t > 0.5) return mix(base, bronze, Math.min(1, 2.7 * (t - 0.5)))
-    return mix(base, palm ? young : fernRim, 0.26 * t ** 3)
+    return tone(mix(base, palm ? young : fernRim, 0.26 * t ** 3), 0.53 + 0.47 * Math.min(1, t * 2.55))
   }
   blade(b, steps, (t, s) => {
     const half = width * 0.065 * (1 - t) + span(t) * (far ? 0.72 : near ? 0.066 : 0.105)
-    return [spine(t).add(polar(a, 0, 0, s * half)), tone(hue(t), far ? (palm ? 1.06 : 1) : 1.12)]
+    return [spine(t).add(polar(a, 0, 0, s * half)), tone(hue(t), far ? (palm ? 1.02 : 1) : 1.12)]
   })
   if (far) return
   for (let j = 0; j < pairs; j++) {
@@ -100,13 +106,16 @@ function feather(b: Cover, level: Level, a: number, spine: (t: number) => V, wid
         const along = Math.min(1, t + pitch * v), n = Math.min(steps - 1, Math.floor(along * steps))
         const p = spine(n / steps).lerp(spine((n + 1) / steps), along * steps - n)
         p.add(polar(a, 0, w * u * (0.46 - 0.64 * u), w * s * u))
-        return [p, tone(hue(along), 0.75 + 0.41 * u)]
+        // Ease the last few millimetres into the local soil colour using
+        // the cover shader's cubic blend. Keep the centre of each pinna opaque.
+        const edge = u === 1 ? 0.12 : u > 0 ? 0.46 : 1
+        return [p, tone(hue(along), 0.78 + 0.26 * u), edge]
       }
       const root = pin(0, 0), heel = pin(0, near ? 0.62 : 0.74), end = pin(1, near ? 1.32 : 1.08)
-      const lip = near ? pin(0.71, 0.60) : pin(0.92, 0.55)
+      const lip = near ? pin(0.71, 0.60) : pin(0.80, 0.51)
       b.tri(root, lip, heel)
       if (near) {
-        const ridge = pin(0.85, 1.33)
+        const ridge = pin(0.76, 1.24)
         b.tri(heel, lip, ridge)
         b.tri(lip, end, ridge)
       } else b.tri(heel, lip, end)
@@ -136,7 +145,7 @@ export function groundFern(seed = 1, small = false) {
         polar(a, height * (0.12 - r * cos(angle)), height * (0.914 + r * sin(angle)), s * 0.008)
       return [p, mix(fern, bronze, t * t)]
     })
-  }, 1) // Let the planter give a seeded fifth of both fern sizes the full blue-green tint.
+  }, 1 / 3) // A seeded fifth of the ferns take a cool hint of the planter tint.
 }
 
 // Three-sided internodes share the same shading at their edges. Each
@@ -162,7 +171,7 @@ export function horsetailStand(seed = 1) {
       const cone = i === 0 || i === 3, leaf = mix(fern, rush, 0.62 + 0.38 * rand())
       const tip = mix(leaf, new Color(0x596449), near ? 0.42 : 0.29)
       if (level === 'far') {
-        tube(b, axis(0), axis(1), a, 0.024, 0, tone(leaf, 0.89), tip)
+        tube(b, axis(0), axis(1), a, 0.024, 0, tone(leaf, 0.83), tone(tip, 0.96))
         continue
       }
       const joint = 0.57 + 0.07 * sin(a)
@@ -171,7 +180,7 @@ export function horsetailStand(seed = 1) {
         tube(b, axis(joint), axis(joint + 0.028), a, 0.0105, 0.009, fernHeart, fernHeart)
         tube(b, axis(joint + 0.028), axis(cone ? 0.91 : 1), a, 0.009, cone ? 0.006 : 0, leaf, tip)
       } else {
-        tube(b, axis(0), axis(cone ? 0.91 : 1), a, 0.015, cone ? 0.006 : 0, tone(leaf, 0.80), tone(tip, 0.93))
+        tube(b, axis(0), axis(cone ? 0.91 : 1), a, 0.015, cone ? 0.006 : 0, tone(leaf, 0.76), tone(tip, 0.90))
       }
       // Slender ascending branches, with a bend above the dark collar.
       for (let k = 0; k < 3; k++) {
@@ -232,7 +241,7 @@ export function seedling(seed = 1, kind: 'cycad' | 'rosette' = 'cycad') {
           const y = -0.002 * (1 - t) + (0.132 + 0.226 * sin(PI * f * 0.76)) * t ** 1.22 +
             0.047 * sin(PI * t) + keel * (1 - 0.5 * f)
           const c = i < 2 && t >= 0.5 ? mix(ink, bronze, (t - 0.5) * 2) :
-            mix(mix(heart, ink, Math.min(1, t * 2)), spring, t ** 4 * 0.22)
+            mix(mix(tone(heart, 0.58), ink, Math.min(1, t * 2)), young, t ** 4 * 0.16)
           return [polar(a + 0.29 * t, r, y, w * s), tone(c, near ? (s ? 1.16 : 0.85) : (s ? 1.03 : 0.75))]
         }
         const steps = far ? 2 : near && i >= 5 ? 3 : 4
@@ -271,11 +280,15 @@ export function clubMoss(seed = 1) {
         const t = j / rows, u = k / j, valley = 4 * u * (1 - u)
         const h = j === rows ? -0.009 : j === 1 && !far ? 0.098 :
           l.height * (1 - u) + r.height * u - 0.024 * valley
-        const edge = j === rows ? 1 - 0.133 * valley + 0.023 * sin((i + u) * PI * 7 / 3) : 1
+        const cleft = 0.13 + 0.055 * cos(i * golden)
+        const edge = j === rows ? 1 - cleft * valley + 0.023 * sin((i + u) * PI * 7 / 3) : 1
         const radius = (l.radius * (1 - u) + r.radius * u) * t * edge * (j === 2 && !far ? 1 - 0.11 * valley : 1)
         const p = polar(a + u * PI / 3, radius, h)
         const ink = mix(l.ink, r.ink, u)
-        return [p, tone(ink, far ? 0.98 : 1 - 0.23 * valley)]
+        // Fade the outer slope as well as its buried edge. Each lobe
+        // blends earlier at the hollow between it and its neighbour.
+        const share = !far && j === 2 ? 0.34 - (cleft + 0.08) * valley : 1
+        return [p, tone(ink, far ? 0.98 : 1 - 0.23 * valley), share]
       }
       if (far) {
         b.tri(at(0, 0), at(1, 0), at(1, 1))
@@ -298,7 +311,7 @@ export function clubMoss(seed = 1) {
         const h = n === 0 && !i ? 0.14 : Math.min(0.135, foot.y + 0.031 + 0.016 * (0.5 + 0.5 * cos(dir)))
         const point = (s: number, t: number): Vertex => [
           foot.clone().add(polar(dir, 0.013 * t * t, t * (h - foot.y), s * (0.032 - 0.015 * t))),
-          mix(ink, mossLight, 0.66 * t),
+          mix(ink, mossLight, 0.66 * t), 0.28 + 0.52 * t,
         ]
         const left = point(-1, 0), right = point(1, 0)
         const l = point(-1, near ? 0.86 : 1), r = point(1, near ? 0.86 : 0.94)
