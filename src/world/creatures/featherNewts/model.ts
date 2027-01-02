@@ -11,38 +11,52 @@ const up = new V(0,1,0)
 // Millimetres along the animal, centre height, flesh depth and breadth
 // (radii), then the two membranes. Both grow out of the same section.
 const profile = [
-  [-450,65,0,0],[-446,65,1,1,4,3],[-438,64,2,1.5,9,6],
-  [-424,63,4,2,14,10],[-405,62,6,3,18,12],[-379,60,9,4,21,15],
-  [-352,60,11,5,23,16],[-326,61,14,6,24,16],[-298,61,16,7,24,16],
-  [-272,60,18,9,23,15],[-247,58,20,11,21,13],[-223,56,22,13,20,11],
-  [-201,54,24,16,19,9],[-182,52,26,19,18,6],[-163,51,28,23,16,3],
-  [-146,51,30,28,14],[-128,51,32,32,12],[-119,51,33,34,11],
-  [-83,52,35,37,9],[-68,52,36,38,8],[-52,52,37,39,7],
-  [-35,52,37.5,40,6],[-18,52,38,41,5],[0,52,38,41,4],
-  [19,52,38,41,3],[38,53,38,41,2],[57,53,37,40,1],
-  [76,54,36,39],[94,55,35,38],[111,56,34,37],[126,57,33,37],
-  [138,58,33,37],[174,61,32,39],[185,63,32,43],[194,65,32,48],
-  [205,67,32,54],[218,69,31,58],[233,71,30,60],[246,72,28,59],
-  [257,73,26,56],[267,74,24,52],[276,74,21,46],[284,74,18,38],
+  [-450,67,0,0],[-447,65,.6,.5,2,1],[-441,62,1,.8,5,3],
+  [-432,59,1.6,1,8,5],[-421,57,2,1.2,11,7],[-407,56,2.6,1.5,14,9],
+  [-392,56,3,1.7,17,11],[-377,57,3.7,2,19,12],[-362,59,4.4,2.5,20,13],
+  [-347,62,5,3,21,14],[-332,65,6,3.6,23,15],[-317,68,7,4.1,25,16],
+  [-302,70,8,4.8,26,17],[-287,71,9,5.5,26,18],[-272,71,10,6.2,24,18],
+  [-257,70,11,7,22,17],[-242,68,12,8,20,15],[-227,65,13,9.2,19,13],
+  [-212,62,14,10.7,18,11],[-197,59,15,12.5,17,9],[-182,56,16.5,15,15,7],
+  [-167,53,18.5,18,13,5],[-153,51,21,21,12,3],[-140,50,24,25,10,1],
+  [-128,49,26,28,9],[-119,48,28,30,8],[-83,47,31,33,6],
+  [-70,47,32,34,5],[-56,47,33,35,4],[-42,47,33.7,36,3],
+  [-28,47,34,36.5,2],[-14,47,34,36.5,1],[0,47,33.8,36.3],
+  [15,47,33.5,36],[30,47.5,33,35.5],[45,48,32.5,35],[60,49,32,34.6],
+  [75,50,31.5,34],[90,51,31,33.5],[105,52,30.5,33],[122,54,30,33],
+  [138,56,29,33],[174,61,25,32],[181,62,25,34],[189,63,27,39],
+  [196,65,29,46],[205,67,30,53],[218,69,30,57],[233,71,29,59],
+  [246,72,28,58],[257,73,26,56],[267,74,24,52],[276,74,21,46],[284,74,18,38],
   [291,74,15,30],[296,74,11,21],[299,74,6,12],[300,74,0,0],
 ]
 
 function trunk(surface: Surface, rig: NewtRig) {
-  const n = surface.mobile ? 24 : 32
-  const umber = color(0x844c43), clay = color(0xb9755c), cream = color(0xf9c99a)
-  const veil = color(0xd99880)
+  const n = surface.mobile ? 20 : 28
+  const umber = color(0xaf776d), clay = color(0xe6a295), cream = color(0xffdfcf)
+  const veil = color(0xffdfd1)
   const openings: number[][] = []
   let last: number[] = []
-  for (const [x,h,r,w,d=0,b=0] of profile) {
+  for (const [ringIndex,[x,h,r,w,d=0,b=0]] of profile.entries()) {
     const ring: number[] = []
     for (let j=0; j<(r?n:1); j++) {
       const a = 2*Math.PI*j/n, y = Math.cos(a), z = Math.sin(a)
-      const edge = (y>0?d:b) * Math.pow(Math.abs(y), 42)
+      // Pinch the two outermost rows into a thin membrane. Its margin
+      // follows the edge in the profile independently of the muscle.
+      const fin = y>0 ? d : b
+      const row = Math.min(j,Math.abs(j-n/2),n-j)
+      const blend = smooth(fin,0,7)
+      const amount = row===0 ? 1 : row===1 ? .54 : 0
+      const wide = row===1 ? T.MathUtils.lerp(w*z, Math.sign(z)*.73,blend) : w*z
+      const high = T.MathUtils.lerp(r*y,r*Math.sign(y),amount*blend)
+      const edge = amount*fin
       const crown = smooth(x,184,230)*(1-smooth(x,263,300))
       const cheek = crown * Math.pow(Math.abs(z),4)
-      const p = new V(x,h+r*y+Math.sign(y)*edge+cheek*2, w*z*(1+.075*cheek*y)).multiplyScalar(.001)
-      const shade = mix(clay,umber,smooth(y,-.33,.85))
-        .lerp(cream,smooth(-y,.12,.8)).lerp(veil,smooth(edge,0,10))
+      const fold = Math.exp(-((x-202)**2/47)) * Math.abs(z)**6
+      const groove = Math.max(0,1-Math.abs(y)*1.45) * smooth(x,-100,-65)*(1-smooth(x,95,122))
+      const p = new V(x,h+high+Math.sign(y)*edge+cheek*2,
+        wide*(1+.075*cheek*y+.08*fold-.024*groove*(ringIndex%2))).multiplyScalar(.001)
+      const shade = mix(clay,umber,smooth(y,.01,.96))
+        .lerp(cream,smooth(-y,.03,.66)).lerp(veil,Math.sqrt(amount)*blend)
       ring.push(surface.point(p,shade,rig.hide,1,y))
     }
     if (last.length===1) ring.forEach((v,j)=>surface.tri(last[0],ring[(j+1)%n],v))
@@ -72,65 +86,86 @@ function trunk(surface: Surface, rig: NewtRig) {
 }
 
 function feet(surface: Surface, rig: NewtRig, openings: number[][]) {
-  const flesh = color(0xae6c58), pad = color(0xeeb28d), pink = color(0xffceaa)
+  const flesh = color(0xde958a), pad = color(0xf7c2af), pink = color(0xffdfcb)
   for (const l of rig.legs) {
     const {pivot,knee,foot,side:s,fore} = l
     const ankle = foot.clone().addScaledVector(up,l.ankle)
     const upper = knee.clone().sub(pivot), lower = ankle.clone().sub(knee)
-    const hold = strand(rig.root,rig.hide,[
-      {bone:l.arm,at:pivot,way:upper,soft:.025},
+    const hold = strand(rig.root,l.arm,[
       {bone:l.shin,at:knee,way:upper.clone().normalize().add(lower.clone().normalize()),soft:.017},
       {bone:l.paw,at:ankle,way:lower,soft:.009},
     ])
+    // The near edge of the upper arm lies almost on the rim. Ramp
+    // from the exact trunk weights before letting the elbow pull it.
+    const sleeve = (row: number) => {
+      if (row>1) return hold
+      const share = row===0 ? .23 : .66
+      return {
+        root:rig.root, bones:rig.bones,
+        weigh(p:T.Vector3, amount:number, shares:Map<T.Object3D,number>) {
+          rig.hide.weigh(p,amount*(1-share),shares)
+          hold.weigh(p,amount*share,shares)
+        },
+      }
+    }
     const between = (a:T.Vector3,b:T.Vector3,u:number) => a.clone().lerp(b,u)
     const out = new V(fore?.76:-.29,0,s*(fore?.65:.957))
     const palm = foot.clone().addScaledVector(up,.005).addScaledVector(out,.012)
+    const elbow = (t:number) => between(between(pivot,knee,t),between(knee,ankle,t),t)
     const rows: Row[] = [
-      [between(pivot,knee,.42),fore?.015:.018],[between(pivot,knee,.68),fore?.013:.015],
-      [between(pivot,knee,.88),.011],[knee,.0105],[between(knee,ankle,.2),.010],
-      [between(knee,ankle,.49),.0095],[between(knee,ankle,.76),.0076],
-      [ankle,.0068],[between(ankle,palm,.52),.006,.009],[palm,.005,.012],
-      [palm.clone().addScaledVector(out,.007),0],
+      [between(pivot,knee,.34),fore?.014:.016],[between(pivot,knee,.51),fore?.012:.014],
+      [elbow(.32),.0117],[elbow(.42),.0107],[elbow(.5),.0101],[elbow(.58),.0098],
+      [elbow(.68),.0094],[between(knee,ankle,.57),.0086],[between(knee,ankle,.82),.0069],
+      [ankle,.0057],[between(ankle,palm,.48),.005,.0074],[palm,.0049,.0098],
+      [palm.clone().addScaledVector(out,.004),.003,.008],[palm.clone().addScaledVector(out,.008),0],
     ]
     const rim = openings[(fore?2:0)+(s>0?1:0)]
-    surface.sweep(rows,surface.mobile?7:9,hold,flesh,pad,new V(-1),rim)
+    surface.sweep(rows,surface.mobile?6:8,sleeve,flesh,pad,new V(-1),rim)
     const toes = fore ? [.019,.028,.031,.023] : [.019,.027,.033,.03,.022]
     toes.forEach((length,i) => {
       const angle = (i-(toes.length-1)/2)*.46
       const dir = out.clone().applyAxisAngle(up,s*angle)
       const root = palm.clone().addScaledVector(out,-.004).addScaledVector(dir,.008)
-      const toe = (t:number,h:number) => root.clone().addScaledVector(dir,t*length).setY(h)
-      surface.sweep([[root,.0038],[toe(.44,.0035),.0031],[toe(.86,.0024),.0023],
-        [toe(.96,.002),.002],[toe(1,.002),0]],surface.mobile?4:5,
-        fixed(rig.root,l.paw),pad,pink,up)
+      const toe = (t:number,h:number) => root.clone().addScaledVector(dir,t*length)
+        .addScaledVector(out,.003*t*(1-t)).setY(h)
+      surface.sweep([[root,.0038,.0048],[toe(.29,.0036),.00285],[toe(.64,.0026),.0021],
+        [toe(.89,.00175),.00175],[toe(.97,.0018),.00126],[toe(1,.0018),0]],
+        surface.mobile?4:5,fixed(rig.root,l.paw),pad,pink,up)
     })
   }
 }
 
 function plumes(surface: Surface, rig: NewtRig) {
-  const stem = color(0xb34750), blush = color(0xffaaa0), blood = color(0xe26065)
+  const stem = color(0xd37576), blush = color(0xffb8ab), blood = color(0xf28b88)
   for (const {at,end,s,i,hold} of rig.gills) {
-    const lift = new V(-.006,.009-i*.002,s*.007)
+    const lift = new V(.003,.018-i*.004,s*.012)
     const along = (t:number) => at.clone().lerp(end,t).addScaledVector(lift,4*t*(1-t))
     const rows: Row[] = []
-    for (let k=0;k<=7;k++) rows.push([along(k/7),.008*(1-k/7)**.8])
-    surface.sweep(rows,surface.mobile?5:7,hold,stem,blush,up,undefined,true)
-    const barbs = surface.mobile ? 12 : 17
+    for (let k=0;k<=8;k++) rows.push([along(k/8),(.0045+.004*Math.exp(-k*k*.45))*(1-k/8)**.67])
+    surface.sweep(rows,surface.mobile?5:6,hold,stem,blush,up,undefined,true)
+    const barbs = surface.mobile ? 16 : 21
     for (const sign of sides) for (let j=0;j<barbs;j++) {
-      const t = .12+.79*(j+.24*sign)/barbs
+      const noise = Math.sin(17*j+4.6*sign+i*31)
+      const t = .156+.79*(j+.29*sign+.17*noise)/barbs
       const p = along(t), dir = along(t+.01).sub(p).normalize()
-      const across = new V(0,1,-s*.42).addScaledVector(dir, -dir.y+dir.z*s*.42).normalize()
-      const length = (.009+.012*4*t*(1-t))*(1-.42*t)*(1+.11*((j*7+i)%5-2))
-      const tip = p.clone().addScaledVector(across,sign*length).addScaledVector(dir,.017)
-      const mid = p.clone().lerp(tip,.53).addScaledVector(across,sign*.003)
-      const point = (p:T.Vector3, offset:number, c:T.Color) =>
-        surface.point(p.clone().addScaledVector(dir,offset),c,hold)
-      const a = point(p,-.0029,stem), b = point(p,.0029,blood)
-      const c = point(mid,-.0018,blood), d = point(mid,.0018,blush)
-      const e = point(tip,0,blush)
-      surface.tri(a,b,c)
-      surface.tri(c,b,d)
-      surface.tri(c,d,e)
+      const across = new V(0,1,-s*.42).addScaledVector(dir,-dir.y+dir.z*s*.42).normalize()
+        .multiplyScalar(sign).applyAxisAngle(dir,s*(sign*.52+.65*t-.27+.16*noise))
+      const length = (.011+.017*4*t*(1-t))*(1-.55*t)*(1+.2*noise)
+      const row = (u:number,width:number,c:T.Color) => {
+        const q = p.clone().addScaledVector(across,length*(1.38*u-.38*u*u))
+          .addScaledVector(dir,(.012+.008*t)*u*(.51+.49*u)+width)
+        return surface.point(q,c,hold)
+      }
+      let a = row(0,-.00165,stem), b = row(0,.00165,blood)
+      const divisions = surface.mobile ? 2 : 3
+      for (let k=1;k<divisions;k++) {
+        const u=k/divisions, w=.00145*(1-.9*u)
+        const c=row(u,-w,blood), d=row(u,w,blush)
+        surface.tri(a,b,c)
+        surface.tri(c,b,d)
+        a=c; b=d
+      }
+      surface.tri(a,b,row(1,0,blush))
     }
   }
 }
@@ -138,14 +173,14 @@ function plumes(surface: Surface, rig: NewtRig) {
 function face(surface: Surface, rig: NewtRig) {
   const hold = fixed(rig.root,rig.head)
   for (const s of sides) {
-    const eye = new V(.261,.086,s*.05)
-    const axis = new V(.44,.39,s*.81).normalize()
+    const eye = new V(.261,.086,s*.049)
+    const axis = new V(.39,.67,s*.63).normalize()
     const u = new V().crossVectors(up,axis).normalize(), v = new V().crossVectors(axis,u)
     let prev: number[] = []
-    const n = surface.mobile?12:16
+    const n = surface.mobile?10:14
     for (const [radius,height,shade] of [
-      [15,-5,0x995541],[12,1,0xc6825c],[10,2,0x572b25],[9,3,0x271313],
-      [8,4,0xc87a31],[6.1,5.3,0xffb862],[5.7,5.6,0x241018],[0,7,0x0d1015],
+      [8,-2.5,0xba8173],[6.5,.1,0x8e584c],[5.5,1,0x47292a],
+      [4.7,1.65,0x957044],[4.1,2.05,0x392122],[3.4,2.38,0x130e13],[0,2.94,0x090a11],
     ]) {
       const center = eye.clone().addScaledVector(axis,height*.001)
       const ring: number[] = []
@@ -158,7 +193,7 @@ function face(surface: Surface, rig: NewtRig) {
       else if (prev.length) surface.join(prev,ring)
       prev = ring
     }
-    const nostril = new V(.291,.084,s*.022)
+    const nostril = new V(.291,.083,s*.021)
     surface.sweep([[nostril.clone().addScaledVector(axis,-.004),.0033],[nostril,.0026],
       [nostril.clone().addScaledVector(axis,.0015),0]],7,hold,color(0x995541),color(0x361a19),up)
   }

@@ -9,6 +9,7 @@ const browser = await chromium.launch({channel:'chrome',headless:true,
 const errors = []
 const views = {
   side:[0,.17,1,-.075,.077,0,16.5],
+  above:[0,1,.001,-.075,.057,0,16.5],
   front:[1,.32,.77,.018,.076,0,13.5],
   feet:[0,1,.6,.167,.019,.09,5.5],
   hind:[0,1,.6,-.128,.019,.1,5.5],

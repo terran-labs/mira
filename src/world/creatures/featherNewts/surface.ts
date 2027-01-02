@@ -40,11 +40,12 @@ export class Surface {
   }
 
   /** Carry the section frame along the limb, including through the elbow. */
-  sweep(rows: Row[], n: number, hold: Hold, base: T.Color, tip: T.Color, axis: T.Vector3,
+  sweep(rows: Row[], n: number, hold: Hold | ((row: number) => Hold), base: T.Color, tip: T.Color, axis: T.Vector3,
     rim?: number[], stroke = false, mask = 0) {
     const u = axis.clone(), v = new V(), dir = new V()
     let prev = rim
     rows.forEach(([p, r, w = r], i) => {
+      const support = typeof hold === 'function' ? hold(i) : hold
       const tint = base.clone().lerp(tip, i / (rows.length - 1))
       dir.subVectors(rows[Math.min(i+1,rows.length-1)][0],rows[Math.max(i-1,0)][0]).normalize()
       v.crossVectors(dir,u).normalize()
@@ -59,7 +60,7 @@ export class Surface {
           const vertical = new V(0,1,0).addScaledVector(dir,-dir.y).normalize()
           q.addScaledVector(vertical,(r-w)*radial.dot(vertical))
         }
-        ring.push(this.point(q,tint,hold,mask,0,stroke ? r : 0))
+        ring.push(this.point(q,tint,support,mask,0,stroke ? r : 0))
       }
       if (prev) {
         if (ring.length === 1) prev.forEach((k,j) => this.tri(k,prev![(j+1)%prev!.length],ring[0]))

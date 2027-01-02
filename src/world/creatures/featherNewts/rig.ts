@@ -22,7 +22,7 @@ export function newtRig() {
     leg(root,back[4],false,s,new V(0,-.008,s*.027),new V(-.123,0,s*.102),.055,.055,.009),
   ])
   const gills = sides.flatMap(s => [0,1,2].map(i => {
-    const at = new V(.199-i*.004,.082-i*.009,s*(.041+i*.002))
+    const at = new V(.209-i*.004,.082-i*.008,s*(.038+i*.001))
     const end = new V([.132,.092,.104][i],[.166,.131,.083][i],s*[.082,.118,.14][i])
     const bone = joint(head,'gill '+s+' '+i,at.x-.19,at.y-.064,at.z)
     const hold = strand(root, head, [{bone, at, way:end.clone().sub(at), soft:.026}])

@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { params } from '../shared/params'
 import { qualityBudget, resolvedQualityProfile } from '../src/core/quality'
+import { walkStroke } from '../src/world/creatures/featherNewts/motion'
 import { buildNewt } from '../src/world/creatures/featherNewts/model'
 
 export async function stand(phone) {
@@ -39,9 +40,7 @@ export async function stand(phone) {
   light(0xffe3cb,2.15,1.6,2,1,true)
   light(0xb5efff,2.5,-.7,1,-1.8,false)
   const {root,rig,mesh} = buildNewt(mobile)
-  rig.back[6].rotation.y = -.17
-  rig.back[7].rotation.y = -.14
-  rig.back[9].rotation.y = .28
+  walkStroke(rig,.25,0)
   mesh.castShadow = mesh.receiveShadow = true
   scene.add(root)
   window.shot = async ([x,y,z,tx,ty,tz,fov]) => {
