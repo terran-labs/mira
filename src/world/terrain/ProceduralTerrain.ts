@@ -3690,6 +3690,11 @@ export class ProceduralTerrain implements Terrain {
       if (c.magmaPool) include(c.magmaPool)
       if (c.pools) for (const p of c.pools) include(p)
     }
+    // Queries and water map cells use the central tile. A single box must
+    // include both edges on any axis where a body crosses the seam.
+    const half = this.data.size * 0.5
+    if (minX < -half || maxX >= half) { minX = -half; maxX = half }
+    if (minZ < -half || maxZ >= half) { minZ = -half; maxZ = half }
     this.hasInland = any
     this.inlandMinX = minX; this.inlandMaxX = maxX
     this.inlandMinZ = minZ; this.inlandMaxZ = maxZ

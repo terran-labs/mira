@@ -60,6 +60,29 @@ describe('Fire with a freshwater and a molten catchment', () => {
     expect(describeWaterBodies(data, 0, 0).map(b => b.kind === 'lava')).toEqual([true, false])
   })
 
+  it('keeps the river level and current across the seam until a higher still pool covers it', () => {
+    const { terrain, data } = fire()
+    const river = data.lava.rivers[0]
+    // As on Fire 255104, the river runs 9.31 m beyond the south edge.
+    const z = -data.size / 2 - 9.31
+    data.lava.size = data.size
+    for (const point of river.points) point.z = z
+    river.bounds.minZ = river.bounds.maxZ = river.pool.z = z
+    river.pool.surface = 36
+    const wrapped = z + data.size
+    const out = { x: 0, z: 0 }
+    for (const at of [wrapped, z, wrapped + 5]) {
+      const level = terrain.liquidLevelAt(0, at)
+      expect(level).toBeGreaterThan(14)
+      expect(terrain.liquidKindAt(0, at)).toBe('water')
+      expect(terrain.liquidLevelAt(0, at)).toBe(level)
+      expect(terrain.liquidFlowAt(0, at, out).x).toBeGreaterThan(0)
+    }
+    expect(terrain.liquidKindAt(175, wrapped)).toBe('water')
+    expect(terrain.liquidLevelAt(175, wrapped)).toBe(river.pool.surface)
+    expect(terrain.liquidFlowAt(175, wrapped, out)).toEqual({ x: 0, z: 0 })
+  })
+
   it('floats the wheels in water alone', () => {
     const { terrain } = fire()
     for (const z of [200, -200]) {
