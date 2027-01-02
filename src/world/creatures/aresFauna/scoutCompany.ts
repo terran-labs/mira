@@ -457,6 +457,12 @@ function homeward(aresPlan: AresPlan, world: ScoutWorld, e: CreatureEvent, { cou
   return leg
 }
 
+/** Whether it could not even be there by `end` as the crow flies. Looked up first, because it costs next to nothing. */
+function tooSoon(aresPlan: AresPlan, world: ScoutWorld, { at, clock }: Course, end: number): boolean {
+  tumblerPose(aresPlan, 0, end, world.ground, still)
+  return clock + gap(at, still) / SCOUT.fastest + JOIN > end
+}
+
 /** Whether a world is worth a trip: the scout has a lip of its own, and a way home from most of the ground round it. */
 export function* worthATrip(aresPlan: AresPlan, world: ScoutWorld): Generator<SliceStep, boolean> {
   const dune = duneLegs(aresPlan)
@@ -499,6 +505,11 @@ export class ScoutCompany {
   /** How much Rey has turned lately, radians. */
   private sway = 0
   private next = 0
+  private now = 0
+  /** When the leg begins that it has asked the room for and not heard yet. */
+  private sent = 0
+  /** How much further ahead it asks, after working one out took too long. */
+  private early = 0
   /** The last leg it asked for, with its way home, whether something stands there by now, and when it looked. */
   private going?: ScoutLeg
   private blocked = false
@@ -525,7 +536,7 @@ export class ScoutCompany {
     if (this.epoch !== creatureRoomEpoch) {
       this.epoch = creatureRoomEpoch
       this.leg = this.pending = this.before = this.asking = undefined
-      this.calm = this.idle = this.gone = this.next = this.restUntil = 0
+      this.calm = this.idle = this.gone = this.next = this.sent = this.early = this.restUntil = 0
       retellCreatureEvents(plan, 0, 0)
     }
     if (this.pending && t >= this.pending.event.start) { this.before = this.leg; this.leg = this.pending; this.pending = undefined }
@@ -545,6 +556,7 @@ export class ScoutCompany {
   /** `parked`: the vehicles that stand still. Only the one who asks looks at those. */
   update(t: number, dt: number, rey: WorldPerson | undefined, parked: readonly Parked[] = []) {
     this.read(t)
+    this.now = t
     this.inviting = false
     const { aresPlan, world } = this, room = creatureRoom()
     if (!this.offered || !rey || !companyEnabled() || (room && !room.speaksFor(rey.id)) ||
@@ -569,8 +581,14 @@ export class ScoutCompany {
       for (let n = 0; n < PIECES; n++) if (this.asking.next().done) { this.asking = undefined; break }
       return
     }
+    if (this.sent) {
+      // The room has still to say it. A second one would follow nothing.
+      const heard = (this.pending ?? this.leg)?.event.start ?? 0
+      if (heard < this.sent - .01 && t < this.sent + .4) return
+      this.sent = 0
+    }
     if (this.pending || t < this.next) return
-    const start = t + LEAD
+    const start = t + LEAD + this.early
     if (!prior) {
       if (!rey.onFoot || speed > 3 || abs(rey.vy ?? 0) > 2 || apart > SCOUT.notice || abs(rey.y - b.y) > 3 || (this.lastWho === rey.id && t < this.restUntil)) { this.calm = 0; return }
       this.calm += min(dt, .25)
@@ -676,12 +694,13 @@ export class ScoutCompany {
     // A leg passes its place on the side the scout comes from. With the place beyond it that is the other one.
     aside *= side
     const turn = Math.round(heading * 180 / PI), hx = -sin(heading), hz = -cos(heading), base = behind ? ahead(pos, hx, hz, -SCOUT.ahead - 1.5) : at
-    // The room measures from where Rey is by the time it hears, and they walk on meanwhile.
+    // The room measures from where Rey is by the time it hears, and they walk on meanwhile. Who runs is a few steps
+    // further or less far by then.
     const there = { x: pos.x + rey.vx * HEARD, z: pos.z + rey.vz * HEARD }
-    const dx = base.x - hz * aside - there.x, dz = base.z + hx * aside - there.z, near = min(1, SCOUT.reach / (hypot(dx, dz) || 1))
+    const dx = base.x - hz * aside - there.x, dz = base.z + hx * aside - there.z, share = min(1, min(SCOUT.reach, 11.6 - .15 * hypot(rey.vx, rey.vz)) / (hypot(dx, dz) || 1))
     const e: CreatureEvent = {
       plan, group: 0, member: 0, kind: CREATURE_COMPANY, who: rey.id, start, end: start, cue, heading: mod(turn, 360),
-      after: prior?.event.start ?? 0, x: toQuarters(there.x + dx * near), z: toQuarters(there.z + dz * near),
+      after: prior?.event.start ?? 0, x: toQuarters(there.x + dx * share), z: toQuarters(there.z + dz * share),
     }
     const first = outbound(aresPlan, world, e, prior)
     if (!first || (cue === COMPANY.follow && this.strays(first.course, prior!, from, from.speed > 0 ? 1 : 1 + this.refused / 5, e))) return
@@ -692,7 +711,7 @@ export class ScoutCompany {
     for (let seconds = ceil(first.leave - start) + 1, tries = 0; seconds <= 60 && tries < 8; seconds += .25) {
       const end = start + seconds
       if (prior && end - prior.since > COMPANY_SECONDS) break
-      if (!atHome(aresPlan, end)) continue
+      if (!atHome(aresPlan, end) || tooSoon(aresPlan, world, first.course, end)) continue
       const leg = homeward(aresPlan, world, { ...e, end }, first, prior)
       yield
       if (!leg || (best && !overDune(leg))) continue
@@ -715,7 +734,13 @@ export class ScoutCompany {
     const dune = duneLegs(aresPlan)
     if (cue === COMPANY.goodbye && dune && prior && !overDune(best) && prior.leave - start > 2 &&
       min(gap(at, { x: dune.down.bx, z: dune.down.bz }), gap(at, { x: dune.down.ax, z: dune.down.az })) < SCOUT.dune) return
+    // Too late for the others to hear it in time. A goodbye has the longest ways to look at, and no hurry: it asks further ahead.
+    if (this.now > start - .15) { if (cue === COMPANY.goodbye) this.early = min(.9, this.early + .3); return }
+    // Rey has stopped or turned meanwhile. The room knows them a moment late, and would refuse a place further off than that.
+    const late = near(this.seen, this.here, world.size), to = { x: e.x / 4, z: e.z / 4 }
+    if (max(gap(late, to), gap({ x: late.x - .15 * rey.vx, z: late.z - .15 * rey.vz }, to)) > 11.8) return
     this.going = best
+    this.sent = start; this.early = 0
     const agrees = creatureRoom()
     if (agrees) agrees.send(best.event)
     else this.pending = best
