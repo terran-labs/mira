@@ -36,7 +36,7 @@ import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { sharedTerrain } from '../world/sharedTerrain'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { buildSolidObstacleGrid } from '../../src/world/terrain/solidObstacleGrid'
@@ -52,7 +52,7 @@ function buildBaseWorld(planetId: string, seedOverride?: number) {
   const recipe = PLANETS.find(p => p.id === planetId)!
   const biome = cleanRecipeId(recipe.id)!
   const seed = seedOverride ?? canonicalSeed(biome)
-  const data = generateTerrain(seed, { ...settingsForRecipe(recipe), spaceBases: 2 })
+  const data = sharedTerrain(seed, { ...settingsForRecipe(recipe), spaceBases: 2 })
   const base = data.spaceBases?.[0]
   if (!base || !base.featured) throw new Error(`No featured space base on ${planetId} seed ${seed}`)
   const sampler = new HeightSampler(data)
@@ -131,7 +131,7 @@ describe('space-base obstacle clearance for Daydream and bots (#1200)', () => {
     for (const pid of ['ice', 'archipelago', 'desert', 'volcanic', 'obsidian'] as const) {
       const recipe = PLANETS.find(p => p.id === pid)!
       const biome = cleanRecipeId(recipe.id)!
-      const data = generateTerrain(canonicalSeed(biome), { ...settingsForRecipe(recipe), spaceBases: 2 })
+      const data = sharedTerrain(canonicalSeed(biome), { ...settingsForRecipe(recipe), spaceBases: 2 })
       const base = data.spaceBases?.[0]
       if (!base?.featured) continue
       const steer = spaceBaseSteerSolids(base)

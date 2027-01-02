@@ -15,6 +15,7 @@ import { waterRootedContact, waterShaftContact } from '../../shared/previewParam
 import { KELP_FOOT_SIDES, KELP_FOOT_TOP, kelpFootVertices } from '../../src/world/terrain/kelpFoot'
 import { setFrondParting } from '../../src/world/terrain/SeabedLife'
 import { REEF_FISH, REEF_SWELL, reefFish } from '../../src/world/terrain/reefFish'
+import { ReefSchools } from '../../src/world/terrain/reefSchools'
 
 afterEach(() => {
   applyPlanet('volcanic', 1)
@@ -164,6 +165,19 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
     console.info('Reef pairs', pairs, 'minimum clear heights', worst)
     expect(pairs).toBeGreaterThan(0)
     expect(worst).toBeGreaterThanOrEqual(1)
+  })
+
+  it('never asks for endless copies of a reef fish that has not been synced yet', () => {
+    // Bug this catches: the graphics card refuses an endless count, and that frame draws nothing more (#1942).
+    const school = new THREE.Mesh(new THREE.InstancedBufferGeometry(), new THREE.MeshStandardNodeMaterial())
+    for (const [name, width] of [['shoalCenter', 3], ['fishOrbit', 4], ['fishTint', 4], ['fishSeparation', 2]] as const) {
+      school.geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(5 * width).fill(1), width))
+    }
+    school.geometry.instanceCount = 5
+    const reef = new ReefSchools(0, [school])
+    expect(reef.mesh.geometry.instanceCount).toBeLessThanOrEqual(5)
+    reef.sync()
+    expect(reef.mesh.geometry.instanceCount).toBe(5)
   })
 
   it('packs every visible reef fish exactly once into the draw for its species', () => {

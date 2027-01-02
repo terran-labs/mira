@@ -809,8 +809,14 @@ try {
     return { seed: window.mira.params.get('world.seed').value, y: +p.y.toFixed(2), ground: +window.mira.terrain.heightAt(p.x, p.z).toFixed(2) }
   })
   const landed = (v) => v.seed === 4242 && v.y > v.ground - 1 && v.y < v.ground + 6
-  const seedB = (await settle(() => onGround(b), landed)).value
-  check('seed reaches B and B stays on the new ground', seedB.seed === 4242 && seedB.y > seedB.ground - 1 && seedB.y < seedB.ground + 6, seedB)
+  // The new ground can lie 13 m below the old one, and a busy machine falls slowly in real time: after
+  // the usual 10 s Bob was still coming down on 1 January 2027 (#2055).
+  const landing = async (page) => {
+    const { value, waitedMs } = await settle(() => onGround(page), landed, 30000)
+    return { ...value, waitedMs }
+  }
+  const seedB = await landing(b)
+  check('seed reaches B and B stays on the new ground', landed(seedB), seedB)
   const c = await open('Carol', '&seed=777')
   // The third page gets the same time as the first two (#1490). On 28 December 2026 it connected just after the 30 s
   // it had here, and it was not playing yet; the ground is asked for only once it is.
@@ -819,8 +825,8 @@ try {
     .catch((error) => { throw new Error(`Carol's page was not connected and playing 120 s after it had opened: ${String(error?.message ?? error).split('\n')[0]}`) })
   console.log(`Carol's page plays ${((Date.now() - opened) / 1000).toFixed(1)} s after it had opened.`)
   ids.set('Carol', await c.evaluate(() => window.miraNet.id))
-  const seedC = (await settle(() => onGround(c), landed)).value
-  check('late joiner gets the room seed and lands on that ground', seedC.seed === 4242 && seedC.y > seedC.ground - 1 && seedC.y < seedC.ground + 6, seedC)
+  const seedC = await landing(c)
+  check('late joiner gets the room seed and lands on that ground', landed(seedC), seedC)
 
   }, { retryable: false })
 

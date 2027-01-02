@@ -116,6 +116,8 @@ interface Projectile {
   /** Big Red: fat, slow, no drop, no bounce, catches vehicles within its width. */
   red: boolean
   origin: THREE.Vector3
+  /** Metres since the water exit while the air trail grows, negative otherwise. */
+  airRun: number
   launchPivot?: THREE.Vector3
   /** The drawn tail is still extending from the fired muzzle. */
   tied: boolean
@@ -381,6 +383,7 @@ export class Lasers implements System {
       ride: false,
       red,
       origin: new THREE.Vector3(...shot.o),
+      airRun: -1,
       tied: true,
       shown: -1,
       reach: 0,
@@ -421,7 +424,7 @@ export class Lasers implements System {
     const safeAge = Number.isFinite(age) ? age : 0
     let catchUp = Math.min(MAX_CATCH_UP, Math.max(0, safeAge))
     while (catchUp >= FIXED_DT && this.shots.includes(p)) {
-      this.step(p, FIXED_DT)
+      this.advance(p, FIXED_DT)
       catchUp -= FIXED_DT
     }
     p.prev.copy(p.pos)
@@ -536,8 +539,7 @@ export class Lasers implements System {
     if (safeDt === 0) return
     for (let i = this.shots.length - 1; i >= 0; i--) {
       const p = this.shots[i]
-      p.prev.copy(p.pos)
-      this.step(p, safeDt)
+      this.advance(p, safeDt)
     }
   }
 
@@ -625,16 +627,27 @@ export class Lasers implements System {
    */
   private place(p: Projectile, dt: number, alpha: number): void {
     if (p.under) { this.placeComet(p, dt, alpha); return }
-    this.dropComet(p)
-    p.shown = p.shown < 0 ? 0 : p.shown + dt
     const long = p.red ? RED_LONG : 1
     const span = SPAN * long
     const at = this.tmp.lerpVectors(p.prev, p.pos, alpha)
     const dir = this.axis.copy(p.vel)
     if (dir.lengthSq() < 1e-12) dir.set(0, 0, 1)
     dir.normalize()
-    const front = this.front.copy(at).addScaledVector(dir, FRONT * long)
+    // Interpolation can still show the last wet step. Keep the soft comet through the
+    // crossing, then grow the air trail only along the new leg of the flight.
+    // A full Tag span here would put eight metres of bright plasma back under water.
+    let emerged = 1
     let len = span, clear = span
+    if (p.airRun >= 0) {
+      const travel = p.airRun - at.distanceTo(p.pos)
+      if (travel <= 1e-3) { this.placeComet(p, dt, alpha); return }
+      emerged = THREE.MathUtils.smoothstep(travel, 0, span)
+      len = clear = Math.min(span, travel + FRONT * long * emerged)
+      if (travel >= span) p.airRun = -1
+    }
+    this.dropComet(p)
+    p.shown = p.shown < 0 ? 0 : p.shown + dt
+    const front = this.front.copy(at).addScaledVector(dir, FRONT * long * emerged)
     if (p.tied) {
       const out = Math.max(0, this.look.subVectors(front, p.origin).dot(dir))
       const ahead = out - this.hullNow(p, dir)
@@ -671,13 +684,13 @@ export class Lasers implements System {
     // Quenched under water or lava, the bolt thins away over its last few metres.
     if (p.red && p.quench >= 0) radius *= Math.max(0.05, 1 - p.quench / QUENCH_LENGTH)
     const color = p.red ? RED_PLASMA : TAG_PLASMA
-    this.plasma.bolt(p.tail, p.head, radius, color, strength, (p.id * 0.618) % 1, p.shown, NO_FLOOR)
+    this.plasma.bolt(p.tail, p.head, radius, color, strength * emerged, (p.id * 0.618) % 1, p.shown, NO_FLOOR)
     // Its light comes up as it leaves: a bolt that lit the ground beside you at full strength would
     // be the same flash by another road. From your own seat that is as good as no light in flight:
     // `clear` stops at the bolt's own length once it lets go, so Tag's lights nothing and Thunder's
     // about a sixth. What it hits is lit in full. The owner chose the look with this in it.
     const out = p.ride ? THREE.MathUtils.smoothstep(clear, 10, 34) : 0.3 + 0.7 * THREE.MathUtils.smoothstep(clear, 1, 10)
-    this.plasma.lights.add(this.look.copy(p.head).addScaledVector(dir, -Math.min(len, 4)), p.head, p.red ? 15 : 7, color, (p.red ? 1.1 : 0.7) * out)
+    this.plasma.lights.add(this.look.copy(p.head).addScaledVector(dir, -Math.min(len, 4)), p.head, p.red ? 15 : 7, color, (p.red ? 1.1 : 0.7) * out * emerged)
   }
 
   /** Where the drawn beam starts and ends this frame, for checks. Null while it is hidden. */
@@ -721,6 +734,14 @@ export class Lasers implements System {
     this.releasePlasma()
     this.fireworks.dispose()
     this.unwarm()
+  }
+
+  /** Count only actual dry travel, including partial steps and shots replayed on arrival. */
+  private advance(p: Projectile, dt: number): void {
+    p.prev.copy(p.pos)
+    const growing = !p.under && p.airRun >= 0
+    this.step(p, dt)
+    if (growing) p.airRun += p.prev.distanceTo(p.pos)
   }
 
   private step(p: Projectile, dt: number): void {
@@ -1202,6 +1223,8 @@ export class Lasers implements System {
     if (upAt <= dist && reach >= upAt) {
       // Out of the water: a beam again, at its air speed, with its air rules from here on.
       p.under = false
+      p.airRun = 0
+      p.launchPivot = undefined
       p.vel.copy(dir).multiplyScalar(p.red ? bigRedSpeed.value : laserSpeed.value)
       this.surfaceRing(p.pos, p.red)
       return

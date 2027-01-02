@@ -27,6 +27,7 @@ export interface ChimeCue {
 }
 
 export interface ChimeMotion {
+  bow?: number
   cue?: ChimeCue
   /** Signed turn toward the listener, including the ease in and out. */
   look: number

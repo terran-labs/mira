@@ -41,6 +41,7 @@ const until = async (page, fn, arg, ms) => page.waitForFunction(fn, arg, { timeo
 // Same page setup as the smoke: one browser each, Low pinned, 960x540.
 const entryReady = new Map()
 async function open(name) {
+  const openStart = Date.now()
   // No credentials in a browser's environment: a crash dump would record them (lib/safe-env.mjs).
   const browser = await chromium.launch({ channel: 'chrome', headless: true, env: browserEnv(), args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--ignore-gpu-blocklist', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'] })
   browsers.push(browser)
@@ -60,17 +61,46 @@ async function open(name) {
     ws.on('close', () => consoleLines.push({ name, at: Date.now(), type: 'websocket-close', text: '' }))
     ws.on('socketerror', (e) => consoleLines.push({ name, at: Date.now(), type: 'websocket-error', text: String(e) }))
   })
+  const launchMs = Date.now() - openStart
   // MIRA_CHECK_OLD_VERSION=<version> loads Alice from that frozen build (?v=), so an older
   // client is checked against the newly deployed room: a protocol change must not strand it.
-  const old = name === 'Alice' && process.env.MIRA_CHECK_OLD_VERSION ? `&v=${process.env.MIRA_CHECK_OLD_VERSION}` : ''
-  await page.goto(`${base}?room=${room}&name=${name}&autoplay=1${old}`, { waitUntil: 'load' })
-  await page.waitForFunction(() => window.miraNet?.id > 0 && window.mira?.player, null, { timeout: 60000 }).catch(async (error) => {
-    // Say what the page had got to, not only that it timed out. `fatal` is the start-failure
-    // notice's text, which carries a PhysicsLoadError's detail (timeout or HTTP status).
-    const state = await page.evaluate(() => ({ boot: document.documentElement.dataset.boot ?? null, backend: window.mira?.game?.backend ?? null, net: window.miraNet?.id ?? null, player: !!window.mira?.player, fatal: document.getElementById('fatal')?.textContent?.trim().slice(0, 600) || null })).catch(() => null)
+  const oldVersion = name === 'Alice' && process.env.MIRA_CHECK_OLD_VERSION ? process.env.MIRA_CHECK_OLD_VERSION : ''
+  const old = oldVersion ? `&v=${oldVersion}` : ''
+  const readPageState = () => page.evaluate(() => ({
+    boot: document.documentElement.dataset.boot ?? null,
+    backend: window.mira?.game?.backend ?? null,
+    net: window.miraNet?.id ?? null,
+    wsState: window.miraNet?.conn?.state ?? null,
+    player: !!window.mira?.player,
+    startup: window.miraStartup ?? null,
+    fatal: document.getElementById('fatal')?.textContent?.trim().slice(0, 600) || null,
+  })).catch(() => null)
+  const gotoStart = Date.now()
+  let gotoMs = null
+  try {
+    await page.goto(`${base}?room=${room}&name=${name}&autoplay=1${old}`, { waitUntil: 'load' })
+    gotoMs = Date.now() - gotoStart
+  } catch (error) {
+    gotoMs = Date.now() - gotoStart
+    const timing = { name, version: oldVersion || 'live', ok: false, stage: 'goto', launchMs, gotoMs, readyMs: null, totalMs: Date.now() - openStart }
+    console.log('Player ready', JSON.stringify(timing))
+    const state = await readPageState()
     const recent = consoleLines.filter((l) => l.name === name).slice(-8).map((l) => `${l.type}: ${l.text}`)
-    throw new Error(`${name} never became ready: ${error.message}; page ${JSON.stringify(state)}; console ${JSON.stringify(recent)}`)
+    throw new Error(`${name} failed to load: ${error.message}; timing ${JSON.stringify(timing)}; page ${JSON.stringify(state)}; console ${JSON.stringify(recent)}`)
+  }
+  const waitStart = Date.now()
+  await page.waitForFunction(() => window.miraNet?.id > 0 && window.mira?.player, null, { timeout: 60000 }).catch(async (error) => {
+    const readyMs = Date.now() - waitStart
+    const timing = { name, version: oldVersion || 'live', ok: false, stage: 'ready', launchMs, gotoMs, readyMs, totalMs: Date.now() - openStart }
+    // Say what the page had got to and how long each phase took, also when the check fails (#2033).
+    const state = await readPageState()
+    console.log('Player ready', JSON.stringify({ ...timing, backend: state?.backend ?? null, boot: state?.boot ?? null, net: state?.net ?? null, player: state?.player ?? null }))
+    const recent = consoleLines.filter((l) => l.name === name).slice(-8).map((l) => `${l.type}: ${l.text}`)
+    throw new Error(`${name} never became ready: ${error.message}; timing ${JSON.stringify(timing)}; page ${JSON.stringify(state)}; console ${JSON.stringify(recent)}`)
   })
+  const readyMs = Date.now() - waitStart
+  const backend = await page.evaluate(() => window.mira?.game?.backend ?? null).catch(() => null)
+  console.log('Player ready', JSON.stringify({ name, version: oldVersion || 'live', ok: true, backend, launchMs, gotoMs, readyMs, totalMs: Date.now() - openStart }))
   const start = Date.now()
   await page.evaluate(() => { window.mira.shell.play(); document.activeElement?.blur?.() })
   // Wait for this player to be playable before the next browser is launched, so one player's

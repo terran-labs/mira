@@ -20,14 +20,18 @@ export const seaFloesPerBasin = defineParam({ ...P, id: 'sea.floes.perBasin', la
 export const seaFloesPerLead = defineParam({ ...P, id: 'sea.floes.perLead', label: 'Ice slabs per great lead', default: 3, min: 0, max: 8, step: 1 })
 /** The widest floe's diameter, metres. Mediums are about half this, small ones about a quarter. */
 export const seaFloeGiant = defineParam({ ...P, id: 'sea.floes.giant', label: 'Giant floe diameter (m)', default: 80, min: 20, max: 140, step: 2 })
+/** The one large slab in each basin that is moored to the shore by a tongue of ice: its longest way across, metres. 0: none is. */
+export const seaFloeMoored = defineParam({ ...P, id: 'sea.floes.moored', label: 'Moored slab diameter (m)', default: 54, min: 0, max: 80, step: 2 })
 /**
  * How far a floe leans, degrees, with a vehicle of `sea.floes.refMass` parked on its rim.
  */
 export const seaFloeTipAtRim = defineParam({ ...P, id: 'sea.floes.tipAtRim', label: 'Giant floe lean at the rim (deg)', default: 8, min: 0, max: 14, step: 0.5 })
 /** The same for the smallest floes, which tip hard; sizes between lean between the two. */
 export const seaFloeTipSmall = defineParam({ ...P, id: 'sea.floes.tipSmall', label: 'Small floe lean at the rim (deg)', default: 13, min: 0, max: 20, step: 0.5 })
+/** The same for a moored slab's far rim. It is slow and heavy: a Buggy and an Omega together lean it nearly twice as far. To the sides it does not lean (floes/tilt.ts). */
+export const seaFloeTipMoored = defineParam({ ...P, id: 'sea.floes.tipMoored', label: 'Moored slab lean at the rim (deg)', default: 5, min: 0, max: 14, step: 0.5 })
 /**
- * The vehicle mass the two leans are stated for, in the game's own mass units: the Buggy's body.
+ * The vehicle mass these leans are stated for, in the game's own mass units: the Buggy's body.
  * (Masses here are not real kilograms: measured 24 December 2026, a Buggy is 30, a Hovercraft 12,
  * a Jet 200.)
  */

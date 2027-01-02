@@ -7,6 +7,7 @@
 import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
 import { chromium, devices } from 'playwright-core'
 import { coreChromeOptions, launchCoreBrowser } from '../../tools/lib/core-browser.mjs'
+import { browserEnv } from '../../tools/lib/safe-env.mjs'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 const base = process.env.MIRA_URL ?? 'http://127.0.0.1:5198/'
@@ -18,7 +19,12 @@ const box = (page, selector) => page.evaluate((s) => { const e = document.queryS
 const apart = (a, b) => !a || !b || a.r <= b.x || b.r <= a.x || a.b <= b.y || b.b <= a.y
 
 {
-  const browser = await chromium.launch(coreChromeOptions())
+  // Nexus maps 'chrome' to the headless shell, which refuses pointer lock.
+  // Only this desktop check needs full Chromium. Keep the touch launches independent.
+  const browser = await chromium.launch({
+    ...coreChromeOptions(),
+    env: { ...browserEnv(), NEXUS_FULL_CHROME: '1' },
+  })
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
     const errors = watch(page)
