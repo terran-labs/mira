@@ -5,7 +5,7 @@ import { lightBarClip, stockCyberEnvelope } from './stockHull'
 import { buildCyberWindowCutters } from './stockGlassCuts'
 import { StockParts, type Point } from '../omega/stockGeometry'
 import { CYBER_CONFIG } from './params'
-import { CYBER_SHAPE, CYBER_THRUSTER_SPEC } from './shape'
+import { CYBER_SHAPE, CYBER_THRUSTER_SPEC, sideGlassX } from './shape'
 
 const tau = Math.PI * 2
 type Pair = readonly [number, number]
@@ -34,7 +34,13 @@ export function cyberCabin(offroad = false) {
   for (const z of [1.382, 1.058]) box(trim, 'CyberInteriorLight', [1.14, 0.014, 0.024], [0, -0.946, z])
   for (const side of [-1, 1]) {
     box(trim, 'CyberInteriorLight', [0.024, 0.014, 0.33], [side * 0.57, -0.946, 1.22])
-    box(trim, 'CyberInteriorLight', [0.03, 0.1, 0.44], [side * 0.86, -0.075, 1.3], [0, side * 0.36, 0])
+    // Follow the centre of the black B-pillar. Both edges of the lining
+    // lean inward with the side glass before the cabin is carried to the 6x6.
+    trim.rings('CyberInteriorLight', [[0.15, 1.05], [0.096, 1.678]].map(([y, z]) =>
+      [[-0.039, 0.024], [0.039, 0.024], [0.039, 0.055], [-0.039, 0.055]].map(([dy, inset]): Point =>
+        [side * (sideGlassX(y + dy, z) - inset), y + dy, z]
+      )
+    ), 0)
     const x = side * 0.42
     box(seats, 'CyberSeat', [0.5, 0.5, 0.13], [x, 0.54, 0.62])
     const dst = side < 0 ? driver : seats,

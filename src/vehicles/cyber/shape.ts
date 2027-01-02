@@ -55,7 +55,8 @@ export const OFFROAD_GLASS_END = -0.858
 /** One straight fold from the tailgate to the ridge, including the glass seam. */
 export const deckHeight = (y: number) => 1.358 + (y + OFFROAD_TAIL) * (CYBER_HEIGHT - 1.358) / (OFFROAD_PEAK + OFFROAD_TAIL)
 export const beltHeight = (y: number) => 1.358 + (y + OFFROAD_TAIL) * (1.110 - 1.358) / (2.56 + OFFROAD_TAIL)
-export const deckEdge = (y: number) => 1 - 0.395 * (deckHeight(y) - beltHeight(y))
+export const sideGlassX = (y: number, z: number) => 1 - 0.395 * (z - beltHeight(y))
+export const deckEdge = (y: number) => sideGlassX(y, deckHeight(y))
 export const coverHalf = (y: number, scaleX: number) => deckEdge(y) - (CANTRAIL_WIDTH + CANTRAIL_SEAL) / scaleX
 export const BAJA_TYRE_SCALE = 1.17
 export const BAJA_LIFT = 0.14

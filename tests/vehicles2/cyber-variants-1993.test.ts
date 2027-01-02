@@ -5,7 +5,8 @@ import { Cyber, cyberBuildFor } from '../../src/vehicles/cyber/Cyber'
 import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { LEVIATHAN_CARRY } from '../../src/vehicles/cyber/leviathanCarry'
-import { CANTRAIL_WIDTH, deckEdge, OFFROAD_GLASS_END, OFFROAD_PEAK, OFFROAD_TAIL } from '../../src/vehicles/cyber/shape'
+import { CANTRAIL_WIDTH, deckEdge, OFFROAD_GLASS_END, OFFROAD_PEAK, OFFROAD_TAIL, sideGlassX } from '../../src/vehicles/cyber/shape'
+import { belt, roof } from '../../src/vehicles/cyber/variantPanels'
 import { loadCyberShape } from '../../src/vehicles/cyber/stockBase'
 import { lampPoseFor } from '../../src/vehicles/effects/lamps'
 import { detailDistances, mergedSurfaces, type VehicleDetail } from '../../src/vehicles/skins/mergeStatic'
@@ -13,7 +14,39 @@ import { loadTrackPod } from '../../src/vehicles/trackPod'
 
 const { knobby, tracks, leviathan } = CYBER_CONFIG
 
-it.each([knobby, tracks, leviathan])('keeps the cables and road beams on the actual fittings of Cyber %i', async config => {
+// Measure the mounted surfaces, including separate seats and panes. Check
+// the entire side opening between the lower seal and the roof return.
+function checkSideWindows(near: T.Object3D, carry: T.Matrix4, ground: number) {
+  const toDrawing = carry.clone().invert().multiply(new T.Matrix4().makeTranslation(0, ground, 0))
+  const point = new T.Vector3()
+  const outside = new Set<string>()
+  const sides = new Set<number>()
+  let read = 0, inOpening = 0
+  near.traverseVisible(mesh => {
+    if (!(mesh instanceof T.Mesh)) return
+    const { position, surfaceId } = mesh.geometry.attributes
+    const surfaces = mergedSurfaces.get(mesh.material)
+    const transform = toDrawing.clone().multiply(mesh.matrixWorld)
+    for (let i = 0; i < position.count; i++) {
+      point.fromBufferAttribute(position, i).applyMatrix4(transform)
+      read++
+      const y = -point.z, z = point.y
+      const material = surfaces?.[surfaceId.getX(i)] ?? mesh.material
+      const lining = material.name === 'cyber-interior-light'
+      // Allow for the Float32 round trip at the exact window perimeter.
+      if (!lining && (y < -0.90001 || y > 2.18 || z < belt(y) + 0.084 - 1e-5 || z > roof(y) - 0.062 + 1e-5)) continue
+      if (material.name === 'cyber-glass') sides.add(Math.sign(point.x))
+      inOpening++
+      const gap = sideGlassX(y, z) - Math.abs(point.x)
+      if (gap < (lining ? 0.013 : -1e-5)) outside.add(material.name)
+    }
+  })
+  console.info('Cyber window clearance', { read, inOpening, outside: [...outside] })
+  expect(sides).toEqual(new Set([-1, 1]))
+  expect([...outside]).toEqual([])
+}
+
+it.each([knobby, tracks, leviathan])('keeps the cabin, lights and gear aligned on mounted Cyber %i', async config => {
   const spec = cyberBuildFor(config)
   const [base, delta, wheels] = await loadCyberShape(config)
   const skin = new CyberSkin(spec.wheels, spec.shape, config)
@@ -59,6 +92,7 @@ it.each([knobby, tracks, leviathan])('keeps the cables and road beams on the act
     // Sample the mounted metal on either side of the glass seam. Measuring
     // across the finished truck catches accidental widening by the 6x6 carry.
     const carry = config === leviathan ? LEVIATHAN_CARRY : new T.Matrix4()
+    checkSideWindows(near, carry, spec.shape.ground)
     for (const y of [OFFROAD_PEAK - 0.2, OFFROAD_GLASS_END + 0.04, OFFROAD_GLASS_END - 0.04, -OFFROAD_TAIL + 0.25]) {
       for (const s of [-1, 1]) {
         const edge = new T.Vector3(s * deckEdge(y), 4, -y).applyMatrix4(carry)

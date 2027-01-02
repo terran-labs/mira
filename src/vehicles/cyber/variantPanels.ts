@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { beltHeight, CANTRAIL_SEAL, CANTRAIL_WIDTH, CYBER_HEIGHT, deckHeight, OFFROAD_NOSE, OFFROAD_TAIL, OFFROAD_SHAPE } from './shape'
+import { beltHeight, CANTRAIL_SEAL, CANTRAIL_WIDTH, CYBER_HEIGHT, deckHeight, OFFROAD_NOSE, OFFROAD_TAIL, OFFROAD_SHAPE, sideGlassX as glassX } from './shape'
 import { StockParts, type Point } from '../omega/stockGeometry'
 
 /** Class A stations (blender/standard.py), in the offroad drawing frame.
@@ -14,7 +14,6 @@ const shoulder = 2.56
 export const roof = (y: number) =>
   y < peak ? deckHeight(y) : y < cowl ? height - ((y - peak) * (height - 1.243)) / (cowl - peak) : 1.243 - (y - cowl) * 0.35
 export const belt = beltHeight
-const glassX = (y: number, z: number) => 1 - 0.395 * (z - belt(y))
 export const outer = (y: number) => glassX(y, roof(y))
 const rearCorner = back - 0.005
 const high = (y: number) => roof(y) - 0.062
@@ -105,7 +104,7 @@ export function greenhouse(body: StockParts, trimParts: StockParts, panes: Stock
       ]
       if (b < peak && d > peak) path.push([peak, high(peak)])
       path.push([d, high(d)], [c, low(c)])
-      side(role, path, role === glass ? -0.001 : 0.001)
+      side(role, path, role === glass ? -0.003 : -0.001)
     }
     pane(trim, -0.9, rearCorner, -0.806, -0.798)
     pane(glass, -0.806, -0.798, 0.062, 0.03)
@@ -119,7 +118,7 @@ export function greenhouse(body: StockParts, trimParts: StockParts, panes: Stock
         [1.282, high(1.282)],
         [tip, low(tip)],
       ],
-      -0.001
+      -0.003
     )
     for (const [a, b] of [
       [rearCorner, peak],
@@ -133,7 +132,7 @@ export function greenhouse(body: StockParts, trimParts: StockParts, panes: Stock
           [b, high(b) - 0.012],
           [a, high(a) - 0.012],
         ],
-        0.003
+        -0.0005
       )
     }
     side(
@@ -144,60 +143,7 @@ export function greenhouse(body: StockParts, trimParts: StockParts, panes: Stock
         [tip - 0.05, low(tip - 0.05) + 0.01],
         [-0.9, low(-0.9) + 0.01],
       ],
-      0.003
-    )
-    for (const [a, b] of [
-      [0.063, 0.031],
-      [0.21, 0.16],
-    ]) {
-      side(
-        satin,
-        [
-          [a, low(a) + 0.011],
-          [b, high(b) - 0.013],
-          [b + 0.003, high(b) - 0.013],
-          [a + 0.003, low(a) + 0.011],
-        ],
-        0.003
-      )
-    }
-
-    // Triangular mirror, swept into a quarter-light foot with a recessed face.
-    trimParts.rings(
-      trim,
-      [0.922, 1.052].map(x => [
-        [s * x, 1.1, 1.218],
-        [s * x, 1.325, 1.218],
-        [s * x, 1.3, 1.294],
-        [s * x, 1.12, 1.311],
-      ]),
-      0
-    )
-    const mirror = [
-      [0.982, 1.268],
-      [1.195, 1.278],
-      [1.207, 1.322],
-      [1.028, 1.448],
-      [0.982, 1.43],
-    ]
-    const trailing = (x: number) => 1.035 + (1.207 - x) * 0.76
-    trimParts.rings(
-      trim,
-      [
-        mirror.map(([x, z]) => [s * x, trailing(x), z]),
-        mirror.map(([x, z]) => [s * (1.06 + (x - 1.06) * 0.96), trailing(x) + 0.057, z - 0.004]),
-        mirror.map(([x, z]) => [s * (1.067 + (x - 1.067) * 0.32), 1.323, 1.282 + (z - 1.282) * 0.34]),
-      ],
-      0
-    )
-    sheet(
-      trimParts,
-      'CyberRotor',
-      mirror.map(([x, z]) => {
-        const u = 1.081 + (x - 1.081) * 0.89
-        return [s * u, trailing(u) - 0.002, 1.33 + (z - 1.33) * 0.85]
-      }),
-      [0, 0.004, 0]
+      -0.0005
     )
   }
 
