@@ -6,6 +6,7 @@ import { WorldFinder, type FinderSource } from '../../src/ui/finder/WorldFinder'
 import { CATEGORY_ART } from '../../src/ui/finder/worldFinderArt'
 import { LobbySpotlight } from '../../src/ui/galaxy/LobbySpotlight'
 import { command } from '../../src/ui/searchVocabulary'
+// @ts-expect-error untyped ESM helper in tools/lib
 import { bannedWords } from '../../tools/lib/public-words.mjs'
 
 class FakeClassList {
