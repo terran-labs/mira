@@ -840,7 +840,7 @@ export function newLand(d: TerrainData, mix: Mix) {
       const turn = rng(subSeed(seed, 21009))
       let score = -Infinity
       for (let i = 0; i < 32; i++) {
-        const axis = { ...pick, ...direction(turn() - 0.5, turn() - 0.5) }
+        const axis: XZ & Axis = { ...pick, ...direction(turn() - 0.5, turn() - 0.5) }
         const height = (u: number, v: number) => {
           const q = off(axis, u * radius, v * radius)
           return h[at(q.x, q.z)]

@@ -7,35 +7,45 @@ const out = process.env.NEXUS_OUT
 if (!process.env.NEXUS_URL || !out) throw Error('Needs a Nexus capture server and output directory')
 await mkdir(out, { recursive: true })
 
-// Each row is x, z and the horizontal unit vector. The buggy uses its own cockpit.
+// The camera rows hold x, z, unit heading and optional vertical pitch (rise per metre).
+// Seat follows the Buggy cockpit. The road views stand on the outer paved shoulder.
 const cameras = [
   {
-    "seed": 982014,
-    "seat": [-594.8988116, -496.6246243, -0.7071068, 0.7071068],
-    "beach": [964.9832739, -827.2084483, -0.9991622, -0.040925],
-    "ridge": [-72, 472, 0.0854739, -0.9963404],
-    "ford": [274.8741143, 439.6273328, 0.9832035, 0.1825129],
-    "edge": [311.661311, 648.771855, 0.64278761, 0.76604444],
-    "backup": [299.431658, 434.44577, 0.34202014, 0.93969262]
+    seed: 982014,
+    seat: [-594.8988116, -496.6246243, -0.7071068, 0.7071068],
+    beach: [964.9832739, -827.2084483, -0.9991622, -0.040925],
+    ridge: [-72, 472, 0.0854739, -0.9963404],
+    ford: [275.41134428, 439.47278839, 0.98320347, 0.18251286, -0.17],
+    edge: [-570.51005507, 464.84057018, 0.83146961, -0.55557023, -0.15882282],
+    bank: [296.22786011, 740.42903575, -0.99468762, 0.10293946, 0.08169812],
+    volcano: [126.90257572, -614.03242861, 0.62490903, -0.78069757, -0.27],
   },
   {
-    "seed": 255104,
-    "seat": [346.2940802, 122.0188896, -0.7071068, -0.7071068],
-    "beach": [-615.2458345, -753.0477615, -0.5771172, -0.8166613],
-    "ridge": [-768, -472, 0.9908314, 0.135104],
-    "ford": [365.6763403, 840.2470077, 0.1915767, 0.9814776],
-    "edge": [388.7969836, 854.6773115, 0, -1]
-  }
+    seed: 255104,
+    seat: [346.2940802, 122.0188896, -0.7071068, -0.7071068],
+    beach: [-615.2458345, -753.0477615, -0.5771172, -0.8166613],
+    ridge: [-768, -472, 0.9908314, 0.135104],
+    ford: [365.77212866, 840.73774649, 0.19157669, 0.98147765, -0.17],
+    edge: [388.7969836, 854.6773115, 0, -1],
+    bank: [581.34507263, -968.23329127, -0.82969989, 0.55820972, 0.08619594],
+    volcano: [279.52449498, -449.71068967, 0.87116206, 0.49099559, -0.23],
+  },
 ]
 
-function prepare({ seed, mix }) {
+async function prepare({ seed, look }) {
   const s = window.mira, t = s.terrain, g = s.game, d = t.data, V = g.camera.position.constructor
   if (d.seed !== seed || !(d.fireSoil instanceof Uint8Array) || !d.fireCountry ||
-      !d.settings.landlocked || d.settings.look !== 0 || d.settings.study1999 !== mix) throw Error('Wrong seed or missing soil field for ' + mix)
+      !d.settings.landlocked || d.settings.look !== 0 || d.settings.study1999 !== 'forest') throw Error('Wrong seed or missing Forest Islands soil')
+  const { fireLook } = await import('/src/world/terrain/fireLook.ts')
+  if (fireLook() !== look) throw Error('Wrong forest floor for ' + look)
   const hit = d.fireSoil.reduce((n, v) => n + (v >= 141), 0)
   if (!hit) throw Error('Empty soil field')
   const canopy = t.fireFlora?.sites ?? []
-  const ready = { seed, mix, hit, trees: canopy.length, backend: g.renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL', generation: d.timings }
+  const hash = (sum, n) => Math.imul(sum ^ Math.round(n * 1000), 16777619)
+  const relief = d.heights.reduce(hash, 0)
+  const grove = canopy.reduce((sum, p) => hash(hash(hash(sum, p.x), p.z), p.scale), 0)
+  const trees = canopy.filter(p => p.kind === 'fern' || p.kind === 'araucaria').length
+  const ready = { seed, look, hit, relief, grove, trees, backend: g.renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL', generation: d.timings }
   const canvas = g.renderer.domElement
   const style = document.createElement('style')
   style.textContent = 'body * {visibility:hidden !important} canvas[data-study] {visibility:visible !important}'
@@ -71,10 +81,10 @@ function prepare({ seed, mix }) {
     state.trace.length = 0
     const seat = view === 'seat'
     s.params.set('camera.mode', seat ? 1 : 0)
-    const [x,z,u,w] = coords
+    const [x,z,u,w,slope] = coords
     const h = (x,z) => t.heightAt(x,z)
     const y = h(x,z)+1.65
-    const pitch = { beach:-.09, ford:-.17, ridge:.04, edge:-.16 }[view]
+    const pitch = slope ?? { beach:-.09, ford:-.17, ridge:.04, edge:-.16 }[view]
     const pose = seat ? null : {
       eye:[x,y,z], aim:[x+24*u,y+24*pitch,z+24*w], fov:view==='edge'?48:63
     }
@@ -92,16 +102,28 @@ async function ticks(page, n) {
   await page.waitForFunction(t => window.mira.game.tick >= t, tick + n, { timeout: 120000 })
 }
 
-const edgeOnly = process.argv.includes('--edge-only')
+// Limit a retake without moving any of the matched cameras.
+const select = (key, values) => {
+  const pick = process.env[key]
+  if (!pick) return values
+  const selected = values.filter(v => pick.split(',').includes(String(v)))
+  if (!selected.length) throw Error('No match for ' + key)
+  return selected
+}
+const views = select('FIRE_VIEWS', ['seat','beach','ridge','ford','edge','bank','volcano'])
+const hours = select('FIRE_HOURS', [12,8])
+const looks = select('FIRE_LOOKS', ['A','B','C'])
+const seeds = select('FIRE_SEEDS', cameras.map(c => c.seed))
+const sameWorld = new Map()
 const report = []
 const browser = await chromium.launch({ channel:'chrome', headless:true, env:browserEnv(),
   args:['--enable-unsafe-webgpu','--use-angle=metal','--ignore-gpu-blocklist'] })
 try {
-  for (const c of cameras) for (const mix of ['forest','garden','swell']) {
+  for (const c of cameras) for (const look of looks) {
     const { seed } = c
-    if (edgeOnly && !c.backup) continue
+    if (!seeds.includes(seed)) continue
     const page = await browser.newPage({ viewport:{width:1536,height:864},deviceScaleFactor:1 })
-    const row = { seed,mix,frames:[],errors:[] }
+    const row = { seed,look,frames:[],errors:[] }
     report.push(row)
     page.on('pageerror', e => row.errors.push(e.message.slice(0,240)))
     page.on('console', m => {
@@ -109,7 +131,7 @@ try {
     })
     try {
       await page.routeWebSocket(/\/ws/, socket => socket.close())
-      const q = new URLSearchParams({ autoplay:'1', planet:'volcanic', seed:String(seed), vehicle:'buggy', gfx:'4', daydream:'0', study1999:mix, pbrRocks:"1" })
+      const q = new URLSearchParams({ autoplay:'1', planet:'volcanic', seed:String(seed), vehicle:'buggy', gfx:'4', daydream:'0', study1999:'forest', fireLook:look, pbrRocks:"1" })
       await page.goto(process.env.NEXUS_URL+'?'+q,{timeout:180000})
       await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.mira.game.tick>30,null,{timeout:240000})
       await page.evaluate(() => {
@@ -122,13 +144,16 @@ try {
         const p = window.__miraTerrainPbrState?.()
         return p?.stats.failed || (p?.stats.ready && p.blend === 1)
       },null,{timeout:120000})
-      row.world = await page.evaluate(prepare,{seed,mix})
-      console.log('World',seed,mix,row.world.backend,row.world.hit,row.world.trees)
-      const views = edgeOnly ? ['edge','backup'] : ['seat','beach','ridge','ford','edge']
-      for (const view of views) for (const hour of [12,8]) {
+      row.world = await page.evaluate(prepare,{seed,look})
+      console.log('World',seed,look,row.world.backend,row.world.hit,row.world.trees)
+      const { hit, relief, grove, trees } = row.world
+      const signature = [hit, relief, grove, trees].join('/')
+      if (sameWorld.has(seed) && signature !== sameWorld.get(seed)) throw Error('The trees or terrain changed across looks')
+      sameWorld.set(seed, signature)
+      for (const view of views) for (const hour of hours) {
         const pose = await page.evaluate(({view,coords,hour}) => {
           window.mira.params.set('sun.timeOfDay',hour)
-          return window.country.place(view === "backup" ? "edge" : view,coords)
+          return window.country.place(view,coords)
         }, {view,coords:c[view],hour})
         await ticks(page,150)
         await page.waitForFunction(() => !window.mira.player.object.userData.materializing && !window.mira.shell.transitioning,null,{timeout:90000})
@@ -140,17 +165,20 @@ try {
         await page.screenshot()
         await ticks(page,65)
         const read = await page.evaluate(async () => {
-          const { game:g,player } = window.mira, p=player.body.translation()
+          const { game:g,player,terrain } = window.mira, p=player.body.translation()
           const trace = window.country.trace.filter(q=>q[0] >= g.time-1.05)
           const hour = (await import('/src/world/sky/localHour.ts')).localSolarHour.value
           const overlay = Array.from(document.body.querySelectorAll('*')).some(el=>el!==g.renderer.domElement &&
             getComputedStyle(el).visibility==='visible' && el.getClientRects().length)
           const blend = window.__miraTerrainPbrState().blend
-          return { local:hour,eye:g.camera.position.toArray(),fov:g.camera.fov,car:[p.x,p.y,p.z],trace,overlay,blend }
+          const plants = terrain.cover.layers.filter(l => l.undergrowth).map(l => ({
+            planted: l.planted, drawn: l.drawn, settled: l.settled,
+          }))
+          return { plants,local:hour,eye:g.camera.position.toArray(),fov:g.camera.fov,car:[p.x,p.y,p.z],trace,overlay,blend }
         })
-        const file = [seed,mix,view,hour].join('-')+'.png'
+        const file = [seed,look,view,hour].join('-')+'.png'
         await page.screenshot({path:out+'/'+file})
-        if (read.overlay || !Number.isFinite(read.local) || Math.abs(hour-read.local)>.08 ||
+        if (read.plants.length !== 2 || read.overlay || !Number.isFinite(read.local) || Math.abs(hour-read.local)>.08 ||
             read.blend!==1 || !read.trace.length || (pose && Math.hypot(...read.eye.map((v,i)=>v-pose.eye[i]))>.1)) {
           row.errors.push('Frame failed checks '+file)
           process.exitCode=1
@@ -158,9 +186,10 @@ try {
         row.frames.push({file,view,hour,pose,...read})
         console.log('Frame',file,read.local,'speed',Math.max(...read.trace.map(p=>p[1])).toFixed(2))
       }
+      if (row.errors.length) process.exitCode = 1
     } catch (e) {
       row.failure = e.message.slice(0,360)
-      console.error('Capture failed',seed,mix,row.failure)
+      console.error('Capture failed',seed,look,row.failure)
       process.exitCode=1
     } finally {
       await writeFile(out+'/study.json',JSON.stringify(report,null,2))
@@ -170,4 +199,6 @@ try {
 } finally {
   await browser.close()
 }
-console.log('Frames recorded',report.reduce((n,r)=>n+r.frames.length,0))
+const total = report.reduce((n,r)=>n+r.frames.length,0)
+console.log('Frames recorded',total)
+if (total !== seeds.length * looks.length * views.length * hours.length) process.exitCode = 1
