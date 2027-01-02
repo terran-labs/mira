@@ -115,10 +115,19 @@ function outing(world: ScoutWorld, from: { x: number; z: number }, first: number
 }
 
 /** The moment its round has it on its feet, with room for somebody to come up. */
-function calmMoment(plan: AresPlan) {
-  let t = START
+function calmMoment(plan: AresPlan, t = START) {
   while (![0, 1, 2, 3].every(s => atHome(plan, t + s))) t += .5
   return t
+}
+/** Rey beside the scout, at the first of its stops from which there is such a way for them. Some lie between the rocks. */
+function meeting<T>(plan: AresPlan, world: ScoutWorld, find: (from: { x: number; z: number }) => T | undefined) {
+  for (let n = 0, t = calmMoment(plan); n < 10; n++, t = calmMoment(plan, t + 8)) {
+    const { x, z } = tumblerPose(plan, 0, t, world.ground, newTumblerState())
+    const from = [0, 1, 2, 3, 4, 5, 6, 7].map(k => ({ x: x + 3 * Math.cos(k * .785), z: z + 3 * Math.sin(k * .785) })).find(p => world.clear(p.x, p.z, .8))
+    const way = from && find(from)
+    if (way) return { t, x, z, from, way }
+  }
+  throw Error('no stop with a way to walk')
 }
 
 const WORLDS = [canonicalSeed('ares'), 1, 4242]
@@ -135,13 +144,9 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
     vi.resetModules()
     const far = await import('../../src/world/creatures/aresFauna/scoutCompany'), farEvents = await import('../../src/world/creatures/events')
 
-    let t = calmMoment(plan)
     const state = newTumblerState(), pose = newScoutState(), theirs = far.newScoutState()
-    tumblerPose(plan, 0, t, ground, state)
-    const home = { x: state.x, z: state.z }
-    const from = [0, 1, 2, 3, 4, 5, 6, 7].map(k => ({ x: home.x + 3 * Math.cos(k * .785), z: home.z + 3 * Math.sin(k * .785) })).find(p => clear(p.x, p.z, .8))!
-    const way = outing(world, from, 150, 150)!
-    expect(way, 'a way to walk').toBeDefined()
+    const home = meeting(plan, world, from => outing(world, from, 150, 150)), { from, way } = home
+    let { t } = home
     const walk = walker(world, from.x, from.z), { rey } = walk
     const room = theRoom(rey, data.size, () => t)
     const mine = new ScoutCompany(plan, world, true)
@@ -289,20 +294,20 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
 
   it.each([7.5, 14])('goes round a car in its way and one by its dune, and a house somebody builds behind it, at %f m/s', pace => {
     if (!plan || !offered) return
-    let t = calmMoment(plan)
-    const pose = newScoutState(), { x, z } = tumblerPose(plan, 0, t, ground, newTumblerState()), { down } = duneLegs(plan)!
-    const from = [0, 1, 2, 3, 4, 5, 6, 7].map(k => ({ x: x + 3 * Math.cos(k * .785), z: z + 3 * Math.sin(k * .785) })).find(p => clear(p.x, p.z, .8))!
+    const pose = newScoutState(), { down } = duneLegs(plan)!
     const long = Math.hypot(down.bx - down.ax, down.bz - down.az)
     // A car half way along some way, and room for Rey to walk round it.
-    let across = { x: 0, z: 0, radius: 2.6 }, there: Trail | undefined
-    for (let k = 0; k < 64 && !there; k++) {
-      const far = k < 32 ? 120 : 90, end = { x: from.x + far * Math.cos(k * Math.PI / 16), z: from.z + far * Math.sin(k * Math.PI / 16) }, first = trail(world, from, undefined, [end], .4)
-      if (!first || first.cut) continue
-      const n = first.s.findIndex(s => s > far / 2), car = across = { x: first.x[n], z: first.z[n], radius: 2.6 }
-      const round: ScoutWorld = { ...world, clear: (x, z, radius) => Math.hypot(x - car.x, z - car.z) > car.radius + .4 + radius && clear(x, z, radius) }
-      there = trail(round, from, undefined, [end], .4)
-    }
-    expect(there, 'a way round the car').toBeDefined()
+    const found = meeting(plan, world, from => {
+      for (let k = 0; k < 64; k++) {
+        const far = k < 32 ? 120 : 90, end = { x: from.x + far * Math.cos(k * Math.PI / 16), z: from.z + far * Math.sin(k * Math.PI / 16) }, first = trail(world, from, undefined, [end], .4)
+        if (!first || first.cut) continue
+        const n = first.s.findIndex(s => s > far / 2), car = { x: first.x[n], z: first.z[n], radius: 2.6 }
+        const round: ScoutWorld = { ...world, clear: (x, z, radius) => Math.hypot(x - car.x, z - car.z) > car.radius + .4 + radius && clear(x, z, radius) }
+        const there = trail(round, from, undefined, [end], .4)
+        if (there) return { there, across: car }
+      }
+    }), { from, x, z } = found, { there, across } = found.way
+    let { t } = found
     const lip = { x: down.ax - 3 * (down.bz - down.az) / long, z: down.az + 3 * (down.bx - down.ax) / long, radius: 2.6 }
     const things: { x: number; z: number; radius: number }[] = [across, lip]
     let house: { x: number; z: number; radius: number } | undefined
@@ -317,7 +322,7 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
       room.deliver()
       company.update(t, FRAME, rey, things)
       const away = company.sample(t, pose, things)
-      if (phase === 0 && away && t > room.chain[0].start + 2) { phase = 1; walk.go(there!, pace) }
+      if (phase === 0 && away && t > room.chain[0].start + 2) { phase = 1; walk.go(there, pace) }
       else if (phase === 1 && walk.left <= 0) { phase = 2; since = t; walk.stop() }
       else if (phase === 2 && t > since + 6) {
         // Half way along the way home it has in mind by then.
@@ -350,10 +355,9 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
     if (!plan || !offered) return
     vi.resetModules()
     const far = await import('../../src/world/creatures/aresFauna/scoutCompany'), farEvents = await import('../../src/world/creatures/events')
-    let t = calmMoment(plan)
-    const pose = newScoutState(), { x, z } = tumblerPose(plan, 0, t, ground, newTumblerState())
-    const from = [0, 1, 2, 3, 4, 5, 6, 7].map(k => ({ x: x + 3 * Math.cos(k * .785), z: z + 3 * Math.sin(k * .785) })).find(p => clear(p.x, p.z, .8))!
-    const way = outing(world, from, 120, 20)!, walk = walker(world, from.x, from.z), { rey } = walk
+    const pose = newScoutState(), met = meeting(plan, world, from => outing(world, from, 120, 20)), { x, z, from, way } = met
+    let { t } = met
+    const walk = walker(world, from.x, from.z), { rey } = walk
     const room = theRoom(rey, data.size, () => t)
     let hall: { x: number; z: number; radius: number } | undefined, waited = 0
     const built: ScoutWorld = { ...world, built: () => hall, hall: (x, z, radius) => !!hall && Math.hypot(x - hall.x, z - hall.z) < hall.radius + radius }
@@ -426,10 +430,10 @@ it('is one scout for the picture, the map, Search and the link, near its ground 
   const fauna = createAresFauna({ data, game: game as unknown as Game, sampler, clear, liquidHeightAt: () => sea })
   try {
     const plan = fauna.plan!, state = newTumblerState()
-    clock.now = calmMoment(plan)
-    tumblerPose(plan, 0, clock.now, ground, state)
-    const from = [0, 1, 2, 3, 4, 5, 6, 7].map(k => ({ x: state.x + 3 * Math.cos(k * .785), z: state.z + 3 * Math.sin(k * .785) })).find(p => clear(p.x, p.z, .8))!
-    const way = outing(world, from, 140, 20)!, walk = walker(world, from.x, from.z), { rey } = walk
+    const { t, from, way } = meeting(plan, world, from => outing(world, from, 140, 20))
+    clock.now = t
+    tumblerPose(plan, 0, t, ground, state)
+    const walk = walker(world, from.x, from.z), { rey } = walk
     const friends = creatureFinds([forEachWildlife], { x: state.x, z: state.z }, data.size).filter(f => f.friend)
     expect(friends.map(f => [f.name, f.live])).toEqual([['Rust Tumbler Scout', 'rust-tumbler-scout']])
     let pushed = 0

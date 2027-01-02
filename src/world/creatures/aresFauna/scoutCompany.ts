@@ -245,11 +245,17 @@ class Course {
   arrives = false
   /** Who it is with, and how they go on. */
   readonly near: Runner
+  private readonly beside: { x: number; z: number; least: number }[] = []
   private readonly known: { from: ScoutState; to: Spot; steep: number; path?: Trail }[] = []
   constructor(private readonly aresPlan: AresPlan, private readonly world: ScoutWorld, from: ScoutState, start: number, readonly rey: Spot) {
     this.at = { ...from }
     this.clock = start
     this.near = { x: rey.x, z: rey.z, vx: 0, vz: 0 }
+    // Who lies or stands beside it as it sets off. It goes round them, and does not wait until they get up.
+    if (!from.speed) for (let i = 1; i < TUMBLERS; i++) {
+      const { x, z } = tumblerPose(aresPlan, i, start + OFF, world.ground, still), d = hypot(x - from.x, z - from.z)
+      if (d < 3) this.beside.push({ x, z, least: min(SCOUT.crowd + .2, d - .05) })
+    }
   }
   /** They go on from there like this. `before`: how the record before had it, so many seconds ago. */
   goes(vx: number, vz: number, before: Runner | undefined, age: number) {
@@ -266,10 +272,14 @@ class Course {
     return laid(this.round(), [this.at, ...places], steep)
   }
   private round(): TrailWorld {
-    const { world, rey } = this, least = min(SCOUT.room + .3, gap(this.at, rey) - .05)
+    const { world, rey, beside } = this, least = min(SCOUT.room + .3, gap(this.at, rey) - .05)
     return {
       ground: world.ground, liquid: world.liquid,
-      clear: (x, z, radius) => hypot(x - rey.x, z - rey.z) >= least && world.clear(x, z, radius),
+      clear(x, z, radius) {
+        if (hypot(x - rey.x, z - rey.z) < least) return false
+        for (const one of beside) if (hypot(x - one.x, z - one.z) < one.least) return false
+        return world.clear(x, z, radius)
+      },
     }
   }
   add(part: Part) {
@@ -325,7 +335,16 @@ class Course {
     const straight = this.way(undefined, [to], steep)
     if (straight && !straight.cut) return straight
     const places = this.world.back?.between(this.at, to)
-    return places && (this.laid([...places, to], steep) ?? this.way(undefined, [...places, to], steep))
+    if (!places) return
+    const way = this.laid([...places, to], steep) ?? this.way(undefined, [...places, to], steep)
+    const { at, rey } = this, d = gap(at, rey)
+    if ((way && !way.cut) || d > 5 || d < .5) return way
+    // Rey stands right on it. Then it goes past them, on either side.
+    for (const side of [PASSES, -PASSES]) {
+      const past = this.way(undefined, [{ x: rey.x - (rey.z - at.z) / d * side, z: rey.z + (rey.x - at.x) / d * side }, ...places, to], steep)
+      if (past && !past.cut) return past
+    }
+    return way
   }
   /** To exactly this place: a roll as far as whole turns take it, and the last steps on its feet. */
   go(to: Spot, steep: number, speed: number = SCOUT.fastest): boolean {
@@ -342,6 +361,11 @@ class Course {
     return true
   }
 }
+
+/** About as long after the start of a leg it leaves its place, seconds. */
+const OFF = 1.2
+/** As wide as it goes past somebody who stands in its way home, metres. */
+const PASSES = 2.2
 
 /** The scout's own long roll: the look from the lip and the way down. Without a lip there is none. */
 export function duneLegs(aresPlan: AresPlan): { rim: Leg; down: Leg } | undefined {
@@ -624,6 +648,7 @@ export class ScoutCompany {
   private calm = 0
   private idle = 0
   private gone = 0
+  private apart = 0
   /** Which way Rey went, and how fast that turns, radians a second. */
   private course = 0
   private turn = 0
@@ -711,7 +736,9 @@ export class ScoutCompany {
     pos.x = nearestImage(rey.x, b.x, world.size); pos.z = nearestImage(rey.z, b.z, world.size)
     const apart = gap(pos, b)
     if (rey.onFoot && speed < 3 && apart <= SCOUT.arm && abs(rey.y - b.y) < 2.5 && claim?.event.cue !== COMPANY.goodbye && (!claim || t < claim.leave)) this.inviting = true
-    this.gone = apart > SCOUT.lost ? this.gone + dt : 0
+    // Nobody is lost while it still gains on them.
+    this.gone = apart > SCOUT.lost && apart > this.apart - .01 * dt ? this.gone + dt : 0
+    this.apart = apart
     if (this.pending) this.asking = undefined
     if (this.asking) {
       for (let n = 0; n < PIECES; n++) if (this.asking.next().done) { this.asking = undefined; break }
