@@ -60,6 +60,8 @@ const EAGLE_TALL = .8
 const EAGLE_SIZE = { span: 2.7, length: 1.1 }, EAGLE_OVER = .73
 /** The hawk's place in the cast, and how tall and long a link takes it for, metres. */
 const HAWK = 2, HAWK_TALL = .6, HAWK_LONG = .75
+/** Its visitors wait this far behind it, metres: near enough to walk up or to wave, and out of the first picture. */
+const HAWK_ROOM = 18
 /** A stop a link may send somebody to lasts this long, seconds. */
 const HAWK_STAYS = 8
 /** How far from the lake the birds range, metres. */
@@ -469,14 +471,19 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       const gx = size > 0 && Number.isFinite(size) ? nearestImage(f.x, gazeEye.x, size) : f.x + group.position.x
       const gz = size > 0 && Number.isFinite(size) ? nearestImage(f.z, gazeEye.z, size) : f.z + group.position.z
       const gd = Math.hypot(gx - gazeEye.x, f.y - gazeEye.y, gz - gazeEye.z)
-      // Somebody it travels with has its eye. That look is the same on every screen, so the camera's is left out.
+      const angle = f.perched && gd < bird.glance.notices
+        ? f.yaw + Math.atan2(gazeEye.z - gz, gazeEye.x - gx) : 0
+      const keep = together ? company.glance(shown) : 1
+      if (keep > 0) {
+        const own = pose.headYaw
+        bird.glance.look(pose, shown, gd, angle)
+        pose.headYaw = own + (pose.headYaw - own) * keep
+      }
+      // Somebody it travels with has its eye. That look is the same on every screen, so the camera's fades as it sets off.
       if (together) {
         const { yaw, weight } = company.gaze(shown, f)
         pose.headYaw += (yaw - pose.headYaw) * weight
       }
-      const angle = f.perched && gd < bird.glance.notices
-        ? f.yaw + Math.atan2(gazeEye.z - gz, gazeEye.x - gx) : 0
-      if (!together) bird.glance.look(pose, shown, gd, angle)
       if (!bird.root.visible) continue
       bird.root.rotation.set(f.roll, f.yaw, f.pitch * f.level)
       bird.root.userData.level = d < 16 ? 0 : d < 110 ? 1 : 2
@@ -541,10 +548,11 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     }
     if (!Number.isFinite(f.x + f.y + f.z)) return undefined
     const x = size > 0 ? wrapCoord(f.x, size) : f.x, z = size > 0 ? wrapCoord(f.z, size) : f.z, { perched } = f
+    const hx = Math.cos(f.yaw), hz = -Math.sin(f.yaw)
     const from = (aspect: number) => aspect > 1 ? perched ? 3.4 : 4 : perched ? 4.4 : 7, over = .5
     return {
-      x, y: f.y - HAWK_TALL / 2 * (1 - perched), z, hx: Math.cos(f.yaw), hz: -Math.sin(f.yaw), tall: HAWK_TALL, long: HAWK_LONG,
-      film: { back: aspect => from(aspect) * Math.cos(over), sides: [.45, .7, .25, 1.15, -.45, -.7, -1.15], up: aspect => from(aspect) * Math.sin(over), shore: { x, z } },
+      x, y: f.y - HAWK_TALL / 2 * (1 - perched), z, hx, hz, tall: HAWK_TALL, long: HAWK_LONG,
+      film: { back: aspect => from(aspect) * Math.cos(over), sides: [.45, .7, .25, 1.15, -.45, -.7, -1.15], up: aspect => from(aspect) * Math.sin(over), shore: { x: x - hx * HAWK_ROOM, z: z - hz * HAWK_ROOM } },
       about: () => ({ home: x, hour: 11, way: [] }),
     }
   }

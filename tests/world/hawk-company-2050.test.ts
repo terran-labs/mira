@@ -2,7 +2,7 @@
  * The hawk in Rey's company (#2050). If this fails a player sees the hawk jump, fly through a hill or a fir, hang in
  * another place on a friend's screen, or vanish when its guest leaves the game.
  *
- * `HAWK_REPORT=1` prints the whole replay: the gap between the two over time, and how far from its round it can go.
+ * `HAWK_REPORT=1` prints the whole replay: the gap between the two over time.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
@@ -222,6 +222,7 @@ describe('the hawk in company', () => {
     expect(trip.records.every(e => e.kind === CREATURE_COMPANY && e.plan === CREATURE_PLANS.alpineHawk && e.start >= CREATURE_EVENT_LEAD)).toBe(true)
     expect(trip.records.at(-1)!.cue).not.toBe(COMPANY.goodbye)
     expect(trip.apart).toBeLessThan(.01)
+    expect(trip.most.head, 'its head does not snap as it comes home').toBeLessThan(4.5 * DT + .005)
     // Home again, on its round, within the minute the room allows a leg.
     expect(trip.ended - trip.records.at(-1)!.start).toBeLessThan(65)
   }, 60_000)
@@ -241,18 +242,4 @@ describe('the hawk in company', () => {
     expect(trip.lowest).toBeGreaterThan(HAWK_COMPANY.low * .7 - .5)
     expect(trip.apart).toBeLessThan(.01)
   }, 60_000)
-
-  it.runIf(REPORT)('reports how far from its round it can go', () => {
-    for (const seed of WORLDS) {
-      const v = valley(seed), out: number[] = [], walked: number[] = []
-      for (const seat of seats(v.round)) for (let k = 0; k < 8; k++) {
-        const a = k * Math.PI / 4
-        const trip = outing(v, seat, () => ({ vx: Math.cos(a) * 7.5, vz: Math.sin(a) * 7.5 }))
-        if (!trip.records.length) { out.push(0); walked.push(0); continue }
-        out.push(trip.farFromRound); walked.push(trip.together)
-      }
-      const list = (n: number[]) => n.map(x => x.toFixed(0)).join(' ')
-      say(`RANGE ${seed}: metres from the nearest point of its round ${list(out)} | metres they walked together ${list(walked)}`)
-    }
-  }, 180_000)
 })
