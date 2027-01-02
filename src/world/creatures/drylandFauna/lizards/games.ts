@@ -22,7 +22,7 @@ export const circuitStart=82
 // The circuit starts with a quarter turn across the ramp. Give the
 // first runner time to swing its tail clear before the next one turns.
 const circuitGap=2.4
-const waking=22
+const waking=22, alertSeconds=2
 export const within=(t:number,from:number,to:number,soft:number)=>ease(Math.min(t-from,to-t)/soft)
 type Find='leaf'|'stone'|'stick'
 type Restore={target:number;progress:number;carrier:number}
@@ -65,7 +65,9 @@ export function schedule(seed:number,site?:Site,size?:number,harvest?:readonly {
   const sun=(t:number)=>size ? lightAt(home,size,t-(clock?.offset??0)) : {x:1,y:.7,z:0,hour:9,up:Infinity,left:Infinity}
   const fits=(from:number,to:number)=>{
     const mid=(to+from)*.5, light=sun(mid)
-    return Math.min(light.up,light.left)>(to-from)*.5+waking
+    // The last cooling pose has the head fully alert. Keep the two
+    // seconds of raising it at dawn or lowering it at dusk free.
+    return Math.min(light.up,light.left)>(to-from)*.5+waking+alertSeconds
   }
   function canSurf(round:number) {
     return fits(round*period-leaveEarly,round*period+backHome)
@@ -554,7 +556,7 @@ export function play(s:Schedule,seconds:number,surfing:readonly number[]=[]) {
         runs && rank>=0 && clock<0 ? -clock-26 : Infinity,
         circuit && lapRank>=0 && lapTime<0 ? -lapTime-26 : Infinity,
         table && player>=0 && t<courtStart ? courtStart-25-player-t : Infinity)
-      const awake=ease((Math.min(light.up,light.left)-waking)/2)
+      const awake=ease((Math.min(light.up,light.left)-waking)/alertSeconds)
       m=bask(s.rest(seconds,i),seconds,i,awake*ease((until-2)/6))
     }
     const result={...m}

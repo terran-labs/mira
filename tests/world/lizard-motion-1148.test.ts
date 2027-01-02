@@ -5,7 +5,7 @@ import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { basilisk, scales } from '../../src/world/creatures/drylandFauna/lizards/model'
 import { newPose, sit, stand, type Move } from '../../src/world/creatures/drylandFauna/lizards/motion'
-import { chaseSeconds, period, play, runStart, schedule } from '../../src/world/creatures/drylandFauna/lizards/games'
+import { chaseSeconds, lightAt, period, play, restStart, runStart, schedule } from '../../src/world/creatures/drylandFauna/lizards/games'
 import { territories, world } from '../../src/world/creatures/drylandFauna/lizards/habitat'
 import { sunDayLength } from '../../src/world/sky/dayParams'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -67,6 +67,26 @@ it('finishes cooling and waking without starting half way into a head lift',()=>
     }
   }
   expect(worst).toBeLessThan(.025)
+})
+
+it('leaves time to lower the head after the last game before dusk',()=>{
+  const saved=sunDayLength.value, clock={offset:0}
+  try {
+    sunDayLength.value=720
+    const s=schedule(seed,home,1024,undefined,undefined,clock)
+    // Sample every phase of the glance with the scheduled handover
+    // a quarter second before the walk to bed.
+    let worst=0
+    for (let n=0;n<23;n++) {
+      const end=first+n*period+restStart+11
+      clock.offset=22.25-lightAt(home,1024,end).left
+      const before=play(s,end-dt/2), after=play(s,end+dt/2)
+      for (const i of s.round(after.cycle).players) {
+        worst=Math.max(worst,step(points(before.moves[i],end-dt/2),points(after.moves[i],end+dt/2)))
+      }
+    }
+    expect(worst).toBeLessThan(.025)
+  } finally { sunDayLength.value=saved }
 })
 
 it('lowers the head before the runners begin to stretch',()=>{
