@@ -62,9 +62,9 @@ const CYBER_THRUSTER_FITTINGS: PlumeFittings = {
 }
 const IDLE_JETS: Jets = { pitch: 0, roll: 0, yaw: 0, belly: 0, boost: 0, retro: 0 }
 const BUMPER_PORTS = [...CYBER_THRUSTER_SPEC.yaw, ...CYBER_THRUSTER_SPEC.retro]
-const BUMPER_SHAPE: PlumeShape = { main: 19, port: 0, ports: 'cone' }
+const BUMPER_SHAPE: PlumeShape = { main: 19, port: 0, ports: 'cone', rootInset: 0 }
 const bumperGeometry = new Map<number, T.BufferGeometry>()
-const CYBER_THRUSTER_SHAPE: PlumeShape = { main: 9.2, port: 8.2, ports: 'cone' }
+const CYBER_THRUSTER_SHAPE: PlumeShape = { main: 9.2, port: 8.2, ports: 'cone', rootInset: 0 }
 const CYBER_COLD_GAS_LOOK: ThrusterLook = {
   hue: 196, length: 1.05, brightness: 1.35, heat: 0.72,
   diamonds: 5.5, pinch: 0.38, sheath: 0.35, flicker: 1.4,
@@ -378,6 +378,7 @@ export class CyberSkin implements BuggySkin {
   private lastHeadNight = NaN
   private lastHeadDrl = NaN
   private lastTail = -1
+  private splitTail = false
   private readonly lastBodyColor = RAW_STAINLESS.clone()
   private hasBodyColor = false
   private readonly unlistenWrap = params.onChange(id => {
@@ -555,6 +556,15 @@ export class CyberSkin implements BuggySkin {
     const groundY = -this.shape.ground
     const six = this.config === CYBER_CONFIG.leviathan
     const bodySrc = deltaScene ?? baseScene
+    // A truck with one rear lamp material still needs its old running light.
+    // Read the assembly even on a cache hit or a Vehicle Lab remount.
+    this.splitTail = false
+    baseScene.getObjectByName('Shared_RearLight')?.traverse(part => {
+      if (part instanceof T.Mesh && part.material.name === 'CyberRunningLamp') this.splitTail = true
+    })
+    const braking = Math.floor(this.lastTail / 1000) === 2
+    this.lastTail = -1
+    this.setLights(braking, this.lastHead ?? false, this.lastHeadNight)
 
     baseScene.updateMatrixWorld(true)
     if (deltaScene) deltaScene.updateMatrixWorld(true)
@@ -1138,7 +1148,7 @@ export class CyberSkin implements BuggySkin {
     const tailKey = mode * 1000 + tailDark + (headlights ? 200 : 0)
     if (tailKey !== this.lastTail) {
       this.lastTail = tailKey
-      if (this.config === CYBER_CONFIG.standard) {
+      if (this.splitTail) {
         // Only the tall corner lenses and the short center stop lamp flare.
         // Keep the long running blade visible and expose the dark gaps.
         this.tail.emissive.set(0xff0008).multiplyScalar(braking ? 18 : headlights ? 0.22 : 0.04)

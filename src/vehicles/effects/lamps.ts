@@ -85,8 +85,8 @@ export const JET_POD_POSE: LampPose = { x: .345, y: -.03, z: -2.75, restHeight: 
 
 /** One broad, short pool from the stop lamps at the tailgate. */
 export const CYBER_STOPS: LampPose = {
-  x: .92, y: 1.293 - CYBER_DRAWING_GROUND, z: CYBER_HALF_LENGTH,
-  restHeight: 1.293, landing: 1.24, spread: .76, reach: 3.85,
+  x: .9205, y: 1.2795 - CYBER_DRAWING_GROUND, z: CYBER_HALF_LENGTH,
+  restHeight: 1.2795, landing: 1.24, spread: .76, reach: 3.85,
 }
 
 /** The approved ribbon opens on the plane of the inner wing's swept leading edge. */

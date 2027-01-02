@@ -236,7 +236,7 @@ export function fallbackRearLight() {
   const parts = new StockParts()
   parts.box('CyberLiner', [1.98, 0.061, 0.077], [0, -2.808, 1.309])
   parts.box('CyberRunningLamp', [1.66, 0.012, 0.014], [0, -2.836, 1.327])
-  parts.box('CyberTailLamp', [0.41, 0.012, 0.019], [0, -2.836, 1.301])
+  parts.box('CyberTailLamp', [0.692, 0.012, 0.017], [0, -2.836, 1.301])
   for (const side of [-1, 1])
     parts.box('CyberTailLamp', [0.131, 0.012, 0.068], [side * 0.92, -2.836, 1.309])
   return named('Shared_RearLight', parts)

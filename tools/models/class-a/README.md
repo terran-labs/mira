@@ -1,10 +1,10 @@
-# Cyber Standard Studio review
+# Cyber Rocketman Studio review
 
-This is the Studio model for #1834. The comparison original remains in the parent directory. Keep the review model outside the application, the lobby and the deployed build.
+This is the Studio model for #1834 and #2037. The comparison original remains in the parent directory. Keep the review model outside the application, the lobby and the deployed build.
 
 ## Reference and scale
 
-The production review uses [Tesla’s dimensions](https://www.tesla.com/ownersmanual/cybertruck/en_us/GUID-12A976DD-EB60-431B-AFF1-5A37E95006DB.html) at the medium air setting. The 5,682.9 mm length includes the 878.3 mm front overhang and 1,169.6 mm rear overhang. Track is 1,772 mm and wheelbase is 3,635 mm. The body is 2,031.6 mm wide. The 2,200.7 mm measurement is across folded mirrors. The Studio truck has the mirrors open at 2,413.3 mm.
+The production review uses [Tesla’s dimensions](https://www.tesla.com/ownersmanual/cybertruck/en_us/GUID-12A976DD-EB60-431B-AFF1-5A37E95006DB.html) at the medium air setting. The 5,682.9 mm length includes the 878.3 mm front overhang and 1,169.6 mm rear overhang. Track is 1,772 mm and wheelbase is 3,635 mm. The body is 2,031.6 mm wide. Mira omits the mirrors and their mounts on every Cyber configuration.
 
 The roof is 1,793.8 mm high over 257 mm of clearance. High, Very High and Extract increase both dimensions together. The [all-terrain tire](https://www.tesla.com/ownersmanual/cybertruck/en_us/GUID-9284C9F2-A2F2-4604-83BF-6599F47766B7.html) is LT285/65R20. The B-pillar rake, glass perimeter, folded edges, light cutouts and wheel face are estimates from photographs.
 
@@ -35,4 +35,6 @@ The Studio stills show the Blender geometry sent to the packer, with weighted fa
 
 `Studio_Tread` contains the physical crown blocks and outer shoulder blocks for Studio inspection. The relief adds 10 mm to the casing radius. The runtime export omits that node entirely and extends the smooth casing to the full rolling radius. The procedural `tyre` shader supplies its tread.
 
-The runtime model adds a hitch receiver. The game generates the thruster fittings and suspends the wheels. Verify anchors, lamps, tread contact and vertex shading in the Vehicle Lab and in play. Run `tests/vehicles2/cyber-class-a.test.ts` against the runtime asset. Keep images and logs outside git.
+Both exports use a continuous steel rail from the roof crest to the tailgate. Inspect its inside edge at the rear glass joint in plan view. The 36 mm rail and 26 mm seal are estimates from the [EVOX plan view](https://www.truecar.com/compare/mercedes-benz-electric-g-class-vs-tesla-cybertruck/sizing/). Tesla quotes a bed floor width, which does not specify the tonneau opening.
+
+The ten bumper ports and their effects share `src/vehicles/cyber/bumperPorts.json`. The drawing uses metres above ground with positive Z toward the tailgate. The runtime model adds a hitch receiver. The game generates the four belly ports and suspends the wheels. Verify anchors, lamps, tread contact and vertex shading in the Vehicle Lab and in play. Run `tests/vehicles2/cyber-class-a.test.ts` against the runtime asset. Keep images and logs outside git.

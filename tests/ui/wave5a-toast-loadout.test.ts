@@ -129,7 +129,7 @@ describe('#544 preserve matching vehicle loadout/config names on vehicle switch'
     expect(carryOverVehicleConfig('omega', 3, 'cyber', CYBER_CONFIG.knobby)).toBe(CYBER_CONFIG.leviathan)
   })
 
-  it('carries Tracks when lab-only configs are included and Stock <-> Standard as base builds', () => {
+  it('carries Tracks when lab-only configs are included and treats Rocketman and Standard as base builds', () => {
     expect(carryOverVehicleConfig('cyber', CYBER_CONFIG.tracks, 'omega', 1, { includeLabOnly: true })).toBe(2)
     expect(carryOverVehicleConfig('omega', 2, 'cyber', CYBER_CONFIG.knobby, { includeLabOnly: true })).toBe(CYBER_CONFIG.tracks)
     expect(carryOverVehicleConfig('omega', 0, 'cyber', CYBER_CONFIG.knobby)).toBe(CYBER_CONFIG.standard)

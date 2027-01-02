@@ -234,7 +234,7 @@ export const buildManifest: readonly BuildFeature[] = [
   },
   {
     id: 'cyber-review', title: 'Cyber clearance and solar canopy', issues: [450], status: 'Needs Sign-Off', category: 'Vehicles', print: 'hull',
-    working: 'Review tire clearance on Standard, Behemoth and Leviathan, then check the Leviathan solar sequence. Driving Cyber still uses the normal admin picker.',
+    working: 'Review tire clearance on Rocketman, Behemoth and Leviathan, then check the Leviathan solar sequence. Driving Cyber still uses the normal admin picker.',
     lookFor: ['Compare tire clearance at full steering lock across all three configurations.', 'On the Leviathan, watch the lift, unfold and stow sequence on level ground.'],
     actions: [study('Vehicles', { vehicle: 'game-cyber', design: 'cfg-3' }, 'Inspect Cyber Leviathan')],
   },

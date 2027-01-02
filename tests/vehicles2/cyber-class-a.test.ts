@@ -9,7 +9,7 @@ import * as T from 'three/webgpu'
 import { CYBER_WHEELS } from '../../src/vehicles/cyber/Cyber'
 import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
-import { lampPoseFor } from '../../src/vehicles/effects/lamps'
+import { CYBER_STOPS, lampPoseFor } from '../../src/vehicles/effects/lamps'
 import { CYBER_SHAPE, CYBER_HALF_LENGTH, CYBER_THRUSTER_SPEC } from '../../src/vehicles/cyber/shape'
 import { roleOf, tyreBumpScale } from '../../src/vehicles/skins/showroom'
 import { parseMeshoptGlb } from '../../src/vehicles/skins/meshoptGlb'
@@ -30,6 +30,22 @@ it('decodes the shipped Cyber Rocketman with micro-AO and fits each assembled LO
   expect(Math.max(-shell.min.x, shell.max.x)).toBeLessThanOrEqual(halfWidth + 0.001)
   expect(box('Shared_FrontLight').max.z).toBeLessThan(-2)
   expect(box('Shared_RearLight').min.z).toBeGreaterThan(2)
+  // A vertical ray just inside the rail must clear steel on both sides
+  // of the rear window joint. The old bed rail stepped into this gap.
+  const roof = source.getObjectByName('LOD0_Steel')!
+  const peak = CYBER_SHAPE.stations[CYBER_SHAPE.cab[1]]
+  const gate = CYBER_SHAPE.stations.at(-1)!
+  for (const z of [0.78, 0.96, 2.44]) for (const sign of [-1, 1]) {
+    const t = (z - peak.z) / (gate.z - peak.z)
+    const edge = T.MathUtils.lerp(peak.top[0], gate.top[0], t)
+    const height = T.MathUtils.lerp(peak.top[1], gate.top[1], t)
+    const steelAt = (inset: number) => {
+      const point = new T.Vector3(sign * (edge - inset), height + 0.1, z)
+      return new T.Raycaster(point, new T.Vector3(0, -1, 0), 0, 0.12).intersectObject(roof, true).length > 0
+    }
+    expect(steelAt(0.016)).toBe(true)
+    expect(steelAt(0.070)).toBe(false)
+  }
   // Cast into the decoded faces in drawing coordinates. A winch behind
   // the fascia or a hitch floating behind the bumper would detach the cord.
   const faceZ = (part: string, x: number, y: number, side: number) => {
@@ -45,7 +61,7 @@ it('decodes the shipped Cyber Rocketman with micro-AO and fits each assembled LO
   const { rear, retro, yaw } = CYBER_THRUSTER_SPEC
   const bumper = source.getObjectByName('LOD0_Cladding')!
   for (const port of [...rear, ...retro, ...yaw]) {
-    const inward = new T.Vector3(...port.dir)
+    const inward = new T.Vector3().fromArray(port.dir)
     const center = new T.Vector3(port.x, port.y + CYBER_SHAPE.ground, port.z)
     const up = new T.Vector3(0, 1, 0), across = inward.clone().cross(up)
     const depth = (offset: T.Vector3) => {
@@ -58,6 +74,33 @@ it('decodes the shipped Cyber Rocketman with micro-AO and fits each assembled LO
     for (const axis of [up, across]) for (const sign of [-1, 1]) {
       expect(Math.abs(depth(axis.clone().multiplyScalar(sign * port.r)))).toBeLessThan(0.001)
     }
+  }
+  // The fixed corners have to read as stops even when the tailgate
+  // blade is lit. Check the lens spans independently of the exposure.
+  const lights = source.getObjectByName('Shared_RearLight')!
+  const lens = (role: string, area: number) => {
+    const bounds = new T.Box3()
+    lights.traverse(part => {
+      if (!(part instanceof T.Mesh) || part.material.name !== role) return
+      const p = part.geometry.attributes.position
+      const point = new T.Vector3()
+      for (let i = 0; i < p.count; i++) {
+        point.fromBufferAttribute(p, i)
+        if ((Math.abs(point.x) < 0.84 ? 0 : Math.sign(point.x)) === area) bounds.expandByPoint(point)
+      }
+    })
+    expect(bounds.isEmpty(), role).toBe(false)
+    return bounds
+  }
+  const blade = lens('CyberRunningLamp', 0).getSize(new T.Vector3())
+  expect(lens('CyberTailLamp', 0).getSize(new T.Vector3()).x).toBeLessThan(blade.x)
+  for (const sign of [-1, 1]) {
+    const stop = lens('CyberTailLamp', sign)
+    expect(stop.getSize(new T.Vector3()).y).toBeGreaterThan(blade.y)
+    const center = stop.getCenter(new T.Vector3())
+    expect(center.x).toBeCloseTo(sign * CYBER_STOPS.x, 3)
+    expect(center.y).toBeCloseTo(CYBER_STOPS.y + CYBER_SHAPE.ground, 3)
+    expect(stop.max.z).toBeCloseTo(CYBER_STOPS.z, 3)
   }
   const lamp = lampPoseFor('cyber')
   for (const sign of [-1, 1]) {
@@ -97,6 +140,25 @@ it('decodes the shipped Cyber Rocketman with micro-AO and fits each assembled LO
     expect(roleOf(skin.mapGlbMaterial('CyberTyre'))).toBe('tyre')
     expect(tyreBumpScale.value).toBe(1)
     skin.attachGlbAssets(source, source)
+    // Subtract the radial offset at station zero to recover the actual
+    // root of each plume. The generic jet extends behind its exit plane.
+    const roots = new Set([...rear, ...retro, ...yaw])
+    for (const mesh of skin.object.children) {
+      if (!(mesh instanceof T.Mesh) || !mesh.geometry.attributes.plume) continue
+      const { position, plume, radial } = mesh.geometry.attributes
+      const axis = new T.Vector3(0, 0, 1).applyQuaternion(mesh.quaternion)
+      for (let i = 0; i < position.count; i++) {
+        if (plume.getX(i) !== 0 || plume.getY(i) !== 0) continue
+        const p = new T.Vector3().fromBufferAttribute(position, i).sub(new T.Vector3().fromBufferAttribute(radial, i))
+        p.applyQuaternion(mesh.quaternion).add(mesh.position)
+        for (const port of roots) {
+          if (p.distanceTo(new T.Vector3(port.x, port.y, port.z)) > 1e-5) continue
+          expect(axis.dot(new T.Vector3().fromArray(port.dir))).toBeCloseTo(-1)
+          roots.delete(port)
+        }
+      }
+    }
+    expect([...roots]).toEqual([])
     const spin = skin.object.getObjectByName('cyber-wheel:spin') as T.InstancedMesh
     expect(spin.isInstancedMesh).toBe(true)
     expect(spin.geometry.attributes.color.count).toBe(spin.geometry.attributes.position.count)
@@ -130,6 +192,17 @@ it('decodes the shipped Cyber Rocketman with micro-AO and fits each assembled LO
       }
       other.setLights(true, true)
       expect(other.tailGlow.r).toBeGreaterThan(skin.tailGlow.r)
+      // A lab remount may replace the body without changing the controls.
+      // Check the legacy strip and the cached split body in that order.
+      other.setLights(false, true)
+      const splitIdle = stops.emissive.r
+      const legacy = source.clone()
+      const rearLight = legacy.getObjectByName('Shared_RearLight')!
+      rearLight.remove(...rearLight.children.filter(p => p instanceof T.Mesh && p.material.name === 'CyberRunningLamp'))
+      other.attachGlbAssets(legacy, legacy)
+      expect(stops.emissive.r).toBeGreaterThan(splitIdle)
+      other.attachGlbAssets(source, source)
+      expect(stops.emissive.r).toBeCloseTo(splitIdle)
     } finally {
       other.dispose()
     }

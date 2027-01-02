@@ -94,6 +94,8 @@ export interface PlumeFittings {
 export interface PlumeShape {
   /** Rear cone and port cone lengths, in nozzle radii. */
   main: number; port: number
+  /** Axial overlap in metres. Flush bumper ports start at the exit plane. */
+  rootInset?: number
   /** Port cones: 'cone' narrows to a point (the jet's lift jets); 'frustum' widens toward the ground (a maglev glow). */
   ports: 'cone' | 'frustum'
   /** A frustum's width at the port and at its far end, in port radii. */
@@ -584,6 +586,7 @@ const ROOT_INSET = .12
 export const portSeedOf = (i: number) => { const v = Math.sin((i + 1) * 91.3458) * 47453.5453; return v - Math.floor(v) }
 
 export function createPlumeGeometry(fittings: PlumeFittings, shape: PlumeShape = JET_SHAPE): THREE.BufferGeometry {
+  const rootInset = shape.rootInset ?? ROOT_INSET
   const parts: THREE.BufferGeometry[] = []
   const cone = (x: number, y: number, z: number, r: number, port: boolean, sheath: boolean, ry = r, seed = 0, deflector?: { reach: number; exit: number }) => {
     const full = r * (port ? shape.port : shape.main), L = sheath ? full * SHEATH_LENGTH : full
@@ -615,7 +618,7 @@ export function createPlumeGeometry(fittings: PlumeFittings, shape: PlumeShape =
     const seeds = new Float32Array(count).fill(seed)
     const where = new Float32Array(count * 4), stretch = new Float32Array(count * 3), radial = new Float32Array(count * 3), fit = new Float32Array(count * 2)
     const p = g.attributes.position, side = port || Math.abs(x) < .01 ? 0 : Math.sign(x)
-    const lip = deflector ? ROOT_INSET : 0, exit = deflector ? ROOT_INSET + deflector.reach : 0
+    const lip = deflector ? rootInset : 0, exit = deflector ? rootInset + deflector.reach : 0
     for (let i = 0; i < count; i++) {
       const s = stations[Math.floor(i / width)][0]
       where[i * 4] = s; where[i * 4 + 1] = port ? 1 : 0; where[i * 4 + 2] = side; where[i * 4 + 3] = sheath ? 1 : 0
@@ -629,7 +632,7 @@ export function createPlumeGeometry(fittings: PlumeFittings, shape: PlumeShape =
     g.setAttribute('portSeed', new THREE.BufferAttribute(seeds, 1))
     parts.push(g)
   }
-  for (const n of fittings.nozzles) for (const sheath of [false, true]) cone(n.x, n.y, n.z - ROOT_INSET, n.r, false, sheath, n.ry, 0, n.deflector)
+  for (const n of fittings.nozzles) for (const sheath of [false, true]) cone(n.x, n.y, n.z - rootInset, n.r, false, sheath, n.ry, 0, n.deflector)
   fittings.ports.forEach((p, i) => cone(p.x, p.y + (shape.ports === 'frustum' ? .008 : .06), p.z, p.r, true, false, p.rz, i + portSeedOf(i)))
   const geometry = mergeGeometries(parts); parts.forEach(g => g.dispose())
   // The cones stretch in the vertex shader, so cull against their longest reach.

@@ -1150,14 +1150,14 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   screen through its flight to the selected planet. Keep the game canvas hidden and its
   loop throttled during that flight. Apply the destination world, join its room and warm its
   graphics once the cloud covers the view. Keep that cover through preparation.
-- **Game and laboratory vehicle geometry.** Cyber Standard loads a sculpted shell, cabin and wheel kit
+- **Game and laboratory vehicle geometry.** Cyber Rocketman loads a sculpted shell, cabin and wheel kit
   under cover. The other Cyber builds use generated geometry (#610, #611, #616, #617). Omega loads
   its body and cabin from model files and generates its running gear and distant shapes (#783).
   Laboratory Tracks selection generates the shared mechanical pod on demand (#621). Earlier authored
   GLBs are archived in `tools/models/`. The runtime asset gate accepts only the model files listed
   next, and `tests/vehicles2/retired-kinds.test.ts` keeps model files out of `public/`.
 - **Approved model files (#1025, #1833).** Omega and Cyber have approval by name. The five Omega GLBs
-  and Cyber Standard ship. The Cyber Studio export stays outside the build. Load Meshopt
+  and Cyber Rocketman ship. The Cyber Studio export stays outside the build. Load Meshopt
   and geometry on demand under cover, never on first load or in the lobby. Keep the discrete
   triangle and draw limits even when a file fits the byte limits. A higher limit needs the owner's
   approval with reasons first. The game requests the shared Omega file and one body

@@ -213,7 +213,7 @@ describe('Cyber procedural base and configuration meshes', () => {
   })
 
   it.each([
-    ['Standard 4x4', CYBER_CONFIG.standard, CYBER_WHEELS, CYBER_SHAPE],
+    ['Rocketman 4x4', CYBER_CONFIG.standard, CYBER_WHEELS, CYBER_SHAPE],
     ['Leviathan 6x6', CYBER_CONFIG.leviathan, LEVIATHAN_WHEELS, LEVIATHAN_SHAPE],
   ])('batches %s sculpted wheels into 1 tyre4 spin InstancedMesh + 1 non-shadow caliper InstancedMesh and trims SolarTonneau shadows (#445)', async (_label, cfg, layout, shape) => {
     const [base, delta, wheels] = await loadCyberShape(cfg)

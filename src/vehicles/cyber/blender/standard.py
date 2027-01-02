@@ -292,6 +292,9 @@ def port(dst, kind, side, x, z, width, height, level):
         points = []
         for a, b in circle:
             k = max(abs(a), abs(b), (abs(a)+abs(b))/corner)
+            # Crown the flats slightly so the back cap triangulates without
+            # a sliver along three otherwise collinear sample points.
+            k += (1-k)*0.01
             u, v = w*a/k, t*b/k
             rake = -0.155*u if kind == "retro" else 0
             points.append(at(u, v, depth+rake+0.045*v))
@@ -404,15 +407,16 @@ def rear(steel, trim, lamps, level):
     # The moving tailgate carries the thin running bar and short center
     # stop lamp. Keep both tall stop lenses on the fixed corners, separated
     # from the gate by the black vertical shutlines.
-    band(lamps, RUNNING, -0.831, 0.831, 1.306, 1.320, 0.0005, 0.014)
-    band(lamps, TAILLIGHT, -0.205, 0.205, 1.279, 1.298, 0.001, 0.013)
+    band(lamps, RUNNING, -0.831, 0.831, 1.316, 1.332, 0.0005, 0.014)
+    band(lamps, TAILLIGHT, -0.346, 0.346, 1.285, 1.302, 0.001, 0.013)
     for s in (-1, 1):
-        band(lamps, TAILLIGHT, s*0.855, s*0.986, 1.259, 1.327, 0, 0.014)
+        # Continue the blade through the top of each fixed housing. A dark
+        # divider separates it from the much taller stop reflector below.
+        band(lamps, RUNNING, s*0.854, s*0.987, 1.315, 1.333, 0.0015, 0.014)
+        band(lamps, TAILLIGHT, s*0.854, s*0.987, 1.250, 1.309, 0, 0.014)
         if not level:
             band(trim, TRIM, s*0.840, s*0.848, 1.234, 1.344, 0.002, 0.012)
-            # A thin red perimeter outside the stop lens remains on at night.
-            for h in (1.250, 1.330):
-                band(lamps, RUNNING, s*0.851, s*0.990, h, h+0.006, 0.0015, 0.014)
+            band(lamps, RUNNING, s*0.854, s*0.987, 1.243, 1.247, 0.0015, 0.014)
     if not level:
         def socket(role, x, z, depth, r):
             trim.loft(role, [[(x+w*math.cos(k*math.pi/4), TAIL+d, z+w*math.sin(k*math.pi/4))
@@ -564,10 +568,11 @@ def distant(api, mats):
                           for s, y in ((1, a), (-1, a), (-1, b), (1, b))], (0, 0, -0.018))
     body.block(HEAD, -0.996, 0.996, NOSE-0.031, NOSE, 0.956, 1.000)
     body.block(TRIM, -0.994, 0.994, 2.53, NOSE, 0.374, 0.611)
-    body.block(RUNNING, -0.830, 0.830, TAIL-0.001, TAIL+0.014, 1.301, 1.323)
-    body.block(TAILLIGHT, -0.205, 0.205, TAIL-0.002, TAIL+0.012, 1.268, 1.295)
+    body.block(RUNNING, -0.830, 0.830, TAIL-0.001, TAIL+0.014, 1.314, 1.334)
+    body.block(TAILLIGHT, -0.346, 0.346, TAIL-0.002, TAIL+0.012, 1.284, 1.304)
     for s in (-1, 1):
-        body.block(TAILLIGHT, s*0.849, s*0.988, TAIL-0.003, TAIL+0.015, 1.254, 1.33)
+        body.block(RUNNING, s*0.853, s*0.986, TAIL-0.001, TAIL+0.014, 1.315, 1.334)
+        body.block(TAILLIGHT, s*0.849, s*0.988, TAIL-0.003, TAIL+0.015, 1.250, 1.309)
     body.block(TRIM, -0.996, 0.996, TAIL-0.002, TAIL+0.318, 0.428, 0.664)
     return body.finish(api, mats, "LOD2")
 
