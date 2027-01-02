@@ -18,10 +18,12 @@ import { portCollision } from '../../src/world/spaceport/collision'
 import { STAND } from '../../src/world/spaceport/flight'
 import {
   cueSpaceportJump,
+  isClearOfSpaceportCauseway,
   isSafeSpaceportViewingSpot,
   SPACEPORT_APRON_RADIUS,
   SPACEPORT_CAMERA_ARM,
   SPACEPORT_CAMERA_TIP,
+  SPACEPORT_CAUSEWAY_CLEAR,
   SPACEPORT_HLS_LOCAL,
   SPACEPORT_OTHER_MOUNT_CLEAR,
   SPACEPORT_PAD_CLEAR,
@@ -383,5 +385,28 @@ describe('/spaceport launch timing & safe viewing-apron spawn (#2154)', () => {
       }
       clearSpaceportClockOffset()
     }
+  })
+
+  it('keeps viewing-apron spawn clear of #2086 Lane 5 Spaceport Causeway touchdown even when town lies directly +Z', () => {
+    const size = 2048
+    const seed = 102488
+    const now = 1_800_000_000
+    cueSpaceportJump(seed, now, true)
+    // Put Citadel directly along the port's +Z axis so the causeway touches down at local (0, 68.5).
+    const plan = {
+      port: { x: 0, y: 12, z: 0 },
+      solar: { x: 0, z: -200 }, // yaw = atan2(0 - 0, 0 - (-200)) = 0 -> local +Z is world +Z
+      town: { x: 0, z: 500 },
+      townPad: { x: 30, y: 12, z: 420 },
+    }
+    const ground = { size, seed, heightAt: () => 12, liquidHeightAt: () => -50, clear: () => true }
+    const { site } = spaceportSiteFromPlan(plan, ground)
+    const start = spaceportJumpStart(plan, ground, { now })
+    expect(start).toBeDefined()
+    const s = start!
+    expect(s.distanceToMount).toBeGreaterThanOrEqual(SPACEPORT_VIEW_MIN_DIST)
+    expect(s.distanceToMount).toBeLessThanOrEqual(SPACEPORT_VIEW_MAX_DIST)
+    expect(isClearOfSpaceportCauseway(s.position.x, s.position.z, site, plan.town)).toBe(true)
+    expect(Math.hypot(s.position.x, s.position.z - 68.5)).toBeGreaterThanOrEqual(SPACEPORT_CAUSEWAY_CLEAR)
   })
 })

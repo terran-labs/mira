@@ -33,6 +33,8 @@ export const SPACEPORT_PROPELLANT_FARMS = [
   { x: -46, z: -42, clearRadius: 20 },
   { x: 46, z: -42, clearRadius: 20 },
 ] as const
+/** Minimum clearance from #2086 Lane 5's Spaceport Causeway touchdown ramp and side guard rails (metres). */
+export const SPACEPORT_CAUSEWAY_CLEAR = 12
 /** Minimum centre-to-centre spacing between neighboring vehicles on the viewing apron (metres). */
 export const SPACEPORT_VIEW_CAR_GAP = 8.5
 /** Chase camera framing on `/spaceport` arrival: 12 m arm, +13.75 deg upward tilt to frame Behemoth + Starship. */
@@ -45,6 +47,7 @@ export interface SpaceportPlanLike {
   port: SitePoint
   solar: Pick<SitePoint, 'x' | 'z'>
   townPad?: SitePoint
+  town?: Pick<SitePoint, 'x' | 'z'>
 }
 
 export interface SpaceportGroundLike {
@@ -119,8 +122,39 @@ export function spaceportSiteFromPlan(plan: SpaceportPlanLike, ground: Pick<Spac
   return { site, groundedY }
 }
 
-/** True when local apron coordinates `(lx, lz)` are safely clear of every mount, pad, HLS ship, and cryo farm. */
-export function isSafeSpaceportViewingSpot(lx: number, lz: number, site: PortSite, activeTower: Tower): boolean {
+/** True when local `(lx, lz)` stays clear of #2086 Lane 5's Spaceport Causeway touchdown ramp & guard rails. */
+export function isClearOfSpaceportCauseway(
+  lx: number,
+  lz: number,
+  site: PortSite,
+  town?: Pick<SitePoint, 'x' | 'z'>,
+): boolean {
+  if (!town) return true
+  const dx = wrapDelta(site.origin.x, town.x, site.size)
+  const dz = wrapDelta(site.origin.z, town.z, site.size)
+  const totalDist = Math.hypot(dx, dz)
+  if (totalDist < 220) return true
+  const c = Math.cos(site.yaw), s = Math.sin(site.yaw)
+  // Unit vector from port centre toward Citadel in local port coordinates.
+  const tx = (c * dx - s * dz) / totalDist
+  const tz = (s * dx + c * dz) / totalDist
+  const endInset = Math.min(SPACEPORT_APRON_RADIUS - 1.5, totalDist * 0.22)
+  // Causeway ramp touches down at r = endInset with a 4.2 m inward lead-in toe and continues outward to Citadel.
+  const along = lx * tx + lz * tz
+  if (along < endInset - 4.5 - SPACEPORT_CAUSEWAY_CLEAR) return true
+  const clampedAlong = Math.max(endInset - 4.5, Math.min(endInset + 16, along))
+  const lateral = Math.hypot(lx - tx * clampedAlong, lz - tz * clampedAlong)
+  return lateral >= SPACEPORT_CAUSEWAY_CLEAR
+}
+
+/** True when local apron coordinates `(lx, lz)` are safely clear of every mount, pad, HLS ship, cryo farm, and causeway ramp. */
+export function isSafeSpaceportViewingSpot(
+  lx: number,
+  lz: number,
+  site: PortSite,
+  activeTower: Tower,
+  town?: Pick<SitePoint, 'x' | 'z'>,
+): boolean {
   const active = site.mounts[activeTower]
   const other = site.mounts[activeTower === 0 ? 1 : 0]
   const dActive = Math.hypot(lx - active.x, lz - active.z)
@@ -134,6 +168,7 @@ export function isSafeSpaceportViewingSpot(lx: number, lz: number, site: PortSit
   for (const farm of SPACEPORT_PROPELLANT_FARMS) {
     if (Math.hypot(lx - farm.x, lz - farm.z) < farm.clearRadius) return false
   }
+  if (!isClearOfSpaceportCauseway(lx, lz, site, town)) return false
   return true
 }
 
@@ -184,7 +219,7 @@ export function spaceportJumpStart(
   }> = []
 
   for (const local of candidateLocalSpots(tower)) {
-    if (!isSafeSpaceportViewingSpot(local.x, local.z, site, tower)) continue
+    if (!isSafeSpaceportViewingSpot(local.x, local.z, site, tower, plan.town)) continue
     const world = canonical(site, { x: local.x, y: 0, z: local.z })
     const rawY = ground.heightAt(world.x, world.z)
     if (!Number.isFinite(rawY)) continue
