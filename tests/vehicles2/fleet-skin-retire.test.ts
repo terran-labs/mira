@@ -75,7 +75,7 @@ describe('fleet vehicle skins retire detached WebGPU meshes on dispose', () => {
     canopyMat.dispose()
   })
 
-  it('retires CyberLinkages instanced meshes and CyberSkin fallback meshes', () => {
+  it('retires CyberLinkages packed meshes and CyberSkin fallback meshes', () => {
     const mat = new THREE.MeshStandardMaterial({ color: 0x444444 })
     const linkages = new CyberLinkages(
       TEST_WHEELS,
@@ -83,7 +83,7 @@ describe('fleet vehicle skins retire detached WebGPU meshes on dispose', () => {
       { arm: mat, shock: mat, spring: mat, shaft: mat },
     )
     const linkMeshes = collectMeshes(linkages.object)
-    expect(linkMeshes.length).toBe(4)
+    expect(linkMeshes.length).toBe(1)
     const linkDisposed = trackDispose(linkMeshes)
 
     linkages.dispose()

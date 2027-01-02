@@ -93,19 +93,18 @@ describe('Vehicle generators, sub-assemblies & drivers audit invariants', () => 
       expect(retiredObjects.has(shield.mesh)).toBe(true)
     })
 
-    it('disposes all InstancedMesh GPU buffers in CyberLinkages.dispose() and ExpeditionTank.dispose()', () => {
+    it('disposes all CyberLinkages packed buffers and ExpeditionTank InstancedMesh buffers on dispose()', () => {
       const mat = new T.MeshStandardMaterial()
       const linkages = new CyberLinkages(
         CYBER_WHEELS,
         { wall: 0.54, restHubY: 0.45, ground: CYBER_SHAPE.ground, joint: 0.1 },
         { arm: mat, shock: mat, spring: mat, shaft: mat },
       )
-      const linkageMeshes: T.InstancedMesh[] = []
-      linkages.object.traverse(o => { if (o instanceof T.InstancedMesh) linkageMeshes.push(o) })
-      expect(linkageMeshes.length).toBe(4)
-      const linkageSpies = linkageMeshes.map(m => vi.spyOn(m, 'dispose'))
+      const geoSpy = vi.spyOn(linkages.mesh.geometry, 'dispose')
+      const matSpy = vi.spyOn(linkages.mesh.material, 'dispose')
       linkages.dispose()
-      for (const spy of linkageSpies) expect(spy).toHaveBeenCalledTimes(1)
+      expect(geoSpy).toHaveBeenCalledTimes(1)
+      expect(matSpy).toHaveBeenCalledTimes(1)
       mat.dispose()
 
       const tank = new ExpeditionTank(panelHull(round7[0].spec), '#3b6ea5', '#ff9922')

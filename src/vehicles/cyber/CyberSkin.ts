@@ -32,6 +32,7 @@ import { BAJA_LIFT, BAJA_TUB_X, BAJA_TYRE_SCALE, TRACK_CHASSIS_LIFT, BAJA_WHEEL_
 import type { ThrusterOut } from '../chassis/ThrusterPack'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { CyberLinkages } from './cyberLinkages'
+import { appendCyberUnderbody } from './cyberUnderbody'
 import { solarDraw } from './solarDraw'
 import { SolarTonneau, coverFrame, cyberSolarArray } from './solarTonneau'
 import { trimTint } from '../skins/trimTint'
@@ -356,13 +357,22 @@ export class CyberSkin implements BuggySkin {
 
   /** Photovoltaic cells: deep blue-black, glossy under their glass, and the bright aluminium frame between them. */
   private readonly solarCell = setRole(new T.MeshStandardMaterial({ color: 0x070d1c, roughness: 0.22, metalness: 0.3, name: 'cyber-solar-cell' }), 'trim')
-  /** Coilover springs: the accent colour as painted metal trim, sharing the instanced linkage shader. */
+  /** Coilover springs (Behemoth): the accent colour as painted metal trim. */
   private readonly springMat = setRole(new T.MeshStandardMaterial({ color: 0xb81a18, roughness: 0.34, metalness: 0.38, name: 'cyber-spring' }), 'trim')
+  /** Authentic Cybertruck raw die-cast aluminum (Gigacasting cradles, rear H-arms, knuckles, EDMs, RWS housing). */
+  private readonly castAlum = setRole(new T.MeshStandardMaterial({ color: 0xb4bcc4, roughness: 0.44, metalness: 0.82, name: 'cyber-cast-alum' }), 'trim')
+  /** Machined forged billet aluminum (front double wishbones, upper arms, tie-rods, air-strut caps). */
+  private readonly forgedAlum = setRole(new T.MeshStandardMaterial({ color: 0xd0d6dc, roughness: 0.28, metalness: 0.88, name: 'cyber-forged-alum' }), 'trim')
+  /** Matte vulcanized rubber elastomer (adaptive air-spring bellows, ribbed CV axle boots, steering dust boots). */
+  private readonly elastomer = setRole(new T.MeshStandardMaterial({ color: 0x16181c, roughness: 0.88, metalness: 0.04, name: 'cyber-elastomer' }), 'trim')
+  /** Dark chromoly / black-oxide structural steel (half-shaft bars, damper tubes, EDM inverter penthouse). */
+  private readonly steelDark = setRole(new T.MeshStandardMaterial({ color: 0x262a30, roughness: 0.42, metalness: 0.78, name: 'cyber-steel-dark' }), 'trim')
 
   readonly headGlow = this.head.emissive
   readonly tailGlow = this.tail.emissive
   readonly sources: readonly T.MeshStandardMaterial[] = [
     this.steel, this.frame, this.liner, this.darkAlloy, this.rotor, this.paint, this.accent, this.springMat,
+    this.castAlum, this.forgedAlum, this.elastomer, this.steelDark,
     this.canopy, this.trim, this.trimLight, this.seat, this.driverSeat, this.screen, this.head, this.tail, this.running, this.amber, this.tyre, this.track, this.solarCell,
   ]
   readonly coveredExtraMeshes: T.Mesh[] = []
@@ -640,8 +650,9 @@ export class CyberSkin implements BuggySkin {
       if (reduced) markReducedShowroomDetail(target)
     }
 
-    // LOD0: modular Class-A exterior (LOD0_Steel + LOD0_Cladding) composed with shared interior/glass/lights/thrusters.
-    mountLod(this.body, six ? 'long body' : 'body', false, false, group => {
+    // LOD0: modular Class-A exterior (LOD0_Steel + LOD0_Cladding) composed with shared interior/glass/lights/thrusters
+    // and authentic Cybertruck structural battery belly pan, front/rear aluminum bash skid shields & Gigacasting pockets (#2097).
+    mountLod(this.body, `body-v2097:${this.config}`, false, false, group => {
       const legacyLod0 = bodySrc.getObjectByName('LOD0')
       if (legacyLod0) {
         appendNode(legacyLod0, invBody, group, false)
@@ -657,6 +668,13 @@ export class CyberSkin implements BuggySkin {
         ]
         for (const name of sharedNames) appendNode(baseScene.getObjectByName(name), invBase, group, false, sharedCarry)
       }
+      appendCyberUnderbody(group, this.config, {
+        steel: this.steel,
+        castAlum: this.castAlum,
+        darkAlloy: this.darkAlloy,
+        liner: this.liner,
+        rotor: this.rotor,
+      })
     })
 
     const appendPlainLodWheels = (target: T.Group, segments: number, far: boolean) => {
@@ -920,8 +938,17 @@ export class CyberSkin implements BuggySkin {
       hubInset: tracks ? 0.16 : 0.04,
       hubZ: this.shape.hub.z,
       bajaHardware,
+      isTracks: tracks,
     }, {
-      arm: bajaHardware ? this.steel : this.darkAlloy, shock: this.rotor, spring: this.springMat, shaft: this.darkAlloy,
+      arm: bajaHardware ? this.forgedAlum : this.castAlum,
+      shock: this.rotor,
+      spring: this.springMat,
+      shaft: this.darkAlloy,
+      castAlum: this.castAlum,
+      forgedAlum: this.forgedAlum,
+      elastomer: this.elastomer,
+      steelDark: this.steelDark,
+      damperChrome: this.rotor,
     })
     this.wheelsGroup.add(this.linkages.object)
   }
