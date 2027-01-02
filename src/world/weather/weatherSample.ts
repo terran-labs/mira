@@ -3,7 +3,7 @@
  * the hour shows. The half of weatherMap.ts and fogMap.ts that needs no renderer, kept apart so
  * weatherState.ts can answer without loading one (#954). Both files hand these on under their old names.
  */
-import { DEFAULT_DAYLIGHT } from '../sky/skyMath'
+import { DEFAULT_DAYLIGHT, wrapHour } from '../sky/skyMath'
 import { fogNightBankShare } from '../../../shared/previewParams'
 
 const smooth = (e0: number, e1: number, x: number) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t) }
@@ -99,6 +99,13 @@ export function sampleFogMap(map: FogMap, x: number, z: number, out: { coast: nu
 const INV_DAWN_2W2 = -1 / (2 * FOG_DAWN.spread * FOG_DAWN.spread)
 const INV_EVE_2W2 = -1 / (2 * 1.5 * 1.5)
 let lastFogHour = NaN, lastSunrise = NaN, lastFogAllDay = NaN, lastFogNightShare = NaN, lastFogCoast = 0, lastFogValley = 0
+
+/** Mire keeps its morning and evening mist. Local solar time can cross midnight at the map seam. */
+export function mireFogScale(hour: number): number {
+  if (!Number.isFinite(hour)) return 1
+  const h = wrapHour(hour)
+  return 1 - 0.65 * smooth(8, 11.5, h) * (1 - smooth(15, 18, h))
+}
 
 /**
  * How much of each kind of fog the hour shows, 0 to 1 of the dawn peak. Both peak briefly at
