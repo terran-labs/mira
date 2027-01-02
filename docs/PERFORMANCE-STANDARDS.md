@@ -247,6 +247,8 @@ Sea ice highlights (#1509, 29 December 2026). On a Pixel 11 Pro at Medium facing
 
 Tropic sea on phones (#1571, 29 December 2026). In Chrome on Nexus at phone Medium, seed 373048, the WebGPU fragment shader including whale song, fog banks and sunlight went from 77,527 to 48,886 characters. The phone leaves out the phase warp and unused chop components. The rings use local values for their pattern. The full shader uses shorter generated names, vector types and spacing before it reaches the module cache. The water test checks the 50,000 character limit both with simple haze and with the full sky. The change in opening time on the Pixel has not been measured.
 
+The whales' sky floor (#1089, 26 December 2026; `src/world/seabed/skyFloor/`): stones, coral heads and a thread of rising lights on the Tropic's sea bed. Measured on a Pixel 11 Pro (Chrome 159.0.8154.112, WebGPU, build `b150c9d89`, seed 7, hovercraft, local midnight, no bots, Auto off, High at scale 1.25 and Medium at 0.9, battery 35.8 to 38.3 °C, thermal status 0 to 1). Two cold visits hid and showed the parts in turn, with four 8 s readings of each state at each view and level. With the camera at the bed the game held 60 frames a second at both levels. The stones and coral are five draws: about 126,000 triangles at High, and about 75,000 at Medium, where a phone draws the outer ring of coral only. They added 0.31 ms to the median GPU frame at High and 0.18 ms at Medium, both inside the spread of one state against itself (0.65 and 0.52 ms). The GPU's clock moved between readings. GPU time multiplied by the clock rose by 0.83 ms x GHz at High and 0.64 at Medium, above that spread (0.33 and 0.49), which is about 0.7 ms at the clocks the phone used: a calculation, not a measured frame time. The lights are one draw of 180 points at High and 140 at Medium. They added at most 0.25 ms and stayed inside the spread at every view and level. The floor's update takes 0.25 to 0.30 ms of script a frame near the bed. The site search took 67 and 66 ms during entry. Nothing was built in view, and the longest frame when a view first appeared was 41.7 ms. From above the sea at High, readings of one state differed by up to 5.3 ms, so no cost can be stated there. Daylight, the Galaxy Z Fold8 and a moving vehicle were not measured.
+
 The air volume (#771, 19 December 2026; `src/world/weather/airVolume.ts`) carries the shared air to the small things in the picture. #743 had given vehicles, sprites, ribbons, beams, points, lava particles and the props tagged for the cheap fog tiers the land's full air graph. Shader and pipeline counts stayed the same, but each of those shaders grew by about 18 KB of WGSL, and a Pixel 11 Pro's Medium to High preparation doubled (#771). Those materials now read the air from one half-float atlas of 32 x 18 cells by 40 slices (256 x 180 texels, the froxel atlas layout and logarithmic slice spacing from 4 m to 16 km). One full-screen draw fills the atlas with the scene's own `airAt` at each cell's centre, using the camera that is rendering. That is one fill a frame in chase view and two in ride view, where the hull pass draws the vehicle again. A reader takes four filtered reads from that one texture, in place of the fog bank map it bound before, so no reader's texture count changed. The land, cave walls (`userData.airVolume = false`) and liquid surfaces keep the per-pixel air and gain no binding. The fill material is a covered post quad: its pipeline is requested during covered preparation. `?airVolume=0` puts every reader back on the per-pixel graph for a visit. In headless Chrome on the M2 Max (default world, Medium entry then High; built bundles, 19 December 2026), shader modules and pipelines were unchanged apart from the fill. Entry WGSL fell from 4,509,908 to 3,631,953 bytes and the High change from 5,265,190 to 4,648,927 bytes against beta `85571e2f6`. With a phone user agent (mobile profile) entry fell from 4,509,013 to 3,478,491 bytes and the High change from 3,654,411 to 2,940,645 bytes. Shaders carrying the air graph fell from 67 to 17 on desktop and from 67 to 7 on the phone profile, the fill included. A fill measured 0.05 to 0.33 ms of wall time including submission, at a machine load of 17 to 31, which is not evidence of its cost. It has not been measured on the reference phone or on an idle desktop.
 
 The ground's shading odometer (#784, 19 December 2026; `src/world/terrain/seamShift.ts`): the ground's shading patterns (the terrain material's noise, stones, bands and waves, the lava banks' crust and the Sierra stone) read the world position plus the tiles the camera has been carried across a wrapping world's seam, so a crossing changes no pattern. The patterns, their noise (`fastNoise3`) and their cost are the shipped ones; the shift is one uniform and one vector add. Built offline for the clipmap ring on every biome look (19 December 2026, against beta `c00acd0b4`), the fragment shader grows by 178 to 329 bytes and the vertex shader by 93 to 94 bytes at desktop Ultra and phone Medium, with and without f16, and sampled textures are unchanged (9 and 6). The shift is held within 8 tiles each way, where 32-bit floats still resolve the finest grain (23 cells a metre); past it the shift returns to zero, and that one crossing shows a change. The ground cover is carried across the seam instead of replanted (`GroundCover.shiftTile`). A tile-periodic gradient noise was tried first and cost 1.3 to 2.1 ms of GPU time a frame on a Pixel 11 Pro at Medium, against the f16 simplex it would have replaced (#784).
@@ -450,6 +452,8 @@ Mobile Medium, High and Cinematic use 2 m spacing for the terrain grid around th
 
 Measured on the built change (issue #1047) on a Pixel 11 Pro in Chrome 158, 24 December 2026, one fixed Alpine view, frame cap off, GPU at its full 1286 MHz: GPU time a frame was 38.67 and 38.54 ms on beta v26.12.2406 at the 1 m spacing (one load, thermal status 1) against 35.13 ms at 2 m (three loads, thermal status 2), and triangles went from 336,434 to 322,610. The Pixel is not the reference phone: the Galaxy Z Fold8 has not been measured. The spacing is a uniform and a mesh scale, so the change builds no material. The owner, 24 December 2026: "Yes: 2 m grid only".
 
+On every profile, a slow second that contains a shader build, or directly follows one, is no evidence for shedding (`GOVERNOR.buildEchoMs`, `GOVERNOR.buildExcuseMs`; #1835). At most 6 seconds in a row are excused, so a slow device eases later and never stays slow. On computers, a level picked by hand gives up its internal render scale before its post effects; an automatic level still fades the effects first.
+
 On the phone and tablet profile (issue #445, 8 December 2026; `src/core/quality.ts`):
 
 - The governor never sheds resolution below a pixel ratio of 0.8 (`MOBILE_RESOLUTION_FLOOR`), and Mobile Minimal starts there. Pixel ratios are in CSS pixels: the shared axis's floor of 0.6 is about a fifth of a phone panel each way. Below the floor a phone drops a level.
@@ -458,7 +462,7 @@ On the phone and tablet profile (issue #445, 8 December 2026; `src/core/quality.
 - A level drop the governor takes on frame times gives back up to two rungs of resolution (`LEVEL_DROP_RESTORE`), never the post budget. When the lower level starts at the terrain radius already reduced under pressure, only output resolution can recover on the second step. On high-DPR manual resolution with post effects shed, recovery restores internal TAAU sharpness before re-enabling post effects; while warm, mobile levels hold reduced terrain radius and continue recovering sharpness and resolution toward base. A thermal drop and a drop the player asks for keep what was shed, as before.
 - Under `MOBILE_RECOVERY`, 93% of frames must be on time for a window to count as headroom (95% on desktop). A borderline window reduces the accumulated time. A slow window clears it. A phone retries a resolution step after 6 s of headroom and waits at most four times that after repeated failures. A level climb keeps the shared rules.
 - Mobile High draws no shafts in the planet's air (`sky.limbShafts`), and Mobile Medium draws no land shadows (`light.landShadow`) and no sun rays (`post.shafts`), so each level down sheds real work.
-- Apart from the two Pixel 11 Pro measurements quoted above (#810), none of these has been measured on a phone. The desktop profile's ladder, timings and presets are unchanged.
+- Apart from the two Pixel 11 Pro measurements quoted above (#810), none of these has been measured on a phone. These phone rules left the desktop profile's ladder, timings and presets unchanged.
 
 A graph that draws no effects (tier `base`: Low, and a shed) leaves out the four neighbour depth reads of the unified fog's silhouette test (issue #445). A silhouette against mist keeps a one-pixel line there.
 
@@ -663,7 +667,12 @@ for the whole texture. Redrawing the map comes before that send, on the main thr
 another 2 m cell. Where a floe can drift into range, a stationary view also redraws every quarter second
 using the slab's current position, heading and outline. Beside Trade Wind Harbour's 58 pieces it takes 0.09 ms at the median, 0.15 ms at the 95th
 percentile and 2.4 ms at worst over 2,500 redraws (Node on the Nexus Mac, an M3 Ultra busy with other jobs,
-25 December 2026). The read's cost under water, and any of this on a phone, is not measured yet.
+25 December 2026). On a Pixel 11 Pro (Chrome 159, WebGPU, Medium at 0.9 pixel ratio, build v26.12.2903, thermal status 0,
+battery 34 to 35 C, 30 December 2026), with the lens under water beside the harbour, the GPU frame was 9.4 to
+10.2 ms in four readings with the shade on and 9.7 to 11.1 ms in four with it off, one page, alternating: no
+measurable cost. A 60 m run under water in four seconds redrew the map 38 times. Each send took 0.1 ms at the
+median and 0.2 ms at worst, and no frame took longer than 16.8 ms. The road's shade itself lay outside that view.
+The CPU time of a redraw before its send was not timed on the phone, nor was anything at its sustained clocks.
 
 **Wake and splash caustics (#1473).** On desktop WebGPU at Cinematic and Ultra,
 `water.wakeCaustics` projects the central 128 by 128 cells of the moving ripple field.
@@ -869,8 +878,12 @@ player's vehicle dissolves over `lod.fadeSeconds` at the end of its reach, `vehi
 way. While it leaves, each texel of the shadow map keeps or drops the vehicle by the shared screen threshold. A whole
 shadow uses the same shader, so none is built in play. On phones it still ends in one frame, because a mask on
 a solid shape has not been timed in a phone's shadow maps. From High up on a computer a Buggy casts as far as
-every other vehicle, where it stopped at 20 m; phones keep its 14 m. What the longer reach costs is not measured yet,
-planned for the night of 28 December.
+every other vehicle, where it stopped at 20 m; phones keep its 14 m. On a computer the longer reach costs too little
+GPU time to tell from noise. With four Buggies 26 to 43 m away, the frame took 0.07 ms longer on average with their
+shadows than without (95 percent range from 0.12 ms less to 0.26 ms more, on a frame of 5.7 ms). The shadows add 16
+draws and about 70,600 triangles. Measured on 31 December 2026 at 2:00 AM PST on the Nexus Mac, an M3 Ultra with no
+other job running: beta v26.12.3001, WebGPU, High, 1280 by 720, 16 blocks of 20 timed frames a side. No phone was
+measured.
 
 **Plant shadows (issue 1007, 24 December 2026; `light.plantShadowReach`; `src/world/terrain/plantShadows.ts`).** Plants do not
 cast from the shapes that are drawn. Each plant kind that casts has one instanced caster on a layer only the
@@ -991,6 +1004,21 @@ Vehicle headlight fades and underwater range changes reuse the local spotlights 
 shared cone, glare and ground-pool batches. Switching the lamps or crossing the surface
 must keep the same lights and materials in the scene, with no extra shadow map or render
 pass (issues #398 and #399, 6 December 2026).
+
+Headlights in a cave (#1227, 25 December 2026; `src/vehicles/effects/pools.ts`,
+`src/world/terrain/caves/lampCave.ts`): where the level draws a ground pool in place of real
+lamps, the pool in a cave lies on the cave's floor, in the same mesh, material and draw as every
+other pool. A mouth takes two, one on the hill and one on the floor. On a Pixel 11 Pro in
+Chrome 159, parked 23 m inside a tunnel on Archipelago 8526 at night, switching the pool on added
+0.18 ms of GPU time a frame at Medium and 0.04 ms at High. Both are inside the noise: the same switch
+does nothing on the build before it (v26.12.2509) and read from 0.10 ms less to 0.26 ms more. The whole
+frame went from 9.57 to 9.66 ms at Medium and from 10.82 to 10.88 ms at High.
+
+Those figures are for the floor pool as v26.12.2510 shipped it, under the player's own buggy. Since
+#1254 (26 December 2026) the player's own beam lights cave rock in the rock's shader instead
+(`src/world/terrain/caves/caveHeadlight.ts`), and only other vehicles still lay this floor pool.
+The phone cost of that shader light is not measured. Neither are a cave's mouth, driving through,
+Low, or any other phone.
 
 Where the scene depth copy is disabled, each visible headlight cone fragment near the ground fades against the terrain height field (#1684). The cone uses one filtered read from the existing water bed map and two floats per lamp for tunnel floor heights. No new pass or depth copy. Frame cost is unmeasured.
 

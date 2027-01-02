@@ -21,11 +21,12 @@ import {
 } from 'three/tsl'
 import { MOON_RISE } from './skyMath'
 import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIGHT, terminatorLive } from './terminator'
-import { landShadeHere, landSkylightHere, landSunlightHere } from '../weather/terrainShade'
+import { landGroundlightHere, landShadeHere, landSkylightHere, landSunlightHere } from '../weather/terrainShade'
 import { caveInside, caveMinimumRadiance, caveSkySample, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
 import { CAVE_FOG_FAR, CAVE_FOG_NEAR, CAVE_MIN_EDGE, CAVE_SUN_FULL, CAVE_SUN_GONE } from '../terrain/caves/skyAccessParams'
 import { dimGainHere, dimMinimumLight, followsDimLight, moonlitPaint } from './dimLightNodes'
 import { isSelfLit } from './selfLit'
+import { resolvedQualityProfile } from '../../core/quality'
 
 type N = any // TSL node
 
@@ -545,12 +546,15 @@ class TerminatorSunLightNode extends DirectionalLightNode {
     const cave = caveSampleHere(builder, world)
     const maps = (this.light as DirectionalLight | null)?.shadow as { shadowNode?: { enabled?: N } } | undefined
     const roofMaps = shadowed && maps?.shadowNode?.enabled
+    // On phones cave rock casts no shadow (Caverns.ts). On computers the quality level switches the shadows by a number.
+    const rockCasts = resolvedQualityProfile() !== 'mobile' && roofMaps
     const colour = Fn(() => {
       const out = vec3(plain).toVar()
       If(terminatorOn, () => { out.assign(lightFromSoftNear(terms.z, terms.y)) })
-      // Shadowed receivers use the rock mesh to resolve angled shafts through a
-      // mouth or skylight. The usual daytime fallback stays unchanged (#1028).
-      const sun = shadowed ? float(1) : smoothstep(float(CAVE_SUN_GONE), float(CAVE_SUN_FULL), cave.x)
+      // Where the rock throws its shadow, that resolves angled shafts through a mouth or skylight. Everywhere else the
+      // distance to an opening stands in for it (caveSunShare, #1028), or the noon sun lights a car deep in a cave (#1551).
+      const fade = smoothstep(float(CAVE_SUN_GONE), float(CAVE_SUN_FULL), cave.x)
+      const sun = rockCasts ? select(rockCasts, float(1), fade) : fade
       const moon = roofMaps ? select(roofMaps, cave.x, openToMoon(cave)) : openToMoon(cave)
       return out.mul(mix(sun, moon, keyIsSkyU))
     })()
@@ -604,7 +608,7 @@ class TerminatorSunLightNode extends DirectionalLightNode {
  * mirror the camera's day. With the gate off the share is 1 and it is three's HemisphereLight.
  */
 export class TerminatorSkyLight extends HemisphereLight {
-  /** Whether hills shade this light (Environment.ts multiplies its colour by landSkylightHere). */
+  /** Whether hills shade this light. Environment.ts multiplies its colour by landSkylightHere; the node below does the same for the light from below. */
   land = false
 }
 class TerminatorSkyLightNode extends HemisphereLightNode {
@@ -624,7 +628,11 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     })
   }
   override setup(builder: NodeBuilder) {
+    const self = this as unknown as { groundColorNode: N; light: TerminatorSkyLight | null }, whole = self.groundColorNode
+    // Three writes the ground's colour into its own uniform, so the share goes on only while the light is set up (#1842).
+    if (self.light?.land) self.groundColorNode = whole.mul(landGroundlightHere)
     ;(HemisphereLightNode.prototype.setup as unknown as (this: unknown, builder: NodeBuilder) => void).call(this, builder)
+    self.groundColorNode = whole
     const { ambientOcclusion: occlusion, irradiance } = builder.context as { ambientOcclusion?: N; irradiance?: N }
     if (!occlusion) return undefined as never
     // The place's share of the sky light, and inside a cave its sky access (#715): both are on the

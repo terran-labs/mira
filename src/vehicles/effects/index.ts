@@ -7,7 +7,7 @@ import {hotExposureDim} from '../skins/hotExposure'
 import {HeadlightFade,headlightScale,headlightsEnabled,headlightBrightness,headlightDrl} from './headlights'
 import {beginFroxelLamps,froxelBeamKeep,froxelBeamShare,froxelBeamsCross,isFroxelVolumeEnabled} from '../../fx/post/froxelLamps'
 import {type ConeHaze,MAX_CONES,NO_CONE_FLOOR,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,setConeHandoff,writeVehicleCones,writeVehicleFroxelLamps} from './cones'
-import {BEAM_COLOUR,MAX_SPREAD,SPOT_MATCH,caveLampPose,groundHit,lampAxis,lampDepth,lampPoseFor,lampRangeScale,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
+import {BEAM_COLOUR,SPOT_MATCH,groundHit,lampAxis,lampDepth,lampHere,lampInCave,lampPoseFor,lampRangeScale,lampWetness,poseSpot,underwaterAmount,type LampPose} from './lamps'
 import {HeadlightSpot} from './headlightSpot'
 import {rideLampPose,rideLampView} from './rideLamp'
 import {CAMERA_MODE,normalizeCameraMode} from '../../core/cameraModes'
@@ -17,7 +17,10 @@ import { clearCaveHeadlight, setCaveHeadlight } from '../../world/terrain/caves/
 import { skyAccessHere, skyAccessLight } from '../../world/terrain/caves/skyAccessNodes'
 import { cavernDepthCue } from '../../world/terrain/caves/skyAccessParams'
 import {seaLevel} from '../../world/seaLevel'
+import {worldSeaKind} from '../../world/terrain/settings'
+import {waterSeaFrozen} from '../../world/water/params'
 import {GroundPools,groundPools,type PoolSource} from './pools'
+import {PoolGround} from './poolGround'
 import {clearActivePoolLight} from './poolLight'
 import {farHalfWanted,hasWaterSplit,mayHaveWaterSplit} from '../../world/water/sideOfSurface'
 import {readInstancedHeights} from '../../world/water/heightEnvelope'
@@ -432,10 +435,15 @@ class EffectWorld implements System {
   /** The ground, for laying the pools; set when a vehicle attaches. */
   terrain:Terrain|null=null
   private readonly poolSources:PoolSource[]=[]
-  private readonly poolUpdateOptions={cacheEpoch:0,coarse:false}
+  private readonly poolUpdateOptions:{cacheEpoch:number;coarse:boolean;waveAt?:(x:number,z:number)=>number}={cacheEpoch:0,coarse:false}
   private poolCacheEpoch=0
   private poolLastTerrain:Terrain|null=null
   private poolLastLook=-1
+  private poolLastSea=Number.NaN
+  private poolLastSeaKind=-1
+  /** The ground the patches asked about before (poolGround.ts), and whether this frame may use it. */
+  private poolStore:PoolGround|null=null
+  private poolStored=false
   private poolLook=0
   private poolSampleX = Number.NaN
   private poolSampleZ = Number.NaN
@@ -449,11 +457,13 @@ class EffectWorld implements System {
   private samplePoolHeights(x:number,z:number){
     if(x===this.poolSampleX&&z===this.poolSampleZ)return
     const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null;readonly iceSurfaceLevel?:number}
-    const ground=t.renderHeightAt?.(x,z)??t.heightAt(x,z)
-    const kind=t.liquidKindAt?t.liquidKindAt(x,z):undefined
-    const liquid=kind===null?-Infinity:(t.liquidHeightAt?.(x,z)??-Infinity)
+    const store=this.poolStored?this.poolStore:null
+    store?.sample(x,z)
+    const ground=store?store.ground:t.renderHeightAt?.(x,z)??t.heightAt(x,z)
+    const kind=store?store.kind:t.liquidKindAt?t.liquidKindAt(x,z):undefined
+    const liquid=store?store.liquid:kind===null?-Infinity:(t.liquidHeightAt?.(x,z)??-Infinity)
     let ice=-Infinity, floe=-Infinity
-    if((kind===null||kind===undefined)&&liquid===-Infinity){
+    if(!store&&(kind===null||kind===undefined)&&liquid===-Infinity){
       const iceLevel=t.iceSurfaceLevel
       if(iceLevel!==undefined){
         if(iceLevel>-Infinity&&ground<iceLevel)ice=iceLevel
@@ -462,7 +472,7 @@ class EffectWorld implements System {
       }
     }
     // Over open water a slab of ice may float (#1019): the light falls on it, not on the bed below.
-    if(liquid>ground&&kind==='water'){floe=t.floeTopAt?.(x,z)??-Infinity;ice=floe}
+    if(!store&&liquid>ground&&kind==='water'){floe=t.floeTopAt?.(x,z)??-Infinity;ice=floe}
     const base=ice>ground?ice:ground
     this.poolSampleGround=ground
     this.poolSampleLiquid=liquid
@@ -476,6 +486,7 @@ class EffectWorld implements System {
   private readonly poolHeight=(x:number,z:number)=>{this.samplePoolHeights(x,z);return this.poolSampleTop}
   /** The bed below transparent water (opaque lava still stops the pool on top). */
   private readonly poolGround=(x:number,z:number)=>{this.samplePoolHeights(x,z);return this.poolSampleBed}
+  private readonly poolWave=(x:number,z:number)=>this.terrain!.liquidHeightAt!(x,z)
   /** The cave a lamp shines in, whose floor lies under the hill the lookups above answer (#1227). */
   private readonly poolCave=(x:number,y:number,z:number,dirX:number,dirZ:number,reach:number)=>this.terrain?.lampCave?.(x,y,z,dirX,dirZ,reach)??null
   /** The edge of the sea's ice by a lamp: its light ends there, and never lies on the open water (#1233). */
@@ -496,7 +507,7 @@ class EffectWorld implements System {
       slab=wet&&(t.floeTopAt?.(x,z)??-Infinity)>-Infinity
     }
     if(wet&&!slab){out.r=out.g=out.b=.12;return}
-    const kind=slab?'ice':t.surfaceAt?.(x,z)??'dust'
+    const kind=slab?'ice':this.poolStored?this.poolStore!.surface(x,z):t.surfaceAt?.(x,z)??'dust'
     const c=groundColour(look,kind as SurfaceKind)
     out.r=c[0];out.g=c[1];out.b=c[2]
     // The meadow can still have grass grip where the cut exposes stone.
@@ -706,17 +717,18 @@ class EffectWorld implements System {
               const lx=o.position.x+uyX*py+uzX*pz
               const ly=o.position.y+uyY*py+uzY*pz
               const lz=o.position.z+uyZ*py+uzZ*pz
-              let scale=1
-              if(underwaterReachScale.value>1&&terrain){
+              let depth=-Infinity
+              if(terrain){
                 this.poolSampleX=Number.NaN
                 const level=this.poolHeight(lx,lz)
-                if(level>ly&&level>this.poolGround(lx,lz)+.01)scale=lampRangeScale(level-ly)
+                if(level>ly&&level>this.poolGround(lx,lz)+.01)depth=level-ly
               }
-              lampAxis(pose,coneAxis,scale)
+              const {spread,aim}=lampHere(pose,depth)
+              lampAxis(pose,coneAxis,aim)
               const ax=uyX*coneAxis.y+uzX*coneAxis.z
               const ay=uyY*coneAxis.y+uzY*coneAxis.z
               const az=uyZ*coneAxis.y+uzZ*coneAxis.z
-              setCaveHeadlight(lx,ly,lz,ax,ay,az,pose.spread,pose.reach*scale,pool.strength,pose.x*pool.size,pool.near0,pool.near1)
+              setCaveHeadlight(lx,ly,lz,ax,ay,az,spread,pose.reach*aim,pool.strength,pose.x*pool.size,pool.near0,pool.near1)
             }
           }
         }
@@ -727,14 +739,18 @@ class EffectWorld implements System {
     }
     if(terrain&&(sources.length>0||this.pools.drawn>0)){
       this.poolSampleX=Number.NaN
-      const look=terrain.lookIndex?.()??0
-      if(terrain!==this.poolLastTerrain||look!==this.poolLastLook){
-        this.poolLastTerrain=terrain;this.poolLastLook=look;this.poolCacheEpoch++
+      const look=terrain.lookIndex?.()??0,sea=seaLevel(),seaKind=(worldSeaKind.value as number)*2+(waterSeaFrozen.value?1:0)
+      if(terrain!==this.poolLastTerrain||look!==this.poolLastLook||sea!==this.poolLastSea||seaKind!==this.poolLastSeaKind){
+        this.poolLastTerrain=terrain;this.poolLastLook=look;this.poolLastSea=sea;this.poolLastSeaKind=seaKind;this.poolCacheEpoch++
       }
       this.poolLook=look
       this.poolUpdateOptions.cacheEpoch=this.poolCacheEpoch
       this.poolUpdateOptions.coarse=lvl===0
-      this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size*0.5,this.poolGround,this.poolCave,this.poolIce,this.poolUpdateOptions)
+      const eye=this.game.camera.position
+      this.poolStored=sources.length>0&&(this.poolStore??=new PoolGround()).frame(terrain,this.poolCacheEpoch,terrain.renderCellSize??4,eye.x,eye.z)
+      this.poolUpdateOptions.waveAt=this.poolStored?this.poolWave:undefined
+      this.pools.update(sources,eye,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size*0.5,this.poolGround,this.poolCave,this.poolIce,this.poolUpdateOptions)
+      this.poolStored=false
     }else{clearActivePoolLight()}
     const poolsOn=this.pools.drawn>0
     const froxelBeams=conesOn && isFroxelVolumeEnabled()
@@ -1100,19 +1116,18 @@ class VehicleEffects {
     const lampsOn=headlightsEnabled.value||headlightCones.value>0
     light=!lampsOn?0:(this.coneFade.value===undefined?light:this.coneFade.value*headlightBrightness.value)
     if(!light||this.vehicle.zorbed||!hasCone(this.vehicle.kind))return
-    const pose=lampPoseFor(this.vehicle.kind, this.vehicle.config)
+    const pose=this.placed(lampPoseFor(this.vehicle.kind, this.vehicle.config))
     this.root.getWorldQuaternion(coneQuat)
-    const gain=Math.min(1,light*(this.buggy?headlightScale().beam:1))
+    const lamp=Math.min(1,light*(this.buggy?headlightScale().beam:1))
     for(let i=0;i<2&&2*i<this.lampPoints.length;i++){
       this.lampPoints[2*i].getWorldPosition(coneOrigin)
       const {x,y,z}=coneOrigin
       if(this.terrain.liquidKindAt?.(x,z)!=='water')continue
       const depth=(this.terrain.liquidHeightAt?.(x,z)??-Infinity)-y
       if(!(depth>0))continue
-      lampAxis(pose,coneAxis,lampRangeScale(depth)).applyQuaternion(coneQuat)
-      const boost=underwaterBeam(depth)
-      const spread=Math.min(MAX_SPREAD,pose.spread*boost.spread)
-      slot.lamps[i].set(x,y,z,Math.min(1,gain*boost.gain))
+      const {spread,gain,aim}=lampHere(pose,depth)
+      lampAxis(pose,coneAxis,aim).applyQuaternion(coneQuat)
+      slot.lamps[i].set(x,y,z,Math.min(1,lamp*gain))
       slot.axis.set(coneAxis.x,coneAxis.y,coneAxis.z,Math.cos(spread))
     }
   }
@@ -1127,8 +1142,11 @@ class VehicleEffects {
     coneOrigin.set(0,pose.y*this.size,pose.z*this.size).applyQuaternion(o.quaternion).add(o.position)
     return lampWetness(this.lampWaterDepth(coneOrigin.x,coneOrigin.y,coneOrigin.z))
   }
-  /** How deep in a cave the player's lit lamps are: 0 in the open, near 1 far in. Asked once a frame (update). */
+  /** How deep in a cave this vehicle's lit lamps are: 0 in the open, near 1 far in. Asked once a frame (update). */
   private inCave=0
+  private readonly posedInCave={...lampPoseFor('buggy')}
+  /** The lamp with this vehicle's place in a cave: what every view of its light starts from. */
+  private placed(pose:LampPose):LampPose{return lampInCave(pose,this.inCave,this.posedInCave)}
   /** The player's lamps against the picture's exposure and in a cave: one answer for the real spots, the ground patch and cave rock. */
   lampBoost():number {
     return twilightBeamBoost(lightTwilightReadability.value,this.world.game.renderer.toneMappingExposure,this.inCave)*openNightLampGain(skyAccessLight.night,Math.max(this.inCave,this.lampSubmergence(lampPoseFor(this.vehicle.kind))))
@@ -1140,7 +1158,7 @@ class VehicleEffects {
     const isRide=this.local&&inRideCamera(this.world.game.camera)
     const ride=rideLampView(isRide,undefined,isRide?this.lampSubmergence(basePose):0)
     this.pool.strength=night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind)*ride.gain
-    this.pool.pose=caveLampPose(rideLampPose(basePose,ride),allowLocal?this.inCave:0)
+    this.pool.pose=this.placed(rideLampPose(basePose,ride))
     this.pool.near0=ride.near0;this.pool.near1=ride.near1
     this.pool.farRatio=ride.farRatio;this.pool.graze=ride.graze
     const isLocalPool=this.local&&allowLocal
@@ -1156,7 +1174,7 @@ class VehicleEffects {
     // The beam follows its lamp (the buggy's headlight setting; others' lamps are 1) times the
     // kind's beam-only factor (cones.ts beamFactorFor). The lamps themselves are untouched.
     const brightness=night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind)
-    const pose=lampPoseFor(this.vehicle.kind, this.vehicle.config)
+    const pose=this.placed(lampPoseFor(this.vehicle.kind, this.vehicle.config))
     // A hidden vehicle (culled behind the camera or over the horizon, or concealed) or a dark
     // beam draws no cone: writeVehicleCones blanks its slots and reads none of the lengths, water
     // or depths, so the ground march (up to 34 height and liquid samples per lamp) is skipped.
@@ -1172,9 +1190,9 @@ class VehicleEffects {
       // from one to the other over the lamp's first half metre of depth (lamps.ts lampWetness).
       const depth=this.lampWaterDepth(coneOrigin.x,coneOrigin.y,coneOrigin.z)
       this.coneDepths[k]=depth
-      const wet=lampWetness(depth), scale=lampRangeScale(depth), reach=pose.reach*underwaterBeam(depth).reach
-      const march=scale>1?reach:pose.reach
-      lampAxis(pose,coneAxis,scale).applyQuaternion(coneQuat).normalize()
+      const wet=lampWetness(depth), {aim,reach}=lampHere(pose,depth)
+      const march=aim>1?reach:pose.reach
+      lampAxis(pose,coneAxis,aim).applyQuaternion(coneQuat).normalize()
       const cave=this.coneCave=this.terrain.lampCave?.(coneOrigin.x,coneOrigin.y,coneOrigin.z,coneAxis.x,coneAxis.z,march)??null
       const top=wet<1?groundHit(coneOrigin,coneAxis,march,cave?this.coneInCave:this.coneTop)??reach:0
       const bed=wet>0?groundHit(coneOrigin,coneAxis,march,this.coneSurface)??reach:0
@@ -1203,7 +1221,7 @@ class VehicleEffects {
     const brightness=night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind)
     if(!(brightness>0))return false
     this.root.updateWorldMatrix(true,true)
-    const pose=lampPoseFor(this.vehicle.kind, this.vehicle.config)
+    const pose=this.placed(lampPoseFor(this.vehicle.kind, this.vehicle.config))
     let wet=false
     for(let i=0,k=0;i<this.lampPoints.length;i+=2,k++){
       this.lampPoints[i].getWorldPosition(coneOrigin)
@@ -1253,7 +1271,7 @@ class VehicleEffects {
     const depth=lampDepth(m[13]+m[5]*pose.y*this.size+m[9]*pose.z*this.size)
     const level=this.coneFade.value??(switched?Math.max(night,underwaterAmount(depth)):0)
     const drl=switched && !this.vehicle.zorbed && !(this.coneFade.value !== undefined && night > 0) ? 0.55 * Math.max(0, headlightDrl.value) : 0
-    const lit=this.vehicle.zorbed?0:Math.max(drl, level*underwaterBeam(depth).gain)
+    const lit=this.vehicle.zorbed?0:Math.max(drl, level*lampHere(pose,depth).gain)
     this.vehicle.setHeadlampLevel?.(lit*Number(headlampGlow.value))
     const air=lit>0 && switched && night>0 ? coldLampGain(this.terrain.lookIndex?.(),night,headlightBrightness.value,depth) : 0
     batch.write(this.root.matrixWorld,this.mounts,lampAxis(pose,coneAxis),lit,this.size,air)
@@ -1437,7 +1455,7 @@ class VehicleEffects {
     const fade=this.fade.value
     const coneFade=this.coneFade.value
     this.coneLevel=v.zorbed?0:coneFade??night
-    this.inCave=this.local&&(this.coneLevel>0||(fade??night)>0)?cavernDepthCue(skyAccessHere(p.x,p.y,p.z)):0
+    this.inCave=this.coneLevel>0||this.local&&(fade??night)>0?cavernDepthCue(skyAccessHere(p.x,p.y,p.z)):0
     if(this.headlightRig){
       const wantAttached=headlightsEnabled.value||(fade!==undefined&&fade>0)
       const isAttached=this.headlightRig.parent===w.game.scene
@@ -1465,11 +1483,11 @@ class VehicleEffects {
         spot.rideFar.set(ride.farRatio,ride.graze)
       }
       if(intensity>0){
-        const pose=caveLampPose(rideLampPose(basePose,ride),this.inCave)
+        const pose=this.placed(rideLampPose(basePose,ride)),{spread}=lampHere(pose,-Infinity)
         const setting=underwaterReachScale.value
-        const changed=pose.landing!==this.lastSpotLanding||pose.reach!==this.lastSpotReach||pose.spread!==this.lastSpotSpread||setting!==this.lastRangeSetting
+        const changed=pose.landing!==this.lastSpotLanding||pose.reach!==this.lastSpotReach||spread!==this.lastSpotSpread||setting!==this.lastRangeSetting
         if(setting>1||changed){
-          this.lastSpotLanding=pose.landing;this.lastSpotReach=pose.reach;this.lastSpotSpread=pose.spread;this.lastRangeSetting=setting
+          this.lastSpotLanding=pose.landing;this.lastSpotReach=pose.reach;this.lastSpotSpread=spread;this.lastRangeSetting=setting
           this.root.updateWorldMatrix(true,false)
           for(let i=0;i<this.spots.length;i++){
             const x=this.spotX[i], spot=this.spots[i]

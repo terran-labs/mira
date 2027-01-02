@@ -7,6 +7,7 @@ import { context, output, passTexture, texture, type pass } from 'three/tsl'
 import { fogSource } from '../../world/weather/fog'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { FALL_OVER_RIVER, WATER_RENDER_ORDER } from '../../world/terrain/volcanics'
+import { coversPlainly, drawMarkingCover } from './behindWater'
 
 type N = any
 type DrawObject = NonNullable<ReturnType<WebGPURenderer['getRenderObjectFunction']>>
@@ -21,6 +22,13 @@ function afterWater(object: Object3D, material: N): boolean {
     break
   }
   return object.renderOrder > WATER_RENDER_ORDER + FALL_OVER_RIVER
+}
+
+/** Water, and what is drawn at its place: of the things before the clouds, those the clouds can stand behind. The sky's own layers come earlier. */
+function atWater(object: Object3D, material: N): boolean {
+  if (object.renderOrder < WATER_RENDER_ORDER || !coversPlainly(material)) return false
+  for (let p = object.parent; p; p = p.parent) if ((p as N).isGroup) return p.renderOrder === 0
+  return true
 }
 
 /**
@@ -55,6 +63,10 @@ export class CloudBackdrop extends Node {
     const sceneDraw = scene === pass.scene && camera === pass.camera && renderer.getRenderTarget() === pass.renderTarget
     if (sceneDraw && afterWater(object, material) === pass.opaque) return
     const draw = this.previousDraw ?? renderer.renderObject
+    if (sceneDraw && pass.opaque && atWater(object, material)) {
+      drawMarkingCover(material, () => draw.call(renderer, object, scene, camera, geometry, material, group, lights, clipping, id))
+      return
+    }
     if (!sceneDraw || pass.opaque || !material.userData.cloudedTransparency || !this.surfaceCloud) {
       draw.call(renderer, object, scene, camera, geometry, material, group, lights, clipping, id)
       return

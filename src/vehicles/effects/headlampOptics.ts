@@ -25,7 +25,7 @@
  *
  * Brightness is the lamp's own (light.headlampGlow): the player's ground beam setting
  * (light.headlightBrightness) dims the road, not the lens. Under water it rises with the beam
- * (lamps.ts underwaterBeam).
+ * (lamps.ts lampHere).
  */
 import * as T from 'three/webgpu'
 import {

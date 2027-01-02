@@ -130,6 +130,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'gfx.cap60': 'Limits drawing to 60 frames per second to save battery on 120 Hz+ ProMotion and high-refresh displays. Off runs at the display\'s native refresh rate.',
   'gfx.frameCap': 'The most frames the game draws each second. Defaults to 60 everywhere for steady pacing and thermals; choose Max to run at the display\'s own rate. Automatic quality aims at the cap, so a capped frame is never read as a slow one.',
   'light.headlights': 'Real-time headlight SpotLights on your vehicle. Enabled by default at High and above on desktop, and Cinematic and Ultra on mobile. Off removes both SpotLights from the scene for faster load times and frame rates.',
+  'light.lampWideAngle': 'How far headlights open to each side where they are the only light: deep in a cave and under water. In the open they keep the vehicle\'s own width.',
   'light.underwaterConeRoot': 'Distance from a submerged headlight over which its underwater beam fades in to full strength, in metres.',
   'light.underwaterShaft': 'How visible a headlight beam is in the water itself, the shaft. What the lamps light under water is set separately (underwater beam brightness).',
   'light.twilightReadability': 'Lifts vehicle silhouettes at dusk and night with terrain-tinted sky reflection bounce, starts headlights earlier across golden hour, adds soft dry-air beam dust, and draws a lightweight headlight ground pool on levels where real-time SpotLights are off.',
