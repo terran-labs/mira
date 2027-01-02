@@ -401,7 +401,11 @@ it('preserves ground heights and lets a rover touch the visible wall at the phon
       expect(offset).toBe(p.count)
       console.log('Mars collider vertices and maximum gap in mm', offset, maxGap * 1000)
       expect(maxGap).toBeLessThan(0.0002)
-      expect(Buffer.from(data.heights.buffer).equals(Buffer.from(off.heights.buffer))).toBe(true)
+      expect(
+        Buffer.from(data.heights.buffer, data.heights.byteOffset, data.heights.byteLength).equals(
+          Buffer.from(off.heights.buffer, off.heights.byteOffset, off.heights.byteLength),
+        ),
+      ).toBe(true)
     } finally { system.dispose() }
   } finally {
     world.free()
