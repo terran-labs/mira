@@ -41,7 +41,7 @@ export async function standInRenderer(): Promise<StandIn> {
   const texture = (d: object) => ({ ...d, createView: () => ({}), destroy: nothing })
   const pass = () => ({
     setPipeline: nothing, setBindGroup: nothing, setVertexBuffer: nothing, setIndexBuffer: nothing, setViewport: nothing, setScissorRect: nothing,
-    setStencilReference: nothing, setBlendConstant: nothing, draw: nothing, drawIndexed: nothing, end: nothing,
+    setStencilReference: nothing, setBlendConstant: nothing, draw: nothing, drawIndexed: nothing, executeBundles: nothing, end: nothing, finish: () => ({}),
   })
   const same = (d: object) => d
   const device = {
@@ -49,7 +49,9 @@ export async function standInRenderer(): Promise<StandIn> {
     queue: { submit: nothing, writeBuffer: nothing, writeTexture: nothing, copyExternalImageToTexture: nothing },
     createBuffer: buffer, createTexture: texture, createSampler: same, createBindGroupLayout: same, createBindGroup: same, createPipelineLayout: same,
     createShaderModule: (d: object) => { compiled.shaders++; return d },
-    createRenderPipeline: (d: object) => { compiled.pipelines++; return d },
+    createRenderPipeline: (d: object) => { compiled.pipelines++; return { ...d, getBindGroupLayout: () => ({}) } },
+    // three draws a texture's smaller copies (mipmaps) with these.
+    createRenderBundleEncoder: pass,
     createCommandEncoder: () => ({ beginRenderPass: pass, finish: () => ({}), copyTextureToTexture: nothing, copyBufferToBuffer: nothing }),
     pushErrorScope: nothing, popErrorScope: () => Promise.resolve(null),
   }

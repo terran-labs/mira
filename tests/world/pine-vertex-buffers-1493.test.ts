@@ -212,6 +212,7 @@ async function checkPlants(world: ReturnType<typeof createWorld>, sampler: Heigh
     const cups = lobeSurface(map, land, true)
     await edge('Mire foliage', growMire('spire', 1, 802), land.material)
     await edge('Mire lotus', growMire('lotus', 1, 802), floating.material)
+    // Full: these already use all 8 vertex buffers WebGPU allows. Put a new input into a buffer they have, or none is drawn.
     await edge('Mire rain cups', lobe('ripple', 1).setAttribute('veinCentre', stream(1)), cups)
     const pad = moss.pads[0]
     await checkLayout(pad.name, pad.geometry, pad.material, pad.instanceMatrix.count, false)
