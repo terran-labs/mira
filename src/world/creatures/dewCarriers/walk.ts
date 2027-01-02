@@ -103,7 +103,7 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
         seeded = true
         carry = max(0, min(1, age))
       },
-      offset() {
+      shift() {
         return { x:shiftX, z:shiftZ, active:hypot(shiftX-parkedX,shiftZ-parkedZ)>.005 || hypot(vx,vz)>.005 }
       },
       update(dt: number, cars: readonly WorldPerson[]) {
@@ -228,7 +228,7 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
     sidesteps(out: number[] = new Array<number>(COUNT * 2)) {
       let active = false
       for (let i = 0; i < COUNT; i++) {
-        const s = line[i].offset()
+        const s = line[i].shift()
         out[i * 2] = s.x
         out[i * 2 + 1] = s.z
         if (s.active) active = true
