@@ -68,6 +68,7 @@ import {
   KELP_CROWN_TOP, SEAGRASS_ROOT_COLOUR, SEAGRASS_TIP_COLOUR, pondweedTint,
   worldSeabedSitesSteps, worldSeabedSites, buildSeabedLifeLayout, buildSeabedLifeLayoutSteps,
   PATCHES, MAX_COBBLES, MAX_SEAGRASS, MAX_KELP, MAX_SEAWEED, MAX_LANTERNS, MAX_SHOALS, MAX_FISH_PER_SHOAL, standingLife,
+  laidAs, laidLifeSteps,
   type SeabedCobbleItem, type SeabedGrassItem, type SeabedKelpItem, type SeabedSeaweedItem, type SeabedFishItem,
   type SeabedLifeLayout, type SeabedSites,
 } from "./seabedSites"

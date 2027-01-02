@@ -43,7 +43,8 @@ import { materializationPointOf } from './spawn'
 import { rootInGround, useAdaptiveRoughEnvironment } from './vegBlend'
 
 /** Mire / swamp biome look index (`terrain.look === 8`). */
-export { LOOK_MIRE } from './settings'
+import { LOOK_MIRE } from './settings'
+export { LOOK_MIRE }
 
 export type SucculentKind = 'paddles' | 'rosettes'
 

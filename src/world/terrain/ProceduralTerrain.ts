@@ -1294,7 +1294,8 @@ export class ProceduralTerrain implements Terrain {
         }
         if (this.fauna?.goats?.bands() && !this.goatTrails) {
           this.syncFaunaTrails(false)
-          await this.goatTrails?.warm(warm.yieldFrame)
+          const trails = this.goatTrails as GoatTrails | undefined
+          await trails?.warm(warm.yieldFrame)
           needDraw = true
         }
         if (Math.round(data.settings.look) === LOOK_MIRE && (this.starBlooms === undefined || !bloomsExposed)) {
@@ -4294,7 +4295,7 @@ export class ProceduralTerrain implements Terrain {
     const up = new THREE.Vector3()
     const rawVis = params.get('water.underVisibility')?.value
     // One search asks about the same few animals over and over.
-    const boughs = new Map<string, ReturnType<Trees['boughsNear']>>()
+    const boughs = new Map<string, ReturnType<LazyTrees['boughsNear']>>()
     return {
       boughs: (x, z) => {
         const key = `${x},${z}`

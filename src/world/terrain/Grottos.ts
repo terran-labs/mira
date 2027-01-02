@@ -85,7 +85,7 @@ export { worldGrottoSeed, worldGrottoDensity, grottoGlow } from './biomeFloraPar
 
 /** A mushroom at or above this scale (4.2 m tall) has a stem a vehicle runs into. */
 import {
-  SOLID_SCALE, GROTTO_CLEAR, buildGrottoLayout, grottoLayoutSteps, standingGrottos, grottoWithin, QUALITY_SHARE,
+  SOLID_SCALE, GROTTO_CLEAR, buildGrottoLayout, grottoLayoutSteps, standingGrottos, grottoWithin, QUALITY_SHARE, unit,
   type GrottoPlant, type GrottoSite,
 } from "./grottoLayout"
 export {

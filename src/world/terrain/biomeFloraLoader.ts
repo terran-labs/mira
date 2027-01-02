@@ -16,9 +16,10 @@ import type { CoveredWarm, Game, System } from '../../core/Game'
 import type { RAPIER } from '../../core/physics'
 import type { FloraPick, RailLine, TerrainLandmark, TerrainRenderQuality, TerrainStaticObstacle } from '../Terrain'
 import { ARCHIPELAGO_LOOK } from '../../../shared/water/surfBreaks'
-import { glacialGroves, worldSpaceBases } from '../../../shared/previewParams'
+import { glacialGroves, terrainMarsRealism, worldSpaceBases } from '../../../shared/previewParams'
 import { worldArches } from './archLayout'
 import { worldArchitecture } from './architectureLayout'
+import { canopySpace } from './plantOrder'
 import { isFeaturePermitted, resolveBiomeContext, grottoVariantFor } from '../biomeCanon'
 import { seaLevel } from '../seaLevel'
 import { waterSeaFrozen } from '../water/params'
@@ -172,7 +173,7 @@ function wantsGrottos(settings: TerrainSettings): boolean {
 }
 
 function wantsMarsRocks(data: TerrainData): boolean {
-  return hasGlacialBasin(data) || hasBasaltRegolith(data)
+  return hasGlacialBasin(data) || hasBasaltRegolith(data, terrainMarsRealism.value)
 }
 
 function wantsLakeFloor(data: TerrainData): boolean {
@@ -297,7 +298,7 @@ abstract class LazyBiomeSystem<M, T extends System> implements System {
   allowEager = false
 
   /** True when the underlying class already runs `rebuild()` inside its constructor. */
-  protected readonly constructorRebuilds = false
+  protected readonly constructorRebuilds: boolean = false
 
   constructor(
     protected readonly game: Game,
@@ -433,7 +434,7 @@ abstract class LazyBiomeSystem<M, T extends System> implements System {
     await this.inner.finishCovered(turn)
   }
 
-  queueLateShaders(warm: CoveredWarm): void {
+  queueLateShaders(warm: Parameters<NonNullable<System['queueLateShaders']>>[0]): void {
     this.inner?.queueLateShaders?.(warm)
   }
 
@@ -473,7 +474,7 @@ abstract class LazyBiomeSystem<M, T extends System> implements System {
     for (const m of inst.precompileLongestMeshes()) yield m
   }
 
-  update(dt: number, alpha?: number): void {
+  update(dt: number, alpha = 0): void {
     if (this.disposed) return
     if (!this.wants(this.sampler.data)) {
       this.dropInner()
@@ -984,10 +985,10 @@ export class LazyBenthicReef extends LazyBiomeSystem<typeof import('./BenthicRee
     if (this._holdRebuild) inst.holdRebuild = this._holdRebuild
   }
 
-  get holdRebuild(): (() => boolean) | undefined { return this._holdRebuild }
-  set holdRebuild(fn: (() => boolean) | undefined) {
-    this._holdRebuild = fn
-    if (this.inner) this.inner.holdRebuild = fn
+  get holdRebuild(): (() => boolean) | null | undefined { return this._holdRebuild }
+  set holdRebuild(fn: (() => boolean) | null | undefined) {
+    this._holdRebuild = fn ?? undefined
+    if (this.inner) this.inner.holdRebuild = fn ?? null
   }
 
   get floraSprings(): SpringFlora | undefined { return this.inner?.floraSprings }
@@ -1030,10 +1031,10 @@ export class LazySeabedLife extends LazyBiomeSystem<typeof import('./SeabedLife'
     if (this._holdRebuild) inst.holdRebuild = this._holdRebuild
   }
 
-  get holdRebuild(): (() => boolean) | undefined { return this._holdRebuild }
-  set holdRebuild(fn: (() => boolean) | undefined) {
-    this._holdRebuild = fn
-    if (this.inner) this.inner.holdRebuild = fn
+  get holdRebuild(): (() => boolean) | null | undefined { return this._holdRebuild }
+  set holdRebuild(fn: (() => boolean) | null | undefined) {
+    this._holdRebuild = fn ?? undefined
+    if (this.inner) this.inner.holdRebuild = fn ?? null
   }
 
   get floraSprings(): SpringFlora | undefined { return this.inner?.floraSprings }
@@ -1198,10 +1199,10 @@ export class LazyGrottos extends LazyBiomeSystem<typeof import('./Grottos'), Gro
     }
   }
 
-  get holdRebuild(): (() => boolean) | undefined { return this._holdRebuild }
-  set holdRebuild(fn: (() => boolean) | undefined) {
-    this._holdRebuild = fn
-    if (this.inner) this.inner.holdRebuild = fn
+  get holdRebuild(): (() => boolean) | null | undefined { return this._holdRebuild }
+  set holdRebuild(fn: (() => boolean) | null | undefined) {
+    this._holdRebuild = fn ?? undefined
+    if (this.inner) this.inner.holdRebuild = fn ?? null
   }
 
   get tideless(): (() => boolean) | undefined { return this._tideless }
@@ -1225,16 +1226,19 @@ export class LazyGrottos extends LazyBiomeSystem<typeof import('./Grottos'), Gro
       return
     }
     const ground = madeGround(this.sampler), made = ground.data
-    const sea = this._tideless?.() ? 0 : seaLevel()
-    const key = `grottos:${treatment}:${Math.round(worldGrottoSeed.value)}:${Math.round(worldGrottoDensity.value * 100)}:${Math.round(sea * 10)}`
-    const laid = yield* laidOnceSteps(this.sampler, key, () =>
+    const n = { x: 0, y: 0, z: 0 }
+    const seed = worldGrottoSeed.value, density = worldGrottoDensity.value
+    const liquid = (x: number, z: number) => this.liquidTop(x, z, made)
+    const wet = (x: number, z: number) => this.wet(x, z, made)
+    const laid = yield* laidOnceSteps(this.sampler, `grottos ${treatment} ${seed} ${density}`, () =>
       grottoLayoutSteps(
         made,
         (x, z) => ground.heightAt(x, z),
-        (x, z) => ground.slopeAt(x, z),
-        (x, z) => this.liquidTop(x, z, made),
-        (x, z) => this.wet(x, z, made),
-        treatment, worldGrottoSeed.value, worldGrottoDensity.value, this.higher?.(),
+        (x, z) => 1 - ground.normalAt(x, z, n).y,
+        liquid,
+        wet,
+        treatment, seed, density,
+        this.higher?.() ?? canopySpace(made, seaLevel(), { sampler: ground, liquid, wet }),
       ))
     this.laidSites = laid
     this.standingSites = standingGrottos(this.sampler, this.liquidTop, laid)
@@ -1481,18 +1485,18 @@ export class LazySpaceBaseSystem extends LazyBiomeSystem<typeof import('../archi
     this.inner?.movePreview(x, y, z, yaw)
   }
 
-  *planSteps(changed?: GroundTiles | null): Generator<SliceStep, void> { if (this.inner) yield* this.inner.planSteps(changed) }
+  *planSteps(changed?: GroundTiles | null): Generator<SliceStep, void> { if (this.inner) yield* this.inner.planSteps(changed ?? null) }
   *aheadSteps(x: number, z: number): Generator<SliceStep, void> { if (this.inner) yield* this.inner.aheadSteps(x, z) }
 
   rebuild(changed?: GroundTiles | null): void {
     if (!this.wants(this.sampler.data)) { this.dropInner(); return }
-    if (this.inner) { this.exposed = false; this.inner.rebuild(changed) }
+    if (this.inner) { this.exposed = false; this.inner.rebuild(changed ?? null) }
     else this.maybeEager()
   }
 
   *rebuildSteps(changed?: GroundTiles | null): Generator<SliceStep, void> {
     if (!this.wants(this.sampler.data)) { this.dropInner(); return }
-    if (this.inner) { this.exposed = false; yield* this.inner.rebuildSteps(changed) }
+    if (this.inner) { this.exposed = false; yield* this.inner.rebuildSteps(changed ?? null) }
     else this.maybeEager()
   }
 

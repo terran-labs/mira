@@ -2,7 +2,8 @@
 import { BENTHIC_STRIDE, worldReefLayoutSteps, type BenthicLayout } from './benthic'
 import { reefCatalog, SceneryCatalog } from './sceneryCatalog'
 import { structuralOccupancy } from './sceneryOccupancy'
-import { placeThermalVents, type ThermalVent } from './thermalVents'
+import { PARROTFISH, REEF_FISH, SIZE_SPREAD, reefFormation } from './reefFish'
+import { placeThermalVents, ventBed, type ThermalVent } from './thermalVents'
 import { thermalVents, waterKelpMorph } from '../../../shared/previewParams'
 import { levelNumber, qualityLevel } from '../../core/quality'
 import { drain, type SliceStep } from '../../core/sliced'
@@ -343,7 +344,7 @@ const BED_ROOM: { [K in Exclude<keyof SeabedLifeLayout, 'fish'>]: (thing: Seabed
 }
 
 /** The list a bed's things were laid in, and what became of each on ground somebody has shaped: null where it is gone. */
-const laidAs = new WeakMap<readonly unknown[], { laid: readonly { x: number; z: number }[]; now: readonly unknown[] }>()
+export const laidAs = new WeakMap<readonly unknown[], { laid: readonly { x: number; z: number }[]; now: readonly unknown[] }>()
 
 /**
  * What grows on the bed as the world was made, as a bed somebody has shaped now carries it (#542).
@@ -458,7 +459,7 @@ export function buildSeabedLifeLayout(
 }
 
 /** The layout of the world as it was made, which every stroke in it starts from: laid once, and kept. */
-const laidLifeSteps = (now: HeightSampler, made: TerrainData, sea: number, seaKind: number, frozen: boolean, ventsOn: boolean) =>
+export const laidLifeSteps = (now: HeightSampler, made: TerrainData, sea: number, seaKind: number, frozen: boolean, ventsOn: boolean) =>
   laidOnceSteps(now, `seabed ${sea} ${seaKind} ${frozen} ${ventsOn}`, () => buildSeabedLifeLayoutSteps(made, sea, seaKind, frozen, ventsOn))
 
 /** `buildSeabedLifeLayout`, a few rows of the sea at a time. */

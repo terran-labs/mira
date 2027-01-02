@@ -44,7 +44,7 @@ export interface GrottoSite {
 /** The formation every site is held to at `world.grottos` 2 to 4; at 1 they are mixed. */
 const FORMATION_OF_TREATMENT: Record<number, number> = { 2: 1, 3: 2, 4: 0 }
 
-const unit = (h: number, shift: number): number => ((h >>> shift) & 1023) / 1023
+export const unit = (h: number, shift: number): number => ((h >>> shift) & 1023) / 1023
 const GROTTO_RING8_COS = Float64Array.from({ length: 8 }, (_, i) => Math.cos((i / 8) * Math.PI * 2))
 const GROTTO_RING8_SIN = Float64Array.from({ length: 8 }, (_, i) => Math.sin((i / 8) * Math.PI * 2))
 const TABLE_SCALES = [2.5, 1.9, 1.5] as const

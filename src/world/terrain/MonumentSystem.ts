@@ -21,6 +21,7 @@ import { glacialDetailMask } from '../sky/glacialOrbitNodes'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { paletteFor } from "./palettes"
+import { worldSeaKind } from './settings'
 import { type GroundTiles, sameValue } from './groundTiles'
 import type { HeightSampler } from './sampler'
 import { worldMonumentEffect, worldMonumentVariant, type MonumentPlacement } from './monumentLayout'

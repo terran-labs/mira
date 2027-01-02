@@ -8,7 +8,7 @@ import { distanceToPolyline } from './raster'
 import type { HeightSampler } from './sampler'
 import { sampleGrid } from './surface'
 
-const FERNS_PER_STAND = 14
+export const FERNS_PER_STAND = 14
 
 export interface FernSite { x: number; y: number; z: number; scale: number; yaw: number }
 
@@ -22,7 +22,7 @@ export function fernSites(now: HeightSampler, plan = laidOnce(now, 'ferns', () =
     .filter(sites => sites.length > 0)
 }
 
-function layFerns(ground: HeightSampler): FernSite[][] {
+export function layFerns(ground: HeightSampler): FernSite[][] {
   const data = ground.data
   if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'flora:archipelago-ferns') || !data.settings.archipelagoCascades) return []
   const river = data.lava.rivers.find(r => r.cascade)
