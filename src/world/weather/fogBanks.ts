@@ -19,6 +19,8 @@ import { runSteps, workFor } from './steps'
 import { WIND_PARAM_IDS } from './wind'
 import { postCloudFogBridge } from '../../fx/post/params'
 import { BRIDGE_DENSITY, bridgeHourShare, bridgeReach } from './fogBridge'
+import { isMireWorld } from './mireSporeVeil'
+import { mireFogScale } from './weatherSample'
 
 type N = any // TSL node
 
@@ -190,7 +192,7 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
       const rawAir = atmosphereValue()
       const air = Number.isFinite(rawAir) ? (rawAir < 0 ? 0 : rawAir > 2.5 ? 2.5 : rawAir) : 0
       const banksVal = fogBanks.value
-      const allDayVal = fogAllDay.value
+      const allDayVal = fogAllDay.value * (isMireWorld() ? mireFogScale(hour) : 1)
       const coastVal = fogCoast.value
       const valleyVal = fogValley.value
       const hVal = fogBankHeight.value
