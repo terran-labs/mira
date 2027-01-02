@@ -334,29 +334,18 @@ export function appendCyberUnderbody(
   for (const t of [0.02, 0.34, 0.66, 0.98]) {
     const cz = zFore + panLen * t
     const halfW = L.panHalfX - 0.07
-    // Narrow seam trim bar with cast aluminum clamping strip.
     const strip = new T.BoxGeometry(halfW * 2, 0.014, 0.046)
     strip.translate(0, L.panY - 0.001, cz)
     add(strip, t === 0.02 || t === 0.98 ? mats.castAlum : mats.liner, t === 0.02 || t === 0.98 ? 0.92 : 0.66, 'underbody-battery-seam')
-    // Recessed steel fastener bolt heads along each transverse seam.
-    for (const bx of [-0.72, -0.36, 0, 0.36, 0.72]) {
-      const x = bx * halfW
-      if (hitsPort(x, cz, 0.03)) continue
-      const bolt = new T.CylinderGeometry(0.011, 0.011, 0.012, 6)
-      bolt.translate(x, panInsetY - 0.005, cz)
-      add(bolt, mats.rotor, 0.95, 'underbody-bolt')
-    }
-  }
-
-  // Side perimeter fastener heads along both battery shear rails.
-  for (const s of [-1, 1]) {
-    const x = s * (L.panHalfX - 0.036)
-    for (let k = 0; k < 5; k++) {
-      const z = zFore + 0.14 + ((panLen - 0.28) * k) / 4
-      if (hitsPort(x, z, 0.03)) continue
-      const bolt = new T.CylinderGeometry(0.010, 0.010, 0.010, 6)
-      bolt.translate(x, panInsetY - 0.009, z)
-      add(bolt, mats.rotor, 0.95, 'underbody-rail-bolt')
+    // Recessed steel fastener bolt heads along the front & rear pack clamping beams.
+    if (t === 0.02 || t === 0.98) {
+      for (const bx of [-0.65, 0, 0.65]) {
+        const x = bx * halfW
+        if (hitsPort(x, cz, 0.03)) continue
+        const bolt = new T.BoxGeometry(0.022, 0.012, 0.022)
+        bolt.translate(x, panInsetY - 0.005, cz)
+        add(bolt, mats.rotor, 0.95, 'underbody-bolt')
+      }
     }
   }
 
@@ -405,11 +394,8 @@ export function appendCyberUnderbody(
     }
     // Recessed bolt bosses along the mounting edge.
     const boltZ = tag === 'front' ? zMax - 0.05 : zMin + 0.05
-    for (const fx of [-0.72, -0.24, 0.24, 0.72]) {
-      const collar = new T.CylinderGeometry(0.016, 0.018, 0.012, 6)
-      collar.translate(fx * halfX, yAvg - 0.006, boltZ)
-      add(collar, mats.darkAlloy, 0.72, `underbody-${tag}-skid-pocket`)
-      const head = new T.CylinderGeometry(0.009, 0.009, 0.016, 6)
+    for (const fx of [-0.65, 0, 0.65]) {
+      const head = new T.BoxGeometry(0.024, 0.016, 0.024)
       head.translate(fx * halfX, yAvg - 0.007, boltZ)
       add(head, mats.rotor, 0.98, `underbody-${tag}-skid-bolt`)
     }
@@ -469,27 +455,15 @@ export function appendCyberUnderbody(
         bucket.translate(s * xMid, topY + 0.014, topZ)
         add(bucket, mats.castAlum, 0.92, 'underbody-shock-tower-bucket')
 
-        // Machined circular aluminum top-hat collar & 3 recessed flange bolts on the underside of the tower bucket.
-        const collar = new T.CylinderGeometry(Math.min(0.068, towerW * 0.56), Math.min(0.074, towerW * 0.62), 0.026, 8)
+        // Machined aluminum top-hat mounting collar on the underside of the tower bucket.
+        const collar = new T.CylinderGeometry(Math.min(0.068, towerW * 0.56), Math.min(0.074, towerW * 0.62), 0.026, 6)
         collar.translate(s * topX, topY - 0.004, topZ)
         add(collar, mats.steel, 0.96, 'underbody-shock-tower-collar')
-
-        // Dark recessed strut isolator socket inside the collar so the damper rod seats with zero floating gap.
-        const socket = new T.CylinderGeometry(0.038, 0.042, 0.018, 8)
-        socket.translate(s * topX, topY - 0.014, topZ)
-        add(socket, mats.liner, 0.64, 'underbody-shock-tower-socket')
 
         // Vertical cast-aluminum megacasting tower column bridging cleanly from the top-hat bucket up into the arch roof!
         const column = new T.BoxGeometry(towerW * 0.86, colH + 0.018, 0.16)
         column.translate(s * (xIn + towerW * 0.43), topY + colH * 0.5, topZ)
         add(column, mats.castAlum, 0.86, 'underbody-shock-tower-column')
-
-        // Fore & aft angled cast-aluminum structural gusset ribs bracing the shock tower dome into the inner wall.
-        for (const dz of [-0.095, 0.095]) {
-          const gusset = new T.BoxGeometry(towerW * 0.78, colH + 0.035, 0.024)
-          gusset.translate(s * (xIn + towerW * 0.39), topY + colH * 0.48, topZ + dz)
-          add(gusset, mats.castAlum, 0.90, 'underbody-shock-tower-gusset')
-        }
 
         // Upper arch-roof mounting flange cap welding the shock tower solidly into the wheel-well ceiling.
         const roofCap = new T.BoxGeometry(towerW * 1.02, 0.026, 0.25)
@@ -502,10 +476,6 @@ export function appendCyberUnderbody(
           const clevis = new T.BoxGeometry(0.068, 0.062, 0.058)
           clevis.translate(s * (topX - 0.008), uY, az + dz)
           add(clevis, mats.castAlum, 0.88, 'underbody-uca-clevis')
-          const bolt = new T.CylinderGeometry(0.012, 0.012, 0.072, 6)
-          bolt.rotateX(Math.PI / 2)
-          bolt.translate(s * (topX + 0.006), uY, az + dz)
-          add(bolt, mats.rotor, 0.96, 'underbody-uca-bolt')
         }
       }
     }

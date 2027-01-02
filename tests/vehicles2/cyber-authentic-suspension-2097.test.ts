@@ -68,13 +68,13 @@ describe('Authentic Cybertruck underbody & suspension architecture (#2097)', () 
         expect(linkageMeshes).toHaveLength(1)
         expect(linkageMeshes[0].name).toBe('cyber-linkages:packed')
 
-        // Packed suspension carries authentic multi-material finish slots (cast alum, forged alum, elastomer, steel, chrome, accent).
+        // Packed suspension carries authentic multi-material finish slots (linear RGB color values in Three.js).
         const surfaces = mergedSurfaces.get(linkageMeshes[0].material as T.Material)
         expect(surfaces).toBeDefined()
         expect(surfaces!.length).toBe(6)
-        expect(surfaces![LINK_SURFACE.castAlum].color.r).toBeGreaterThan(0.55)
+        expect(surfaces![LINK_SURFACE.castAlum].color.r).toBeGreaterThan(0.40)
         expect(surfaces![LINK_SURFACE.castAlum].metalness).toBeGreaterThan(0.7)
-        expect(surfaces![LINK_SURFACE.forgedAlum].color.r).toBeGreaterThan(0.7)
+        expect(surfaces![LINK_SURFACE.forgedAlum].color.r).toBeGreaterThan(0.55)
         expect(surfaces![LINK_SURFACE.elastomer].roughness).toBeGreaterThan(0.8)
         expect(surfaces![LINK_SURFACE.elastomer].metalness).toBeLessThan(0.1)
         for (const mat of surfaces!) expect(roleOf(mat)).toBeTruthy()

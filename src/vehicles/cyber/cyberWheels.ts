@@ -127,7 +127,7 @@ export function buildAeroWheel(radius: number, halfWidth: number, side: number, 
     [w * 1.04, rimR + (radius - rimR) * 0.62],
     [w * 1.00, rimR + (radius - rimR) * 0.28],
     [w * 0.82, rimR * 0.98],
-  ], 24)
+  ], 14)
   owned.push(tyreGeo)
   const tyreMesh = new T.Mesh(tyreGeo, mats.tyre)
   tyreMesh.castShadow = tyreMesh.receiveShadow = true
@@ -147,14 +147,14 @@ export function buildAeroWheel(radius: number, halfWidth: number, side: number, 
       [inX, rimR * 0.99], [inX, rimR * 0.88], [outX * 0.45, rimR * 0.84],
       [outX * 0.92, rimR * 0.91], [outX, rimR * 0.99],
     ]
-  const barrelGeo = revolveX(barrelProfile, 18)
+  const barrelGeo = revolveX(barrelProfile, 12)
   owned.push(barrelGeo)
   const barrelMesh = new T.Mesh(barrelGeo, mats.darkAlloy)
   barrelMesh.castShadow = barrelMesh.receiveShadow = true
   spinner.add(barrelMesh)
 
   // Solid hub backing plate closing the inner barrel from both outboard and under-body angles (#1280).
-  const backGeo = new T.CylinderGeometry(rimR * 0.87, rimR * 0.87, w * 0.08, 16)
+  const backGeo = new T.CylinderGeometry(rimR * 0.87, rimR * 0.87, w * 0.08, 10)
   backGeo.rotateZ(Math.PI / 2)
   backGeo.translate(side * w * 0.34, 0, 0)
   owned.push(backGeo)
@@ -164,7 +164,7 @@ export function buildAeroWheel(radius: number, halfWidth: number, side: number, 
 
 
   // Ventilated brake rotor disc inside the wheel barrel.
-  const rotorGeo = new T.CylinderGeometry(rimR * 0.70, rimR * 0.70, w * 0.14, 18)
+  const rotorGeo = new T.CylinderGeometry(rimR * 0.70, rimR * 0.70, w * 0.14, 12)
   rotorGeo.rotateZ(Math.PI / 2)
   rotorGeo.translate(side * w * 0.12, 0, 0)
   owned.push(rotorGeo)
@@ -206,7 +206,7 @@ export function buildBajaWheel(radius: number, halfWidth: number, side: number, 
     [w * 1.06, rimR + (baseR - rimR) * 0.66],
     [w * 1.02, rimR + (baseR - rimR) * 0.32],
     [w * 0.80, rimR * 0.98],
-  ], 24)
+  ], 12)
   owned.push(carcass)
   const carcassMesh = new T.Mesh(carcass, mats.tyre)
   carcassMesh.castShadow = carcassMesh.receiveShadow = true
@@ -242,13 +242,13 @@ export function buildBajaWheel(radius: number, halfWidth: number, side: number, 
       [inX, rimR], [inX, rimR * 0.86], [outX * 0.25, rimR * 0.80],
       [outX, rimR * 0.95], [outX, rimR * 1.02],
     ],
-    16)
+    10)
   owned.push(dish)
   const dishMesh = new T.Mesh(dish, mats.darkAlloy)
   dishMesh.castShadow = dishMesh.receiveShadow = true
   spinner.add(dishMesh)
 
-  const dishBackGeo = new T.CylinderGeometry(rimR * 0.86, rimR * 0.86, w * 0.08, 16)
+  const dishBackGeo = new T.CylinderGeometry(rimR * 0.86, rimR * 0.86, w * 0.08, 10)
   dishBackGeo.rotateZ(Math.PI / 2)
   dishBackGeo.translate(side * w * 0.24, 0, 0)
   owned.push(dishBackGeo)
@@ -258,7 +258,7 @@ export function buildBajaWheel(radius: number, halfWidth: number, side: number, 
 
   addAeroCover(spinner, radius, w, side, mats, owned)
 
-  const rotorGeo = new T.CylinderGeometry(rimR * 0.70, rimR * 0.70, w * 0.14, 18)
+  const rotorGeo = new T.CylinderGeometry(rimR * 0.70, rimR * 0.70, w * 0.14, 10)
   rotorGeo.rotateZ(Math.PI / 2)
   rotorGeo.translate(side * w * 0.08, 0, 0)
   owned.push(rotorGeo)
