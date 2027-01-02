@@ -178,16 +178,20 @@ it('follows an hour a friend sets while the driver waits there, and not while th
   expect(g.pictured()!).toBeCloseTo(6 + 63 / 720 * 24, 1)
 })
 
-it('shows an hour it was told long ago no more, but keeps it while the driver goes in', async () => {
+it('shows that hour from far off and keeps it there, with one question for the world the driver came into', async () => {
   const g = await group('desert', 'ares')
-  await g.join(g.room, 'ares', { 'sun.timeOfDay': 11.25 })
-  await g.wait(5)
-  g.ring.reserve(true)
-  await g.wait(200)
+  const host = await g.join(g.room, 'ares', { 'sun.timeOfDay': 11.25 })
+  await g.wait(2, false)
   expect(g.pictured()).not.toBeNull()
-  g.ring.reserve(false)
-  await g.wait(100, false)
-  expect(g.pictured()).toBeNull()
+  g.page.online = false
+  await g.wait(20, false)
+  g.page.online = true
+  for (let minute = 0; minute < 5; minute++) {
+    await g.wait(60, false)
+    await g.say(g.room, host, { type: 'ping', t: minute })
+  }
+  expect(g.pictured()!).toBeCloseTo(await g.found(), 1)
+  expect(g.answers().length).toBe(1)
 })
 
 it('looks again as soon as a broken connection is back', async () => {

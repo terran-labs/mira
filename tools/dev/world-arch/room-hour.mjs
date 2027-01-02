@@ -9,6 +9,8 @@
  * written down on the first player's page all the while. Compared with it, at the same moment each: the hour in
  * the opening at the plane, and the hour the driver's page has after the arrival. Then the whole direction of
  * the sun in the opening against the one over the driver, for its height alone is the same before noon and after.
+ * Before that the driver stands 200 m out, where the opening is already seen: the hour in it there is printed, and in a
+ * private group it must be the far world's own. far.png is that view.
  * The far hour is set so that the rule for an empty world, which the opening followed before it knew of rooms,
  * is hours off at the plane. Where it comes out close all the same, the pair proves nothing, and fails.
  * The test places the driver's vehicle at rest on the ring's deck. From there it drives, and the crossing is the game's own.
@@ -213,6 +215,19 @@ async function pass({ from, to, day: kind }) {
       console.log(`ROW ${JSON.stringify(row)}`)
       say(Array.isArray(row?.clock), `${name}: the directory tells the far room's clock, ${bytes - without} of the row's ${bytes} bytes`)
     }
+    // Further out than a ring asks again from.
+    const metres = await driver.evaluate(() => {
+      const { player, terrain } = window.mira, { p, n } = terrain.worldArchSite().pose, x = p[0] + n[0] * 200, z = p[2] + n[2] * 200
+      player.teleport({ x, y: Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity) + 1.5, z, clone() { return { ...this } } }, Math.atan2(n[0], n[2]))
+      const wrap = d => d - Math.round(d / terrain.wrapSize) * terrain.wrapSize
+      return Math.hypot(wrap(n[0] * 200), wrap(n[2] * 200))
+    })
+    await sleep(4000)
+    const seen = await opening(driver), hostThen = await noted(host, seen.at)
+    await driver.screenshot({ path: path.join(out, `${file}-far.png`), timeout: 20000 }).catch(e => console.log(`no picture from far off: ${e.message}`))
+    const farLine = `${name}: ${seen.hour.toFixed(2)} h in the opening from ${metres.toFixed(0)} m, ${hostThen === null ? 'none noted' : hostThen.toFixed(2) + ' h'} on the first player's page`
+    if (GROUP && hostThen !== null) say(metres > 120 && apart(seen.hour, hostThen) < CLOSE_H, farLine)
+    else console.log(`HOUR ${farLine}`)
     // At rest in front of the opening until the far world is in it and lit, then straight through.
     await seat(driver)
     await driver.waitForFunction(() => window.mira.worldArch.pictureSite(true) !== null && window.mira.worldArch.view.settled, null, { timeout: 90000 })
