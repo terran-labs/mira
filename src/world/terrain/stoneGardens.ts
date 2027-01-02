@@ -1,4 +1,13 @@
-/** Fire's lake specimens (#2051). Local metres, y up. No world placement here. */
+/**
+ * Fire's lake specimens (#2051). Local metres, y up. No world placement here.
+ *
+ * Open before planting:
+ * - Compare 32 and 48 triangles per distant tuft in the lake at 25 m.
+ *   Two triangles per blade leave a hook that the water haze may hide.
+ * - Move the study into src/dev/theLab and remove the root stone-garden-lab.html before a PR.
+ * - Check types, tests, a real browser, motion under a passing hull, dome colliders
+ *   and the 0.3 m gap below the water surface.
+ */
 import { rng } from './noise'
 import { mixc, rgb, SolidBuilder, type Ring, type SolidMesh, type V3 } from './reefShapes'
 
