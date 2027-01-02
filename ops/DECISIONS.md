@@ -2,6 +2,19 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Friday 1 January 2027 (8:09 PM PST): Local Preview Non-Regression & Manifest Standard
+
+**Decided** by the owner after a `mira-live` preview roll silently skipped prior features: "Regarding this regression where you skipped a bunch of features, how do we ensure this never happens again? I need you to update agent instructions with all of your learnings. I want my local preview to always reflect your latest work as fast as you possibly can without any regressions or other screw ups"
+
+**Why.** Rolling `mira-live` previews previously relied on manual assembly lists without a git-level non-regression diff against the previous live SHA, letting commits vanish silently across rolls, while uninspected WIP work risked entering the default preview if gates were loosened carelessly.
+
+**What it changes.** Adds the mechanical git non-regression gate `tools/preview-nonregression.mjs` (covered by `tools/preview-nonregression.test.mjs` in `npm run test:tools`) and codifies four permanent rules across `AGENTS.md`, `ops/PROTOCOL.md` section 6, and `ops/RELEASE.md`:
+
+1. **Machine-Checked Carry-Forward Manifest:** Every `mira-live` preview roll (`NYE<n>`) starts from latest `beta` (or active verified release train), carries forward EVERY unshipped feature from `.runtime/mira-live-manifest.json`, and MUST pass `node tools/preview-nonregression.mjs --prev <prev-live-sha> --next HEAD` before building or restarting `mira-live`. Silent drops are forbidden; intentional drops require `--allow-drop <issueOrSha>:<reason>` with a mandatory non-empty reason and appear on the owner's Preview Question Card.
+2. **Fast Roll Entry Gate (No Uninspected WIP Geometry or Physics):** Only merge features into default `mira-live` after they pass `npm run typecheck`, `npm run check:rules`, affected tests, AND visual frame inspection (when visual/geometry) or handling check (when physics), WITHOUT waiting hours for full 18,000-test suites. Uninspected WIP work stays on its branch (or a separate explicitly labeled WIP preview if the owner asks).
+3. **Continuous Fast Incremental Rolls:** Roll `mira-live` promptly whenever verified features land or a beta ships (building `dist/` on Nexus via `nexus-build.sh` outside quiet release browser gates, pulling via `node_transfer`, restarting via `paseo-preview.mjs`, and verifying live `/build.json` and bundle over Tailscale HTTPS).
+4. **Transparent Co-Pilot Preview Card:** Every `mira-live` update refreshes `publish_artifact` (`kind: "url"`) and opens a fresh Global Question Card listing (1) Newly Added, (2) Carried Forward / Updated, (3) Intentionally Held or Dropped (with reasons), and (4) Actively In Flight so the owner never reports known in-flight work.
+
 ## Thursday 31 December 2026 at 5:24 PM PST. Cyber and the Class-A model budget (#1833)
 
 The owner approved Cyber alongside Omega under #1025. Meshopt GLBs may cost up to 250 KiB gzip and 400 KiB raw each. The fleet keeps its 1.2 MiB aggregate limit. Ask first with reasons for any higher ceiling. The owner puts rendering cost, triangle counts and draw calls ahead of file size. Keep discrete LODs and load only under cover, never on first load or in the lobby.

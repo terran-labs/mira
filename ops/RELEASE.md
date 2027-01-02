@@ -19,6 +19,15 @@ After verifying the deployed version and commit at `https://beta.mira.cc/`, the 
 
 GitHub closes linked issues automatically only on the default branch, `main`. A beta merge leaves them open. Reconciliation marks open linked issues `stage:on-beta`. Triage verifies and closes each finished issue explicitly under Rules below. Never use `Closes #<n>` for partial work. Repeat it for each finished issue on promotion to `main`.
 
+### Local preview rolls (`mira-live`)
+
+Rolling `mira-live` previews (`NYE<n>`) run on top of latest `beta` (or the active verified release train) and refresh immediately whenever verified features land or a new beta ships (`ops/PROTOCOL.md` section 6, "Fast-Lane Roll-In"):
+
+- **Machine-checked carry-forward manifest (Rule 1):** Carry forward every unshipped feature recorded in `.runtime/mira-live-manifest.json` and pass `node tools/preview-nonregression.mjs --prev <prev-live-sha> --next HEAD` (with `--manifest` for superseded tips and `--write-manifest .runtime/mira-live-manifest.json`) before building or restarting `mira-live`. Silent drops are forbidden; intentional drops require `--allow-drop <issueOrSha>:<reason>` with a non-empty reason and must appear on the Preview Question Card.
+- **Fast roll entry gate (Rule 2):** Merge features into default `mira-live` only after `npm run typecheck`, `npm run check:rules`, affected focused tests, and visual frame inspection (visual/geometry) or handling check (physics), without waiting hours for full 18,000-test suites. Uninspected WIP stays on its branch (or an explicitly labeled separate WIP preview only if asked).
+- **Continuous fast incremental rolls (Rule 3):** Build `dist/` on Nexus via `nexus-build.sh` outside quiet release browser gates, pull via `node_transfer`, restart via `paseo-preview.mjs`, and verify live `/build.json` and bundle assets over Tailscale HTTPS.
+- **Transparent Co-Pilot Preview Card (Rule 4):** Refresh `publish_artifact` (`kind: "url"`) and open a fresh Global Question Card listing (1) Newly Added, (2) Carried Forward / Updated, (3) Intentionally Held or Dropped (with reasons), and (4) Actively In Flight.
+
 ## Checks by stage
 
 Agreed with the owner on 26 November 2026, after measuring that browser checks and the
