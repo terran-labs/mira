@@ -678,6 +678,7 @@ async function main(): Promise<void> {
     const ddgiVehicles: DdgiVehicleProxy[] = []
     const ddgiHeadlights: DdgiHeadlightProxy[] = []
     const ddgiFwd = new Vector3()
+    const ddgiLens = new Vector3()
     const ddgiSunDir: [number, number, number] = [0, 1, 0]
     const ddgiSunCol: [number, number, number] = [1, 1, 1]
     const ddgiSkyTop: [number, number, number] = [0.3, 0.4, 0.6]
@@ -769,13 +770,14 @@ async function main(): Promise<void> {
           ddgiFwd.set(0, 0, -1).applyQuaternion(obj.quaternion)
           // Most Mira vehicles face -Z or +Z in local space; align with forward heading from velocity/chassis.
           const hlScale = headlightBrightness.value * (slot.current.kind === 'rey' ? 0.6 : 4.0)
+          const lens = slot.current.headlightAnchor?.getWorldPosition(ddgiLens)
           const p = obj.position
           const fx = ddgiFwd.x, fy = Math.min(-0.08, ddgiFwd.y - 0.09), fz = ddgiFwd.z
           const invL = 1 / Math.max(1e-4, Math.hypot(fx, fy, fz))
           ddgiHeadlights.push({
-            x: p.x + fx * 1.9,
-            y: p.y + 0.85,
-            z: p.z + fz * 1.9,
+            x: lens?.x ?? p.x + fx * 1.9,
+            y: lens?.y ?? p.y + 0.85,
+            z: lens?.z ?? p.z + fz * 1.9,
             dx: fx * invL,
             dy: fy * invL,
             dz: fz * invL,

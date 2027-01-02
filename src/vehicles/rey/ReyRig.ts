@@ -94,6 +94,7 @@ export class ReyRig {
   readonly boardAnchor = joint(this.object, 'rey-board-anchor', 0, -0.88, 0)
   readonly pelvis = joint(this.object, 'rey-pelvis', 0, -0.02, 0)
   readonly torso = joint(this.pelvis, 'rey-torso', 0, 0.08, 0)
+  readonly chestLight = joint(this.torso, 'rey-chest-light', 0, 0, 0)
   readonly head = joint(this.torso, 'rey-head', 0, 0.52, 0.005)
   readonly leftLeg = leg(this.pelvis, -1)
   readonly rightLeg = leg(this.pelvis, 1)
