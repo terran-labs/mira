@@ -1,7 +1,9 @@
 /** Standing spires and slabs. The ground takes its roughness from the maps. */
-import { PhysicalLightingModel, type NodeBuilder } from 'three/webgpu'
+import { PhysicalLightingModel, Vector2, type NodeBuilder } from 'three/webgpu'
 import { cameraViewMatrix, diffuseColor, normalView, normalViewGeometry, positionViewDirection, renderGroup, roughness, smoothstep, uniform, vec3, vec4 } from 'three/tsl'
-import { nightUpU, skyAccessLight } from './caves/skyAccessNodes'
+import { smoothstep as fade } from '../sky/skyMath'
+import { nightUpU, openGroundMinimumRadiance, skyAccessLight } from './caves/skyAccessNodes'
+import { CAVE_MIN_EDGE } from './caves/skyAccessParams'
 
 type Signal = any // TSL node
 
@@ -46,11 +48,51 @@ export const fireSpecular = () => Object.assign(
   () => new FireGlassLighting(), { frontFacesOnly: true },
 )
 
-// At low sun the shaded side sees mostly the opposite bank in the
-// mirror direction. Unresolved facets still catch the open hemisphere.
-const skyReturn = uniform(0).setGroup(renderGroup).onRenderUpdate(() => {
-  const { sky, bounce, night, groundLight } = skyAccessLight
-  return Math.min(.25, sky + bounce) * (1 - night) + groundLight * 1.58 * night
+/**
+ * Unresolved-facet sky return on Fire's dark volcanic glass (#1813, #2125).
+ *
+ * By day, Fire's cosmic sky dome is dark overhead so rough obsidian glass needs a subtle
+ * diffuse-sky microfacet return to read as dark basalt rather than dead matte black.
+ * At low sun the horizon glow narrows, and through dusk/night `outdoorMinimum`
+ * (`openGroundMinimumRadiance`, #715/#1151) already holds the grade-calibrated ground floor,
+ * so the microfacet return scales down cleanly and stays bounded against `exposure` instead
+ * of washing Fire's dusk and night terrain brighter than noon.
+ */
+export function fireSkyReturn(
+  sky: number,
+  bounce: number,
+  keyDirY: number,
+  night: number,
+  duskFloor: number,
+  groundLight: number,
+  exposure: number,
+): number {
+  const safeSky = Number.isFinite(sky) && sky > 0 ? sky : 0
+  const safeBounce = Number.isFinite(bounce) && bounce > 0 ? bounce : 0
+  const safeKeyY = Number.isFinite(keyDirY) ? keyDirY : 0
+  const safeNight = Number.isFinite(night) ? Math.min(1, Math.max(0, night)) : 0
+  const safeDusk = Number.isFinite(duskFloor) ? Math.min(1, Math.max(0, duskFloor)) : 0
+  const safeGround = Number.isFinite(groundLight) && groundLight > 0 ? groundLight : 0
+  const safeExp = Number.isFinite(exposure) && exposure > 0 ? Math.max(0.25, exposure) : 0.45
+  const lowSun = 0.45 + 0.55 * fade(0.15, 0.5, safeKeyY)
+  const duskFade = 1 - 0.55 * safeDusk
+  const dayRaw = Math.min(.25, safeSky + safeBounce) * lowSun * duskFade
+  const dayTerm = Math.min(dayRaw, (.125 * lowSun * duskFade) / safeExp)
+  const nightTerm = Math.min(safeGround * .22, .012 / safeExp)
+  return dayTerm * (1 - safeNight) + nightTerm * safeNight
+}
+
+// (microfacet sky return, open-air hemisphere irradiance reference for hill-shadow modulation).
+const skyReturnState = new Vector2()
+const skyReturn = uniform(skyReturnState).setGroup(renderGroup).onRenderUpdate((frame) => {
+  const { sky, bounce, keyDir, night, duskFloor, groundLight } = skyAccessLight
+  const rawExp = (frame.renderer as { toneMappingExposure?: number } | null)?.toneMappingExposure
+  const exposure = Number.isFinite(rawExp) && rawExp! > 0 ? rawExp! : .45
+  const openIrradiance = Math.max(1e-4, Math.PI * (sky * .8 + bounce * .2))
+  return skyReturnState.set(
+    fireSkyReturn(sky, bounce, keyDir.y, night, duskFloor, groundLight, exposure),
+    openIrradiance,
+  )
 })
 
 class FireGroundLighting extends PhysicalLightingModel {
@@ -104,7 +146,9 @@ class FireGroundLighting extends PhysicalLightingModel {
     const response = up.mul(.52).add(.52).add(rim.mul(rim).mul(.29))
     const body = diffuseColor.rgb.dot(weights).clamp(0, .053).sqrt()
     const seen = light.indirectDiffuse.add(light.directDiffuse).add(light.indirectSpecular).dot(weights)
-    const target = skyReturn.mul(body).mul(response).mul(ambientOcclusion.mul(.37).add(.63))
+      .add(openGroundMinimumRadiance.dot(weights).mul(CAVE_MIN_EDGE))
+    const hillShare = irradiance.dot(weights).div(skyReturn.y).clamp(.45, 1)
+    const target = skyReturn.x.mul(body).mul(response).mul(hillShare).mul(ambientOcclusion.mul(.37).add(.63))
     light.indirectSpecular.addAssign(tint.mul(target.sub(seen).max(0)).mul(this.natural).mul(this.kept))
   }
 }
