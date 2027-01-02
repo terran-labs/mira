@@ -836,7 +836,11 @@ export class Inspector {
         const current = [model, variant].filter(Boolean).join(' · ')
         const mode = modeName(Number(params.get('game.mode')?.value ?? 2))
         for (const summary of entry.sum.closest('.wi-card')!.querySelectorAll<HTMLElement>('.wi-fold-value')) {
-          setLiveText(summary, summary.dataset.group === 'Vehicle' ? current : summary.dataset.group === 'Mode' ? mode : this.options.playerName?.() ?? '')
+          const group = summary.dataset.group
+          if (group === 'Vehicle') setLiveText(summary, current)
+          if (group === 'Mode') setLiveText(summary, mode)
+          if (group === 'Player') setLiveText(summary, this.options.playerName?.() ?? '')
+          if (group === 'Audio') setLiveText(summary, params.get('audio.muted')?.value ? 'Muted' : 'On')
         }
       }
     }
@@ -1040,20 +1044,20 @@ export class Inspector {
         value.dataset.group = part.title
         container.querySelector('summary > small')!.replaceWith(value)
         if (part.title === 'Vehicle') container.append(this.vehicleControl)
-        if (part.title === 'Player & Audio') container.append(this.nameControl)
+        if (part.title === 'Player') container.append(this.nameControl)
       }
       const where = `${part.title} ${part.aliases}`
       const fill = (into: HTMLElement, group: GroupNode) => {
         const handling = this.presetRow(group.name); if (handling) into.append(handling)
         for (const def of group.properties) {
-          into.append(place(def, `${where} ${group.name}`))
+          into.append(place(def, `${where} ${group.name} ${part.titles[group.name] ?? ''}`))
           if (def.id === 'hud.surfaceCoverage' && liquid.length) into.append(this.liquidFold(liquid))
         }
         const actions = this.options.groupActions?.(group.name); if (actions) into.append(actions)
       }
       if (part.flat || groups.length === 1) for (const group of groups) fill(container, group)
       else {
-        // Groups given one shown name (Vehicle looks and Vehicle paint) share a fold.
+        // Groups with the same displayed title share a fold and reset controls.
         const subs = new Map<string, HTMLDetailsElement>()
         for (const group of groups) {
           const title = part.titles[group.name] ?? group.name

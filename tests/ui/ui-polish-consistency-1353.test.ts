@@ -15,7 +15,6 @@ import {
   buildTree,
   INVERTED_SWITCH_IDS,
   limits,
-  SECTIONS,
   switchDisplayState,
   type PropertyDef,
 } from '../../src/ui/inspector/model'
@@ -142,17 +141,10 @@ describe('#1353 Audio, Music, Bots, and Game -> Me row order', () => {
     expect(limits(audioDef)).toBe('on or muted · default on · yours only')
   })
 
-  it('orders Player & Audio rows as Audio, Music, Bots play with me, Show my location to other players', () => {
-    const gameSpec = SECTIONS.find(s => s.id === 'game')!
-    const mePart = gameSpec.parts.find(p => p.title === 'Player & Audio')!
-    expect(mePart.leadIds).toEqual([
-      'audio.muted',
-      'audio.musicMuted',
-      'bots.playWithMe',
-      'net.shareLocation',
-    ])
-
+  it('keeps identity and privacy in Player and only the two mute switches in Audio', () => {
     const defs: PropertyDef[] = [
+      { id: 'me.example', label: 'Me', group: 'Me', scope: 'client', default: true },
+      { id: 'privacy.example', label: 'Privacy', group: 'Privacy', scope: 'client', default: true },
       { id: 'net.shareLocation', label: 'Show my location to other players', group: 'Share', scope: 'client', default: true },
       { id: 'bots.playWithMe', label: 'Bots play with me', group: 'Bots', scope: 'client', default: true },
       { id: 'audio.muted', label: 'Audio', group: 'Sound', scope: 'client', default: false },
@@ -160,14 +152,9 @@ describe('#1353 Audio, Music, Bots, and Game -> Me row order', () => {
     ]
     const tree = buildTree(defs)
     const gameNode = tree.find(s => s.id === 'game')!
-    const meNode = gameNode.parts.find(p => p.title === 'Player & Audio')!
-    const ids = meNode.groups.flatMap(g => g.properties.map(d => d.id))
-    expect(ids).toEqual([
-      'audio.muted',
-      'audio.musicMuted',
-      'bots.playWithMe',
-      'net.shareLocation',
-    ])
+    const ids = (title: string) => gameNode.parts.find(p => p.title === title)!.groups.flatMap(g => g.properties.map(d => d.id))
+    expect(ids('Player')).toEqual(['bots.playWithMe', 'net.shareLocation', 'me.example', 'privacy.example'])
+    expect(ids('Audio')).toEqual(['audio.muted', 'audio.musicMuted'])
   })
 })
 

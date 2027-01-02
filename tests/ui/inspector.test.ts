@@ -39,9 +39,23 @@ describe('the inspector tree', () => {
     const groups = ['Game', 'Tag', 'Tag beams', 'Zorb', 'Sun', 'Sky', 'Weather']
     const tree = buildTree(groups.map((group, i) => def(`nested.${i}`, group, 'world', 1)))
     const world = tree.find(s => s.id === 'world')!
-    expect(world.parts.map(p => [p.title, p.groups.map(g => g.name)])).toEqual([['Time and weather', ['Sun', 'Sky', 'Weather']], ['Vehicles', ['Zorb']], ['Gear', ['Tag beams']], ['Modes and rules', ['Game', 'Tag']]])
+    expect(world.parts.map(p => [p.title, p.groups.map(g => g.name)])).toEqual([['Time and weather', ['Sun', 'Sky', 'Weather']], ['Players', ['Zorb']], ['Gear', ['Tag beams']], ['Modes and rules', ['Game', 'Tag']]])
     expect(tree.flatMap(s => s.tree.flatMap(g => g.properties)).every(p => p.scope === 'world')).toBe(true)
     expect(tree.reduce((n, s) => n + s.count, 0)).toBe(groups.length)
+  })
+  it('keeps original group names and search aliases when folding World settings together', () => {
+    const moved = [
+      ['Players', 'Vehicle'], ['Players', 'Rey'], ['Characters', 'Chime'],
+      ['Characters', 'World: Animals'], ['Characters', 'Water: Whale Sharks'],
+      ['Water', 'Water: Seafloor'], ['Water', 'Water: Sky floor'],
+    ]
+    const world = buildTree(moved.map(([, group], i) => def(`moved.${i}`, group, 'world', 1))).find(s => s.id === 'world')!
+    expect(world.parts.map(p => p.title)).toEqual(['Water', 'Players', 'Characters'])
+    for (const [i, [title, group]] of moved.entries()) {
+      const part = world.parts.find(p => p.title === title)!
+      expect(part.groups.find(g => g.name === group)?.properties.map(d => d.id)).toEqual([`moved.${i}`])
+      if (title === 'Players') expect(part.aliases.split(' ')).toEqual(expect.arrayContaining(['vehicles', 'characters']))
+    }
   })
   it('states the limits of each in plain words', () => {
     expect(limits(DEFS[1])).toBe('0 to 24 · default 16.5 · shared with everyone in the room')

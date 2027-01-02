@@ -35,6 +35,7 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
   const browser = await (touch ? webkit.launch() : chromium.launch({ channel: 'chrome', headless: true }))
   try {
     const page = await browser.newPage(touch ? { ...devices['iPhone 14'] } : { viewport: { width: 1280, height: 800 } })
+    page.setDefaultNavigationTimeout(120000)
     const errors = []
     page.on('pageerror', error => errors.push(error.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
     // The lobby first: settings that shape only the lobby live in its Settings, in the Lobby scene
@@ -62,7 +63,8 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     await rail.waitFor({ state: 'visible', timeout: 30000 })
 
     // ---- 1. Every setting row has a reset, and every setting has a row. ----
-    const coverage = await page.evaluate(([notRows, lobbyRows]) => {
+    const coverage = await page.evaluate(async ([notRows, lobbyRows]) => {
+      const { canShowProjectSetting, isVehicleAvailable } = await import('/src/vehicles/available.ts')
       // Rows from the row builder (in play and in the lobby's Settings), and controls built by
       // hand that declare the setting they set with data-setting-id. Both must carry the reset.
       const rows = [...document.querySelectorAll('.wi-row[data-id]')], built = [...document.querySelectorAll('[data-setting-id]')]
@@ -70,35 +72,33 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
         ...built.filter(el => !el.querySelector('button.reset-control')).map(el => el.dataset.settingId),
         ...lobbyRows.filter(row => !row.reset).map(row => row.id)]
       const shown = new Set([...rows.map(row => row.dataset.id), ...built.map(el => el.dataset.settingId), ...lobbyRows.map(row => row.id)])
-      const missing = mira.params.all().map(p => p.def).filter(def => !def.hidden && !notRows.includes(def.id) && !shown.has(def.id))
-        // A hidden vehicle's handling is hidden with it (src/vehicles/available.ts).
-        .filter(def => !(def.group === 'Tank' && !document.querySelector('[data-group="Tank"]'))).map(def => def.id)
-      return { rows: rows.length, bare, missing }
+      // Creator-only Rey tuning and hidden vehicles follow the same rules as the Inspector.
+      const missing = mira.params.all().map(p => p.def)
+        .filter(def => !def.hidden && !notRows.includes(def.id) && canShowProjectSetting(def.id))
+        .filter(def => (def.group !== 'Tank' || isVehicleAvailable('tank')) && !shown.has(def.id)).map(def => def.id)
+      return { rows: rows.length, bare, missing, exposed: [...shown].filter(id => !canShowProjectSetting(id)) }
     }, [[...NOT_ROWS], lobbyRows])
     assert.ok(coverage.rows > 100, `the panels hold the settings (${coverage.rows} rows)`)
     assert.deepEqual(coverage.bare, [], 'every setting row has a reset')
-    assert.deepEqual(coverage.missing, [], 'every registered setting has a row')
+    assert.deepEqual(coverage.missing, [], 'every available setting has a row')
+    assert.deepEqual(coverage.exposed, [], 'public sessions hide creator controls')
 
-    // ---- 3. At the default, no reset is active. A fresh device in a fresh room is all defaults. ----
-    const live = await page.evaluate(() => [...document.querySelectorAll('.wi-row[data-id] > .reset-control.is-live')].map(b => b.closest('.wi-row').dataset.id))
-    assert.deepEqual(live, [], 'no row at its default shows an active reset')
     // Only the declared exceptions (src/ui/inspector/defaults.ts NOT_RESET) opt out, each with its reason.
     const optOut = await page.evaluate(() => [...new Set([...document.querySelectorAll('.reset-control[data-no-reset]')].map(b => b.closest('[data-id]').dataset.id))])
     assert.deepEqual(optOut.sort(), ['sky.preset', 'terrain.look', 'world.nameSeed', 'world.seed'], 'only the declared exceptions have no reset')
-    assert.equal(await page.locator('.wi-row[data-id] > .reset-control:not(.is-live)').first().evaluate(b => b.inert && b.tabIndex === -1), true, 'an inactive reset is inert')
+    const focusable = await rail.locator('.wi-row[data-id] > .reset-control:not(.is-live)').evaluateAll(buttons =>
+      buttons.filter(b => !b.inert || b.tabIndex !== -1).map(b => b.closest('.wi-row').dataset.id))
+    assert.deepEqual(focusable, [], 'inactive resets are inert before the first edit')
 
     // ---- 2. Every row's reset restores its true default. Each setting is moved and reset in
     // one task, so no frame ever draws the moved value. ----
     // Open Settings while walking fine-tune rows so PerformancePanel.renderQualityDom() runs
     // inspector.refreshResets() immediately, and bypass the async shader-warm veil during the
     // single-task walk so no frame draws a moved post setting or stalls headless SwiftShader.
-    const openedPerf = await page.evaluate(() => {
-      const card = document.querySelector('aside.world-inspector .wi-card[data-section="performance"]')
-      if (!card || card.classList.contains('is-open')) return false
-      card.querySelector(':scope > .wi-head')?.click()
-      return true
-    })
+    await page.evaluate(() => mira.shell.showCard('performance'))
+    await rail.locator('.wi-card[data-section="performance"] > .wi-body').waitFor({ state: 'visible' })
     const failures = await page.evaluate(async () => {
+      const { defaultOf, differs } = await import('/src/ui/inspector/defaults.ts')
       const bad = []
       // Marks this page, so a reload that one setting causes is caught and named below.
       window.resetWalk = true
@@ -107,11 +107,31 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
       // terrain.clipmap rebuilds the inspector cards (PerformancePanel.regroup), detaching
       // nodes captured in an earlier static NodeList.
       const findRow = id => document.querySelector(`aside.world-inspector .wi-row[data-id="${CSS.escape(id)}"]`)
-      const ids = [...new Set([...document.querySelectorAll('aside.world-inspector .wi-row[data-id]')].map(r => r.dataset.id))]
-      const quality = mira.game?.quality
+      const rows = document.querySelectorAll('aside.world-inspector .wi-row[data-id]')
+      const ids = new Set([...rows].map(r => r.dataset.id))
+      const quality = mira.game.quality
+      // A fresh session can adjust the planet clock for longitude or switch to lighter
+      // audio under load. Check each initial reset against its target in the same task.
+      const state = quality.getQualityState()
+      for (const row of rows) {
+        const id = row.dataset.id, button = row.querySelector(':scope > .reset-control')
+        if (button.dataset.noReset) continue
+        const p = mira.params.get(id)
+        const changed = row.classList.contains('is-fine') && id in state.preset
+          ? id in state.overrides : differs(p.value, defaultOf(p.def))
+        if (button.classList.contains('is-live') !== changed) bad.push(`${id}: wrong initial reset state`)
+        if (changed && !button.disabled) {
+          button.click()
+          if (!row.classList.contains('is-fine') && differs(p.value, defaultOf(p.def))) bad.push(`${id}: initial reset missed its default`)
+        }
+      }
+      await tick()
+      for (const button of document.querySelectorAll('aside.world-inspector .wi-row > .reset-control.is-live:not(:disabled)')) {
+        bad.push(`${button.closest('.wi-row').dataset.id}: still active after initial reset`)
+      }
       const prevPreparePost = quality?.preparePostChange
       if (quality && prevPreparePost) quality.preparePostChange = (_label, apply) => apply()
-      // Avoid saturating the room server's per-second JSON flood budget while walking ~600 rows
+      // Avoid saturating the room server's per-second JSON flood budget while walking the rows
       // in one task (a dropped reset message otherwise bounces its moved value back on reconnect).
       const net = window.miraNet
       const prevSend = typeof net?.send === 'function' ? net.send : null
@@ -150,15 +170,10 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
         if (net && prevSend) net.send = prevSend
         if (quality && prevPreparePost) quality.preparePostChange = prevPreparePost
       }
+      // The single task can outlast the idle timer. Keep the Inspector open for the remaining clicks.
+      mira.params.set('daydream.seconds', 0, 'local')
       return bad
     })
-    if (openedPerf) {
-      await page.evaluate(() => {
-        const card = document.querySelector('aside.world-inspector .wi-card[data-section="performance"]')
-        if (card?.classList.contains('is-open')) card.querySelector(':scope > .wi-head')?.click()
-      })
-      await page.waitForFunction(() => !document.querySelector('aside.world-inspector .wi-card[data-section="performance"]')?.classList.contains('is-open'), null, { timeout: 10000 })
-    }
     assert.deepEqual(failures, [], 'every reset restores its true default')
     await page.waitForTimeout(3000)
     const walked = await page.evaluate(() => ({ same: window.resetWalk === true, last: sessionStorage.getItem('resetWalk') })).catch(error => ({ same: false, last: String(error) }))
@@ -166,10 +181,11 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
 
     // ---- 6. A row does not move when its reset appears. ----
     const row = page.locator('aside.world-inspector .wi-row[data-id="paint.gloss"]')
-    // Paint and looks sits inside World > Vehicles (the sidebar consolidation): open the card if it
+    // Paint and looks sits inside World > Players (the sidebar consolidation): open the card if it
     // is closed, then every section round the row.
-    await row.evaluate(r => { const card = r.closest('.wi-card'); if (!card.classList.contains('is-open')) card.querySelector('.wi-head').click(); for (let d = r.closest('details'); d; d = d.parentElement.closest('details')) d.open = true })
-    await page.waitForFunction(() => document.querySelector('aside.world-inspector .wi-card[data-section="world"]')?.classList.contains('is-open'), null, { timeout: 10000 })
+    await page.evaluate(() => mira.shell.showCard('world'))
+    await rail.locator('.wi-card[data-section="world"] > .wi-body').waitFor({ state: 'visible' })
+    await row.evaluate(r => { for (let d = r.closest('details'); d; d = d.parentElement.closest('details')) d.open = true })
     await page.waitForTimeout(600)
     await row.evaluate(r => r.scrollIntoView({ block: 'center' }))
     // Let content-visibility: auto settle its first laid-out height after scrolling into view.
@@ -212,7 +228,7 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     assert.equal(await page.evaluate(() => mira.params.get('paint.gloss').value), 0.42)
 
     // ---- 5. "Reset M changes" restores its own section and nothing else. Vehicle paint shares
-    //      World > Vehicles > "Paint and looks" with Vehicle looks (the sidebar consolidation). ----
+    //      World > Players > "Paint and looks" with Vehicle looks (the sidebar consolidation). ----
     const fold = page.locator('details.wi-group[data-group="Paint and looks"]')
     await page.evaluate(() => { mira.params.set('paint.flakes', 1.2, 'local'); mira.params.set('paint.seams', 0.8, 'local'); mira.params.set('hud.mapNorthUp', true, 'local') })
     await page.waitForTimeout(100)

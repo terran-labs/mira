@@ -45,6 +45,24 @@ describe('the in-play sidebar cards', () => {
     expect(tree.flatMap(s => s.tree.flatMap(g => g.properties)).length).toBe(placed.length)
   })
 
+  it('gives every registered World group a declared home instead of a stray top-level fold', async () => {
+    await registerAll()
+    const defs = params.all().map(p => p.def as PropertyDef).filter(def => !def.hidden)
+    const world = buildTree(defs).find(s => s.id === 'world')!
+    const spec = SECTIONS.find(s => s.id === 'world')!
+    const headings = spec.parts.map(p => p.title)
+    expect(world.parts.filter(p => !headings.includes(p.title)).map(p => p.title)).toEqual([])
+    const part = (title: string) => world.parts.find(p => p.title === title)!
+    const groups = (title: string) => part(title).groups.map(g => g.name)
+    expect(groups('Players')).toEqual(expect.arrayContaining(['Rey', 'Vehicle', 'Buggy', 'Jet', 'Hovercraft', 'Cyber', 'Omega']))
+    expect(spec.parts.find(p => p.title === 'Players')!.groups).toContain('Tank')
+    expect(groups('Players').includes('Tank')).toBe(isVehicleAvailable('tank'))
+    expect(groups('Characters')).toEqual(expect.arrayContaining(['Chime', 'World: Animals', 'Water: Whale sharks', 'Mars: Murmur', 'Caves']))
+    expect(part('Characters').titles['World: Animals']).toBe('Animals')
+    expect(part('Characters').titles['Water: Whale sharks']).toBe('Animals')
+    expect(groups('Water')).toEqual(expect.arrayContaining(['Water', 'Liquid', 'Water: Sky floor']))
+  })
+
   it('puts a lobby-only setting nowhere in play, tagged or not', () => {
     // Bug: a new lobby control tagged with lobbyGroup, or named lobby.*, appears in a world's card.
     const def = (id: string, extra: Partial<PropertyDef> = {}): PropertyDef => ({ id, label: id, group: 'Graphics', scope: 'client', default: 1, ...extra })
@@ -55,7 +73,7 @@ describe('the in-play sidebar cards', () => {
   it('shows vehicle and name controls even without registered settings', () => {
     const game = buildTree([])[0]
     expect(game.id).toBe('game')
-    expect(game.parts.map(p => p.title)).toEqual(['Vehicle', 'Player & Audio'])
+    expect(game.parts.map(p => p.title)).toEqual(['Vehicle', 'Player'])
   })
 
   it('reads an old saved layout without error', () => {

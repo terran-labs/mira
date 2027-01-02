@@ -103,18 +103,32 @@ export const SECTIONS: readonly SectionSpec[] = [
   card({ id: 'game', title: 'Game', blurb: '', scope: 'world', aliases: 'me', parts: [
     { title: 'Vehicle', open: true, flat: true },
     { title: 'Mode', ids: ['game.mode', 'race.auto'], open: true, flat: true },
-    { title: 'Player & Audio', groups: ['Me', 'Privacy'], leadIds: ['audio.muted', 'audio.musicMuted', 'bots.playWithMe', 'net.shareLocation'], open: true, flat: true },
+    { title: 'Player', groups: ['Me', 'Privacy'], leadIds: ['bots.playWithMe', 'net.shareLocation'], open: true, flat: true },
+    { title: 'Audio', leadIds: ['audio.muted', 'audio.musicMuted'], open: true, flat: true },
   ] }),
   card({ id: 'world', title: 'World', blurb: 'The world and everything in it. Most of it is shared with the room.', scope: 'world', aliases: 'vehicles game', parts: [
     { title: 'This world', leadIds: ['sun.timeOfDay', 'world.gravity', 'world.atmosphere'], groups: ['World'], open: true, flat: true },
     { title: 'Time and weather', groups: ['Sun', 'Sky', 'Weather'] },
-    { title: 'Water', groups: ['Water', 'Liquid'], titles: { Water: 'Water and floating', Liquid: 'Wings in water' } },
-    { title: 'Terrain', groups: ['Terrain', 'Lava'] },
-    { title: 'Vehicles', groups: ['Buggy', 'Jet', 'Hovercraft', 'Tank', 'Cyber', 'Omega', 'Launch mode', 'Zorb', 'Wheels', 'Canopy', 'Surfaces', 'Vehicle looks', 'Vehicle paint'], aliases: 'vehicles handling paint looks', titles: { 'Vehicle looks': 'Paint and looks', 'Vehicle paint': 'Paint and looks' } },
+    {
+      title: 'Water', groups: ['Water', 'Liquid', 'Water: Sky floor', 'Water: Seafloor'],
+      titles: { Water: 'Water and floating', Liquid: 'Wings in water', 'Water: Sky floor': 'Seafloor', 'Water: Seafloor': 'Seafloor' },
+    },
+    { title: 'Terrain', groups: ['Terrain', 'Lava', 'Arrival'] },
+    {
+      title: 'Players', aliases: 'vehicles characters handling paint looks',
+      groups: ['Buggy', 'Jet', 'Hovercraft', 'Tank', 'Cyber', 'Omega', 'Rey', 'Vehicle', 'Launch mode', 'Zorb', 'Wheels', 'Canopy', 'Surfaces', 'Vehicle looks', 'Vehicle paint'],
+      titles: { Vehicle: 'Shared handling', 'Vehicle looks': 'Paint and looks', 'Vehicle paint': 'Paint and looks' },
+    },
+    {
+      title: 'Characters', aliases: 'NPCs wildlife fauna',
+      groups: ['Chime', 'World: Animals', 'Water: Whale sharks', 'Water: Whale Sharks', 'Mars: Murmur', 'Caves'],
+      titles: { 'World: Animals': 'Animals', 'Water: Whale sharks': 'Animals', 'Water: Whale Sharks': 'Animals', 'Mars: Murmur': 'Murmur', Caves: 'Glow worms' },
+    },
     { title: 'Gear', groups: ['Tag beams', 'Plasma Tag', 'Gear: Yoink', 'Gear: Chaser', 'Gear: Grapple', 'Gear: Plasma Thunder', 'Gear: Impact push', 'Gear effects'], aliases: 'game', titles: { 'Gear: Yoink': 'Yoink', 'Gear: Chaser': 'Chaser', 'Gear: Grapple': 'Grapple', 'Gear: Plasma Thunder': 'Plasma Thunder', 'Gear: Impact push': 'Impact push', 'Gear effects': 'Effects' } },
     { title: 'Bots', groups: ['Bots'], aliases: 'game' },
     { title: 'Minimap', groups: ['Map'], aliases: 'map radar landmarks bases', flat: true },
-    { title: 'Modes and rules', groups: ['Game', 'Tag'], aliases: 'game', titles: { Game: 'Hill and room' } },
+    // Only room permissions belong here. Personal Build controls stay in Settings.
+    { title: 'Modes and rules', groups: ['Game', 'Tag'], ids: ['build.everyone', 'build.guestShare', 'build.guestBrush', 'build.clearance'], aliases: 'game', titles: { Game: 'Hill and room' } },
   ] }),
   // Below PerformancePanel's level, Auto and fine rows, above its Diagnostics.
   card({ id: 'performance', title: SETTINGS_TITLE, blurb: '', scope: 'client', aliases: 'performance rendering me', parts: [
@@ -242,7 +256,7 @@ export function buildTree(defs: readonly PropertyDef[]): SectionNode[] {
       })
     }
     // Vehicle and name controls are built outside the registry.
-    section.parts = section.parts.filter(part => part.count > 0 || section.id === 'game' && (part.title === 'Vehicle' || part.title === 'Player & Audio'))
+    section.parts = section.parts.filter(part => part.count > 0 || section.id === 'game' && (part.title === 'Vehicle' || part.title === 'Player'))
     const tree: GroupNode[] = []
     for (let pi = 0; pi < section.parts.length; pi++) {
       const groups = section.parts[pi].groups
