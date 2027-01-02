@@ -109,13 +109,16 @@ export function fascia(
     ]),
     0
   )
-  ribbon(kit, dark, face, h => [
+  // Recess the housing inside the folded wing and the lens inside its
+  // housing. Coincident end caps flicker when seen along the flank.
+  const insetEnds = (depth: number) => face.map(x => Math.abs(x) === 1 ? x * (1 - depth) : x)
+  ribbon(kit, dark, insetEnds(0.002), h => [
     [0.008, h - 0.006],
     [0.012, h - 0.065],
     [0.051, h - 0.064],
     [0.053, h - 0.007],
   ])
-  ribbon(lights, head, face, (h, x) => [
+  ribbon(lights, head, insetEnds(0.006), (h, x) => [
     [0.004, h - 0.01],
     [0.007, h - 0.042 - 0.009 * Math.abs(x)],
     [0.017, h - 0.042 - 0.009 * Math.abs(x)],
