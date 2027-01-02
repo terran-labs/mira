@@ -167,7 +167,8 @@ describe('Tropic fauna.update CPU optimizations (#954)', () => {
       forEachWildlife((x, _y, z, _r, _b, id) => {
         if (id === 'spinner-dolphins') reported.push({ x, z })
       })
-      expect(reported.length).toBe(plan.dolphins.members.length)
+      // The seventh lives in its bay by the beach.
+      expect(reported.length).toBe(plan.dolphins.members.length - (plan.bay ? 1 : 0))
       const liveDolphin = sea.whereabouts('spinner-dolphins', clock)!
       expect(reported.some(r => wrapDistance(r.x, r.z, liveDolphin.x, liveDolphin.z, data.size) < 1)).toBe(true)
 

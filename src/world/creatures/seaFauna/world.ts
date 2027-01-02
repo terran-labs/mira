@@ -21,11 +21,15 @@ import { WAVE_MAX_AMPLITUDE } from '../../../../shared/water/waves'
 import { structuralOccupancy } from '../../terrain/sceneryOccupancy'
 import { reefCatalog } from '../../terrain/sceneryCatalog'
 import { HeightSampler } from '../../terrain/sampler'
+import { forestOccupancy } from '../../terrain/forest'
 import { materializationPointOf } from '../../terrain/spawn'
 import { worldSeabedSitesSteps } from '../../terrain/SeabedLife'
 import { builtOn, unbuilt } from '../../terrain/madeGround'
 import type { Way } from '../ways'
 import { seaBedOf } from './bed'
+import { builtHeight } from '../builtHeight'
+import { dolphinBaySteps, type DolphinBay, type Open } from './dolphinBay'
+import { DOLPHIN_COMPANY } from './dolphinCompany'
 import { emptyPod, planPodSteps, planDwellersSteps, type PodOptions, type PodPlan, type DwellerOptions, type DwellerPlan, type SwimSea } from '../swim/plan'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 
@@ -41,6 +45,9 @@ export const DOLPHIN_POD: PodOptions = {
   stream: 1, members: 7, minDepth: 6, cruise: 4.2, mill: 1.2, stops: 4,
   breathEvery: 24, breathFor: 2.4, cruiseDepth: 2.4, leaps: 1.5, spyHops: 0.5,
 }
+
+/** The one of the pod that lives by the beach and goes along with Rey (#2050). At sea the pod shows the other six. */
+export const BAY_DOLPHIN = DOLPHIN_POD.members - 1
 
 /** How many turtles a lagoon holds. Each is a pod of one on its own round. */
 export const TURTLES = 4
@@ -104,7 +111,11 @@ export interface TropicSeaPlan {
   corals: DenCoral[][]
   eels: DwellerPlan
   puffers: DwellerPlan
+  /** Seven places. Where there is a bay the last of them stays empty: that one lives by the beach. */
   dolphins: PodPlan
+  bay?: DolphinBay
+  /** Water a travelling dolphin may use: deep enough, and clear of trunks and all that was built with the world. */
+  swims?: Open
   turtles: PodPlan[]
   whaleSharks?: WhaleSharkPlan
   /** Every place a home or an outing on the bed asked for room among the player's pieces: one that stands on none of them changes nothing here. */
@@ -289,8 +300,15 @@ export function* planTropicSeaSteps(data: TerrainData, s: WhaleSharkSea): Genera
   const eels = yield* homes(EEL_FIELDS, 3.6, .25)
   const dolphins = yield* planPodSteps(sea, DOLPHIN_POD)
   const turtles = yield* turtleRounds(sea, floor)
+  let bay: DolphinBay | undefined, swims: Open | undefined
+  if (live) {
+    const builtAt = builtHeight(data, 4), woods = forestOccupancy(data)
+    swims = (x, z) => sea.oceanDepthAt(x, z) >= DOLPHIN_COMPANY.least && builtAt(x, z) === -Infinity && !woods.overlaps(x, z, 1.5)
+    bay = yield* dolphinBaySteps(sea, materializationPointOf(sampler), swims, dolphins.members[BAY_DOLPHIN], roomFor)
+    if (!bay) console.warn('[cast] tropic-sea: no bay for the friendly dolphin in this sea, so all seven swim with the pod')
+  }
   const whaleSharks = live ? yield* planWorldWhaleSharkSteps(data, s, whaleSharkOptions()) : emptyWhaleSharkPlan({ seed: data.seed, size: data.size, sea: s.sea })
-  return { sea, bed: floor.bed, octopuses, corals, eels, puffers, dolphins, turtles, whaleSharks, asked }
+  return { sea, bed: floor.bed, octopuses, corals, eels, puffers, dolphins, bay, swims, turtles, whaleSharks, asked }
 }
 
 /** A beach search can need the routes on the original bed, or on a

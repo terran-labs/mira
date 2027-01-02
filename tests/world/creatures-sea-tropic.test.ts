@@ -31,7 +31,7 @@ import { activeSeaFamily, fromEye2, levelAt, nearX, nearZ, newShielded } from '.
 import { placeRoot } from '../../src/world/creatures/seaFauna/rigs'
 import { strokePhase, swimArm, swimBody, swimSpine, swimWave } from '../../src/world/creatures/seaFauna/swimBody'
 import { activeTropicWhales } from '../../src/world/creatures/seaFauna/activeWhales'
-import { DOLPHIN_POD, planTropicSea, TURTLES } from '../../src/world/creatures/seaFauna/world'
+import { BAY_DOLPHIN, DOLPHIN_POD, planTropicSea, TURTLES } from '../../src/world/creatures/seaFauna/world'
 import { forEachWildlifeMark, wildlifeMarkSourceCount } from '../../src/world/wildlifeMarks'
 import { lagoon } from '../../src/world/creatures/seaFauna/lagoon'
 import { reef } from '../../src/world/creatures/seaFauna/reef'
@@ -135,7 +135,8 @@ describe('travelling swimmers', () => {
     const { family, scene, camera } = mount(373048, [lagoon])
     try {
       const { dolphins, sea } = family.plan()
-      const passes = dolphins.events.filter(e => e.kind === 'pass')
+      // The one by the beach takes no part.
+      const passes = dolphins.events.filter(e => e.kind === 'pass' && e.member !== BAY_DOLPHIN && e.turns !== BAY_DOLPHIN)
       expect(passes.length).toBeGreaterThan(0)
       let room = 0
       setDayClock(() => room)
@@ -193,7 +194,7 @@ describe('travelling swimmers', () => {
     const reported = () => {
       const positions: number[][] = []
       forEachWildlife((x, y, z, _r, _margin, name) => {
-        if (name === 'spinner-dolphins' || name === 'green-turtles') positions.push([x, y, z])
+        if (name === 'spinner-dolphins' || name === 'bay-dolphin' || name === 'green-turtles') positions.push([x, y, z])
       })
       return positions
     }

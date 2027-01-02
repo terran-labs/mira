@@ -2,7 +2,7 @@
 import * as THREE from 'three/webgpu'
 import { faunaRange } from '../../../../shared/faunaParams'
 import { wrapCoord } from '../../../../shared/wrap'
-import type { SliceStep } from '../../../core/sliced'
+import { runSliced, type SliceStep } from '../../../core/sliced'
 import { seaSettled } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
 import { bodySplash } from '../../water/splash'
@@ -10,12 +10,16 @@ import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMar
 import { BOW_RIDE, VISIT, BowRide, Facing, Visit, lookBearing } from '../swim/behave'
 import { newSwimPose, podCentreAt, podPassAt, podPose, type SwimPose } from '../swim/pose'
 import { Sculpt, color, mix } from '../worldFauna/sculpt'
+import type { WorldPerson } from '../../people'
+import { activeCompany, showCompany } from '../iceFauna/activeCompany'
 import { memberOf } from '../meet'
 import { fromEye2, levelAt, nearX, nearZ, newShielded, type SeaCast, type SeaFrame, type SeaStage, type Shielded } from './family'
+import { BayChart } from './dolphinBay'
+import { DOLPHIN_COMPANY, DolphinCompany, type DolphinWater } from './dolphinCompany'
 import { dolphinJoints, dolphinSkinSteps, type DolphinJoints } from './models/dolphin'
 import { turtleDetail, turtleJoints, turtleSkinSteps, type TurtleJoints } from './models/turtle'
 import { STRAND_HOLD, poseDolphin, poseTurtle } from './rigs'
-import { DOLPHIN_POD, TURTLES, type TropicSeaPlan } from './world'
+import { BAY_DOLPHIN, DOLPHIN_POD, TURTLES, type TropicSeaPlan } from './world'
 
 /** Distances (metres, before fauna.range) a dolphin is drawn near, middle, and at all (#1738: >= 25 m). */
 export const DOLPHIN_NEAR = 28
@@ -122,6 +126,27 @@ export function* lagoon(stage: SeaStage, initial: TropicSeaPlan): Generator<Slic
   const centre = { x: 0, z: 0 }
   let dolphinsActive = false
   let dolphinsPosedAt = NaN
+  // The one by the beach, and whoever it travels with (#2050). Its chart of the bay is drawn in the first frames of play.
+  const company = new DolphinCompany(), friend = dolphins[BAY_DOLPHIN]
+  let water: DolphinWater | undefined, charted: DolphinWater | undefined, charting: TropicSeaPlan | undefined, friendPosedAt = NaN
+  const chart = (p: TropicSeaPlan) => {
+    if (charting === p) return
+    charting = p; charted = undefined
+    const { bay, swims, sea } = p
+    if (!bay || !swims) return
+    void runSliced(function* () {
+      const steps = BayChart.steps(bay, sea.size, swims)
+      for (let step = steps.next(); charting === p; step = steps.next()) {
+        if (step.done) { charted = { sea, chart: step.value, round: bay.round }; return }
+        yield step.value
+      }
+    }(), 2)
+  }
+  /** Its round in the bay, while it has one. In company it comes home to the one it left. */
+  const friendRound = () => water?.round ?? plan.bay?.round
+  const friendPose = (t: number, out: SwimPose) => company.sample(t, out) ? out : podPose(friendRound()!, plan.sea, 0, t, out)
+  /** How many of the pod swim at sea, and whether this one does. */
+  const atSea = (m: number) => m !== BAY_DOLPHIN || !friendRound()
   const radiusOf = (p: TropicSeaPlan['dolphins']) => {
     let r = 16
     for (const m of p.members) {
@@ -141,8 +166,44 @@ export function* lagoon(stage: SeaStage, initial: TropicSeaPlan): Generator<Slic
     for (const t of turtles) { t.root.visible = false; t.posedAt = NaN }
     strand.visible = false
     dolphinsActive = false
-    dolphinsPosedAt = NaN
+    dolphinsPosedAt = friendPosedAt = NaN
+    company.inviting = false
     shown = NaN
+  }
+
+  // It gives way to people by itself, so its field never pushes anybody who swims. Hulls it turns aside as any of the pod does.
+  const hulls: WorldPerson[] = [], aside: SeaFrame = { t: 0, dt: 0, now: 0, view: { x: 0, y: 0, z: 0, size: 1, reach: 1 }, vehicles: hulls, people: [], bodies: [] }
+  const looked = { x: 0, z: 0 }
+  function updateFriend(frame: SeaFrame) {
+    chart(plan)
+    // One that is under way comes home first, unless the tide itself has changed.
+    if (water && water.sea !== plan.sea && (!company.away || water.sea.sea !== plan.sea.sea)) water = undefined
+    if (!water && charted) water = charted
+    const d = friend, round = friendRound()
+    if (water && frame.dt > 0) company.update(water, shown, frame.dt, frame.vehicles[0], clear)
+    else if (!water) company.inviting = false
+    const home = round?.stops[0]
+    if (!round || !home || !company.away && (nearX(frame, home.x) - frame.view.x) ** 2 + (nearZ(frame, home.z) - frame.view.z) ** 2 > (DOLPHIN_FAR * frame.view.reach + 20) ** 2) {
+      friendPosedAt = NaN
+      if (d.root.visible) { d.root.visible = false; fields.release(d) }
+      return
+    }
+    const pose = friendPose(shown, d.pose), { size, reach } = frame.view
+    friendPosedAt = shown
+    d.x = nearX(frame, pose.x); d.z = nearZ(frame, pose.z)
+    d.root.position.set(d.x, pose.y, d.z); d.root.rotation.y = pose.yaw
+    const d2 = fromEye2(frame, d.x, pose.y, d.z)
+    d.root.visible = d2 < (DOLPHIN_FAR * reach) ** 2
+    if (!d.root.visible) { fields.release(d); return }
+    hulls.length = 0
+    for (const v of frame.vehicles) if (!v.onFoot) hulls.push(v)
+    aside.t = frame.t; aside.dt = frame.dt; aside.now = frame.now; aside.view = frame.view
+    fields.sync(d, DOLPHIN_FIELD, d.x, pose.y, d.z, pose.yaw, aside, mobile || d2 > 55 * 55)
+    d.root.userData.level = levelAt(frame, d2, DOLPHIN_NEAR, DOLPHIN_MID)
+    d.d2 = d2
+    const glance = .3 * company.gaze(shown, looked)
+    if (glance) visitor.set(d.x + wrapCoord(looked.x - d.x, size), plan.sea.sea - .3, d.z + wrapCoord(looked.z - d.z, size))
+    poseDolphin(d.root, d.joints, pose, round.members[0], shown, d.x, d.z, { carry: 0, glance, visitor: glance ? visitor : undefined })
   }
 
   function update(frame: SeaFrame, current: TropicSeaPlan) {
@@ -159,6 +220,7 @@ export function* lagoon(stage: SeaStage, initial: TropicSeaPlan): Generator<Slic
     const { reach, size } = eye
     const { sea } = plan
     shown = frame.t
+    updateFriend(frame)
 
     const pod = plan.dolphins
     if (pod.members.length) {
@@ -186,7 +248,8 @@ export function* lagoon(stage: SeaStage, initial: TropicSeaPlan): Generator<Slic
       if (!podLive) {
         dolphinsPosedAt = NaN
         if (dolphinsActive) {
-          for (const d of dolphins) {
+          for (const [m, d] of dolphins.entries()) {
+            if (!atSea(m)) continue
             d.root.visible = false
             d.above = NaN
             d.leaping = d.near = false
@@ -207,12 +270,14 @@ export function* lagoon(stage: SeaStage, initial: TropicSeaPlan): Generator<Slic
         if (dt > 0 && visit.guest >= 0) {
           for (const p of people) if (p.id === visit.guest) guest.set(p.x, p.y, p.z)
         }
-        const pass = podPassAt(pod, shown)
+        // The one by the beach takes no part in the game with the seaweed.
+        const passed = podPassAt(pod, shown), pass = passed && atSea(passed.from) && atSea(passed.to) ? passed : null
         // Curl the flipper as the strand comes into reach and open it as
         // the strand slips away. Both holders share the transfer in between.
         const grip = pass ? smoothStep(pass.u / 0.12) * smoothStep((1 - pass.u) / 0.12) : 0
         const transfer = pass ? smoothStep((pass.u - 0.4) / 0.2) : 0
         for (let m = 0; m < dolphins.length; m++) {
+          if (!atSea(m)) continue
           const d = dolphins[m], member = pod.members[m]
           if (!member) { d.root.visible = false; fields.release(d); continue }
           const pose = m === 0 ? first : podPose(pod, sea, m, shown, d.pose)
@@ -295,7 +360,7 @@ export function* lagoon(stage: SeaStage, initial: TropicSeaPlan): Generator<Slic
         }
       }
     } else if (dolphinsActive) {
-      for (const d of dolphins) { d.root.visible = false; fields.release(d) }
+      for (const [m, d] of dolphins.entries()) if (atSea(m)) { d.root.visible = false; fields.release(d) }
       strand.visible = false
       dolphinsActive = false
       dolphinsPosedAt = NaN
@@ -358,25 +423,39 @@ export function* lagoon(stage: SeaStage, initial: TropicSeaPlan): Generator<Slic
     const at = Number.isFinite(shown) ? shown : dayNow()
     return podPose(turtle ? plan.turtles[i] : plan.dolphins, plan.sea, turtle ? 0 : i, at, asked)
   }
+  const friendNow = () => Number.isFinite(shown) && friendPosedAt === shown ? friend.pose : friendPose(Number.isFinite(shown) ? shown : dayNow(), asked)
   const mark: WildlifeMark = { x: 0, z: 0, heading: 0, kind: 'dolphin', groupId: 0x863 }
   const unmark = registerWildlifeMarkSource(emit => {
     if (!(faunaRange.value > 0) || !seaSettled()) return
+    mark.groupId = 0x863
     for (let i = 0; i < plan.dolphins.members.length; i++) {
+      if (!atSea(i)) continue
       const p = location(i, false)
       mark.x = p.x; mark.z = p.z; mark.heading = p.yaw
       emit(mark)
     }
+    if (!friendRound()) return
+    const p = friendNow()
+    mark.x = p.x; mark.z = p.z; mark.heading = p.yaw; mark.groupId = 0x2050
+    emit(mark)
   })
+  showCompany(company)
   return {
-    update, hide, dispose: unmark,
-    coatSight: kind => kind === 'spinner-dolphins' ? DOLPHIN_FAR : kind === 'green-turtles' ? TURTLE_FAR : 0,
+    update, hide,
+    dispose() { unmark(); charting = undefined; if (activeCompany === company) showCompany() },
+    coatSight: kind => kind === 'spinner-dolphins' || kind === 'bay-dolphin' ? DOLPHIN_FAR : kind === 'green-turtles' ? TURTLE_FAR : 0,
     visit(report) {
       if (!seaSettled()) return
       const { size } = data
       for (let i = 0; i < plan.dolphins.members.length; i++) {
+        if (!atSea(i)) continue
         const p = location(i, false)
         report(wrapCoord(p.x, size), p.y, wrapCoord(p.z, size), DOLPHIN_LENGTH / 2, 4,
-          'spinner-dolphins', 'a spinner dolphin', true, BOW_RIDE.notice)
+          'spinner-dolphins', 'spinner dolphins', true, BOW_RIDE.notice)
+      }
+      if (friendRound()) {
+        const p = friendNow()
+        report(wrapCoord(p.x, size), p.y, wrapCoord(p.z, size), DOLPHIN_LENGTH / 2, 4, 'bay-dolphin', 'a spinner dolphin', true, DOLPHIN_COMPANY.near)
       }
       for (let i = 0; i < plan.turtles.length; i++) {
         const p = location(i, true)
@@ -385,11 +464,16 @@ export function* lagoon(stage: SeaStage, initial: TropicSeaPlan): Generator<Slic
       }
     },
     whereabouts(animal, t, current) {
+      if (animal === 'bay-dolphin') {
+        if (!current.bay || !Number.isFinite(t)) return
+        const { x, y, z, hx, hz } = friendPose(t, asked)
+        return { x: wrapCoord(x, data.size), y, z: wrapCoord(z, data.size), hx, hz }
+      }
       const one = memberOf(animal, 'dolphin'), other = memberOf(animal, 'turtle')
       if (one !== undefined || other !== undefined) {
         // The links' own names: any of the pod, or any of the turtles, each with its whole round to itself.
         const round = one !== undefined ? current.dolphins : current.turtles[other!], member = round?.members[one ?? 0]
-        if (!member || !Number.isFinite(t)) return
+        if (!member || one === BAY_DOLPHIN && current.bay || !Number.isFinite(t)) return
         const place = (m: number) => {
           const { x, y, z, hx, hz } = podPose(round, current.sea, m, t, asked)
           return { x: wrapCoord(x, data.size), y, z: wrapCoord(z, data.size), hx, hz }
@@ -398,7 +482,7 @@ export function* lagoon(stage: SeaStage, initial: TropicSeaPlan): Generator<Slic
         const stop = round.stops[0] ?? { x: round.path.xz[0], z: round.path.xz[1] }
         return {
           ...at, y: at.y - tall / 2, tall, long: (one !== undefined ? DOLPHIN_LENGTH : TURTLE_HALF * 2) * member.scale,
-          ...(one !== undefined ? { herd: round.members.map((_, m) => m).filter(m => m !== one).map(place) } : {}),
+          ...(one !== undefined ? { herd: round.members.map((_, m) => m).filter(m => m !== one && !(m === BAY_DOLPHIN && current.bay)).map(place) } : {}),
           film: { back: aspect => aspect < 1 ? lens.phone : lens.wide, sides: [1.1, -1.1, .8, -.8, 1.5, -1.5], up: other !== undefined ? .7 : .15, shore: { x: wrapCoord(stop.x, data.size), z: wrapCoord(stop.z, data.size) } },
           about: () => ({ home: at.x, hour: 12, way: [] }),
         }
