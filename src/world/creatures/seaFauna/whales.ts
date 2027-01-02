@@ -1,3 +1,5 @@
+import { flashSwitches } from '../../../core/flashSwitches'
+import { meetAnimal } from '../../meetLinks'
 import { FarGroup } from '../../../core/farGroup'
 import { buildResident, nearArrival } from '../residentBuild'
 import * as THREE from 'three/webgpu'
@@ -7,8 +9,8 @@ import { nearestImage, wrapCoord, wrapDistance } from '../../../../shared/wrap'
 import type { Game } from '../../../core/Game'
 import { drain, LateJob, orTakenBack, type SliceStep } from '../../../core/sliced'
 import { markStaticCurveTree } from '../../curve'
-import type { WorldPerson } from '../../people'
-import { seaSettled } from '../../seaLevel'
+import { worldVehicles, type WorldPerson } from '../../people'
+import { GLIDE_SECONDS, seaSettled } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
 import type { TerrainData } from '../../terrain/generate'
 import { subSeed } from '../../terrain/noise'
@@ -150,23 +152,47 @@ export class GreatWhales {
     return [0, 1, 2].map(level => this.skins.reduce((sum, a) => sum + a.batch.triangles[level], 0))
   }
 
+  private forgetWatch() {
+    this.sky = new WhaleSky()
+    this.marked = undefined
+    for (const a of this.family) {
+      a.watch = new WhaleWatch(a.watch.index)
+      a.visitor = new WhaleVisitor(a.watch.index)
+      a.previousHeight = NaN
+      a.lastWash = a.voice.seconds = -Infinity
+      a.posedAt = NaN
+    }
+  }
+
+  /** Normally warmCpuDuringBatch has finished. On a slow entry allow one
+   * sea glide and a little room to finish the last few sculpting steps.
+   * A stopped clock or a second change of sea cannot hold the cover open. */
+  async prepareVisit() {
+    const until = performance.now() + GLIDE_SECONDS * 1000 + 250
+    while (activeTropicWhales() === this && performance.now() < until) {
+      const start = performance.now()
+      while (!this.bodies.done && performance.now() - start < 4) this.bodies.advanceOnce()
+      if (this.bodies.done && seaSettled()) return
+      await new Promise<void>(resolve => setTimeout(resolve, this.bodies.done ? 16 : 0))
+    }
+  }
+
+  /** A warm draw can precede the link's change of hour at the very same
+   * room tick. Start as a fresh observer of that tick, as the seat forecast
+   * does. Waiting for the old pose to turn would take seconds in play. */
+  showVisit(eye: THREE.Vector3, t = dayNow()) {
+    if (!this.water || !this.bodies.done || !seaSettled() || faunaRange.value <= 0) return
+    this.forgetWatch()
+    this.update(this.water, t, 0, eye, faunaRange.value, worldVehicles())
+  }
+
   private settle(water: SwimSea) {
     if (water === this.water && this.length === tropicWhaleLength.value) return
     // A new sea can put the family on the opposite side of the world,
     // even at the same paused instant. Leave the old gaze, drift and
     // splash history there. The model and its batches stay in service.
-    if (this.water) {
-      this.sky = new WhaleSky()
-      for (const a of this.family) {
-        a.watch = new WhaleWatch(a.watch.index)
-        a.visitor = new WhaleVisitor(a.watch.index)
-        a.previousHeight = NaN
-        a.lastWash = a.voice.seconds = -Infinity
-        a.posedAt = NaN
-      }
-    }
+    if (this.water) this.forgetWatch()
     this.water = water
-    this.marked = undefined
     this.length = tropicWhaleLength.value
     this.site = findWhaleSite(this.data, water, this.length)
   }
@@ -399,8 +425,11 @@ export function* greatWhales(stage: SeaStage, plan: TropicSeaPlan): Generator<Sl
     ? wrapDistance(family.site.x, family.site.z, p.x, p.z, stage.data.size) : Infinity
   const sight = () => 360 * faunaRange.value + WHALE_REACH * (family.site?.scale ?? 0)
   const meshes = () => family.warmMeshes(stage.game.camera)
+  // Offline the camera may still be at the pad when the entry asks.
+  // Keep the whale coats, eyes and breath in the covered batch on this link.
+  const inSight = () => meetAnimal(flashSwitches.meet) === 'great-whale' || nearArrival(stage.game, away, sight())
   const far = new FarGroup('Great whales', meshes, away, p => away(p) < sight(), 'there', undefined,
-    { inSight: () => nearArrival(stage.game, away, sight()), sight })
+    { inSight, sight })
   return {
     update({ t, dt, view, vehicles }, current) {
       eye.set(view.x, view.y, view.z)
