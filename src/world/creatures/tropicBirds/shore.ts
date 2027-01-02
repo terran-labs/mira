@@ -1,7 +1,7 @@
 import { WAVE_MAX_AMPLITUDE } from '../../../../shared/water/waves'
 import { wrapCoord, wrapDelta, wrapDistance } from '../../../../shared/wrap'
 import { spaceBaseSolids } from '../../architecture/baseFootprint'
-import { fernSites } from '../../terrain/ArchipelagoFerns'
+import { fernSites } from '../../terrain/archipelagoFernSites'
 import { lavaSurfaceAt } from '../../terrain/lava'
 import { SceneryOccupancy, structuralOccupancy } from '../../terrain/sceneryOccupancy'
 import { designedArrival, materializationPointOf } from '../../terrain/spawn'

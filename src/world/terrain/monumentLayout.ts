@@ -42,6 +42,20 @@ export const worldMonumentVariant = defineParam({
   step: 1,
 })
 
+/** The accent of each biome (`terrain.look` 0..9): the inlay's colour and the motes'. */
+export const MONUMENT_ACCENT_HEX: readonly number[] = [
+  0xff5a22, // 0 Volcanic ember
+  0xf7c552, // 1 Desert gold
+  0x9ad4f5, // 2 Alpine sky frost
+  0x48e8d8, // 3 Archipelago aqua
+  0x7ef2ff, // 4 Ice cyan
+  0xff36aa, // 5 Obsidian magenta
+  0xff8844, // 6 Badlands ochre glow
+  0xd0e2ff, // 7 Moon silver blue
+  0x66f09e, // 8 Mire bioluminescent moss
+  0x8fd0ff, // 9 Ares IV sunset blue
+]
+
 export interface MonumentPlacement {
   x: number
   y: number

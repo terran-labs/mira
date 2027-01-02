@@ -31,7 +31,7 @@ import { stationaryHistory } from './chainSlots'
 import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import { addPartingPlants, landPartKey, landPartPatch, landPartingPosition, type PartingPlant } from './landParting'
 import type { TerrainData } from './generate'
-import { buildGrottoLayout } from './Grottos'
+import { buildGrottoLayout } from './grottoLayout'
 import { GROTTO_HEIGHT } from './grottoShapes'
 import type { MushroomContact } from './mushroomContact'
 import { SpringFlora, mushroomShapes, type FloraWheels } from './springFlora'
@@ -43,7 +43,7 @@ import { materializationPointOf } from './spawn'
 import { rootInGround, useAdaptiveRoughEnvironment } from './vegBlend'
 
 /** Mire / swamp biome look index (`terrain.look === 8`). */
-export const LOOK_MIRE = 8
+export { LOOK_MIRE } from './settings'
 
 export type SucculentKind = 'paddles' | 'rosettes'
 

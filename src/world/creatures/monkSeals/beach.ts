@@ -1,5 +1,5 @@
 import { wrapDelta, wrapDistance } from '../../../../shared/wrap'
-import { fernSites } from '../../terrain/ArchipelagoFerns'
+import { fernSites } from '../../terrain/archipelagoFernSites'
 import { structuralOccupancy } from '../../terrain/sceneryOccupancy'
 import { buildSpaceCrabColonies } from '../../terrain/SpaceCrabs'
 import { settleTropicFlora } from '../../terrain/tropicFlora/tropicLayout'

@@ -14,7 +14,7 @@
  */
 import { hash2 } from './noise'
 import { LOOK_GLACIAL } from './glacialFields'
-import { rgb, type RGB } from './reefShapes'
+import { rgb, type RGB } from './reefConstants'
 
 /** How a dome is marked. Each is a strength 0..1 the material mixes in; a species may carry two. */
 export interface GrottoMarking {

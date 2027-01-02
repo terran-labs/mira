@@ -9,13 +9,9 @@ import { vessel } from './vessels'
 import { court, gem, manta, orbit, spire } from './shapes'
 import { LodField, lodViewFactor, registerLodKind } from '../lod/lodTransitions'
 import { lodDitherKeep } from '../lod/lodFadeNode'
-import { defineParam } from '../../../shared/params'
+import { lunarCourtReach as reach } from '../terrain/biomeFloraParams'
 import type { Flight } from './flight'
 
-const reach = defineParam({
-  id: 'lod.lunarCourt', label: 'Alien court ornament distance, metres', group: 'Graphics', scope: 'client',
-  default: 315, min: 120, max: 700, step: 5,
-})
 const kind = registerLodKind({
   id: 'moon.citadel', levels: ['court', 'harbour', 'skyline'], transition: 'dither', shadow: 'separate',
   reaches: () => [reach.value, reach.value * 2],

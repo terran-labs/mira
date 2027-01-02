@@ -12,7 +12,14 @@
  * trees are drawn changes, so saved worlds load as before.
  */
 import * as THREE from 'three/webgpu'
-import { defineParam } from '../../../../shared/params'
+import {
+  coniferDeepCrowns, coniferHeroCount, coniferHeroReach, coniferImpostorViews, coniferMidReach,
+  coniferPictureOpen, coniferPictureSheen, coniferTwigEdges, coniferTwigShade,
+} from '../biomeFloraParams'
+export {
+  coniferDeepCrowns, coniferHeroCount, coniferHeroReach, coniferImpostorViews, coniferMidReach,
+  coniferPictureOpen, coniferPictureSheen, coniferTwigEdges, coniferTwigShade, riparianShare,
+} from '../biomeFloraParams'
 import { wrapCoord } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
@@ -30,54 +37,7 @@ import { takePreparedVariants } from './coniferPrep'
 export { CONIFER_VARIANTS, coniferVariant, type ConiferKind, type ConiferVariantDef } from './coniferVariants'
 import { bakeImpostorSteps, impostorGeometry, impostorMaterial, type ImpostorAtlas, type ImpostorUniforms, type TwigEdges } from './coniferImpostor'
 
-export const coniferHeroReach = defineParam({
-  id: 'trees.coniferHeroReach', label: 'Full detail conifers out to, metres', group: 'Graphics', scope: 'client',
-  default: 28, min: 0, max: 60, step: 1,
-})
-export { riparianShare } from './riparianPlanting'
-export const coniferHeroCount = defineParam({
-  id: 'trees.coniferHeroCount', label: 'Full detail conifers at most', group: 'Graphics', scope: 'client',
-  default: 10, min: 0, max: 24, step: 1,
-})
-/**
- * Hero conifers with two dark inner layers per bough (desktop); off keeps phones' hero trees
- * at their earlier triangle counts. Read when the world is planted.
- */
-export const coniferDeepCrowns = defineParam({
-  id: 'trees.coniferDeepCrowns', label: 'Layered interiors in full-detail conifers', group: 'Graphics', scope: 'client', default: true,
-})
-/** Baked views blended per impostor pixel: 3 turns smoothly, 2 saves two texture reads (phones). Read at the bake. */
-export const coniferImpostorViews = defineParam({
-  id: 'trees.coniferImpostorViews', label: 'Views blended per distant conifer', group: 'Graphics', scope: 'client',
-  default: 3, min: 2, max: 3, step: 1,
-})
-/** How far the painted sprays break the blocky edge of a distant tree into twigs (#1256). 0 is the plain edge. */
-export const coniferTwigEdges = defineParam({
-  id: 'trees.coniferTwigEdges', label: 'Twigs on distant tree edges', group: 'Graphics', scope: 'client',
-  default: 1, min: 0, max: 1, step: 0.05,
-})
-/** Light and shade the same sprays draw inside a distant crown, whose picture is too small to hold its leaves (#1498). */
-export const coniferTwigShade = defineParam({
-  id: 'trees.coniferTwigShade', label: 'Leaves drawn inside distant trees', group: 'Graphics', scope: 'client',
-  default: 1, min: 0, max: 1.5, step: 0.05,
-})
-/** How far the thin parts of distant crowns open to the sky, on top of each kind's own number (ConiferVariantDef.open). */
-export const coniferPictureOpen = defineParam({
-  id: 'trees.coniferPictureOpen', label: 'Sky through distant trees', group: 'Graphics', scope: 'client',
-  default: 1, min: 0.5, max: 3, step: 0.05,
-})
-/**
- * The leaf sheen on distant crowns, as the share of its full strength that all their leaves give together.
- * Set by the quality table: measured against the real trees, phones need it and desktops do not (#1498).
- */
-export const coniferPictureSheen = defineParam({
-  id: 'trees.coniferPictureSheen', label: 'Leaf sheen on distant trees', group: 'Graphics', scope: 'client',
-  default: 0.25, min: 0, max: 1, step: 0.05,
-})
-export const coniferMidReach = defineParam({
-  id: 'trees.coniferMidReach', label: 'Mesh conifers out to, metres (impostors beyond)', group: 'Graphics', scope: 'client',
-  default: 140, min: 30, max: 400, step: 5,
-})
+// Conifer parameters are registered in ../biomeFloraParams so they remain available before lazy load.
 
 /**
  * How far distant conifers are drawn as impostors: the forest's draw distance, at most 1,600 m on

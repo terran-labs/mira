@@ -34,14 +34,15 @@ import { hash2 } from './noise'
 import { Vector3 } from 'three'
 import { ConvexHull } from 'three/addons/math/ConvexHull.js'
 
-export const GROTTO_STYLES = 3
-/** Shapes of each style: a grotto mixes them so no two neighbours are the same mushroom. */
-export const GROTTO_VARIANTS = 3
-/** Height of a shape as built, metres, and how far its foot is sunk. */
-export const GROTTO_HEIGHT = 3
-export const GROTTO_SUNK = 0.7
+import {
+  GROTTO_BUILD, GROTTO_HEIGHT, GROTTO_LODS, GROTTO_STYLES, GROTTO_SUNK, GROTTO_VARIANTS,
+  grottoNeckHeight, grottoProportions as proportions, grottoStemRadius,
+} from './grottoConstants'
+export {
+  GROTTO_BUILD, GROTTO_HEIGHT, GROTTO_LODS, GROTTO_STYLES, GROTTO_SUNK, GROTTO_VARIANTS,
+  grottoNeckHeight, grottoStemRadius,
+} from './grottoConstants'
 /** Levels of detail, 0 the lightest. Each: round the cap, round the stalk, rings up the stalk, and rings of the underside, the lip and the dome. */
-export const GROTTO_LODS = 4
 const LOD: readonly { cap: number; stem: number; stemN: number; under: number; lip: number; top: number }[] = [
   { cap: 14, stem: 7, stemN: 4, under: 2, lip: 2, top: 3 },
   { cap: 28, stem: 12, stemN: 6, under: 4, lip: 3, top: 5 },
@@ -49,43 +50,11 @@ const LOD: readonly { cap: number; stem: number; stemN: number; under: number; l
   { cap: 96, stem: 28, stemN: 10, under: 7, lip: 6, top: 10 },
 ]
 
-/** Each style as built, metres: the cap's radius, the stalk's radius at its waist, and the cap's height, lip radius and underside rise as shares of the cap's radius. */
-export const GROTTO_BUILD: readonly { cap: number; stem: number; high: number; lip: number; under: number; fill: number }[] = [
-  { cap: 1.6, stem: 0.3, high: 0.68, lip: 0.075, under: 0.2, fill: 1 },
-  { cap: 0.8, stem: 0.2, high: 1.55, lip: 0.07, under: 0.55, fill: 0.72 },
-  { cap: 2.25, stem: 0.42, high: 0.3, lip: 0.05, under: 0.07, fill: 0.62 },
-]
-
-/** The three builds of a style: the cap's radius, its height, the stalk's girth and how far the rim wanders, each as a share of the style's own. */
-const BUILDS: readonly { cap: number; high: number; stem: number; wave: number }[] = [
-  { cap: 1.12, high: 0.84, stem: 1.14, wave: 1.5 },
-  { cap: 1, high: 1, stem: 1, wave: 1 },
-  { cap: 0.87, high: 1.2, stem: 0.86, wave: 0.55 },
-]
 /** A table cap is already wide and thin: it wanders less, so its outline holds at the lightest level. */
 const WAVE_BY_STYLE = [1, 1.1, 0.75] as const
 
 const TAU = Math.PI * 2
 const ease = (t: number): number => t * t * (3 - 2 * t)
-
-/** The collider and each level of the drawn shape use the same seeded neck. */
-function proportions(style: number, variant: number, seed: number) {
-  const s = Math.max(0, Math.min(GROTTO_STYLES - 1, style | 0))
-  const d = dice(hash2(s * 17 + (variant | 0), 131, seed >>> 0)), B = GROTTO_BUILD[s]
-  const V = BUILDS[(((variant | 0) + (seed >>> 0)) % BUILDS.length + BUILDS.length) % BUILDS.length]
-  const capR = B.cap * V.cap * d.f(0.95, 1.05), stemR = B.stem * V.stem * d.f(0.94, 1.06)
-  const capHigh = B.high * V.high * capR
-  return { s, B, V, d, capR, stemR, capHigh, neckHeight: GROTTO_HEIGHT - capHigh * 0.9 }
-}
-
-/** A build's stalk, as its collider has it, metres at size 1. */
-export function grottoStemRadius(style: number, variant: number, seed: number): number {
-  return proportions(style, variant, seed).stemR
-}
-
-export function grottoNeckHeight(style: number, variant: number, seed: number): number {
-  return proportions(style, variant, seed).neckHeight
-}
 
 /**
  * How much room a shape takes, at unit scale, from the same seeded proportions it is drawn by

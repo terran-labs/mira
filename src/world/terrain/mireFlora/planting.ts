@@ -20,7 +20,7 @@ import { ROAD_FLAT_HALF } from '../roadConstants'
 import type { HeightSampler } from '../sampler'
 import { SceneryOccupancy } from '../sceneryOccupancy'
 import { bloomSites } from '../starBloom/bloomSites'
-import { LOOK_MIRE } from '../SucculentGroves'
+import { LOOK_MIRE } from '../settings'
 import { lobeSites, type LobeSite } from './lobeSites'
 import { mireSites, poolFits, stem, type Plant, type Site, type Water } from './sites'
 

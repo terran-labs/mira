@@ -3,16 +3,12 @@
  * (trees.ts) and the lake's reflection (canopyBed.ts), so a bright aspen on the bank is a
  * bright crown in the water too. No three.js.
  */
-import { defineParam } from '../../../../shared/params'
+import { riparianShare } from '../biomeFloraParams'
+export { riparianShare } from '../biomeFloraParams'
 import { freshwaterBankCover, isMultiLakeWorld, nearestFreshwaterLake, sierraBankCover, type MultiLakeWorld } from '../forestLayout'
 import type { SierraBasinFrame } from '../glacialBasinFrame'
 import type { ConiferKind } from './coniferVariants'
 
-/** The share of the lake bank's trees drawn as riparian broadleaves (aspen, cottonwood, willow). Read when the forest is planted. */
-export const riparianShare = defineParam({
-  id: 'trees.riparianShare', label: 'Bank trees drawn as aspen, cottonwood or willow', group: 'Graphics', scope: 'client',
-  default: 0.68, min: 0, max: 1, step: 0.05,
-})
 
 /**
  * Riparian broadleaves (issue 762, Track 1): on the lake's banks some conifers, and the larger islet

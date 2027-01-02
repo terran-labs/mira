@@ -19,7 +19,8 @@ import {
   vec3,
   vec4,
 } from 'three/tsl'
-import { defineParam } from '../../../../shared/params'
+import { glacialBodyTone, glacialGroundBlend, glacialLightGain, glacialPetalColour } from '../biomeFloraParams'
+export { glacialBodyTone, glacialGroundBlend, glacialLightGain, glacialPetalColour } from '../biomeFloraParams'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { NightBarkLighting, barkGroundShare } from '../barkGround'
 import { PlantShadowReach, plantShadowMask } from '../plantShadows'
@@ -38,40 +39,6 @@ import { CLUSTERS, CORE_BASE, CORE_SPAN, species } from './glacialSpecies'
 
 /** Whole to 105 m, 60 m on phones, as the drawn plants' shadows were. */
 export const GLACIAL_SHADOWS = new PlantShadowReach(() => resolvedQualityProfile() === 'mobile' ? 60 : 105)
-
-/** How bright the small lights are. The body takes none of it. */
-export const glacialLightGain = defineParam<number>({
-  id: 'flora.glacialLightGain', label: 'Glacial plant light brightness', group: 'Graphics', scope: 'client',
-  default: 1, min: 0, max: 3, step: 0.05,
-})
-/**
- * How far a plant takes the colour of the ground it stands in. The owner, 24 December 2026: "I
- * don't love it when the bark of glowing trees fails to match the terrain they are planted in."
- * Bark takes it from the base up, strongest at the ground and never gone at the top; flowers and
- * bells take a share of it close to the ground only.
- */
-export const glacialGroundBlend = defineParam<number>({
-  id: 'flora.glacialGroundBlend', label: 'Glacial bark takes the colour of its ground', group: 'Graphics', scope: 'client',
-  default: 0.85, min: 0, max: 1, step: 0.05,
-})
-/** How far the body's colour is drawn to the ice's own pale frost at night. */
-export const glacialBodyTone = defineParam<number>({
-  id: 'flora.glacialBodyTone', label: 'Glacial plant body drawn to the ice tone at night', group: 'Graphics', scope: 'client',
-  // Measured on the M5, 24 December 2026, seed 698755, High: at 1 the unlit body is 0.86 of the
-  // ground beside it at a stand and 0.81 in a grove at night; at 0.8 it was 0.77 and 0.72, and
-  // the crowns read as black against the snow.
-  default: 1, min: 0, max: 1, step: 0.05,
-})
-
-/**
- * How much of its own lilac or aqua a petal or a bell keeps when it is drawn to the ice's tone. The beta before carried
- * that colour in its glow, and with the glow gone the flower stood plain grey at dusk. It is paint and no light: a
- * petal is as bright with it as without.
- */
-export const glacialPetalColour = defineParam<number>({
-  id: 'flora.glacialPetalColour', label: 'Glacial petals keep their own colour after dusk', group: 'Graphics', scope: 'client',
-  default: 0.4, min: 0, max: 1, step: 0.05,
-})
 
 /** A light the plant holds at rest, as a share of its full swell (the staggered symphony, ART-STYLE section 4). */
 const REST = 0.3

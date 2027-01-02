@@ -184,6 +184,8 @@ export const KIND_DESERT = 1
 export const KIND_ALPINE = 2
 /** The look whose ground carries alpine tundra and painted meadow flowers. */
 export const LOOK_ALPINE = 2
+/** Mire / swamp biome look index (`terrain.look === 8`). */
+export const LOOK_MIRE = 8
 
 /** Everything generation depends on besides the seed. Plain data so tests need no registry. */
 export interface TerrainSettings {

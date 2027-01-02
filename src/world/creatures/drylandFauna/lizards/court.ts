@@ -3,7 +3,7 @@ import { attribute, float, mix, normalView, positionGeometry, vec3 } from 'three
 import { faunaDetail, faunaRange } from '../../../../../shared/faunaParams'
 import { retire } from '../../../../core/retire'
 import { drain } from '../../../../core/sliced'
-import { stoneLook } from '../../../terrain/BenthicReef'
+import { stoneLook } from '../../../terrain/stoneMaterial'
 import { lodDitherKeep, lodFadeValue } from '../../../lod/lodFadeNode'
 import { addFade, lodLevelMesh } from '../../../lod/lodInstances'
 import { LodField, registerLodKind } from '../../../lod/lodTransitions'

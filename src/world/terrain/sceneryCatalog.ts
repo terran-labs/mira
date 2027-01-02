@@ -1,4 +1,4 @@
-import { REEF_KIND } from './reefShapes'
+import { REEF_KIND } from './reefConstants'
 
 export type SceneryPart =
   | { tier: 'solid'; minimumScale: number }

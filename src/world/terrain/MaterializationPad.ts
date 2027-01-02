@@ -16,7 +16,7 @@ import type { HeightSampler } from './sampler'
 import { PAD_DECK_RADIUS, PAD_RIM_HEIGHT } from './roadConstants'
 import { materializationPointOf } from './spawn'
 import { freezeMatrix } from '../staticMatrix'
-import { sharedArchitecturalSolidMaterial, type ArchitecturalSolidState } from './MonumentSystem'
+import { sharedArchitecturalSolidMaterial, type ArchitecturalSolidState } from './archMaterial'
 
 const PAD_OUTER_RADIUS = PAD_DECK_RADIUS
 const MOTE_COUNT = 18

@@ -7,7 +7,7 @@ import { waterChimneyContact, waterPlantWake } from '../../../shared/previewPara
 import { drain, type SliceStep } from '../../core/sliced'
 import type { TerrainData } from './generate'
 import { fbm, hash2, smoothstep, subSeed } from './noise'
-import { REEF_KIND, REEF_KIND_COUNT, REEF_KIND_HEIGHT } from './reefShapes'
+import { REEF_KIND, REEF_KIND_COUNT, REEF_KIND_HEIGHT } from './reefConstants'
 import { HeightSampler } from './sampler'
 import { lavaSurfaceAt } from './lava'
 import { springCavePoolSurfaceAt } from './springCaveLayout'

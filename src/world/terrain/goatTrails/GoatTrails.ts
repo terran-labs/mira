@@ -14,7 +14,8 @@
  */
 import * as T from 'three/webgpu'
 import { attribute, cameraPosition, cameraViewMatrix, float, hash, length, mix, normalWorld, normalize, positionWorld, smoothstep, step, uniform, vec2, vec3, vec4 } from 'three/tsl'
-import { defineParam } from '../../../../shared/params'
+import { goatTrailReach, goatTrailStrength, goatTrailWidth } from '../biomeFloraParams'
+export { goatTrailReach, goatTrailStrength, goatTrailWidth } from '../biomeFloraParams'
 import { nearestImage } from '../../../../shared/wrap'
 import { LateJob } from '../../../core/sliced'
 import { fastNoise3, shaderF16Enabled } from '../../../core/shaderF16'
@@ -30,25 +31,6 @@ import { hardGround } from './hardGround'
 import { TRAIL_EDGE, TrailMap, goatTrailLines, trailLedges, type TrailLine } from './lines'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
-
-const P = { group: 'Terrain', scope: 'client' as const }
-/** How strongly the goats' trails show, 0 for none. Grass along them thins with it. */
-export const goatTrailStrength = defineParam<number>({
-  ...P, id: 'terrain.goatTrails', label: 'Goat trails', default: 1, min: 0, max: 1, step: 0.05,
-})
-/**
- * Half width of a trail's tread, metres. A goat trail is a boot's width, 0.3 to 0.5 m across, a
- * single thread that splits into two or three thin parallel threads where the band's followers walk
- * beside the nanny (coordinator review of the first frames, 23 December 2026: 0.9 m read as a road).
- * The followers' threads are narrower.
- */
-export const goatTrailWidth = defineParam<number>({
-  ...P, id: 'terrain.goatTrailWidth', label: 'Goat trail half width (m)', default: 0.2, min: 0.1, max: 0.6, step: 0.025,
-})
-/** Trails fade out between these distances from the camera, metres. */
-export const goatTrailReach = defineParam<number>({
-  ...P, id: 'terrain.goatTrailReach', label: 'Goat trails seen to (m)', default: 110, min: 30, max: 200, step: 5,
-})
 
 /** Lift above the collider's surface, metres, under the depth offset. */
 const LIFT = 0.04

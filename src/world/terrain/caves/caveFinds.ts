@@ -15,7 +15,7 @@ import { applyCurve } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import type { TerrainData } from '../generate'
 import { hash2, rng } from '../noise'
-import { stoneLook } from '../BenthicReef'
+import { stoneLook } from '../stoneMaterial'
 import { terrainLook } from '../settings'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import {

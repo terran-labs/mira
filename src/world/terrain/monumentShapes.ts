@@ -17,7 +17,8 @@
  * height. Every mass runs 7 m below that, and the paving round it is draped over the real
  * ground, so nothing floats or is buried on a slope and the ground stays the only floor.
  */
-import type { MonumentPlacement } from './monumentLayout'
+import { MONUMENT_ACCENT_HEX, type MonumentPlacement } from './monumentLayout'
+export { MONUMENT_ACCENT_HEX }
 import { drain, type SliceStep } from '../../core/sliced'
 import { rng } from './noise'
 import { paletteFor } from './palettes'
@@ -1687,20 +1688,6 @@ const twinPylons: Design = function* (b, C, ground, seed, R) {
 
 /** One design per world, in `terrain.look` order. */
 const BUILDERS: readonly Design[] = [cleft, gnomon, oculus, tidalArch, spire, shardCrown, keystoneSpan, astrolabe, dolmen, twinPylons]
-
-/** The accent of each biome (`terrain.look` 0..8): the inlay's colour and the motes'. */
-export const MONUMENT_ACCENT_HEX: readonly number[] = [
-  0xff5a22, // 0 Volcanic ember
-  0xf7c552, // 1 Desert gold
-  0x9ad4f5, // 2 Alpine sky frost
-  0x48e8d8, // 3 Archipelago aqua
-  0x7ef2ff, // 4 Ice cyan
-  0xff36aa, // 5 Obsidian magenta
-  0xff8844, // 6 Badlands ochre glow
-  0xd0e2ff, // 7 Moon silver blue
-  0x66f09e, // 8 Mire bioluminescent moss
-  0x8fd0ff, // 9 Ares IV sunset blue
-]
 
 /** `world.monumentVariant` as a whole number: -1 for the world's own design, or 0..8. */
 export function clampMonumentVariant(raw: number): number {

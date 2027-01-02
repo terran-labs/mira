@@ -62,9 +62,17 @@ import { chimePlates } from '../chime/params'
 import { chimeObstacles, chimeSearchSteps, singerClearings } from '../chime/sites'
 import { slabObstacles } from '../creatures/drylandFauna/lizards/slab'
 import { monumentForceAt } from './monumentLayout'
-import { Monument } from './MonumentSystem'
+import {
+  coniferDeepCrowns, freeLoadedBloomSkin, getFireFloraMod, getGoatTrailsMod, getMoonAlienBaseMod,
+  getObsidianFieldMod, getStarBloomsMod, LazyArchipelagoFerns, LazyBenthicReef, LazyBiomeFloraSystem,
+  LazyGlacialFlora, LazyGrottos, LazyLakeFloorScenery, LazyMarsPebbles, LazyMarsRocks, LazyMonument,
+  LazyMoonMarker, LazyNaturalArches, LazySeabedLife, LazySpaceBaseSystem, LazySunkenStructures,
+  LazyTrees, LazyTropicFlora, loadFireFlora, loadGoatTrails, loadMoonAlienBase, loadObsidianField,
+  loadStarBlooms, LOOK_DESERT, originalLakeFloor, prefetchBiomeFloraForSettings, preloadBiomeFloraForWorld,
+  syncLazyFireHistory,
+} from './biomeFloraLoader'
 import { type BaseDisc, spaceBaseOverhangs, spaceBaseSolids, spaceBaseSteerSolids, spaceBaseTop } from '../architecture/baseFootprint'
-import { SpaceBaseSystem, type BaseArrivalCue, type Occupant } from '../architecture/SpaceBaseSystem'
+import type { BaseArrivalCue, Occupant } from '../architecture/SpaceBaseSystem'
 import { jumps, loopRows } from '../architecture/lunarCircuit'
 import { periluneSite } from '../architecture/perilune'
 import { builtSolidAt } from '../../build/builtSolid'
@@ -73,13 +81,8 @@ import type { SpaceBasePlacement } from '../architecture/spaceBaseLayout'
 import { baseMap, builtPlaces } from '../architecture/baseMap'
 import { worldArchitecture } from './architectureLayout'
 import { archDraftIntensityAt, archPierPositions, archSlipstreamForceAt, worldArches } from './archLayout'
-import { NaturalArches } from './NaturalArches'
 import { MaterializationPad } from './MaterializationPad'
-import { BenthicReef } from './BenthicReef'
-import { SeabedLife } from './SeabedLife'
-import { LakeFloorScenery, originalLakeFloor } from './LakeFloorScenery'
-import { SunkenStructures } from './SunkenStructureSystem'
-import { sunkenGateForceAt } from './sunkenStructures'
+import { sunkenGateForceAt } from './sunkenLayout'
 import { springCavePoolSurfaceAt } from './springCaveLayout'
 import { cavernPoolAt, springBed, floorAt, FLOOR_LIFT } from './caves/cavernShape'
 import { Caverns } from './caves/Caverns'
@@ -87,8 +90,6 @@ import { CaveGlowWorms } from './caves/glowWorms/CaveGlowWorms'
 import { RtinTerrain } from './rtin/RtinTerrain'
 import { type RtinBuild, levelsDownTo } from './rtin/rtinMesh'
 import { rtinFinest as rtinFinest_, rtinOn } from './rtin/rtinParams'
-import { ArchipelagoFerns } from './ArchipelagoFerns'
-import { TropicFlora } from './tropicFlora/TropicFlora'
 import { nearCavern } from './caves/cavernLayout'
 import { cavesAlone } from './caves/cavernStands'
 import { grottoEasterEggPlacement } from './caves/grottoEasterEggs'
@@ -110,7 +111,7 @@ import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { type TerrainData, generateTerrain } from './generate'
 import { type GlacialFieldPhases, LOOK_GLACIAL, glacialFieldPhases, sampleGlacialField } from './glacialFields'
 import { type SliceStep, drain, LateJob, runSliced } from '../../core/sliced'
-import { LOOK_ALPINE, type TerrainSettings } from './settings'
+import { LOOK_ALPINE, LOOK_MIRE, type TerrainSettings } from './settings'
 import { type TerrainResult, requestTerrain, riftPlanningSea } from './terrainWorkerClient'
 import { WorkerCaves } from './caves/caveWorkerClient'
 import { type BootGround, terrainKey } from './bootTerrain'
@@ -143,37 +144,29 @@ import { LOOK_KALRAITH, LOOK_OBSIDIAN } from './regionalGeology'
 import { arrivalPlacesOf, materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
 import { carrySeamShift, resetSeamShift, seamShift } from './seamShift'
-import { Grottos } from './Grottos'
-import { createStarBlooms, freeBloomSkin, type BloomSkin } from './starBloom/StarBlooms'
+import type { createStarBlooms, BloomSkin } from './starBloom/StarBlooms'
 import { MireFlora } from './mireFlora/MireFlora'
 import { mireLaid, mirePlants, mireWater } from './mireFlora/planting'
-import { LOOK_MIRE } from './SucculentGroves'
 import { ObsidianFlora } from './obsidianFlora/ObsidianFlora'
 import { BadlandsFlora } from './badlandsFlora/BadlandsFlora'
-import { BiomeFloraSystem, LOOK_DESERT } from './biomeFlora/BiomeFloraSystem'
-import { MarsRocks } from './MarsRocks'
 import { LOOK_MARS } from './marsRegolith'
-import { MoonMarker } from './MoonMarker'
-import { alienBaseSteps, type MoonAlienBase } from '../moonAlienBase'
+import type { MoonAlienBase } from '../moonAlienBase'
 import type { RockShell } from './graniteBoulders/rockShell'
 import { type PreparedSites, TerrainOutcroppings } from './TerrainOutcroppings'
-import { ObsidianField } from './obsidianBlades/field'
+import type { ObsidianField } from './obsidianBlades/field'
 import { obsidianObstacles } from './obsidianBlades/obstacles'
 import { DEFAULT_OUTCROP_RECIPES } from './outcropRecipes'
 import { MARS_OUTCROP_RECIPE, refreshMarsGround } from './marsButtes'
-import { GlacialFlora } from './glacialFlora/GlacialFlora'
 import { glacialFootprint } from './glacialFlora/plantFootprints'
 import { fireFootprint } from './fireFlora/plantFootprints'
-import { GoatTrails } from './goatTrails/GoatTrails'
+import type { GoatTrails } from './goatTrails/GoatTrails'
 import { adoptFireArrival, FIRE_BANK_MARGIN, fireBaseGround, fireFootprints, fireLaidSteps, fireSiteSteps } from './fireFlora/layout'
-import { MarsPebbles } from './MarsPebbles'
 import { timberImpact } from './timber'
-import { Trees, forEachTreeSolidNear, type TreeSolid } from './trees'
+import type { TreeSolid } from './trees'
 import type { createFireFlora } from './fireFlora/FireFlora'
 import { plantedSolidWithin } from './plantedSolids'
 import { buildSolidObstacleGrid, SolidObstacleGrid } from './solidObstacleGrid'
 import { prefetchConiferPrep } from './conifers/coniferPrep'
-import { coniferDeepCrowns } from './conifers/coniferForest'
 
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
@@ -194,8 +187,7 @@ import { caveBounce, caveMouthSky } from './caves/caveBounce'
 import { type Enclosure, buildEnclosureGridSteps, enclosureFrame, worldEnclosures } from './caves/skyAccess'
 import { type AccessGrid } from './caves/skyAccessParams'
 import { beginSkyAccess, fillSkyAccess, followSkyAccess, nearestUnbuilt, setSkyAccessGrids } from './caves/skyAccessNodes'
-import { buildFireHistory } from './fireHistory'
-import { fireHistoryOwner, releaseFireHistory, setFireHistory, terrainFireHistory } from './fireHistoryShading'
+import { fireHistoryOwner, releaseFireHistory, terrainFireHistory } from './fireHistoryShading'
 import { buildFireFissures } from './fireFissures'
 import { releaseFireFissures, setFireFissures } from './volcanicRifts'
 import { type WaterBodyProperties, type WaterProbe, type WaterWorld, waterBodiesFor, waterPropertiesAt } from '../water/waterProperties'
@@ -315,11 +307,7 @@ export class ProceduralTerrain implements Terrain {
    * per world on the main thread, from the finished heights and lava.
    */
   private syncFireHistory(): void {
-    const data = this.data
-    if (this.disposed) return
-    if (!data || !(terrainFireHistory.value > 0)) { setFireHistory(null, this); return }
-    if (data.fireHistory === undefined) data.fireHistory = buildFireHistory(data)
-    setFireHistory(data.fireHistory, this)
+    syncLazyFireHistory(this, this.data, () => this.disposed)
   }
 
   /** Fire's fissures (#898) come with the world from its generation; a world made without that pass traces them here. */
@@ -687,7 +675,7 @@ export class ProceduralTerrain implements Terrain {
         waterAt: this.plantWaterAt, grottos: this.grottos.laid(),
         clearShore: (x, z, r) => this.lakeFloor.clearShore(x, z, r),
       },
-      groveAtlas: () => this.trees.groveAtlas(),
+      groveAtlas: () => this.trees.groveAtlas()!,
       garden: this.grottos,
       leads: this.faunaLeads,
       look: this.look,
@@ -739,7 +727,12 @@ export class ProceduralTerrain implements Terrain {
       this.goatTrails = undefined
       return
     }
-    this.goatTrails ??= new GoatTrails(this.game.scene, this.sampler, { at: (x, z) => this.snowAt(x, z), sun: this.sunDirScratch })
+    const mod = getGoatTrailsMod()
+    if (!mod) {
+      if (this.preloaded) void loadGoatTrails()
+      return
+    }
+    this.goatTrails ??= new mod.GoatTrails(this.game.scene, this.sampler, { at: (x, z) => this.snowAt(x, z), sun: this.sunDirScratch })
     if (reshaped) this.goatTrails.snowMoved()
     this.goatTrails.update(bands, this.game.camera, reshaped || this.game.worldInView)
   }
@@ -758,30 +751,28 @@ export class ProceduralTerrain implements Terrain {
   private goatTrails?: GoatTrails
   /** The sea, lava lake, rivers and vents drawn from the generated data. */
   private volcanics!: Volcanics
-  private trees!: Trees
+  private preloaded = false
+  private trees!: LazyTrees
   private fireFlora?: ReturnType<typeof createFireFlora>
-  private fireFloraMod?: typeof import('./fireFlora/FireFlora')
-  private fireFloraImport?: Promise<typeof import('./fireFlora/FireFlora') | undefined>
-  private fireFloraRetryAt = 0
-  private monument!: Monument
-  private spaceBases!: SpaceBaseSystem
+  private monument!: LazyMonument
+  private spaceBases!: LazySpaceBaseSystem
   private spawnPad!: MaterializationPad
-  private benthic!: BenthicReef
-  private seabed!: SeabedLife
-  private sunken!: SunkenStructures
-  private arches!: NaturalArches
+  private benthic!: LazyBenthicReef
+  private seabed!: LazySeabedLife
+  private sunken!: LazySunkenStructures
+  private arches!: LazyNaturalArches
   /** The prototype cavern (#288). Builds nothing unless the world has one (terrain.caves). */
   caverns!: Caverns
   /** Glow worm colonies on the damp roofs of this world's caves (#1003). */
   glowWorms!: CaveGlowWorms
   /** Far terrain as static error-bounded chunks (#762, rtin/), drawn beyond the clipmap's exact rings. */
   rtin!: RtinTerrain
-  private cascadeFerns!: ArchipelagoFerns
-  private tropicFlora!: TropicFlora
+  private cascadeFerns!: LazyArchipelagoFerns
+  private tropicFlora!: LazyTropicFlora
   /** One rock material shared by all excavated caverns. */
   private caveRock!: CaveRock
   /** Mushroom grottos on eligible land. */
-  private grottos!: Grottos
+  private grottos!: LazyGrottos
   // Undefined until the first world update after planting, null when no blooms grow.
   private starBlooms?: ReturnType<typeof createStarBlooms>
   private readonly bloomSkin: { skin?: BloomSkin } = {}
@@ -806,11 +797,11 @@ export class ProceduralTerrain implements Terrain {
   /** Field-switched (?snowDeform=1) 512x512 toroidal snow-rut deformation buffer (#1576). */
   private readonly snowDeform = new SnowDeformSystem()
   /** Reusable multi-tier procedural biome flora system (active on Desert, #802). */
-  biomeFlora!: BiomeFloraSystem
+  biomeFlora!: LazyBiomeFloraSystem
   /** Fractured dark basaltic float rocks and crater boulder fields on Mars (#486). */
-  private marsRocks!: MarsRocks
+  private marsRocks!: LazyMarsRocks
   /** The one stone that stands on the Moon (#1100). On no map or label. */
-  private moonMarker!: MoonMarker
+  private moonMarker!: LazyMoonMarker
   alienBase?: MoonAlienBase
   private colony?: import('../riftTraffic/colony').ColonyPart
   private stagedColony?: import('../riftTraffic/colony').ColonyPart
@@ -957,7 +948,9 @@ export class ProceduralTerrain implements Terrain {
     const offline = new Promise<void>(resolve => { releaseCover = resolve })
     const ready: Promise<void> = this.fetchColony(stale, releaseCover).then(async mod => {
       if (!mod || stale()) return
-      const colony = await mod.makeColony({ game: this.game, ground: this.sampler, plan, materials: this.spaceBases.colonyMaterials, staged: true }, stale)
+      const bases = await this.spaceBases.ensureLoaded()
+      if (!bases || stale()) return
+      const colony = await mod.makeColony({ game: this.game, ground: this.sampler, plan, materials: bases.colonyMaterials, staged: true }, stale)
       if (stale()) { colony?.dispose(); return }
       if (!colony) throw Error('incomplete build')
       this.stagedColony = colony
@@ -973,8 +966,15 @@ export class ProceduralTerrain implements Terrain {
 
   /** `changed`: the ground a stroke moved. The base stays where it would be the same one (#1557). */
   private *rebuildAlienBase(changed?: GroundTiles | null): Generator<SliceStep, void> {
-    const { scene, world, camera } = this.game, old = this.alienBase
-    const next = yield* alienBaseSteps(scene, world, this.sampler, camera, this.moonMarker.site, old, changed)
+    const { scene, world, camera } = this.game, old = this.alienBase, site = this.moonMarker.site
+    if (!site) {
+      if (old) this.game.remove(old)
+      this.alienBase = undefined
+      return
+    }
+    const mod = getMoonAlienBaseMod()
+    if (!mod) return
+    const next = yield* mod.alienBaseSteps(scene, world, this.sampler, camera, site, old, changed)
     if (next === old) return
     if (old) this.game.remove(old)
     this.alienBase = next
@@ -991,8 +991,10 @@ export class ProceduralTerrain implements Terrain {
       this.obsidian = undefined
       return
     }
+    const mod = getObsidianFieldMod()
+    if (!mod) return
     const { game, sampler } = this
-    const field = this.obsidian ??= game.add(new ObsidianField(game.scene, game.world, game.camera), 'Obsidian')
+    const field = this.obsidian ??= game.add(new mod.ObsidianField(game.scene, game.world, game.camera), 'Obsidian')
     const sea = this.seaHere()
     yield* field.rebuildSteps(bladeClusters ?? [], fireShelves ?? [], (x, z) => sampler.heightAt(x, z), size, this.data.lava ? {
       cell: this.data.cell, lava: this.data.lava, rivers: this.waterRivers(sea), fissures: this.data.fireFissures, sea,
@@ -1000,10 +1002,10 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /** Freshwater lake-floor fallen logs, woven beaver lodges/dams, and spring bubbles (#762). */
-  lakeFloor!: LakeFloorScenery
+  lakeFloor!: LazyLakeFloorScenery
   /** Live procedural Glacial Frost-Crowned Bristlecones and Crystalline Ice-Lotuses (#802). */
-  glacialFlora!: GlacialFlora
-  private marsPebbles!: MarsPebbles
+  glacialFlora!: LazyGlacialFlora
+  private marsPebbles!: LazyMarsPebbles
   private cover!: GroundCover
   private staticObstacleCache: TerrainStaticObstacle[] = []
   private staticObstacleVer = -1
@@ -1065,7 +1067,10 @@ export class ProceduralTerrain implements Terrain {
     if (hasMarsOceans(settings) && (!boot?.result || boot.key !== terrainKey(seed, settings))) {
       yield import('../riftTraffic/plan').then(m => { fallback = m.finishRift })
     }
+    let preloaded = false
+    yield prefetchBiomeFloraForSettings(settings).then(() => { preloaded = true })
     const terrain = new ProceduralTerrain(game, seed, boot, true)
+    terrain.preloaded = preloaded
     terrain.riftPlanner = fallback
     let whole = false
     try {
@@ -1171,25 +1176,41 @@ export class ProceduralTerrain implements Terrain {
       return !!overlay?.inert
     }
     const isFloraActive = () => !game.isPreEntry?.() && (!isCoveredIdle() || isEntryWarming())
+    let bloomsExposed = false
     const ensureStarBlooms = () => {
       if (this.starBlooms !== undefined || !isFloraActive()) return
+      if (Math.round(this.data.settings.look) !== LOOK_MIRE) { this.starBlooms = null; return }
+      const mod = getStarBloomsMod()
+      if (!mod) {
+        const data = this.data
+        void loadStarBlooms().then(loaded => {
+          if (!loaded || this.disposed || this.data !== data || this.starBlooms !== undefined || !isFloraActive()) return
+          this.bloomSea = seaLevel()
+          bloomsExposed = false
+          this.starBlooms = loaded.createStarBlooms(game.scene, this.sampler, this.openWaterIn, this.grottos.laid(), undefined, game.world, this.vehicleNear, this.bloomSkin)
+        })
+        return
+      }
       this.bloomSea = seaLevel()
-      this.starBlooms = createStarBlooms(game.scene, this.sampler, this.openWaterIn, this.grottos.laid(), undefined, game.world, this.vehicleNear, this.bloomSkin)
+      bloomsExposed = false
+      this.starBlooms = mod.createStarBlooms(game.scene, this.sampler, this.openWaterIn, this.grottos.laid(), undefined, game.world, this.vehicleNear, this.bloomSkin)
     }
     const prefetchFireFlora = (): Promise<typeof import('./fireFlora/FireFlora') | undefined> | undefined => {
       if (this.data.settings.look !== 0 || !isFloraActive()) return undefined
-      if (this.fireFloraMod) return Promise.resolve(this.fireFloraMod)
+      const loaded = getFireFloraMod()
+      if (loaded) return Promise.resolve(loaded)
       // Only consume the module under cover. Even when it is ready at the
       // tap, let the first ground draw submit before constructing the atlas.
-      return this.loadFireFlora()?.then(mod => this.fireFloraMod = mod)
+      return loadFireFlora()
     }
     let fireExposed = false
     const buildFireFlora = () => {
+      const mod = getFireFloraMod()
       if (this.disposed || this.data.settings.look !== 0 || !isFloraActive()) return
-      if (this.fireFlora !== undefined || !this.fireFloraMod) return
+      if (this.fireFlora !== undefined || !mod) return
       const { liquid, banks } = fireBaseGround(this.sampler)
       fireExposed = false
-      this.fireFlora = this.fireFloraMod.createFireFlora(game.scene, game.renderer, this.sampler,
+      this.fireFlora = mod.createFireFlora(game.scene, game.renderer, this.sampler,
         liquid, banks, this.sunDirScratch, game.world, this.grottos.laid())
     }
     this.replantBlooms = ensureStarBlooms
@@ -1197,7 +1218,7 @@ export class ProceduralTerrain implements Terrain {
     const startFireFloraLoad = (): void => {
       if (this.data.settings.look !== 0 || !isFloraActive()) return
       if (this.fireFlora !== undefined) return
-      if (this.fireFloraMod) { buildFireFlora(); return }
+      if (getFireFloraMod()) { buildFireFlora(); return }
       const job = prefetchFireFlora()
       if (!job) return
       const data = this.data
@@ -1216,7 +1237,10 @@ export class ProceduralTerrain implements Terrain {
         this.colonySwept = true
       }
       if (this.clip) yield* (this.meshes.group.children as THREE.Mesh[])
-      if (this.starBlooms) yield* this.starBlooms.precompileMeshes(game.camera)
+      if (this.starBlooms) {
+        yield* this.starBlooms.precompileMeshes(game.camera)
+        bloomsExposed = true
+      }
       if (this.fireFlora) {
         yield* this.fireFlora.precompileMeshes(game.camera)
         fireExposed = true
@@ -1228,13 +1252,13 @@ export class ProceduralTerrain implements Terrain {
       // The ground draw starts the import for a direct entry. Give the two
       // forest shaders a place in the first world draw, before the fleet.
       // A slow import still goes through warmCovered below.
-      stageLongestMeshes: () => this.fireFloraMod ? undefined : this.fireFloraImport?.then(() => {}),
+      stageLongestMeshes: () => this.data ? preloadBiomeFloraForWorld(this.data) : undefined,
       precompileLongestMeshes: () => this.fireFlora?.precompileMeshes(game.camera) ?? [],
       drawCoveredMinimal: draw => this.look.drawCoveredMinimal(() => this.clip ? this.clip.look.drawCoveredMinimal(draw) : draw()),
       prepareCoveredDraw: () => {
         if (this.disposed) return
         ensureStarBlooms()
-        if (this.fireFloraMod) buildFireFlora()
+        if (getFireFloraMod()) buildFireFlora()
         else void prefetchFireFlora()
       },
       precompileMeshes: warmTerrainMeshes,
@@ -1243,23 +1267,52 @@ export class ProceduralTerrain implements Terrain {
         if (this.disposed) return
         await this.clip?.field.warmCavity(yieldFrame)
         if (this.disposed) return
+        if (Math.round(this.data.settings.look) === LOOK_MIRE && !getStarBloomsMod()) await loadStarBlooms()
+        if (this.disposed) return
         ensureStarBlooms()
+        if (this.fauna?.goats?.bands() && !this.goatTrails) {
+          await loadGoatTrails()
+          if (!this.disposed) this.syncFaunaTrails(false)
+        }
         await this.goatTrails?.warm(yieldFrame)
       },
       // The forest and its impostors can finish loading after the first world sweep.
       // Include them in discovery before the batch closes, alongside the obsidian grove.
       warmCovered: async warm => {
-        if (this.disposed || (this.fireFlora && fireExposed)) return
+        if (this.disposed) return
         const data = this.data
-        const modPromise = prefetchFireFlora()
-        if (modPromise) {
-          const mod = await modPromise
-          if (this.disposed || this.data !== data || !mod) return
-          if (this.fireFlora === null) this.fireFlora = undefined
-          buildFireFlora()
-          await warm.yieldFrame('Fire flora')
-          if (this.fireFlora && !fireExposed) warm.draw()
+        await preloadBiomeFloraForWorld(data)
+        if (this.disposed || this.data !== data) return
+        let needDraw = false
+        if (!this.obsidian && (data.bladeClusters?.length || data.fireShelves?.length || data.lava?.rivers?.some(r => r.glassLips?.length))) {
+          drain(this.rebuildObsidian())
+          needDraw = true
         }
+        if (this.moonMarker.site && !this.alienBase) {
+          drain(this.rebuildAlienBase())
+          needDraw = true
+        }
+        if (this.fauna?.goats?.bands() && !this.goatTrails) {
+          this.syncFaunaTrails(false)
+          await this.goatTrails?.warm(warm.yieldFrame)
+          needDraw = true
+        }
+        if (Math.round(data.settings.look) === LOOK_MIRE && (this.starBlooms === undefined || !bloomsExposed)) {
+          ensureStarBlooms()
+          if (this.starBlooms && !bloomsExposed) needDraw = true
+        }
+        if (!(this.fireFlora && fireExposed)) {
+          const modPromise = prefetchFireFlora()
+          if (modPromise) {
+            const mod = await modPromise
+            if (this.disposed || this.data !== data || !mod) return
+            if (this.fireFlora === null) this.fireFlora = undefined
+            buildFireFlora()
+            await warm.yieldFrame('Fire flora')
+            if (this.fireFlora && !fireExposed) needDraw = true
+          }
+        }
+        if (needDraw && !this.disposed && this.data === data) warm.draw()
       },
       // Behind the veil of a settings change: a change of light, giving the browser its turn between slices.
       warmClimbLooks: async ({ yieldFrame }) => {
@@ -1430,15 +1483,19 @@ export class ProceduralTerrain implements Terrain {
     if (this.needsWaterLevelMap()) this.ensureWaterLevelMap()
     else clearWaterLevelMap()
     yield
-    this.trees = new Trees(game.scene, this.sampler, game.camera, game.world, true)
+    const eager = this.preloaded
+    this.trees = new LazyTrees(game, this.sampler)
+    this.trees.allowEager = eager
     this.trees.setRenderer(() => game.renderer, () => game.worldInView === true && !game.isPreEntry?.() && !this.leavesSlowWork(),
       (meshes, ready) => game.warmHiddenMeshes(meshes, ready))
     yield* this.trees.rebuildSteps()
     game.add(this.trees, 'Trees')
     yield
-    this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera, true, true), 'Landmark')
+    this.monument = game.add(new LazyMonument(game, this.sampler), 'Landmark')
+    this.monument.allowEager = eager
     yield
-    this.spaceBases = new SpaceBaseSystem(game.scene, game.world, this.sampler, game.camera, true, true)
+    this.spaceBases = new LazySpaceBaseSystem(game, this.sampler)
+    this.spaceBases.allowEager = eager
     game.add(this.spaceBases, 'Space bases')
     // The base owns both materials from construction. Build the sites together.
     if (this.data.riftTraffic) this.prepareColony()
@@ -1446,18 +1503,22 @@ export class ProceduralTerrain implements Terrain {
     yield
     this.spawnPad = game.add(new MaterializationPad(game.scene, this.sampler, game.camera), 'Materialization pad')
     yield
-    this.benthic = game.add(new BenthicReef(game.scene, game.world, this.sampler, game.camera, true, true), 'Benthic reef')
+    this.benthic = game.add(new LazyBenthicReef(game, this.sampler), 'Benthic reef')
+    this.benthic.allowEager = eager
     yield
-    this.seabed = game.add(new SeabedLife(game.scene, this.sampler, game.camera, game.world, this.look, true), 'Seabed life')
+    this.seabed = game.add(new LazySeabedLife(game, this.sampler, this.look), 'Seabed life')
+    this.seabed.allowEager = eager
     // A staged rebuild replants both, and the grottos, in its trees stage; until then a replant for the new sea would
     // be on the old ground and thrown away (#904).
     const replantComing = () => this.building !== 0
     this.benthic.holdRebuild = this.seabed.holdRebuild = replantComing
     yield
-    this.sunken = game.add(new SunkenStructures(game.scene, game.world, this.sampler, game.camera, true), 'Sunken structures')
+    this.sunken = game.add(new LazySunkenStructures(game, this.sampler), 'Sunken structures')
+    this.sunken.allowEager = eager
     this.caveRock = createCaveRock(this.look)
     yield
-    this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look, true), 'Natural arches')
+    this.arches = game.add(new LazyNaturalArches(game, this.sampler, this.look), 'Natural arches')
+    this.arches.allowEager = eager
     yield* this.arches.rebuildSteps()
     this.caverns = new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, Boolean(game.camera), true, () => this.clip?.look.material ?? null, true)
     // Under the cover of an entry (the shell holds `staged` from before the world changes until
@@ -1494,13 +1555,16 @@ export class ProceduralTerrain implements Terrain {
     yield
     this.buildSkyAccess()
     yield
-    this.cascadeFerns = game.add(new ArchipelagoFerns(game.scene, this.sampler, game.camera, game.world), 'Cascade ferns')
+    this.cascadeFerns = game.add(new LazyArchipelagoFerns(game, this.sampler), 'Cascade ferns')
+    this.cascadeFerns.allowEager = eager
     yield
-    this.tropicFlora = game.add(new TropicFlora(game.scene, this.sampler, game.camera, () => game.renderer, game.world), 'Tropic flora')
+    this.tropicFlora = game.add(new LazyTropicFlora(game, this.sampler, () => game.renderer), 'Tropic flora')
+    this.tropicFlora.allowEager = eager
     yield
     yield* this.tropicFlora.planSteps()
-    this.biomeFlora = new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera,
+    this.biomeFlora = new LazyBiomeFloraSystem(game, this.sampler,
       this.dryLineIn, (x, z, world) => this.dryLineIn(x, z, world) > this.groundIn(world).heightAt(x, z), this.leavesSlowWork)
+    this.biomeFlora.allowEager = eager
     yield* this.biomeFlora.planSteps()
     yield
     // Solid ice is dry for a vehicle. A mushroom still needs soil above the waterline,
@@ -1508,9 +1572,10 @@ export class ProceduralTerrain implements Terrain {
     // The Mire's stay where level 0 puts them, for the trees stand round them.
     const mire = () => this.data.settings.look === LOOK_MIRE
     const grottoWater: WaterIn = (x, z, world) => mire() ? mireWater(this.groundIn(world))(x, z) : this.belowIceIn(x, z, world)
-    this.grottos = new Grottos(game.scene, game.world, this.sampler, game.camera,
-      grottoWater, (x, z, world) => this.groundIn(world).heightAt(x, z) <= grottoWater(x, z, world), true,
-      () => this.tropicFlora.canopySpace() ?? this.biomeFlora.canopySpace(), true)
+    this.grottos = new LazyGrottos(game, this.sampler,
+      grottoWater, (x, z, world) => this.groundIn(world).heightAt(x, z) <= grottoWater(x, z, world),
+      () => this.tropicFlora.canopySpace() ?? this.biomeFlora.canopySpace())
+    this.grottos.allowEager = eager
     this.grottos.holdRebuild = replantComing
     this.grottos.tideless = mire
     yield* this.grottos.rebuildSteps()
@@ -1541,13 +1606,15 @@ export class ProceduralTerrain implements Terrain {
       const r = game.renderer as unknown as { backend?: { isWebGPUBackend?: boolean }; hasFeature?: (name: string) => boolean }
       return shaderF16Enabled.value && r?.backend?.isWebGPUBackend !== false && typeof r?.hasFeature === 'function' && r.hasFeature('shader-f16') === true
     }
-    this.marsRocks = new MarsRocks(game.scene, game.world, this.sampler, game.camera, true, true, snowF16,
+    this.marsRocks = new LazyMarsRocks(game, this.sampler, snowF16,
       () => game.worldInView && !game.isApplyingQuality)
+    this.marsRocks.allowEager = eager
     yield
     yield* this.marsRocks.rebuildSteps()
     game.add(this.marsRocks, 'Mars basalt rocks')
     yield
-    this.moonMarker = game.add(new MoonMarker(game.scene, game.world, this.sampler, game.camera), 'Moon stone')
+    this.moonMarker = game.add(new LazyMoonMarker(game, this.sampler), 'Moon stone')
+    this.moonMarker.allowEager = eager
     drain(this.rebuildAlienBase())
     yield
     this.outcroppings = new TerrainOutcroppings(game.scene, game.world, this.sampler, game.camera, DEFAULT_OUTCROP_RECIPES, true, true)
@@ -1556,12 +1623,14 @@ export class ProceduralTerrain implements Terrain {
     yield* this.rebuildObsidian()
     this.refreshMarsGround()
     yield
-    this.lakeFloor = new LakeFloorScenery(game.scene, game.world, this.sampler, game.camera, true)
+    this.lakeFloor = new LazyLakeFloorScenery(game, this.sampler)
+    this.lakeFloor.allowEager = eager
     yield* this.lakeFloor.rebuildSteps()
     game.add(this.lakeFloor, 'Lake floor scenery')
     yield
-    this.glacialFlora = game.add(new GlacialFlora(game.scene, this.sampler, game.camera, game.world,
+    this.glacialFlora = game.add(new LazyGlacialFlora(game, this.sampler,
       () => this.grottos.laid()), 'Glacial flora')
+    this.glacialFlora.allowEager = eager
     this.glacialFlora.setRenderer(() => game.renderer)
     // The WebGL fallback builds the whole choir synchronously. Wait for
     // the cloud on that path. WebGPU can plan the cast during the dive.
@@ -1569,7 +1638,8 @@ export class ProceduralTerrain implements Terrain {
     // After the trees and the rocks: the animals plan their routes round both.
     yield* this.faunaSteps()
     yield
-    this.marsPebbles = game.add(new MarsPebbles(game.scene, this.sampler, game.camera, this.look, () => this.clip?.field ?? null), 'Mars pebbles')
+    this.marsPebbles = game.add(new LazyMarsPebbles(game, this.sampler, this.look, () => this.clip?.field ?? null), 'Mars pebbles')
+    this.marsPebbles.allowEager = eager
     yield
     this.cover = game.add(new GroundCover(
       game.scene, this.sampler, game.camera,
@@ -2473,22 +2543,8 @@ export class ProceduralTerrain implements Terrain {
 
   beginEntry(settings: TerrainSettings = currentTerrainSettings()): void {
     fetchGroundFor(settings)
-    // Only fetch the module during the flight. The actual atlas needs the
-    // selected world and renderer under cover. The covered load handles retry.
-    if (settings.look === 0) void this.loadFireFlora()
-  }
-
-  private loadFireFlora() {
-    if (this.fireFloraImport) return this.fireFloraImport
-    if (performance.now() < this.fireFloraRetryAt) return undefined
-    const job = import('./fireFlora/FireFlora').catch(err => {
-      if (this.fireFloraImport === job) this.fireFloraImport = undefined
-      this.fireFloraRetryAt = performance.now() + 5000
-      console.warn('Fire flora module failed to load; will retry later', err)
-      return undefined
-    })
-    this.fireFloraImport = job
-    return job
+    // Prefetch only the active biome's dynamic flora/prop modules under cover.
+    void prefetchBiomeFloraForSettings(settings)
   }
 
   entryGround(): Promise<void> { return terrainPbrPackForEntry() }
@@ -2570,6 +2626,7 @@ export class ProceduralTerrain implements Terrain {
     // An Alpine world's trees: paint the needle atlas and grow the variants in their own worker
     // meanwhile (coniferPrep.ts); the rebuild waits for them briefly before planting.
     if (alpineLandscapeEnabled({ settings })) void prefetchConiferPrep(!!coniferDeepCrowns.value)
+    void prefetchBiomeFloraForSettings(settings)
     const key = terrainKey(seed, settings, work)
     if (this.prepared.has(key)) return Promise.resolve()
     const known = this.preparing.get(key)
@@ -3074,6 +3131,16 @@ export class ProceduralTerrain implements Terrain {
     if (alpineLandscapeEnabled(this.data)) {
       yield Promise.race([prefetchConiferPrep(!!coniferDeepCrowns.value), new Promise<void>(resolve => setTimeout(resolve, CONIFER_PREP_WAIT_MS))])
       if (superseded()) return
+      mark = performance.now()
+    }
+    if (token !== 0 && this.data?.settings) {
+      yield preloadBiomeFloraForWorld(this.data)
+      if (superseded()) return
+      for (const s of [
+        this.trees, this.monument, this.spaceBases, this.benthic, this.seabed, this.sunken, this.arches,
+        this.cascadeFerns, this.tropicFlora, this.grottos, this.biomeFlora, this.marsRocks, this.moonMarker,
+        this.lakeFloor, this.glacialFlora, this.marsPebbles,
+      ]) if (s && 'allowEager' in s) (s as { allowEager: boolean }).allowEager = true
       mark = performance.now()
     }
     // Even under cover, building these systems together held the page for 105 ms on desktop.
@@ -4662,7 +4729,7 @@ export class ProceduralTerrain implements Terrain {
   }
 
   forEachTreeSolidNear(x: number, z: number, reach: number, visit: (solid: Readonly<TreeSolid>) => void): void {
-    forEachTreeSolidNear(this.data, Boolean(scenerySpringPhysics.value), x, z, reach, visit, this.trees.tops)
+    this.trees.forEachTreeSolidNear(this.data, Boolean(scenerySpringPhysics.value), x, z, reach, visit)
   }
 
   rocksNear(x: number, z: number, reach: number): readonly RockShell[] {
@@ -5053,7 +5120,7 @@ export class ProceduralTerrain implements Terrain {
     // A world dropped while it was being built (`build`) has only some of its parts.
     const remove = (system: System | undefined) => { if (system) this.game.remove(system) }
     this.starBlooms?.dispose()
-    freeBloomSkin(this.bloomSkin.skin)
+    freeLoadedBloomSkin(this.bloomSkin.skin)
     this.bloomSkin.skin = undefined
     this.fireFlora?.dispose()
     this.dropFauna()

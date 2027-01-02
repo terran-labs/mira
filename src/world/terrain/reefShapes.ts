@@ -18,9 +18,10 @@
  * start below 0 so nothing floats on a slope.
  */
 import { hash2, rng } from './noise'
+import { dice, REEF_KIND, REEF_KIND_COUNT, REEF_KIND_HEIGHT, rgb, type RGB } from './reefConstants'
+export { dice, REEF_KIND, REEF_KIND_COUNT, REEF_KIND_HEIGHT, rgb, type RGB } from './reefConstants'
 
 export type V3 = readonly [number, number, number]
-export type RGB = readonly [number, number, number]
 
 export const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 export const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -33,9 +34,6 @@ export const unit = (a: V3): V3 => {
 }
 export const lerp3 = (a: V3, b: V3, t: number): V3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 
-const toLinear = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
-/** An sRGB hex colour in the renderer's linear working space. */
-export const rgb = (hex: number): RGB => [toLinear(((hex >> 16) & 255) / 255), toLinear(((hex >> 8) & 255) / 255), toLinear((hex & 255) / 255)]
 export const mixc = (a: RGB, b: RGB, t: number): RGB => lerp3(a, b, Math.max(0, Math.min(1, t)))
 
 export interface Ring {
@@ -550,14 +548,6 @@ export function frameFor(axis: V3, ref: V3 = [0, 1, 0]): { u: V3; v: V3; w: V3 }
 }
 
 /** Seeded dice for a shape: `f` a float in a range, `i` an integer, `sign` plus or minus one. */
-export function dice(seed: number): { f: (lo: number, hi: number) => number; i: (lo: number, hi: number) => number; sign: () => number } {
-  const next = rng(seed >>> 0)
-  return {
-    f: (lo, hi) => lo + (hi - lo) * next(),
-    i: (lo, hi) => lo + Math.floor(next() * (hi - lo + 1)),
-    sign: () => (next() < 0.5 ? -1 : 1),
-  }
-}
 type Dice = ReturnType<typeof dice>
 
 const TAU = Math.PI * 2
@@ -698,21 +688,6 @@ function smoothProfile(points: readonly LathePoint[], steps: number): LathePoint
 // The reef's formations & per-biome palettes
 // ---------------------------------------------------------------------------------------
 
-export const REEF_KIND = {
-  rockSpire: 0,
-  boulderCluster: 1,
-  tableCoral: 2,
-  staghornCoral: 3,
-  tubeCoral: 4,
-  coralArch: 5,
-  fanCoral: 6,
-  brainCoral: 7,
-  seaMushroom: 8,
-  anemoneCrown: 9,
-  crystalCluster: 10,
-  hydroChimney: 11,
-} as const
-export const REEF_KIND_COUNT = 12
 /** Kinds drawn in rock; the rest are coral, mushrooms, crystals, anemones, and chimneys with living glow. */
 export const reefKindIsRock = (kind: number): boolean => kind === REEF_KIND.rockSpire || kind === REEF_KIND.boulderCluster
 
@@ -726,9 +701,6 @@ export const reefKindFamily = (kind: number): ReefFamily =>
     : kind === REEF_KIND.seaMushroom ? 'fungal'
       : kind === REEF_KIND.crystalCluster || kind === REEF_KIND.hydroChimney ? 'mineral'
         : 'polyp'
-
-/** Tallest point of each kind above the seabed, metres before scale. Layout keeps it under the sea. */
-export const REEF_KIND_HEIGHT: readonly number[] = [10.2, 3.2, 3.4, 4.8, 4.6, 11.8, 3.9, 2.0, 4.6, 3.0, 5.8, 6.4]
 
 export interface ReefPalette {
   rock: readonly [RGB, RGB, RGB]

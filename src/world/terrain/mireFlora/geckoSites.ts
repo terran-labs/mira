@@ -1,6 +1,6 @@
 import { Vector3 } from 'three/webgpu'
 import type { CavernPlacement } from '../caves/cavernShape'
-import { LOOK_MIRE } from '../SucculentGroves'
+import { LOOK_MIRE } from '../settings'
 import { groundBefore, rockField, toLocal, toWorld } from '../caves/cavernShape'
 import { tidalStoneHeight } from '../caves/tidalClub'
 import { forestOccupancy } from '../forest'
