@@ -1,8 +1,9 @@
 /**
  * A save that comes back where a meadow rock has grown (#1239). What a player would hit: they park
- * against a low old rock, reload into the new version, and are shut inside the taller one, because a
- * rock's collider is a hollow surface that neither pushes a vehicle out nor lets it leave. And the
- * other way about: a vehicle parked beside a rock or on top of one being moved for no reason.
+ * against a low old rock, reload into the new version, and come back inside the taller one. A rock's
+ * collider is a hollow surface that does not push a vehicle out of its middle, so they have to break
+ * out through the wall. And the other way about: a vehicle parked beside a rock or on top of one being
+ * moved for no reason.
  *
  * Where stone stands is read from the physics engine's own rays against the rocks' own colliders,
  * not from the code that finds the way out.

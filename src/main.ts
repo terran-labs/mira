@@ -677,6 +677,7 @@ async function main(): Promise<void> {
     const ddgiVehicles: DdgiVehicleProxy[] = []
     const ddgiHeadlights: DdgiHeadlightProxy[] = []
     const ddgiFwd = new Vector3()
+    const ddgiLens = new Vector3()
     const ddgiSunDir: [number, number, number] = [0, 1, 0]
     const ddgiSunCol: [number, number, number] = [1, 1, 1]
     const ddgiSkyTop: [number, number, number] = [0.3, 0.4, 0.6]
@@ -762,18 +763,20 @@ async function main(): Promise<void> {
       if (slot.current) {
         pushVehicleProxy(slot.current, camPos.x, camPos.z)
         // Active player headlights create warm indirect bounce at dusk/night, respecting brightness and transfer state (#1613).
-        if (night > 0.05 && headlightsEnabled.value && headlightBrightness.value > 0 && !slot.current.zorbed && slot.current.object.userData.transferring !== true) {
+        const beam = slot.current.kind === 'rey' ? slot.current.object.userData.headlightFade?.value ?? 0 : night
+        if (beam > 0.05 && headlightsEnabled.value && headlightBrightness.value > 0 && !slot.current.zorbed && slot.current.object.userData.transferring !== true) {
           const obj = slot.current.object
           ddgiFwd.set(0, 0, -1).applyQuaternion(obj.quaternion)
           // Most Mira vehicles face -Z or +Z in local space; align with forward heading from velocity/chassis.
           const hlScale = headlightBrightness.value * (slot.current.kind === 'rey' ? 0.6 : 4.0)
+          const lens = slot.current.headlightAnchor?.getWorldPosition(ddgiLens)
           const p = obj.position
           const fx = ddgiFwd.x, fy = Math.min(-0.08, ddgiFwd.y - 0.09), fz = ddgiFwd.z
           const invL = 1 / Math.max(1e-4, Math.hypot(fx, fy, fz))
           ddgiHeadlights.push({
-            x: p.x + fx * 1.9,
-            y: p.y + 0.85,
-            z: p.z + fz * 1.9,
+            x: lens?.x ?? p.x + fx * 1.9,
+            y: lens?.y ?? p.y + 0.85,
+            z: lens?.z ?? p.z + fz * 1.9,
             dx: fx * invL,
             dy: fy * invL,
             dz: fz * invL,
@@ -781,7 +784,7 @@ async function main(): Promise<void> {
             g: 0.92,
             b: 0.78,
             // Restrained warm indirect bounce from active headlights (calibrated for night auto-exposure).
-            intensity: 48 * night * hlScale,
+            intensity: 48 * beam * hlScale,
             range: 28,
             cosOuter: 0.72,
             cosInner: 0.92,
@@ -1332,6 +1335,8 @@ async function main(): Promise<void> {
     }
     // A warm-up without a pipeline batch, or one that timed out, can still settle here. lift() runs once.
     shell.onSettleLandingHour?.()
+    const portrait = game.camera.aspect < 1 && deviceClassSync() === 'phone' && !flashSwitches.riftView0
+      && normalizeCameraMode(camMode.value) === CAMERA_MODE.orbit && useCanyonStart()
     preparedArrival = true
     preparedRoom = sessionNetwork?.room
     const restored = first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)
@@ -1342,6 +1347,7 @@ async function main(): Promise<void> {
       return
     }
     sessionResume?.retire()
+    if (portrait) camera.arrivalYaw = terrain.canyonPortraitYaw?.(arrival.x, arrival.z)
     void materialize.begin(slot.current, worldEntryMaterializeOptions())
   }
   shell.onWorldArrival = (lead?: number) => materialize.revealArrival(slot.current, lead)
@@ -1650,6 +1656,7 @@ async function main(): Promise<void> {
   game.add(iceFloes, 'Ice floes')
   // The Murmur, Mars's flock people (issue 1094): drawn in a Mars world only, the same for every player.
   game.add(mountMurmur(game, {
+    light: environment,
     data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
     heightAt: (x, z) => terrain.heightAt(x, z),
     self: () => ({ id: net?.id ?? 0, vehicle: slot.current }),

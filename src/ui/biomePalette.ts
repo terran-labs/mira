@@ -19,8 +19,12 @@ const DEFAULT_SEA = '#58ecd8'
 
 const toHex = (value: number): string => `#${(value & 0xffffff).toString(16).padStart(6, '0')}`
 
-/** Resolve the biome palette tokens for a recipe id, matching BiomeBanner.ts. */
+/** The lobby swatch describes Mire's ochre ground. In play use the reeds, water and green mist. */
+const MIRE_GLASS = { land: '#59b87f', sea: '#37b598', air: '#83e5aa' }
+
+/** Resolve the in-world glass palette without changing the lobby or planet colours. */
 export function biomePaletteFor(recipe: string): BiomePaletteTokens {
+  if (recipe === 'swamp') return { recipe, ...MIRE_GLASS }
   const swatch = planetCardById(recipe)?.swatch ?? planetById(recipe)?.swatch
   const land = swatch ? toHex(swatch[0]) : DEFAULT_LAND
   const sea = swatch ? toHex(swatch[1]) : DEFAULT_SEA

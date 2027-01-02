@@ -25,6 +25,11 @@ on:
         required: false
         default: ''
         type: string
+      old_version:
+        description: Optional older release version for the first player (MIRA_CHECK_OLD_VERSION, for example v26.12.3106)
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -54,6 +59,7 @@ jobs:
       - name: Run the public check
         env:
           URL: ${{ inputs.url }}
+          MIRA_CHECK_OLD_VERSION: ${{ inputs.old_version }}
           # No GPU on hosted runners: WebGPU loses its device there and logs it. The check passes
           # over exactly those messages (and prints them); any other page error still fails.
           MIRA_CHECK_TOLERATE_DEVICE_LOSS: '1'
