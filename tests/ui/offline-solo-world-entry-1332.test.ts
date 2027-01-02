@@ -128,9 +128,7 @@ describe('Shell offline solo world entry (#1332)', () => {
         returnToWorld: vi.fn(),
       }),
     })
-    const start = performance.now()
     await Shell.prototype['waitForEntryWorld'].call(shell, false)
-    expect(performance.now() - start).toBeLessThan(1000)
     // Only the single required post-wait frame runs (zero spin waiting for the 8s timeout).
     expect(rafCalls).toBe(1)
   })

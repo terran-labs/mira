@@ -1465,7 +1465,9 @@ export class Omega extends Vehicle {
     if (!this.object.visible && !this.isLocal) return
     this.wheelAlpha = alpha
     this.placeWheels(alpha)
-    this.craft.update(this.steerInput, clamp(this.accel / G0, -1, 1), dt, this.bump)
+    // Remote drivers and bots must never follow this screen's camera.
+    this.craft.update(this.steerInput, clamp(this.accel / G0, -1, 1), dt, this.bump,
+      this.isLocal ? this.game.camera : undefined)
     // Launch mode (#922): the drawn body trembles while the armed motor spins up. The picture only.
     this.craft.object.position.y += this.launch.trembleStep(this.game.time)
     if (this.craft.instrumentsVisible) {

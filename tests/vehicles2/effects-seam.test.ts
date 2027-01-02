@@ -399,10 +399,25 @@ describe("other vehicles' headlights on the ground",()=>{
 
 describe('independent headlight cones',()=>{
  const poolsCount=(s:ReturnType<typeof scene>)=>(s.game.scene.userData.vehicleEffects as {pools:number}).pools
- function makeVehicle(kind:'buggy'|'hovercraft'|'jet'|'tank',x:number){
+ function makeVehicle(kind:'buggy'|'hovercraft'|'jet'|'tank'|'cyber'|'omega',x:number){
   const object=new T.Group();object.position.set(x,.5,0);object.updateMatrixWorld(true)
   return {kind,object,body:{translation:()=>({x,y:.5,z:0}),linvel:()=>({x:0,y:0,z:0})},prevPos:new T.Vector3(),currPos:new T.Vector3(),input:{x:0,y:0,z:0,brakes:false,special:false},colors:{accent:'#40c0ff'},wheelsGrounded:4,wingsOpen:false,landedThisStep:false,landingImpact:0,zorbed:false} as unknown as Vehicle
  }
+ it.each(['buggy','hovercraft','jet','cyber','omega'] as const)('%s keeps its scene lighting when Rey would be in daylight',kind=>{
+  const s=scene(),v=makeVehicle(kind,0),enabled=headlightsEnabled.value
+  headlightsEnabled.value=true
+  s.game.scene.add(v.object)
+  s.game.scene.userData.headlightLevel=1
+  s.game.scene.userData.outdoorHeadlightLevel=0
+  const detach=attachVehicleEffects(s.game,s.terrain,v,{local:true})
+  try{
+   s.world().update(1)
+   s.game.scene.updateMatrixWorld()
+   const beams:T.SpotLight[]=[]
+   s.game.scene.traverse(o=>{if(o instanceof T.SpotLight)beams.push(o)})
+   expect(beams.some(spot=>spot.intensity>0)).toBe(true)
+  }finally{detach();headlightsEnabled.value=enabled}
+ })
  it('draws cones for player, bot and remote vehicles at Low quality even when Headlights is off',({onTestFinished})=>{
   const initialHeadlights=headlightsEnabled.value,initialCones=headlightCones.value,initialQuality=qualityLevel.value,initialTwilight=lightTwilightReadability.value
   onTestFinished(()=>{headlightsEnabled.value=initialHeadlights;params.set(headlightCones.def.id,initialCones);qualityLevel.value=initialQuality;lightTwilightReadability.value=initialTwilight})
