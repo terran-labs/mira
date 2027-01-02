@@ -133,7 +133,8 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
   // At grazing light the shortest normal variations on the pale throat
   // catch the key in little dashes. Let the pleats carry its relief.
   const throat = smoothstep(.15, .8, p.y.negate())
-  const jawRelief = throat.mul(smoothstep(-3.4, 1.3, p.x)).mul(smoothstep(2.94, 3.36, z).oneMinus())
+  const jawRelief = smoothstep(.15, .61, p.y.negate())
+    .mul(smoothstep(-3.4, 1.3, p.x)).mul(smoothstep(2.94, 3.36, z).oneMinus())
   const hideDetail = body.mul(jawRelief.oneMinus())
   const dermal = makeSeaDermal(mobile, {
     hideFreq: .24, grainFreq: .39, hideBump: .085, grainBump: .018, mask: hideDetail,

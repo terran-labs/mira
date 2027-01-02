@@ -123,14 +123,14 @@ export function whaleFace(ctx: Coat, root: THREE.Group, skull: THREE.Group, skul
       pitch *= 1 - .78 * upright
       // Retract into the socket on a blink so the entire wet surface
       // passes under the fold, including the crescent below the pupil.
-      iris.position.z = -eye.inset - .048 * smooth(blink, .38, .97)
+      iris.position.z = -eye.inset - .064 * smooth(blink, .38, .97)
       iris.rotation.set(-pitch, yaw, 0, 'YXZ')
     }
-    // Hinge at the lower lid. It lifts a few millimetres as the heavier
-    // upper lid descends. The corners soften into the cheek on either side.
+    // Both rolls meet below the centre of the eye. Leave a fine crease
+    // rather than crushing the vertices into a single row.
     const lift = .055 * Math.min(1, attention) * (1 - blink)
-    const travel = lift - .78 * blink
-    lids.position.y = eye.y + .038 * follow / Math.max(1, attention) * (1 - blink) + .9 * eye.lower * travel
-    lids.scale.set(1, 1 + travel, 1 + .004 * blink)
+    const gaze = .038 * follow / Math.max(1, attention) * (1 - blink)
+    lids.position.y = eye.y + gaze + eye.lower * (.9 * lift - .46 * blink)
+    lids.scale.set(1, 1 + lift - .93 * blink, 1 + .004 * blink)
   }
 }

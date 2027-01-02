@@ -96,7 +96,9 @@ export function latitude(angle: number, around: number, x: number, y: number, he
 
 export function blinkWeight(x: number, y: number) {
   const dx = abs(x - eye.x)
-  return (1 - smooth(dx, .197, .346)) * (1 - smooth(abs(y - eye.y), .15, .31))
+  // The corners stay a little higher than the centre of the closed fold.
+  const across = 1 - .32 * smooth(dx, .025, .134)
+  return across * (1 - smooth(dx, .197, .346)) * (1 - smooth(abs(y - eye.y), .15, .31))
 }
 
 // At the aperture the cheek tucks just behind the wet globe. Follow the
@@ -165,7 +167,10 @@ export function skin(seed: number): Paint {
     const band = .038 * sin(.88 * x + .41 * z + phase) + .014 * sin(2 * x + z)
     const throat = smooth(x, 5, 12)
     const chine = mix(blue, slate, smooth(top + band, -.27, .84))
-    const coast = top + band - .27 * throat
+    // The blue to ivory boundary crosses the first pleats. Carry it
+    // smoothly along the jaw instead of pooling ivory in the grooves.
+    const jaw = smooth(x, 5.7, 7.5) * smooth(-y, .26, .69)
+    const coast = top + band * (1 - .85 * jaw) - .27 * throat
     const coat = mix(ivory, chine, smooth(coast, -.69, -.34))
     // Small variations and healed marks belong to the continuous skin.
     // Only the broad colour boundary and sculpted features follow vertices.
