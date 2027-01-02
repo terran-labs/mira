@@ -60,12 +60,44 @@ function bank(degrees: number) {
     slot.current.update(FIXED_DT, 1)
     for (const s of systems) if (s !== slot.current) s.update?.(FIXED_DT, 1)
   }
-  return { terrain, normal, step, stand, rey, swapper, materialize, presentation, dispose, frame, world }
+  return { terrain, normal, step, stand, rey, swapper, materialize, presentation, dispose, frame, world, scene: game.scene }
 }
 
 const nose = (q: T.Quaternion) => new T.Vector3(0, 0, -1).applyQuaternion(q).setY(0).normalize()
 
 describe('switching from Rey on a bank (#1313)', () => {
+  it.each([12, -12])('climbs out and back through the parked door on a %i degree bank (#1997)', async degrees => {
+    const b = bank(degrees)
+    try {
+      const omega = b.swapper.swap('omega', 0, b.stand(0)) as Omega
+      const [base] = await loadOmegaShape(0)
+      omega.mountSculpted(base)
+      for (let i = 0; i < 3 / FIXED_DT; i++) b.frame()
+      const parked = omega.object.position.clone()
+      expect(omega.wheelsGrounded).toBe(4)
+      const { rey } = b
+      for (const entering of [false, true]) {
+        const next = b.swapper.swap(entering ? 'omega' : 'rey', 0, undefined, b.presentation)
+        expect(next).toBe(entering ? omega : rey)
+        expect(rey.object.userData.transferring).toBe(true)
+        const hips = new T.Vector3()
+        let crossed = false
+        for (let i = 0; i < (OMEGA_TRANSFER_SECONDS + 1.5) / FIXED_DT; i++) {
+          b.frame()
+          if (rey.rig.object.parent !== b.scene) continue
+          omega.object.worldToLocal(rey.rig.object.getWorldPosition(hips))
+          if (hips.x > -1 && hips.x < -.8 && omega.craft.driverDoorMatrix!.elements[8] < -.8) crossed = true
+        }
+        expect(crossed).toBe(true)
+        expect(omega.object.parent).toBe(b.scene)
+        expect(omega.object.position.distanceTo(parked)).toBeLessThan(.1)
+        expect(omega.craft.driverDoorMatrix!.equals(new T.Matrix4())).toBe(true)
+        expect(omega.craft.driver.object.visible).toBe(entering)
+        expect(Boolean(rey.parkedSupport?.length)).toBe(!entering)
+      }
+    } finally { b.dispose() }
+  })
+
   const cases = [
     ...[10, 15, 20, 22, 25].map(degrees => ({ kind: 'omega' as const, config: 0, degrees })),
     ...(['buggy', 'cyber', 'hovercraft', 'jet'] as const).map(kind => ({ kind, config: 0, degrees: 25 })),
@@ -122,8 +154,10 @@ describe('switching from Rey on a bank (#1313)', () => {
   it.each(['omega', 'cyber'] as const)('keeps the arriving %s within reach on a dry bank (#1011)', async kind => {
     const seat = new T.Vector3(...OMEGA_SEAT)
     const hips = new T.Vector3()
-    for (const trunk of [false, true]) for (const heading of [Math.PI / 2, -Math.PI / 2, 0]) {
-      const b = bank(19)
+    const approaches = [false, true].flatMap(trunk => [Math.PI / 2, -Math.PI / 2, 0].map(heading => ({ trunk, heading, degrees: 19 })))
+    if (kind === 'omega') approaches.push({ trunk: false, heading: 0, degrees: 12 })
+    for (const { trunk, heading, degrees } of approaches) {
+      const b = bank(degrees)
       try {
         const truck = b.swapper.swap(kind)
         if (truck instanceof Omega) {
@@ -141,10 +175,10 @@ describe('switching from Rey on a bank (#1313)', () => {
         const next = b.swapper.swap(kind, 0, pose, b.presentation)
         expect(next).toBe(truck)
         const start = next.body.translation()
-        // Cyber and cross-slope arrivals use the ordinary switch without a climb.
-        const climb = next instanceof Omega && heading !== 0
+        // A moderate bank also permits the cross-slope climb.
+        const climb = next instanceof Omega && (heading !== 0 || degrees === 12)
         if (climb) expect(next.boarding).toBe(true)
-        const scenario = `trunk=${trunk}, heading=${heading}`
+        const scenario = `trunk=${trunk}, heading=${heading}, degrees=${degrees}`
         let travel = 0, crossedDoor = false, reachedSeat = false
         for (let i = 0; i < (4 + OMEGA_TRANSFER_SECONDS) / FIXED_DT; i++) {
           b.frame()
