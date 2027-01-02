@@ -902,7 +902,7 @@ export const vegFootHeight = defineParam<number>({
   id: 'terrain.vegFootHeight', label: 'Tree feet: ground colour reach (m)', group: 'Terrain', scope: 'world',
   default: 0.25, min: 0.05, max: 1.5, step: 0.05,
 })
-/** How much of the ground's photographs a trunk's foot takes (#1067): the colours of a beach or a rubble bank. 0 leaves it the generated ground's. */
+/** How much of the ground's photographs a trunk's foot takes (#1067): the colours of a beach or a rubble bank, and on the Mire's broad feet the moss's grain. 0 leaves it the generated ground's. */
 export const vegFootPhoto = defineParam<number>({
   id: 'terrain.vegFootPhoto', label: 'Tree feet: photographed ground', group: 'Terrain', scope: 'client',
   default: 1, min: 0, max: 1, step: 0.05,
