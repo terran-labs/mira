@@ -119,6 +119,40 @@ if (!flat) {
   fireSites(sampler, liquid, banks, undefined, { grottos: plantGrottos(sampler, liquid) })
   assert.ok(fireParents(d)?.length, 'Missing canopy for the ground plants')
 }
+// Turn the actual draw list through a full circle, including small
+// turns that reuse the previous upload. Any root inside the frustum and
+// still in range must be submitted, whatever the previous heading.
+function checkTurns(cover, camera, layers) {
+  const layer = layers.find(l => l.spec.fireFloor === 'drift')
+  const frustum = new THREE.Frustum(), point = new THREE.Vector3()
+  let checked = 0, missing = 0, peak = 0
+  const n = layer.spec.n * layer.spec.spacing / 2 * params.get('cover.reach').value
+  for (let i = 0; i <= 120; i++) {
+    const a = i * Math.PI / 60
+    const {x,y,z} = camera.position
+    camera.lookAt(x + Math.sin(a), y - .08, z + Math.cos(a))
+    camera.updateMatrixWorld()
+    cover.update()
+    frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
+    const submitted = new Set()
+    let cost = 0
+    for (const l of layers) for (const b of l.allBatches) {
+      cost += b.drawn * (b.shape.index?.count ?? b.shape.attributes.position.count) / 3
+      if (l === layer) for (let j = 0; j < b.drawn; j++)
+        submitted.add(b.originArr[3*j] + '/' + b.originArr[3*j + 2])
+    }
+    peak = Math.max(peak, cost)
+    for (const s of layer.activeSlots.subarray(0,layer.activeCount)) {
+      point.fromArray(layer.slotOrigin, 3*s)
+      const end = n * (.81 + .14 * ((layer.slotParam[s*4] * 1.37) % 1))
+      if (point.distanceTo(camera.position) >= end || !frustum.containsPoint(point)) continue
+      checked++
+      if (!submitted.has(point.x + '/' + point.z)) missing++
+    }
+  }
+  console.log(JSON.stringify({ checked, missing, peak }))
+  assert.ok(checked > 0 && missing === 0)
+}
 const scene = new THREE.Scene()
 let cover
 for (const [profile, level] of [['mobile', 2], ['desktop', 2], ['desktop', 3], ['desktop', 4]]) {
@@ -126,17 +160,26 @@ for (const [profile, level] of [['mobile', 2], ['desktop', 2], ['desktop', 3], [
   params.set('gfx.profile', profile === 'mobile' ? 1 : 2, 'preset')
   for (const [name, value] of Object.entries(preset)) if (name.startsWith('cover.')) params.set(name, value, 'preset')
   const reach = fireFloorReach(preset['cover.reach'], profile === 'mobile')
-  const counts = []
+  const counts = [], views = []
   let nearest = Infinity, tallest = 0
   for (let i = 0; i < (flat ? 64 : grove ? 2 : 8); i++) {
     const x = grove ? cx : cx + 4.5 * i, z = cz + (grove ? -15 : 2) * i
     camera.position.set(x, sampler.heightAt(x, z) + 1.4, z)
+    camera.fov = grove && i ? 63 : 70
+    camera.aspect = profile === 'mobile' ? 844 / 390 : 16 / 9
+    camera.lookAt(x, camera.position.y - (grove && i ? .1 : 0), z + 1)
+    camera.updateProjectionMatrix()
+    camera.updateMatrixWorld()
     cover ??= new GroundCover(scene, sampler, camera, () => 1, null, undefined, true)
     cover.sliceMs = Infinity
     cover.update()
     const layers = cover.layers.filter(l => l.spec.fireFloor)
     assert.equal(layers.length, 2)
-    let triangles = 0, submitted12 = 0, front12 = 0
+    let triangles = 0, submitted12 = 0, front12 = 0, inView12 = 0
+    const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4()
+      .multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
+    const zones = { ahead: 0, sides: 0, behind: 0, outer: 0, distant: 0 }
+    const shapes = layers.map(() => 0)
     for (const layer of layers) for (const forms of layer.batches) {
       for (const batch of [forms.close, forms.near, forms.far]) {
         if (!batch?.drawn) continue
@@ -144,9 +187,19 @@ for (const [profile, level] of [['mobile', 2], ['desktop', 2], ['desktop', 3], [
         triangles += batch.drawn * (g.index?.count ?? g.attributes.position.count) / 3
         for (let j = 0; j < batch.drawn; j++) {
           const dx = batch.originArr[j * 3] - x, dz = batch.originArr[j * 3 + 2] - z
+          const cost = (g.index?.count ?? g.attributes.position.count) / 3
+          shapes[layers.indexOf(layer)] += cost
+          const zone = batch === forms.far ? 'distant' : dx * dx + dz * dz > 144 ? 'outer'
+            : dz < 0 ? 'behind' : Math.abs(dx) < dz ? 'ahead' : 'sides'
+          zones[zone] += cost
           if (dx * dx + dz * dz <= 144) {
             submitted12++
             if (Math.abs(dx) < dz) front12++
+            const root = new THREE.Vector3(x + dx, batch.originArr[j * 3 + 1], z + dz)
+            const band = layer.spec.n * layer.spec.spacing / 2
+              * (layer.spec.fireFloor === 'stand' ? reach : preset['cover.reach'])
+            const end = (.81 + .14 * ((batch.paramArr[4 * j] * 1.37) % 1)) * band
+            if (frustum.containsPoint(root) && camera.position.distanceTo(root) < end) inView12++
           }
           if (batch === forms.far) nearest = Math.min(nearest,
             Math.hypot(batch.originArr[j * 3] - x, batch.originArr[j * 3 + 2] - z))
@@ -154,7 +207,21 @@ for (const [profile, level] of [['mobile', 2], ['desktop', 2], ['desktop', 3], [
         }
       }
     }
+    // Draw the same rows with and without the two layers. Keep the
+    // full count too, for backends that cannot skip hidden sectors.
+    const m = cover.mergedDraw
+    let rendered = triangles
+    if (m) {
+      const batches = layers.flatMap(l => l.allBatches).filter(b => b.shown)
+      m.layOutFor(camera)
+      const vertices = m.drawnVertices
+      for (const b of batches) b.setLayerVisible(false)
+      m.layOutFor(camera)
+      rendered = (vertices - m.drawnVertices) / 3
+      for (const b of batches) b.setLayerVisible(true)
+    }
     counts.push(triangles)
+    views.push(rendered)
     if (grove) {
       const spacing = rootSpacing(layers, x, z)
       // Isolate the shade left by these two layers. Disabled cover would
@@ -165,13 +232,14 @@ for (const [profile, level] of [['mobile', 2], ['desktop', 2], ['desktop', 3], [
       const shadeM2 = field.data.filter(v => v >= 128).length * PUDDLE_CELL ** 2
       assert.equal(field.data.length, PUDDLE_N ** 2)
       field.texture.dispose()
-      console.log(JSON.stringify({ seed, profile, level, x, z, triangles, submitted12, front12, shadeM2: +shadeM2.toFixed(1), ...spacing }))
+      console.log(JSON.stringify({ seed, profile, level, x, z, triangles, rendered, submitted12, front12, inView12, zones, shapes, shadeM2: +shadeM2.toFixed(1), ...spacing }))
       assert.equal(spacing.tooClose, 0)
+      if (profile === 'mobile' && process.env.FIRE_TURNS) checkTurns(cover, camera, layers)
     }
   }
   const peak = Math.max(...counts)
   console.log(JSON.stringify({ seed, look, flat, profile, level, reach: +(.95 * 240 * reach).toFixed(2),
-    parked: counts[0], peak, tallest: +tallest.toFixed(3), nearest: +nearest.toFixed(2) }))
+    parked: counts[0], peak, drawPeak: Math.max(...views), tallest: +tallest.toFixed(3), nearest: +nearest.toFixed(2) }))
   assert.ok(peak > 0 && tallest <= MAX_PLANT_HEIGHT + .00001)
 }
 cover.dispose()

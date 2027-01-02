@@ -1,5 +1,6 @@
 import { hash2, phash2 } from '../noise'
 import type { Ground } from '../flora'
+import { Frustum, Matrix4, Quaternion, Sphere, Vector3, type Camera } from 'three/webgpu'
 
 /** The broad and fine layers are neighbours in the same seeded cover list. */
 export const LAYER_SEED_STEP = 1013
@@ -24,9 +25,9 @@ export function fireRoot(
   if (amount < 1) {
     const order = phash2(Math.floor(i / 2), Math.floor(j / 2), key + 7, period / 2)
     const rank = ((i & 1) | ((j & 1) << 1)) ^ (order & 3)
-    // Keep neighbours in the first patch through Medium phone
-    // thinning. This spends nothing on extra distant stands.
-    const fill = small ? Math.max(amount, Math.min(.25, 1.32 * amount)) : amount
+    // Preserve nearby drifts on the phone. Only the small grid gets
+    // the extra neighbours. Distant stands retain the preset density.
+    const fill = small ? Math.max(amount, Math.min(.75, 4 * amount)) : amount
     if (rank + unit(phash2(i, j, key + 3, period), 3) > 4 * fill) return false
   }
   const x = .98 + 2.04 * unit(parent, 0), z = .98 + 2.04 * unit(parent, 10)
@@ -76,4 +77,40 @@ export function fireRoot(
   out.fireShape = moss ? 1 : rosette ? 2 : 0
   out.fireScale = scale
   return true
+}
+
+/** Keep the whole planted patch as the camera turns, but upload only
+ * the part the phone can see. Keep a border of one scroll and one
+ * turn round each crown to cover motion between list updates. */
+export class DriftView {
+  readonly step = 1.05
+  private readonly eye = new Vector3(Infinity, Infinity, Infinity)
+  private readonly angle = new Quaternion()
+  private readonly projection = new Matrix4()
+  private readonly clip = new Matrix4()
+  private readonly frustum = new Frustum()
+  private readonly bounds = new Sphere()
+  constructor(private readonly camera: Camera) {}
+
+  moved() {
+    const c = this.camera
+    return c.position.distanceToSquared(this.eye) >= this.step ** 2 ||
+      Math.abs(c.quaternion.dot(this.angle)) < .9992 || !c.projectionMatrix.equals(this.projection)
+  }
+
+  begin() {
+    const c = this.camera
+    this.eye.copy(c.position)
+    this.angle.copy(c.quaternion)
+    this.projection.copy(c.projectionMatrix)
+    this.clip.compose(this.eye, this.angle, c.scale).invert().premultiply(this.projection)
+    this.frustum.setFromProjectionMatrix(this.clip, c.coordinateSystem)
+  }
+
+  accepts(x: number, y: number, z: number): boolean {
+    const centre = this.bounds.center.set(x, y + .2, z)
+    // A .08 rad turn at range d moves the edge by at most .08 d.
+    this.bounds.radius = .95 + this.step + .08 * centre.distanceTo(this.eye)
+    return this.frustum.intersectsSphere(this.bounds)
+  }
 }

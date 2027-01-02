@@ -52,7 +52,7 @@ import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
 import { markStaticCurveTree } from '../curve'
-import { fireRoot, LAYER_SEED_STEP } from './fireFlora/drifts'
+import { DriftView, fireRoot, LAYER_SEED_STEP } from './fireFlora/drifts'
 import { FLORA, floraForLook, type Ground, type LayerSpec, type Plant, type PlantShape, matchFarShape, setTint, unit } from './flora'
 import { lavaSurfaceAt, riverProfileAt } from './lava'
 import { BANK_RISE, RIVER_MARGIN } from '../water/riverBed'
@@ -1246,6 +1246,12 @@ export class MergedCover {
 type BurrowSites = readonly { x: number; z: number; radius: number }[]
 
 class Layer {
+  private driftView?: DriftView
+  setDriftCamera(camera: THREE.Camera | undefined) {
+    if (this.spec.fireFloor !== 'drift' || !!camera === !!this.driftView) return
+    this.driftView = camera ? new DriftView(camera) : undefined
+    this.redraw()
+  }
   grove?: SceneryOccupancy
   /**
    * One pair per shape the layer grows: the full shape, and the cheaper one for distant plants
@@ -1686,14 +1692,15 @@ class Layer {
     // 6.4 m treadmill block so driving does not trigger an extra full buffer re-sort & upload every 3.2 m.
     const step = this.spec.fireFloor ? (this.hasFar ? FIRE_STEP : FIRE_SMALL_STEP)
       : this.hasFar ? Math.min(this.margin, Math.max(this.margin * 0.5, 6.4)) : this.margin
-    if (!(done && this.dirty) && movedDx * movedDx + movedDz * movedDz < step * step) {
+    const turned = this.driftView?.moved()
+    if (!turned && !(done && this.dirty) && movedDx * movedDx + movedDz * movedDz < step * step) {
       if (done) this.lapDone()
       return false
     }
     // Once a layer has completed its initial fill, stagger extra layers' compact() passes
     // across frames when the shared frame deadline has already elapsed (#408). Always let
     // the first pending layer compact so a fast camera never starves updates.
-    if (wasFilled && !this.unseen && compactBudget?.used && performance.now() >= deadline) return false
+    if (!turned && wasFilled && !this.unseen && compactBudget?.used && performance.now() >= deadline) return false
     const changed = this.dirty
     this.dirty = this.unseen = false
     const compactStart = longFrames.start()
@@ -1885,7 +1892,9 @@ class Layer {
     // on the levels that draw a shorter distance.
     const floor = this.spec.fireFloor
     const radius = this.spec.n * this.spec.spacing * .5 * (floor === 'stand' ? fireReach.value : reachScale.value)
-    const slack = floor ? (this.hasFar ? FIRE_STEP : FIRE_SMALL_STEP) : this.margin
+    const view = this.driftView
+    view?.begin()
+    const slack = view?.step ?? (floor ? (this.hasFar ? FIRE_STEP : FIRE_SMALL_STEP) : this.margin)
     const far = radius * .95 + slack
     const full = radius * FIRE_FIRST_END + slack
     const far2 = far * far
@@ -1974,6 +1983,7 @@ class Layer {
       if (d2 > far2) continue
       const { near, far: distant, close } = batches[shapeOf[s]]
       if (floor) {
+        if (view && !view.accepts(sO[s3], sO[s3 + 1], sO[s3 + 2])) continue
         // Do not submit the outer clumps the shader has already folded
         // away. Keep one scroll in hand and keep both sides of a rounded
         // turn near the discontinuity in fract(yaw * 1.37).
@@ -3761,7 +3771,9 @@ export class GroundCover implements System {
     const was = this.budget
     const density = coverDensity.value, reach = coverReach.value, detailNear = coverDetail.value
     if (this.sampler.data.fireCountry) {
-      fireReach.value = fireFloorReach(reach, resolvedQualityProfile() === 'mobile')
+      const mobile = resolvedQualityProfile() === 'mobile'
+      fireReach.value = fireFloorReach(reach, mobile)
+      for (const l of this.layers) l.setDriftCamera(mobile ? this.camera : undefined)
       fireInvReach.value = 1 / (fireReach.value || 1)
     }
     const flowers = coverFlowers.value, bend = coverBend.value, nightlife = coverNightLife.value
@@ -4897,6 +4909,7 @@ export class GroundCover implements System {
         },
       }
       const layer = new Layer(plantedSpec, this.sampler, cpuSeedOf(i), m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff, spec.motes || spec.growsOnRock ? undefined : spec.ownRockRule ? cliffAt : rockAt, () => this.clearedFeet, this.plantedTrails, goesOn ? was[i] : undefined)
+      if (spec.fireFloor === 'drift' && resolvedQualityProfile() === 'mobile') layer.setDriftCamera(this.camera)
       if (this.mouths.length) layer.setBurrows(this.mouths)
       // Lights are transparent: drawn after the ground and the plants, and sorted against the
       // water like every other transparent thing in the world. They fly over dry ground only.
