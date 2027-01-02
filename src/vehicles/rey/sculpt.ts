@@ -12,6 +12,7 @@ import { bootForms, farBoard, farCape, farTail, handForms, headForms, limbForms,
 export { REY_SCULPT_SOLE_Y } from './sculptForms'
 
 export interface ReySculptJoints {
+  readonly chestLight?: T.Object3D
   readonly pelvis: T.Group
   readonly torso: T.Group
   readonly head: T.Group
@@ -323,7 +324,16 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   if (bakedBoard) farBoard(at(bakedBoard))
   const boardIndices = bodyParts[0]?.index?.count ?? 0
   pelvisForms(at(pelvis), level)
-  torsoForms(at(torso), level)
+  const addTorso = at(torso)
+  torsoForms((surface, geometry, ...args) => {
+    // The innermost ring of the lens ends at its centre. Sample it before skinning
+    // moves the vertices into bind space, so a new breastplate moves the lamp too.
+    if (surface === 'core' && level === 0 && joints.chestLight) {
+      const vertices = geometry.getAttribute('position')
+      joints.chestLight.position.fromBufferAttribute(vertices, vertices.count - 1)
+    }
+    addTorso(surface, geometry, ...args)
+  }, level)
   if (level === 2) {
     farCape(at(torso))
     farTail(at(pelvis))

@@ -324,6 +324,8 @@ export abstract class Vehicle implements System {
    * none of it; without that flag the camera hides the vehicle from its own seat.
    */
   readonly ridePosition?: THREE.Object3D
+  /** A single moving lamp. Its lens supplies the origin while the vehicle supplies the heading. */
+  readonly headlightAnchor?: THREE.Object3D
   /** True when this client simulates and owns the vehicle. */
   isLocal = true
   /** Driven by a bot's brain (BotBrain), not a person. Assists meant to step aside for a person's own input stay on for bots. */

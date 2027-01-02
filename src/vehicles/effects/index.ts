@@ -703,9 +703,9 @@ class EffectWorld implements System {
               const uyX=2*(qx*qy-qw*qz), uyY=1-2*(qx*qx+qz*qz), uyZ=2*(qy*qz+qw*qx)
               const uzX=2*(qx*qz+qw*qy), uzY=2*(qy*qz-qw*qx), uzZ=1-2*(qx*qx+qy*qy)
               const py=pose.y*pool.size, pz=pose.z*pool.size
-              const lx=o.position.x+uyX*py+uzX*pz
-              const ly=o.position.y+uyY*py+uzY*pz
-              const lz=o.position.z+uyZ*py+uzZ*pz
+              const lx=pool.origin?.x??o.position.x+uyX*py+uzX*pz
+              const ly=pool.origin?.y??o.position.y+uyY*py+uzY*pz
+              const lz=pool.origin?.z??o.position.z+uyZ*py+uzZ*pz
               let scale=1
               if(underwaterReachScale.value>1&&terrain){
                 this.poolSampleX=Number.NaN
@@ -808,18 +808,21 @@ export function samplePlanktonSources(game:Game, slots:readonly PlanktonSource[]
 class HeadlightRig extends T.Group {
   private readonly beamDirection = new T.Vector3()
   beamIntensity=0
-  constructor(private readonly anchor:T.Object3D){
+  constructor(private readonly anchor:T.Object3D,private readonly lens?:T.Object3D){
     super()
     this.matrixWorldAutoUpdate=false
   }
   override updateMatrixWorld(force?:boolean){
     this.anchor.updateWorldMatrix(true,false)
     this.matrixWorld.copy(this.anchor.matrixWorld)
+    // Sample the final pose at draw time. Keep the heading steady through the rider's stride.
+    if(this.lens)this.matrixWorld.setPosition(this.lens.getWorldPosition(this.beamDirection))
     let parent:T.Object3D|null=this.anchor
     while(parent && parent!==this.parent && parent.visible)parent=parent.parent
     const intensity=parent===this.parent ? this.beamIntensity : 0
     // Swaps move the same emitters to the next rig. Only their current owner writes them.
-    for(const child of this.children)if(child instanceof T.SpotLight)child.intensity=intensity
+    // Keep both shared spots attached across swaps so the shader's light count stays stable.
+    for(const child of this.children)if(child instanceof T.SpotLight)child.intensity=this.lens&&child!==this.children[0]?0:intensity
     super.updateMatrixWorld(force)
     const spot = this.children[0]
     if (spot instanceof T.SpotLight) {
@@ -958,15 +961,15 @@ class VehicleEffects {
     // lights, the beam in mist and the ground pool.
     const pose=lampPoseFor(vehicle.kind, vehicle.config)
     const width=pose.x*s,front=-pose.z*s,lampY=pose.y*s
-    this.pool={object:vehicle.object,pose,size:s,strength:0,near0:0,near1:0,farRatio:1,graze:0,local:false,skipCaveFloor:false}
+    this.pool={object:vehicle.object,origin:vehicle.headlightAnchor?new T.Vector3():undefined,pose,size:s,strength:0,near0:0,near1:0,farRatio:1,graze:0,local:false,skipCaveFloor:false}
     this.lampAt.set(pose.x,pose.y,pose.z)
     this.mounts=headlampMounts(vehicle.kind,pose,s)
-    for(const sign of [-1,1]){
+    if(!vehicle.headlightAnchor)for(const sign of [-1,1]){
       const head=new T.Object3D();head.position.set(sign*width,lampY,-front);this.root.add(head);this.lampPoints.push(head)
       const tail=new T.Object3D();tail.scale.set(1.7,.6,.5);tail.position.set(sign*width,(hover?.35:.12)*s,(jet?2.7:1.7)*s);this.root.add(tail);this.lampPoints.push(tail)
     }
     if(local){
-      this.headlightRig=new HeadlightRig(this.root)
+      this.headlightRig=new HeadlightRig(this.root,vehicle.headlightAnchor)
       // Attach real-time SpotLights to the scene only once light.headlights has been enabled
       // in this session so lower quality levels never compile 2x SpotLight code at cold entry.
       // Once attached in a session, keep the rig attached across vehicle swaps and Auto drops (#408).
@@ -983,7 +986,7 @@ class VehicleEffects {
         const spot=sharedSpots?.[i]??new HeadlightSpot(new T.Color(1,.9965517,.875),0,50,Math.PI/6,.45,2)
         spot.intensity=0
         spot.name=this.buggy?(x<0?'Left headlight':'Right headlight'):'Headlight'
-        poseSpot(spot,pose,x,s);spot.castShadow=false
+        poseSpot(spot,pose,x,vehicle.headlightAnchor?0:s);spot.castShadow=false
         this.spots.push(spot);this.spotX.push(x);this.headlightRig.add(spot,spot.target)
       }
     }
@@ -1066,8 +1069,8 @@ class VehicleEffects {
     if(this.vehicle.zorbed)return 0
     const night=headlightLevel(this.world.game.scene)
     if(night>=1)return 1
-    const pose=lampPoseFor(this.vehicle.kind, this.vehicle.config),o=this.vehicle.object
-    coneOrigin.set(0,pose.y*this.size,pose.z*this.size).applyQuaternion(o.quaternion).add(o.position)
+    const pose=lampPoseFor(this.vehicle.kind, this.vehicle.config)
+    this.lampCentre(pose,coneOrigin)
     const {x,y,z}=coneOrigin
     if(this.terrain.isInsideEnclosureAt?this.terrain.isInsideEnclosureAt(x,y,z):this.terrain.isInsideCavernAt?.(x,y,z))return 1
     return Math.max(night,underwaterAmount(this.lampWaterDepth(x,y,z)))
@@ -1075,7 +1078,7 @@ class VehicleEffects {
   private get events(){return this.vehicle.object as T.Object3D<VehicleObjectEvents>}
   /** This vehicle's headlight cones (cones.ts) at `night` (the beam ramp times the cone setting). */
   /** This vehicle's lamps and their strength on the ground (pools.ts), reused each frame. */
-  private readonly pool:{object:T.Object3D;pose:LampPose;size:number;strength:number;near0:number;near1:number;farRatio:number;graze:number;local:boolean;skipCaveFloor:boolean}
+  private readonly pool:{object:T.Object3D;origin?:T.Vector3;pose:LampPose;size:number;strength:number;near0:number;near1:number;farRatio:number;graze:number;local:boolean;skipCaveFloor:boolean}
   /** Each real spot's lamp x in the vehicle's frame, for re-posing it when the pose is retuned. */
   private readonly spotX:number[]=[]
   private readonly coneLengths=[0,0]
@@ -1152,13 +1155,15 @@ class VehicleEffects {
   }
   get isLocal():boolean{return this.local}
   /**
-   * Other vehicles by default (your own vehicle uses real spot lights when enabled), plus the
-   * local vehicle when real-time SpotLights are off and #549 twilight readability supplies a
-   * zero-SpotLight ground pool (`allowLocal = true`).
+   * Sample the moving lens for daylight, submergence and ground pools.
    */
-  private lampSubmergence(pose:LampPose):number {
+  private lampCentre(pose:LampPose,out:T.Vector3){
+    if(this.vehicle.headlightAnchor)return this.vehicle.headlightAnchor.getWorldPosition(out)
     const o=this.vehicle.object
-    coneOrigin.set(0,pose.y*this.size,pose.z*this.size).applyQuaternion(o.quaternion).add(o.position)
+    return out.set(0,pose.y*this.size,pose.z*this.size).applyQuaternion(o.quaternion).add(o.position)
+  }
+  private lampSubmergence(pose:LampPose):number {
+    this.lampCentre(pose,coneOrigin)
     return lampWetness(this.lampWaterDepth(coneOrigin.x,coneOrigin.y,coneOrigin.z))
   }
   /** How deep in a cave the player's lit lamps are: 0 in the open, near 1 far in. Asked once a frame (update). */
@@ -1175,6 +1180,7 @@ class VehicleEffects {
     const ride=rideLampView(isRide,undefined,isRide?this.lampSubmergence(basePose):0)
     this.pool.strength=night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind)*ride.gain
     this.pool.pose=caveLampPose(rideLampPose(basePose,ride),allowLocal?this.inCave:0)
+    if(this.pool.origin)this.lampCentre(basePose,this.pool.origin)
     this.pool.near0=ride.near0;this.pool.near1=ride.near1
     this.pool.farRatio=ride.farRatio;this.pool.graze=ride.graze
     const isLocalPool=this.local&&allowLocal
@@ -1253,6 +1259,7 @@ class VehicleEffects {
   private mounts:HeadlampMount[]|null
   /** Follow a beam origin that moved: the front lamp points, and with them the cones and the lamps. */
   private syncLampPose(){
+    if(this.vehicle.headlightAnchor)return
     const pose=lampPoseFor(this.vehicle.kind, this.vehicle.config)
     if(pose.x===this.lampAt.x&&pose.y===this.lampAt.y&&pose.z===this.lampAt.z)return
     this.lampAt.set(pose.x,pose.y,pose.z)
@@ -1492,8 +1499,8 @@ class VehicleEffects {
       const basePose=lampPoseFor(v.kind, v.config)
       const isRide=inRideCamera(w.game.camera)
       const ride=rideLampView(isRide,undefined,isRide?this.lampSubmergence(basePose):0)
-      const baseCandela=v.kind==='rey'?240:v.kind==='jet'?600:1600
-      const intensity=level*baseCandela/this.spots.length*(this.buggy?headlightScale().beam:1)*SPOT_MATCH*ride.gain
+      const candela=v.headlightAnchor?120:(v.kind==='jet'?600:1600)/this.spots.length
+      const intensity=level*candela*(this.buggy?headlightScale().beam:1)*SPOT_MATCH*ride.gain
       for(const spot of this.spots)if(spot instanceof HeadlightSpot){
         spot.rideNear.set(ride.near0,ride.near1)
         spot.rideFar.set(ride.farRatio,ride.graze)
@@ -1507,11 +1514,12 @@ class VehicleEffects {
           this.root.updateWorldMatrix(true,false)
           for(let i=0;i<this.spots.length;i++){
             const x=this.spotX[i], spot=this.spots[i]
-            coneOrigin.set(x,pose.y*this.size,pose.z*this.size).applyMatrix4(this.root.matrixWorld)
+            if(v.headlightAnchor)v.headlightAnchor.getWorldPosition(coneOrigin)
+            else coneOrigin.set(x,pose.y*this.size,pose.z*this.size).applyMatrix4(this.root.matrixWorld)
             const depth=setting>1?this.lampWaterDepth(coneOrigin.x,coneOrigin.y,coneOrigin.z):undefined
             const scale=depth===undefined?1:lampRangeScale(depth)
             if(changed||scale>1||spot instanceof HeadlightSpot&&spot.waterRange.x>1){
-              const sourceGain=poseSpot(spot,pose,x,this.size,depth)
+              const sourceGain=poseSpot(spot,pose,x,v.headlightAnchor?0:this.size,depth)
               if(spot instanceof HeadlightSpot)spot.waterRange.set(scale,depth!==undefined&&depth>0?coneOrigin.y+depth:0,sourceGain)
             }
           }
