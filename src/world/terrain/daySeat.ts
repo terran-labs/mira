@@ -2,9 +2,10 @@
  * A start in daylight for a player joining a public world whose landing is in night (#1004).
  *
  * The owner, asked where such a player starts: "Daylight in public worlds, with friends when invited". The sun belongs to
- * the room and stays put, so the newcomer starts on the day side instead: on the road point nearest the landing where it is
- * morning, facing along the road toward it. Where no road is in daylight, level open ground is. Daylight means the sun on
- * the vehicle: the hour alone once put a newcomer on a canyon floor in deep shade, so shaded ground is the last resort.
+ * the room and stays put, so the newcomer starts on the day side instead: near the hour a new world of that planet opens at,
+ * which is also the one the dive from space shows, on the road point nearest the landing, facing along the road toward it.
+ * Where no road is there, level open ground is. The nearest morning was tried first: at half past seven Fire still looked
+ * like dusk. Daylight means the sun on the vehicle too: the hour alone once put a newcomer on a canyon floor in deep shade.
  */
 import { Vector3 } from 'three/webgpu'
 import { wrapDelta } from '../../../shared/wrap'
@@ -16,8 +17,10 @@ import type { Terrain } from '../Terrain'
 
 /** Roads across open ground. The volcano's climb and its rim are no place to be set down. */
 const OPEN_ROADS = new Set(['plain', 'hill'])
-/** Morning by the local sun, so that at least half the day is still ahead. */
-const MORNING_FROM = 7.5, MORNING_TO = 12
+/** Hours by the local sun that still count as the planet's own best light. */
+const GOOD_LIGHT = 1
+/** A landing this near to sunrise or sunset, in hours, is as dark as night, or will be before its visitor has driven off. */
+export const LOW_SUN = 1
 /** Road points are about 4 m apart; one in four is choice enough. On open ground, metres between the places tried. */
 const POINT_STEP = 4, GROUND_STEP = 32
 /** Metres between the heights compared along a ray to the sun, and the climb after which no hill can meet it. */
@@ -27,14 +30,14 @@ const BESIDE = 8, APART = 9
 
 export type DayGround = Pick<Terrain, 'heightAt' | 'normalAt' | 'size' | 'wrapSize' | 'liquidHeightAt' | 'liquidKindAt' | 'isInsideCavernAt' | 'meetClear' | 'roadPaths'>
 export interface DaySeat { position: Vector3; heading: number; beside: readonly { x: number; z: number }[] }
-interface Place { x: number; z: number; morning: boolean; d2: number; heading(): number }
+interface Place { x: number; z: number; good: boolean; off: number; d2: number; heading(): number }
 
 const tileOf = (terrain: DayGround) => terrain.wrapSize || terrain.size
 
-/** Whether the sun is up at a place, by the hour and the latitude there. */
-export function sunIsUp(x: number, z: number, size: number): boolean {
+/** Whether the sun is up at a place, by the hour and the latitude there, and at least `margin` hours from rising or setting. */
+export function sunIsUp(x: number, z: number, size: number, margin = 0): boolean {
   const hour = hourWhere(x, size), { sunrise, sunset } = daylightWhere(z, size)
-  return hour > sunrise && hour < sunset
+  return hour > sunrise + margin && hour < sunset - margin
 }
 
 const _solar = { longitude: 0, latitude: 0 }, _sun: Vec3 = [0, 0, 0]
@@ -54,10 +57,10 @@ export function sunReaches(terrain: DayGround, x: number, z: number): boolean {
 }
 
 /**
- * The nearest start to `landing` in morning sun, or failing that in any daylight; undefined when there is none.
- * `others`: where people already stand.
+ * The nearest start to `landing` in sun near the local hour `best`, or failing that in any daylight; undefined when there is
+ * none. `others`: where people already stand.
  */
-export function daySeat(terrain: DayGround, landing: { x: number; z: number }, others: readonly { x: number; z: number }[] = []): DaySeat | undefined {
+export function daySeat(terrain: DayGround, landing: { x: number; z: number }, best: number, others: readonly { x: number; z: number }[] = []): DaySeat | undefined {
   const size = tileOf(terrain), wrap = terrain.wrapSize ?? 0
   const gap = (from: number, to: number) => wrap > 0 ? wrapDelta(from, to, wrap) : to - from
   // Heading 0 faces -Z; heading h faces (-sin h, -cos h).
@@ -66,10 +69,11 @@ export function daySeat(terrain: DayGround, landing: { x: number; z: number }, o
 
   const place = (x: number, z: number, heading: () => number): Place | undefined => {
     if (!sunIsUp(x, z, size)) return
-    const hour = hourWhere(x, size)
-    return { x, z, heading, morning: hour >= MORNING_FROM && hour <= MORNING_TO, d2: gap(x, landing.x) ** 2 + gap(z, landing.z) ** 2 }
+    const off = Math.abs((hourWhere(x, size) - best + 36) % 24 - 12)
+    return { x, z, heading, good: off <= GOOD_LIGHT, off, d2: gap(x, landing.x) ** 2 + gap(z, landing.z) ** 2 }
   }
-  const order = (a: Place, b: Place) => Number(b.morning) - Number(a.morning) || a.d2 - b.d2
+  // In good light the nearest comes first, and out of it the best lit.
+  const order = (a: Place, b: Place) => Number(b.good) - Number(a.good) || (a.good ? a.d2 - b.d2 : a.off - b.off)
 
   /** Dry, level ground under open sky, with nothing solid and nobody on it. */
   const stands = (x: number, z: number, reach: number) => {
@@ -112,9 +116,10 @@ export function daySeat(terrain: DayGround, landing: { x: number; z: number }, o
     return open.sort(order)
   }
 
-  const onRoad = (p: Place) => stands(p.x, p.z, 3), sunny = (p: Place) => sunReaches(terrain, p.x, p.z)
-  const found = roads.find(p => onRoad(p) && sunny(p)) ?? ground().find(p => level(p.x, p.z) && sunny(p))
-    ?? roads.find(onRoad) ?? ground().find(p => level(p.x, p.z))
+  const onRoad = (p: Place) => stands(p.x, p.z, 3), onGround = (p: Place) => level(p.x, p.z), sunny = (p: Place) => sunReaches(terrain, p.x, p.z)
+  const found = roads.find(p => p.good && onRoad(p) && sunny(p)) ?? ground().find(p => p.good && onGround(p) && sunny(p))
+    ?? roads.find(p => onRoad(p) && sunny(p)) ?? ground().find(p => onGround(p) && sunny(p))
+    ?? roads.find(onRoad) ?? ground().find(onGround)
   if (!found) return
   // Everybody who comes at the same moment counts the same places, before they have heard of each other.
   const near = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(gap(a.x, b.x), gap(a.z, b.z))

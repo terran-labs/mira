@@ -4,7 +4,7 @@ One entry per owner decision: date, what was decided, why, and what it changes.
 
 ## Friday 1 January 2027. Joining a public world at night starts on its day side (#1004)
 
-The owner was asked on 24 December 2026 where a player starts when a public world's landing is in night, and chose "Daylight in public worlds, with friends when invited". The sun belongs to the room, so nobody's hour moves. The newcomer starts on the road point nearest the landing where it is morning, or on level open ground where no road is lit.
+The owner was asked on 24 December 2026 where a player starts when a public world's landing is in night, and chose "Daylight in public worlds, with friends when invited". The sun belongs to the room, so nobody's hour moves. The newcomer starts on the road nearest the landing where the sun stands within an hour of the planet's opening hour, the "Best light" the dive from space also shows, or on level open ground where no road is there. A landing within an hour of sunrise or sunset counts as night.
 
 Somebody who follows a link to that planet while people are there starts at the landing with them, night or not. A public invite names only its planet, so an ordinary planet link counts as one. A link with its own hour, a saved world, a private room and a planet that is in night all over keep their usual start.
 

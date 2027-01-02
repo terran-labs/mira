@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { invitedTo } from '../../src/core/entryWorld'
-import { LandingHour } from '../../src/world/landingHour'
+import { LandingHour, openingHour } from '../../src/world/landingHour'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
@@ -18,7 +18,7 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { flatDistXZ, materializationPointOf } from '../../src/world/terrain/spawn'
 
-const SIZE = 2048
+const SIZE = 2048, BEST = 11.5
 let before: ReturnType<typeof params.snapshot>
 beforeEach(() => { before = params.snapshot(); setDayClock(() => 1_800_000_000); params.set('sun.spatialScale', 1); params.set('sun.dayLength', 0) })
 afterEach(() => { params.applySnapshot(before, 'preset'); setDayClock(() => Date.now() / 1000) })
@@ -37,18 +37,18 @@ function flat(extra: Partial<DayGround> = {}, road = true): DayGround {
 const pad = { x: 0, z: 0 }
 
 describe('a start on the day side', () => {
-  it('is the nearest morning on a road, facing along it toward the landing', () => {
+  it('is on the nearest road near the best hour, facing along it toward the landing', () => {
     midnightAt(0)
-    const seat = daySeat(flat(), pad)!
+    const seat = daySeat(flat(), pad, BEST)!
     expect(seat.position.z).toBe(100)
-    expect(hourWhere(seat.position.x, SIZE)).toBeGreaterThanOrEqual(7.5)
-    expect(hourWhere(seat.position.x, SIZE)).toBeLessThan(8)
+    expect(hourWhere(seat.position.x, SIZE)).toBeGreaterThanOrEqual(BEST - 1)
+    expect(hourWhere(seat.position.x, SIZE)).toBeLessThan(BEST - 0.7)
     expect(-Math.sin(seat.heading) * Math.sign(-seat.position.x)).toBeGreaterThan(0.99)
   })
 
   it('passes over lava, rocks, bridges, steep banks and people', () => {
     midnightAt(0)
-    const first = daySeat(flat(), pad)!.position.x, here = (x: number) => Math.abs(x - first) < 40
+    const first = daySeat(flat(), pad, BEST)!.position.x, here = (x: number) => Math.abs(x - first) < 40
     const faults: [string, DayGround][] = [
       ['lava', flat({ liquidKindAt: x => here(x) ? 'lava' : null })],
       ['rocks', flat({ meetClear: x => !here(x) })],
@@ -56,32 +56,36 @@ describe('a start on the day side', () => {
       ['a bank', flat({ normalAt: (x, _z, out) => here(x) ? out.set(0.8, 0.6, 0) : out.set(0, 1, 0) })],
       ['a cavern', flat({ isInsideCavernAt: x => here(x) })],
     ]
-    for (const [what, ground] of faults) expect(here(daySeat(ground, pad)!.position.x), what).toBe(false)
-    const taken = daySeat(flat(), pad, [{ x: first, z: 100 }])!
+    for (const [what, ground] of faults) expect(here(daySeat(ground, pad, BEST)!.position.x), what).toBe(false)
+    const taken = daySeat(flat(), pad, BEST, [{ x: first, z: 100 }])!
     expect(flatDistXZ(taken.position.x, taken.position.z, first, 100, SIZE)).toBeGreaterThan(8)
   })
 
   it('leaves the shade of a hill for the sun, and takes open ground where no road is lit', () => {
     midnightAt(0)
-    const first = daySeat(flat(), pad)!.position.x
-    // The morning sun stands over +X: a ridge just beyond the first seat shades it.
-    const ridge = flat({ heightAt: (x, z) => Math.abs(x - first - 60) < 20 && Math.abs(z - 100) < 200 ? 200 : 10 })
+    const first = daySeat(flat(), pad, BEST)!.position.x
+    // Before noon the sun stands over +X: a ridge just beyond the first seat shades it.
+    const ridge = flat({ heightAt: (x, z) => Math.abs(x - first - 40) < 20 && Math.abs(z - 100) < 200 ? 400 : 10 })
     expect(sunReaches(flat(), first, 100)).toBe(true)
     expect(sunReaches(ridge, first, 100)).toBe(false)
-    const seat = daySeat(ridge, pad)!
+    const seat = daySeat(ridge, pad, BEST)!
     expect(sunReaches(ridge, seat.position.x, seat.position.z)).toBe(true)
-    const open = daySeat(flat({}, false), pad)!
-    expect(sunIsUp(open.position.x, open.position.z, SIZE)).toBe(true)
+    const open = daySeat(flat({}, false), pad, BEST)!
+    expect(Math.abs(hourWhere(open.position.x, SIZE) - BEST)).toBeLessThan(1.01)
+    // A road at dusk is no better than open ground at noon.
+    const dusk = flat({ roadPaths: () => [{ kind: 'plain', closed: false, width: 8, points: [0, 4, 8, 12].map(d => ({ x: -560 + d, y: 10, z: 100 })) }] })
+    expect(sunIsUp(-556, 100, SIZE)).toBe(true)
+    expect(Math.abs(hourWhere(daySeat(dusk, pad, BEST)!.position.x, SIZE) - BEST)).toBeLessThan(1.01)
   })
 
   it('offers clear places beside it, and nothing where the whole planet is in night', () => {
     midnightAt(0)
-    const { position, beside } = daySeat(flat(), pad)!
+    const { position, beside } = daySeat(flat(), pad, BEST)!
     expect(beside.length).toBeGreaterThanOrEqual(7)
     for (const [i, a] of beside.entries()) for (const b of [position, ...beside.slice(0, i)]) expect(flatDistXZ(a.x, a.z, b.x, b.z, SIZE)).toBeGreaterThan(6.5)
     params.set('sun.spatialScale', 0)
     midnightAt(0)
-    expect(daySeat(flat(), pad)).toBeUndefined()
+    expect(daySeat(flat(), pad, BEST)).toBeUndefined()
   })
 
   it.each([['volcanic', 42], ['archipelago', 5], ['ares', 373048]] as const)('is found in %s whatever the hour', (id, seed) => {
@@ -94,9 +98,8 @@ describe('a start on the day side', () => {
     const sampler = new HeightSampler(data), landing = materializationPointOf(sampler)
     const ground: DayGround = { size: data.size, wrapSize: data.size, heightAt: (x, z) => sampler.heightAt(x, z), normalAt: (x, z, out) => sampler.normalAt(x, z, out), roadPaths: () => data.roads }
     midnightAt(landing.x, data.size)
-    expect(sunIsUp(landing.x, landing.z, data.size)).toBe(false)
-    const seat = daySeat(ground, landing)!
-    expect(sunIsUp(seat.position.x, seat.position.z, data.size)).toBe(true)
+    const best = openingHour(), seat = daySeat(ground, landing, best)!
+    expect(Math.abs(hourWhere(seat.position.x, data.size) - best), `${id} opens at ${best}`).toBeLessThan(1.01)
     expect(sunReaches(ground, seat.position.x, seat.position.z)).toBe(true)
   })
 })

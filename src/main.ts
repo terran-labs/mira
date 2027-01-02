@@ -58,8 +58,8 @@ import { botCount, botsKeepCount } from './bots/params'
 import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
 import { linkCameraHold, type LinkCameraHold } from './core/linkCamera'
 import { readLinkStart, settleGeckoView, settleVisitLight } from './world/linkStart'
-import { firstDiveHour, LandingHour } from './world/landingHour'
-import { daySeat, sunIsUp, type DaySeat } from './world/terrain/daySeat'
+import { firstDiveHour, LandingHour, openingHour } from './world/landingHour'
+import { daySeat, LOW_SUN, sunIsUp, type DaySeat } from './world/terrain/daySeat'
 import { canEditWorld, hostControls } from './ui/worldPermissions'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
@@ -204,7 +204,7 @@ async function main(): Promise<void> {
     if (sessionNetwork?.roomKind !== 'public' || terrain.ready === false || landingHour.pending) return
     if (!preparedArrival && (query.has('time') || roomHumans() > 0 && invitedTo(query, currentPlanet().id))) return
     const { x, z } = (canyonArrival() ?? terrain.materializationPoint?.() ?? terrain.spawnPoint(0)).position
-    if (!sunIsUp(x, z, terrain.wrapSize ?? terrain.size)) dayStart = daySeat(terrain, { x, z }, others)
+    if (!sunIsUp(x, z, terrain.wrapSize ?? terrain.size, LOW_SUN)) dayStart = daySeat(terrain, { x, z }, openingHour(), others)
     return dayStart
   }
   const arrivalStart = (others: readonly { x: number; y: number; z: number }[], again: boolean | 'lifting' = false) => {
