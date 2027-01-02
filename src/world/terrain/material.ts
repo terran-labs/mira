@@ -773,6 +773,9 @@ export function groundTier(share: number): 0 | 1 | 2 {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type GroundNode = any
 
+/** The fine ground noise in five equal shares, each by its middle: its standard deviation is 0.324 (shaderF16.ts). */
+const FLECKS = [-0.415, -0.17, 0, 0.17, 0.415]
+
 /** How much a full crevice darkens the ground's colour, and a full crest pales it (baked cavity, issue 428). */
 export const CREVICE_TINT = 0.16, CREST_WEAR = 0.05
 
@@ -5236,13 +5239,20 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           paintObsidian(out, obsidian, place)
           out.assign(applyFireHistory(out, at, cliff, float(0), mid, fine, obsidian))
           // Trees root in Fire's brown soil (`permitsRoot`), and a foot painted as the glass under it stood there grey
-          // blue. The ground's own function gives its colour, close up. On this world the reading's `canopy` holds the
-          // soil's share (clipmapField.ts) and is 0 on bare glass, whose feet stay as they are. Leaf litter lies under
-          // every crown (fireLitter.ts).
-          const deposit = fireGround(float(1).sub(n.y), reading.cavity, float(0), big, mid, fine, float(0), float(0.025), reading.canopy, {
-            at: atN, distance: float(0), litter: float(1), normal: n, shade: smoothstep(0.04, 0.54, n.dot(sunDir)).oneMinus(),
-          })
-          out.assign(mix(out, deposit.colour, deposit.flow.soil))
+          // blue. The ground's own function gives its colour, from where the camera is: its pale leaves thin out with
+          // distance, and lie only under some crowns (fireLitter.ts). On this world the reading's `canopy` holds the
+          // soil's share (clipmapField.ts) and is 0 on bare glass, whose feet stay as they are.
+          const eye = at.sub(cameraPosition).toVar(), glass = out.toVar(), slope = float(1).sub(n.y).toVar()
+          // The leaves follow a noise of 1.4 m. The foot's map shows that near the camera. Further out it has a point
+          // every 2 m (footColour.ts), and one that fell on a leaf made the whole foot a pale apron: there a foot takes
+          // the mean of the soil over that noise's spread.
+          const spread = smoothstep(9, 14, max(eye.x.abs(), eye.z.abs())).toVar()
+          const sight = { at: atN, distance: eye.dot(eye).sqrt().toVar(), litter: reading.litter, normal: n, shade: smoothstep(0.04, 0.54, n.dot(sunDir)).oneMinus().toVar() }
+          out.assign(vec3(0))
+          for (const fleck of FLECKS) {
+            const { flow, tone } = fireGround(slope, reading.cavity, float(0), big, mid, mix(fine, float(fleck), spread), float(0), float(0.025), reading.canopy, sight)
+            out.addAssign(mix(glass, flow.floorTint.rgb.mul(tone), flow.soil).mul(1 / FLECKS.length))
+          }
         })
       }
       if (layers.badlands) {

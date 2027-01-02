@@ -1254,6 +1254,8 @@ export interface GroundReading {
   cavity: GroundNode
   /** Tree crowns over the ground, 0 to 1 (canopyCover.ts). Worked out only where it is used. */
   canopy: GroundNode
+  /** Fire's leaf litter over its soil, 0 to 1 (fireLitter.ts). Worked out only where it is used. */
+  litter: GroundNode
 }
 
 /**
@@ -1311,6 +1313,7 @@ export class GroundReader {
       occlusion: made.y,
       cavity: made.z,
       canopy: across(unpackCanopy(corner), unpackCanopy(b), unpackCanopy(c)),
+      litter: across(unpackSoil(corner), unpackSoil(b), unpackSoil(c)).y,
     }
   }
 
