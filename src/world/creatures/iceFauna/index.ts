@@ -696,7 +696,8 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       if (!(i & 1)) way.update(round, file, world, vehicles, frozen)
       if (!i && !frozen) company.update(round, file, world, shown, dt, vehicles[0])
       const together = i < 2 && company.sample(i, world, shown, a.body, a.pose)
-      if (!together) way.sample(file, (i & 1) as 0 | 1, world, shown, a.body, a.pose)
+      if (together) way.follow(i as 0 | 1, world, shown, a.body, a.pose)
+      else way.sample(file, (i & 1) as 0 | 1, world, shown, a.body, a.pose)
       // It walks, trots or bounds, and nothing between.
       a.model.fade?.begin(shown, a.body.act, a.pose.gait, a.body.act === 'shake' ? FOX_OUT : undefined)
       if (!place(a, FOX_LEVELS, reach, size)) continue

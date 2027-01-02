@@ -215,7 +215,9 @@ export class FoxPassage {
     const list = this.next
     let count = 0
     for (const v of vehicles) {
-      if (!standing(v) || !Number.isFinite(v.x+v.y+v.z)) continue
+      // Rey has no parked chassis. Rerouting around him here would put the
+      // pair off their agreed starting line the instant they answer a wave.
+      if (v.vehicle === 'rey' || !standing(v) || !Number.isFinite(v.x+v.y+v.z)) continue
       const x = nearestImage(v.x,pts[0],world.size), z = nearestImage(v.z,pts[2],world.size)
       const radius = width(v) + ROOM + FOX_SIDE
       if (Math.hypot(x-pts[0],z-pts[2]) > length + radius + WIDE ||
@@ -239,11 +241,6 @@ export class FoxPassage {
 
   sample(file: PenguinFile, which: 0|1, world: IceWorld, t: number, body: IceBody, pose: FoxPose, draw = true) {
     const f = this.walkers[which], dt = t-f.last
-    if (draw && dt === 0) {
-      Object.assign(body, f.body)
-      Object.assign(pose, f.pose)
-      return
-    }
     const continuous = draw && dt > 0 && dt < .6
     let road = this.path
     // A driver cannot change a leap after take-off. Finish it on the
@@ -261,13 +258,27 @@ export class FoxPassage {
       body.y = world.ground(body.x,body.z)
       wait(body,pose)
     }
-    if (continuous && (road !== f.road || f.body.act === 'rejoin' || f.body.act === 'wait')) {
+    if (draw) this.step(which, world, t, body, pose, road)
+  }
+
+  /** The companion walk starts and ends on the ordinary round. If a truck
+   * diverts that round, walk across the gap just as when a truck parks. */
+  follow(which: 0|1, world: IceWorld, t: number, body: IceBody, pose: FoxPose) {
+    this.step(which, world, t, body, pose, this.plan)
+  }
+
+  private step(which: 0|1, world: IceWorld, t: number, body: IceBody, pose: FoxPose, road?: FoxRound) {
+    const f = this.walkers[which], dt = t-f.last
+    if (dt === 0) {
+      Object.assign(body, f.body)
+      Object.assign(pose, f.pose)
+      return
+    }
+    if (dt > 0 && dt < .6 && (road !== f.road || f.body.act === 'rejoin' || f.body.act === 'wait')) {
       join(f,body,pose,dt,this.parked,world)
     }
-    if (draw) {
-      f.last = t; f.road = road
-      Object.assign(f.body,body)
-      Object.assign(f.pose,pose)
-    }
+    f.last = t; f.road = road
+    Object.assign(f.body,body)
+    Object.assign(f.pose,pose)
   }
 }

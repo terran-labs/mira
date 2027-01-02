@@ -168,6 +168,33 @@ it('keeps both companions on foot through greeting, play, rest and the walk home
   } finally { setCreatureRoom(undefined); resetCreatureEvents() }
 })
 
+it('walks into and out of a greeting even when a parked truck diverts the home route', () => {
+  const { plan } = iceOf(526290)
+  const round = plan.foxes[0], file = plan.files[round.file]
+  const start = file.walkUp + file.dither + file.cascade + file.walkBack - file.offset + file.period
+  const body = newBody(), pose = newFoxPose()
+  foxAt(round,file,0,flat,start,body,pose)
+  const parked = { id: 1, x: body.x, y: .5, z: body.z, beam: 1, long: 2 }
+  for (const which of [0, 1] as const) {
+    const way = new FoxPassage()
+    way.update(round,file,flat,[{ ...parked, vehicle: 'rey' }])
+    const actual = newBody()
+    way.sample(file,which,flat,start,actual,newFoxPose())
+    foxAt(round,file,which,flat,start,body,pose)
+    expect(actual).toEqual(body)
+    way.update(round,file,flat,[parked])
+    way.sample(file,which,flat,start+1,body,pose)
+    for (let i=1; i<=90; i++) {
+      const t = start+1+i/30, { x, z } = body
+      if (i <= 60) {
+        foxAt(round,file,which,flat,t,body,pose)
+        way.follow(which,flat,t,body,pose)
+      } else way.sample(file,which,flat,t,body,pose)
+      expect(Math.hypot(body.x-x,body.z-z)).toBeLessThan(.35)
+    }
+  }
+})
+
 // Parking on a landing used to put both foxes in the chassis. A visitor
 // arriving during the detour must see the same tracks and the same dive.
 it('walks round the wheels, plants each step and commits to a clear leap before takeoff', () => {
