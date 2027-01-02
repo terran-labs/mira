@@ -20,8 +20,11 @@ export interface DeepWay {
   /** A lane's or a tube's floor runs out into the hall's over this many metres beyond its edge. */
   soft?: number
 }
-/** A ledge: a block of rock with a level top, `long` by `wide` metres to each side of its middle. */
-export interface DeepLedge { name: string; s: number; t: number; long: number; wide: number; y: number }
+/**
+ * A ledge: a block of rock with a level top, `long` by `wide` metres to each side of its middle. With `lean` its last metres before the
+ * far edge (+s) fall by that much per metre: from the back of a level one its own floor hides all that lies below.
+ */
+export interface DeepLedge { name: string; s: number; t: number; long: number; wide: number; y: number; lean?: { run: number; grade: number } }
 /** One vault of a hall. Its plan is a rounded box (`square` 2 is an ellipse, more is fuller); it stands on `base` and ends at `top`. */
 export interface DeepVault { s: number; t: number; long: number; wide: number; base: number; top: number; square?: number }
 /** A piece of a hall's floor at a height of its own, falling to the floor round it over `edge` metres. */
@@ -34,7 +37,13 @@ export interface DeepHall { name: string; floor: number; vaults: DeepVault[]; le
  */
 export interface DeepPool { name: string; liquid: 'water' | 'lava'; s: number; t: number; dirS: number; dirT: number; long: number; wide: number; surface: number; depth: number; beach: number; bank: number }
 /** A fall, `width` metres along (dirS, dirT), from `lip` down to `foot`. `shelves` are ledges in the wall behind it, at these heights, for what nests there. */
-export interface DeepFall { name: string; liquid: 'water' | 'lava'; s: number; t: number; dirS: number; dirT: number; width: number; lip: number; foot: number; shelves?: number[] }
+/** `sill`: its bed runs out on a lip of rock that stands in the hall, and ends this many metres behind the foot. */
+export interface DeepFall { name: string; liquid: 'water' | 'lava'; s: number; t: number; dirS: number; dirT: number; width: number; lip: number; foot: number; shelves?: number[]; sill?: number }
+/**
+ * A long crack with glowing rock in it: a line on a wall, each corner its metre along s or t, its height and half its width. It lies
+ * only on rock inside `box` (s0, t0, s1, t1), and with `beyond` (a, b, c) only where a s + b t is at least c.
+ */
+export interface DeepFissure { name: string; along: 's' | 't'; box: [number, number, number, number]; beyond?: [number, number, number]; line: [at: number, y: number, half: number][] }
 /**
  * A launch of solid rock: its lip's middle at (s, t), the way off it, half its width, and how high the lip stands. It climbs to the
  * lip at `grade`, evenly over the last `even` metres and in one smooth curve before. `clear` metres before the lip and `land` metres
@@ -45,7 +54,7 @@ export interface DeepSpur { name: string; s: number; t: number; dirS: number; di
 export interface DeepGarden { name: string; s: number; t: number; long: number; wide: number }
 /** A shaft up to the open sky. `flare` metres wider where it enters the vault. */
 export interface DeepShaft { s: number; t: number; radius: number; flare: number; from: number }
-export interface DeepPlan { ways: DeepWay[]; ledges: DeepLedge[]; halls: DeepHall[]; pools: DeepPool[]; falls: DeepFall[]; shafts: DeepShaft[]; gardens?: DeepGarden[]; spurs?: DeepSpur[]; /** Where its far mouth has its toe, if it has one. */ exit?: number; /** Where it comes near the land (nearLand), in a cave that has its place. */ near?: { s: number; t: number; radius: number }[] }
+export interface DeepPlan { ways: DeepWay[]; ledges: DeepLedge[]; halls: DeepHall[]; pools: DeepPool[]; falls: DeepFall[]; shafts: DeepShaft[]; gardens?: DeepGarden[]; spurs?: DeepSpur[]; fissures?: DeepFissure[]; /** Where its far mouth has its toe, if it has one. */ exit?: number; /** Where it comes near the land (nearLand), in a cave that has its place. */ near?: { s: number; t: number; radius: number }[] }
 
 /** What a plan says about one place. Distances in plan, below zero inside. */
 export interface DeepPlace {
@@ -162,6 +171,14 @@ export function hallFloor(h: DeepHall, s: number, t: number): number {
   return y
 }
 
+/** The first third of a ledge's lean is a curve, so no wheel leaves it there. */
+const LEAN_IN = 1 / 3
+/** The height of a ledge's top at `s`. */
+export function ledgeTop(l: DeepLedge, s: number): number {
+  if (!l.lean) return l.y
+  const { run, grade } = l.lean, curve = run * LEAN_IN, u = Math.max(0, Math.min(run, s - (l.s + l.long - run)))
+  return l.y - grade * (u < curve ? u * u / (2 * curve) : u - curve / 2)
+}
 /** Metres from a spur's lip back to where it begins. */
 export function spurRun(k: DeepSpur): number { return k.even + 2 * (k.rise - k.grade * k.even) / k.grade }
 /** How far a spur's top lies under its lip, `back` metres before it. */
@@ -218,8 +235,10 @@ export function deepPlace(plan: DeepPlan, s: number, t: number, out: DeepPlace):
     }
   }
   for (const l of plan.ledges) {
-    const d = boxDistance(l, s, t, 2)
-    if (d < out.rockEdge && !(out.rockEdge < 0 && out.rock > l.y) || d < 0 && l.y > out.rock) { out.rock = l.y; out.rockEdge = d }
+    const d = boxDistance(l, s, t, 2), top = ledgeTop(l, s)
+    // Where a ramp sets out from a ledge, its first metres from the side carry the one over into the other: no kerb stands between them.
+    if (d < 0 && out.rockEdge < 0) { out.rock = top + (out.rock - top) * smooth(0, 3, -out.rockEdge); out.rockEdge = Math.min(d, out.rockEdge) }
+    else if (d < out.rockEdge && !(out.rockEdge < 0 && out.rock > top)) { out.rock = top; out.rockEdge = d }
   }
   for (const k of plan.spurs ?? []) {
     const d = spurBox(k, spurRun(k), 0, k.half, s, t)
@@ -348,7 +367,7 @@ export function raisePlan(plan: DeepPlan, up: number): DeepPlan {
   return {
     ways: plan.ways.map(w => ({ ...w, nodes: w.nodes.map(n => ({ ...n, y: n.y + up })) })), ledges: plan.ledges.map(l => ({ ...l, y: l.y + up })),
     halls: plan.halls.map(h => ({ ...h, floor: h.floor + up, vaults: h.vaults.map(v => ({ ...v, base: v.base + up, top: v.top + up })), levels: h.levels.map(l => ({ ...l, y: l.y + up })) })),
-    pools: plan.pools.map(p => ({ ...p, surface: p.surface + up })), falls: plan.falls.map(f => ({ ...f, lip: f.lip + up, foot: f.foot + up, shelves: f.shelves?.map(y => y + up) })), shafts: plan.shafts.map(s => ({ ...s, from: s.from + up })), spurs: plan.spurs?.map(k => ({ ...k, lip: k.lip + up })), gardens: plan.gardens, exit: plan.exit,
+    pools: plan.pools.map(p => ({ ...p, surface: p.surface + up })), falls: plan.falls.map(f => ({ ...f, lip: f.lip + up, foot: f.foot + up, shelves: f.shelves?.map(y => y + up) })), shafts: plan.shafts.map(s => ({ ...s, from: s.from + up })), spurs: plan.spurs?.map(k => ({ ...k, lip: k.lip + up })), gardens: plan.gardens, fissures: plan.fissures?.map(f => ({ ...f, line: f.line.map(([at, y, half]): [number, number, number] => [at, y + up, half]) })), exit: plan.exit,
   }
 }
 

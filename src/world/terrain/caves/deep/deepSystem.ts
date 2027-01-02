@@ -27,15 +27,15 @@ function layRounds(ways: readonly DeepWay[], halls: readonly DeepHall[]): void {
 
 export function deepSystem(part: 'water' | 'whole' = 'whole'): DeepPlan {
   const ways: DeepWay[] = [
-    way('gallery', 'tube', [[0, 0, -40, 8, 11], [26, -1, -40.2, 8, 11], [50, -10, -41.4, 7, 10, 0.06], [72, -24, -43, 7, 10, -0.06], [92, -34.5, -44.8, 7.5, 10.5], [113, -37, -46, 8, 11]]),
-    way('ramp of water', 'ramp', [[115, -46, -46, 5, 9], [121, -55, -46, 5, 9], [134, -61, -47.8, 5, 9], [152, -65, -50.3, 5, 9], [172, -67.5, -53.1, 5, 9], [192, -67.5, -55.9, 5, 9], [212, -67, -58.7, 5, 9], [218, -67, -59, 5, 9]], { right: 13 }),
+    way('gallery', 'tube', [[0, 0, -40, 8, 11], [26, -1, -40.2, 8, 11], [50, -10, -41.4, 7, 10, 0.06], [72, -24, -43, 7, 10, -0.06], [88, -33, -44.7, 7.5, 10.5], [104, -36.5, -46, 8, 11]]),
+    way('ramp of water', 'ramp', [[109, -43, -46.05, 5, 9], [113, -50, -46.2, 5, 9], [120, -56, -47.05, 5, 9], [134, -61, -48.9, 5, 9], [152, -65, -51.3, 5, 9], [172, -67.5, -53.8, 5, 9], [192, -67.5, -56.3, 5, 9], [212, -67, -58.7, 5, 9], [218, -67, -59, 5, 9]], { right: 13 }),
     way('door of the still pool', 'tube', [[138, -17, -56.5, 7, 10], [135, -6, -56.1, 7, 10], [133, 4, -56, 7, 10], [129, 15, -56, 7, 10], [126, 25, -56, 7, 10]]),
     way('round of water', 'lane', [
       [136.5, -33, 0, ROUND_HALF, 9, LEAN], [139.7, -45, 0, ROUND_HALF, 9, LEAN], [148.4, -52.6, 0, ROUND_HALF, 9, LEAN], [160, -55.2, 0, ROUND_HALF, 9, LEAN], [184, -56.6, 0, ROUND_HALF, 9, LEAN], [209, -56.5, 0, ROUND_HALF, 9, LEAN], [221, -53.4, 0, ROUND_HALF, 9, LEAN],
       [229.4, -44.7, 0, ROUND_HALF, 9, LEAN], [232.5, -33, 0, ROUND_HALF, 9, LEAN], [229.4, -21.3, 0, ROUND_HALF, 9, LEAN], [221, -12.6, 0, ROUND_HALF, 9, LEAN], [205, -8, 0, ROUND_HALF, 9, LEAN], [184, -7.5, 0, ROUND_HALF, 9, LEAN], [160, -9.5, 0, ROUND_HALF, 9, LEAN], [148.4, -12.6, 0, ROUND_HALF, 9, LEAN], [139.7, -21.3, 0, ROUND_HALF, 9, LEAN],
     ], { soft: 7 }, true),
   ]
-  const ledges: DeepLedge[] = [{ name: 'ledge of water', s: 115, t: -37, long: 12, wide: 15, y: -46 }]
+  const ledges: DeepLedge[] = [{ name: 'ledge of water', s: 115, t: -37, long: 12, wide: 15, y: -46, lean: { run: 18, grade: 0.12 } }]
   const halls: DeepHall[] = [{
     name: 'hall of water', floor: -62,
     vaults: [
@@ -60,12 +60,20 @@ export function deepSystem(part: 'water' | 'whole' = 'whole'): DeepPlan {
     { name: 'side pool', liquid: 'water', s: 183, t: -25.5, dirS: 0.8, dirT: 0.6, long: 11, wide: 7, surface: -62.3, depth: 1.6, beach: 0.17, bank: 0.35 },
     { name: 'still pool', liquid: 'water', s: 131, t: 36, dirS: 1, dirT: 0, long: 9.5, wide: 7.5, surface: -56.3, depth: 2.4, beach: 0.2, bank: 0.5 },
   ]
-  const falls: DeepPlan['falls'] = [{ name: 'the great fall', liquid: 'water', s: 224, t: -38, dirS: 0, dirT: 1, width: 10, lip: -23, foot: -62.3, shelves: [-55, -52, -49] }]
+  const falls: DeepPlan['falls'] = [{ name: 'the great fall', liquid: 'water', s: 224, t: -38, dirS: 0, dirT: 1, width: 10, lip: -23, foot: -62.3, shelves: [-55, -52, -49], sill: 4.2 }]
   // Shore on the sunny side of the deep pool, between it and the round.
   const gardens: DeepPlan['gardens'] = [{ name: 'sky garden', s: 215, t: -22, long: 8, wide: 3.5 }]
   const shafts: DeepPlan['shafts'] = [{ s: 213, t: -38, radius: 8, flare: 4, from: -24 }]
+  // The hall of fire lies behind this wall: its heat comes through by the door to it, and at the foot of the ledge. One dyke shows a driver the way in.
+  const fissures: DeepPlan['fissures'] = [
+    { name: 'dyke of the gallery', along: 's', box: [10, -40, 96, 20], beyond: [0.47, 1, 11], line: [[14, -38, 0.5], [24, -37.2, 0.8], [38, -38.6, 0.9], [52, -38, 0.9], [66, -40.4, 0.8], [80, -41, 0.7], [92, -42.6, 0.4]] },
+    { name: 'fissure of the door', along: 's', box: [140, -9, 212, 16], line: [[147, -57.5, 1.6], [156, -55, 1.5], [166, -55.5, 1.3], [176, -52, 1.1], [187, -51.5, 0.9], [198, -48.5, 0.6], [206, -47.5, 0.3]] },
+    { name: 'its upper branch', along: 's', box: [150, -9, 182, 16], line: [[158, -55, 1.1], [163, -51, 0.9], [171, -48, 0.7], [177, -43.5, 0.3]] },
+    { name: 'its lower branch', along: 's', box: [170, -9, 200, 16], line: [[176, -52, 1], [184, -56, 0.8], [193, -58, 0.4]] },
+    { name: 'foot of the ledge', along: 't', box: [122, -54, 133, -20], line: [[-50, -55.5, 0.5], [-44, -54, 1], [-37, -55, 1.2], [-30, -52.5, 0.9], [-25, -50.5, 0.3]] },
+  ]
   if (part === 'water') layRounds(ways, halls)
-  if (part === 'water') return { ways, ledges, halls, pools, falls, shafts, gardens }
+  if (part === 'water') return { ways, ledges, halls, pools, falls, shafts, gardens, fissures }
 
   ways.push(
     // Its last bend hides the fall and the magma: a driver sees their glow on the glass, and then, out on the ledge, all of it at once.
@@ -101,5 +109,5 @@ export function deepSystem(part: 'water' | 'whole' = 'whole'): DeepPlan {
   // Over the narrow end of the magma and on into the lava tube: a car too fast for the hall has the whole tube to slow down in.
   const spurs: DeepPlan['spurs'] = [{ name: 'magma jump', s: 226, t: 40, dirS: 1, dirT: 0, half: 3, lip: -69.8, rise: 2.2, grade: 0.22, even: 8, clear: 60, land: 45 }]
   layRounds(ways, halls)
-  return { ways, ledges, halls, pools, falls, shafts, gardens, spurs, exit: 450 }
+  return { ways, ledges, halls, pools, falls, shafts, gardens, spurs, fissures, exit: 450 }
 }

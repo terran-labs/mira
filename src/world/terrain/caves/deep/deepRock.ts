@@ -28,7 +28,7 @@ const columnS = new Float64Array(MAX_COLUMNS), columnT = new Float64Array(MAX_CO
 /** The wall behind a fall with shelves: how much a place belongs to it, and the heights of the shelves. */
 let shelfShare = 0, shelves: readonly number[] = []
 /** The slot of the nearest fall: half its width, this column's place across it and behind the fall's foot, and its bed. No slot near: a half width of 0. */
-let throatHalf = 0, throatA = 0, throatB = 0, throatBed = 0
+let throatHalf = 0, throatA = 0, throatB = 0, throatBed = 0, throatSill = Infinity
 let vaults = 0, columns = 0, lastPlan: DeepPlan | null = null, lastS = NaN, lastT = NaN, lastSeed = 0, lane = NaN, hallness = 0, shaftOff = Infinity, shaftR = 0, shaftFlare = 0, shaftFrom = 0
 
 /** Everything that holds for a whole column of the field. Kept until another column is asked. */
@@ -41,7 +41,7 @@ function openColumn(plan: DeepPlan, seed: number, s: number, t: number): void {
   lane = NaN; vaults = 0; columns = 0; shaftOff = Infinity; shelfShare = 0; throatHalf = 0
   for (const k of plan.falls) {
     const ds = s - k.s, dt = t - k.t, a = Math.abs(ds * k.dirS + dt * k.dirT), b = ds * k.dirT - dt * k.dirS, half = k.width / 2 + 0.6
-    if (a < half + 6 && b > -2 && b < THROAT.deep + 7) { throatHalf = half; throatA = a; throatB = b; throatBed = k.lip - THROAT.bed }
+    if (a < half + 6 && b > -2 && b < THROAT.deep + 7) { throatHalf = half; throatA = a; throatB = b; throatBed = k.lip - THROAT.bed; throatSill = k.sill ?? Infinity }
   }
   for (const k of plan.falls) if (k.shelves) {
     const ds = s - k.s, dt = t - k.t, share = smoothstep(SHELF_REACH, SHELF_REACH - 6, Math.hypot(ds, dt)) * smoothstep(k.width / 2 + 10, k.width / 2, Math.abs(ds * k.dirS + dt * k.dirT) + 4 * noise3(s * 0.13, 1.5, t * 0.13, seed + 641))
@@ -109,6 +109,19 @@ function throat(s: number, t: number, y: number, seed: number): number {
   return Math.max(up > 0.3 ? arch + 0.3 * noise3(s * 0.5, y * 0.6, t * 0.5, seed + 701) : arch, throatBed - y, throatB - THROAT.deep, 4 - throatB)
 }
 
+/**
+ * The lip of rock a fall runs out over, positive in rock: the slot's bed goes on into the hall and hangs there like a broken shelf,
+ * thicker towards the wall. Out of a bare slot the water began in mid air.
+ */
+function sill(s: number, t: number, y: number, seed: number): number {
+  if (throatHalf === 0 || throatSill === Infinity || y > throatBed + 2 || y < throatBed - 9) return -1e3
+  const under = throatBed - y, rough = noise3(s * 0.21, y * 0.2, t * 0.21, seed + 733), chips = noise3(s * 0.7, y * 0.6, t * 0.7, seed + 739), out = throatB - throatSill
+  // In beds like the wall it comes out of, each lower one further back, and wider with every metre towards the wall: a block with even sides looked let in.
+  const bed = beds(s, t, y, 1.5, seed + 9), front = out - 0.75 * Math.max(0, under - 0.5) + 1.1 * rough + 0.7 * bed + 0.3 * chips
+  const side = throatHalf + 1.2 - throatA + 0.9 * Math.max(0, out) - 0.9 * Math.max(0, under - 0.5) + 1.3 * rough + 0.6 * bed + 0.3 * chips
+  return Math.min(front, side, under)
+}
+
 /** The cavity of a great cave at a height over the column (s, t). The hill is cut with it by the caller. */
 export function deepCavity(plan: DeepPlan, seed: number, s: number, t: number, y: number): number {
   openColumn(plan, seed, s, t)
@@ -147,6 +160,8 @@ export function deepCavity(plan: DeepPlan, seed: number, s: number, t: number, y
     }
   }
   if (slot < 5) cavity = smoothMin(cavity, slot, 0.6)
+  const shelfRock = sill(s, t, y, seed)
+  if (shelfRock > -4) cavity = smoothMax(cavity, shelfRock, 0.5)
   for (let i = 0; i < columns; i++) {
     const u = Math.max(0, Math.min(1, (y - columnFoot[i]) / (columnHead[i] - columnFoot[i]))), e = Math.abs(2 * u - 1), flare = e * e * e * e
     // Three stems grown into one, each askew in its own way and as thick as it likes at each height. One round stem with the beds round it looked turned on a lathe.
@@ -159,7 +174,9 @@ export function deepCavity(plan: DeepPlan, seed: number, s: number, t: number, y
       const d = r - Math.hypot(ds, dt)
       stem = stem < -900 ? d : smoothMax(stem, d, 1.1)
     }
-    cavity = smoothMax(cavity, stem + rough, 1.8)
+    // The hall's own beds go on through it. Each stands out on one side and is broken off on the other: whole rings looked turned.
+    const broken = smoothstep(-0.35, 0.25, noise3(s * 0.34, y * 0.27, t * 0.34, own + 53)), bed = R * 0.26 * beds(s, t, y, BED_HALL * 0.62, seed) * (0.25 + broken)
+    cavity = smoothMax(cavity, stem + rough + (stem > -6 ? bed : 0), 1.1)
   }
   if (at.rockEdge < 4 && y < at.rock + 2) {
     const top = at.rock - y
