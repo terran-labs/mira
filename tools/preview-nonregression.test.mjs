@@ -272,7 +272,7 @@ test('manifest verifyFiles and verifyPatterns enforce key visual/symbol replacem
   const { git, commit, runGate, writeJson } = createRepo(t)
   const base = commit('base beta release', {
     file: 'src/vehicles/rey/suitColors.ts',
-    content: 'export const SUIT_THEME = "DARK_CHUNKY_ARMOR"\n',
+    content: 'export const SUIT_THEME = "DEFAULT_SUIT"\n',
   })
 
   git('checkout', '-q', '-b', 'preview-prev', base)

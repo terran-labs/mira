@@ -339,7 +339,7 @@ export function auditUnpushedLocalBranches(cwd, nextSha, manifest, options = {})
   const out = git(
     cwd,
     'for-each-ref',
-    '--format=%(refname:short)%x09%(objectname)%x09%(committerdate:unix)%x09%(upstream:short)%x09%(contents:subject)',
+    '--format=%(refname:short)\t%(objectname)\t%(committerdate:unix)\t%(upstream:short)\t%(contents:subject)',
     'refs/heads/feat',
     'refs/heads/fix',
   )
