@@ -140,7 +140,7 @@ export function* lagoon(stage: SeaStage, initial: TropicSeaPlan): Generator<Slic
         if (step.done) { charted = { sea, chart: step.value, round: bay.round }; return }
         yield step.value
       }
-    }(), 2)
+    }(), 1.5)
   }
   /** Its round in the bay, while it has one. In company it comes home to the one it left. */
   const friendRound = () => water?.round ?? plan.bay?.round

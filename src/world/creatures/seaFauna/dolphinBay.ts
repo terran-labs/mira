@@ -114,17 +114,17 @@ export class BayChart {
         const x = bay.x + (i - HALF) * CELL, z = bay.z + (j - HALF) * CELL, edge = !i || !j || i === N - 1 || j === N - 1, h = CELL / 3
         room[j * N + i] = !edge && open(x, z) && open(x + h, z + h) && open(x - h, z - h) && open(x + h, z - h) && open(x - h, z + h) ? FAR : 0
       }
-      if (j % 4 === 3) yield
+      yield
     }
     // How far to the nearest square that is closed: once down and once up.
-    const sweep = (from: number, to: number, by: number) => {
-      for (let c = from; c !== to; c += by) if (room[c]) for (const [di, dj, d] of AROUND) {
+    for (const by of [1, -1]) for (let k = 0; k < N * N; k++) {
+      const c = by > 0 ? k : N * N - 1 - k
+      if (room[c]) for (const [di, dj, d] of AROUND) {
         const o = c + dj * N + di
         if (room[o] + d * CELL < room[c]) room[c] = room[o] + d * CELL
       }
+      if (k % (N * 16) === 0) yield
     }
-    sweep(0, N * N, 1); sweep(N * N - 1, -1, -1)
-    yield
     // Out from the bay, the nearest square first. Water close to a shore counts for more, so the way home keeps off it.
     const middle = HALF * N + HALF, queue: number[][] = [[middle]]
     if (!room[middle]) return chart
@@ -141,7 +141,7 @@ export class BayChart {
           ;(queue[Math.floor(way / CELL)] ??= []).push(o)
         }
       }
-      if (ring % 12 === 11) yield
+      if (ring % 4 === 3) yield
     }
     // From the shore, and from water it cannot reach: the nearest square it can.
     let edge: number[] = []
@@ -156,6 +156,7 @@ export class BayChart {
         given[o] = given[c]; next[o] = given[c]; more.push(o)
       }
       edge = more
+      if (out % 4 === 3) yield
     }
     return chart
   }
