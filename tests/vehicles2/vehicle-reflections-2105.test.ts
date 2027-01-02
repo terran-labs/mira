@@ -56,7 +56,9 @@ describe('fleet vehicle reflections prototype (#2105)', () => {
       expect(presetCell('gfx.vehicleProbe', lvl as 0 | 1 | 2, 'desktop')).toBe(0)
     }
     for (let lvl = 3; lvl <= 5; lvl++) {
-      expect(presetCell('gfx.vehicleProbe', lvl as 3 | 4 | 5, 'desktop')).toBe(1)
+      // D (parameter default = 1) is represented by undefined in presetCell().
+      expect(presetCell('gfx.vehicleProbe', lvl as 3 | 4 | 5, 'desktop')).toBeUndefined()
+      expect(presetCell('gfx.vehicleProbe', lvl as 3 | 4 | 5, 'desktop') ?? vehicleProbe.def.default).toBe(1)
     }
     for (let lvl = 0; lvl <= 5; lvl++) {
       expect(presetCell('gfx.vehicleProbe', lvl as 0 | 1 | 2 | 3 | 4 | 5, 'mobile')).toBe(0)
