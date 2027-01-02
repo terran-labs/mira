@@ -6698,11 +6698,11 @@ export class Shell implements System {
   private readonly helpStateCache: {
     init: boolean; kind: string | null; touch: boolean; locked: boolean; zorbed: boolean; flight: boolean;
     nearPad: boolean; grappleAttached: boolean; tipsDisabled: boolean; canFlip: boolean; canLift: boolean; sunk: 'zorb' | 'wings' | null; wedged: boolean; liftOff: boolean; toFly: boolean; jetIntro: boolean
-    subMode: 'dive' | 'sub' | null; whaleSharkInvite: boolean; foxInvite: boolean; daydream: boolean
+    subMode: 'dive' | 'sub' | null; whaleSharkInvite: boolean; foxInvite: boolean; friends: string; daydream: boolean
   } = {
     init: false, kind: null, touch: false, locked: false, zorbed: false, flight: false,
     nearPad: false, grappleAttached: false, tipsDisabled: false, canFlip: false, canLift: false, sunk: null, wedged: false, liftOff: false, toFly: false, jetIntro: false,
-    subMode: null, whaleSharkInvite: false, foxInvite: false, daydream: false,
+    subMode: null, whaleSharkInvite: false, foxInvite: false, friends: '', daydream: false,
   }
   private learnedCount = 0
   private wasMaterializing = false
@@ -6741,6 +6741,7 @@ export class Shell implements System {
     const toFly = this.telemetry.speed < 8 && this.telemetry.altitude < 12
     const jetIntro = jetTouch && this.jetIntro.pending(dt, !this.inspector.open)
     const foxInvite = kind === 'rey' && !vehicle?.object.userData.autopilot && !flight && !zorbed && !grappleAttached && !this.menuVisible && !!activeCompany?.inviting
+    const friends = foxInvite ? activeCompany!.friends : ''
     const whaleSharkInvite = Boolean(on && !this.menuVisible && !grappleAttached && activeWhaleSharks?.inviteActive)
     // The one Daydream switch (#499): the class the rest of the Daydream HUD hides by.
     const daydream = on && this.element.classList.contains('is-daydream')
@@ -6748,11 +6749,11 @@ export class Shell implements System {
     if (
       !c.init || this.learnedCount !== performed.size || c.kind !== kind || c.touch !== touch || c.locked !== locked || c.zorbed !== zorbed ||
       c.flight !== flight || c.nearPad !== nearPad || c.grappleAttached !== grappleAttached || c.tipsDisabled !== tipsDisabled || c.canFlip !== canFlip || c.canLift !== canLift ||
-      c.sunk !== sunk || c.wedged !== wedged || c.liftOff !== liftOff || c.toFly !== toFly || c.jetIntro !== jetIntro || c.subMode !== subMode || c.foxInvite !== foxInvite || c.whaleSharkInvite !== whaleSharkInvite || c.daydream !== daydream
+      c.sunk !== sunk || c.wedged !== wedged || c.liftOff !== liftOff || c.toFly !== toFly || c.jetIntro !== jetIntro || c.subMode !== subMode || c.foxInvite !== foxInvite || c.friends !== friends || c.whaleSharkInvite !== whaleSharkInvite || c.daydream !== daydream
     ) {
       c.init = true; c.kind = kind; c.touch = touch; c.locked = locked; c.zorbed = zorbed
       c.flight = flight; c.nearPad = nearPad; c.grappleAttached = grappleAttached; c.tipsDisabled = tipsDisabled; c.canFlip = canFlip; c.canLift = canLift
-      c.foxInvite = foxInvite
+      c.foxInvite = foxInvite; c.friends = friends
       c.sunk = sunk; c.wedged = wedged; c.liftOff = liftOff; c.toFly = toFly; c.jetIntro = jetIntro
       c.subMode = subMode; c.whaleSharkInvite = whaleSharkInvite; c.daydream = daydream
       this.learnedCount = performed.size
