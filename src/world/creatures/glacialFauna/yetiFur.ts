@@ -133,8 +133,9 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
     // mip filter softens the undercoat behind the individual locks.
     uv.set(-5*(up + .32*depth), 10*cross)
   }
-  // Keep the original stream for the first locks. Extra middle locks get
-  // their own sequence so the near brow, eyes and next walker stay put.
+  // The body and brow get separate seeds before either comb runs. A change
+  // in the number of shoulder locks must never shuffle the hair over the eyes.
+  const brush = fit.forest ? ctx : { ...ctx, random: randomStream(ctx.random() * 0x100000000) }
   const original = locks(fit.forest ? 1010 : 200)
   // Give each pale lock its own root. Two broad points from a single
   // root look like a flat scale on a forearm close to a phone camera.
@@ -144,6 +145,14 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
   // sides part by direction alone, without a dark line on the skin.
   const downy = size >= 1.34
   if (!downy && !brow) hairs[2] += ctx.mobile ? 68 : 300
+  if (!fit.forest) {
+    // The whole family can now wear the close coat at once. Keep the full
+    // fringe but take some density out of the desktop undercoat.
+    if (!brow && detail === 1) hairs[0] -= 2400
+    // Eight fingers at 26 triangles apiece. Move a few more locks to the
+    // brow and favour the outline of the shoulder over the flat back.
+    hairs[2] += brow ? 32 : -240
+  }
   // Every forest root, right out to the wrist, needs both blades. The
   // phone keeps its original roots and spends one extra triangle on each.
   if (fit.forest && ctx.mobile) hairs[2] = 2 * original
@@ -171,7 +180,7 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
   const streak = (p: THREE.Vector3, curl: number) => .5 + .5 * Math.sin(36*p.z + 17*p.x + 4*p.y + .55*curl)
   const mossy = (p: THREE.Vector3) => !brow && p.x < -.174 && p.y > wrist + .54
   const nape = new THREE.Vector3()
-  const comb = groom(ctx, {
+  const comb = groom(brush, {
     hairs,
     middle,
     length, root: 1, tip: 1.31,
@@ -182,7 +191,7 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
         const outer = smooth(Math.abs(n.z), .28, .84)
         const seat = smooth(-p.x, .12, .24) * (1 - smooth(Math.abs(p.y - fit.seat - .105), .06, .2))
         const neck = 1 - smooth(Math.abs(p.y - shoulder - .15), .08, .33)
-        const clumps = .68 + 1.33 * outer + 1.32 * mantle(p) + .82 * forearm(p, n) +
+        const clumps = .68 + 1.33 * outer + (fit.forest ? 1.32 : 3.8) * mantle(p) + .82 * forearm(p, n) +
           .55 * leg(p) + 5.4 * seat + .53 * ridge + .68 * neck + 2.95 * saddle(p) + 2.2 * crest(p, n) + 1.7 * upperArm(p)
         if (density <= .08) return 0
         if (downy) return density * clumps
