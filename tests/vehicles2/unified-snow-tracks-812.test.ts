@@ -7,6 +7,8 @@
  * - Both fresh touchdown and surface transitions (rock/ice/grass -> snow -> rock) taper width,
  *   alpha, colour, tread, and snow-rut tint smoothly with zero hard square start or stop edges.
  * - Live wheel heads maintain soft leading-edge `endB = 0` fade even when moving slowly or pausing.
+ * - On snow those ribbons are the whole track: no wheel presses a rut into the ground itself, which showed
+ *   only near the camera and jumped as it moved (#2058).
  * - All vehicles (Buggy, Omega, Cyber, 6-wheel rigs) flow through the single `vehicle-skid-marks` batch.
  */
 import { afterEach, describe, expect, it } from 'vitest'
@@ -17,6 +19,7 @@ import { MARK_END_FADE, tyreMarkPressedSnow, tyreMarkStrength } from '../../src/
 import { PRESSED_SNOW, TREADS, rutWidth } from '../../src/vehicles/effects/treads'
 import { curveOffsetAt, curveRadius, rigidCurveMatrix, updateCurve } from '../../src/world/curve'
 import { rigidCurve } from '../../shared/previewParams'
+import { resetSnowIndents, syncSnowIndents } from '../../src/world/terrain/snowIndents'
 import type { Game, System } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
@@ -180,6 +183,7 @@ function makeRig(
 }
 
 afterEach(() => {
+  resetSnowIndents()
   updateCurve(new THREE.Vector3(0, 0, 0), 0)
   rigidCurve.value = 1
   tyreMarkStrength.value = tyreMarkStrength.def.default
@@ -254,6 +258,7 @@ describe('unified tire tracks and snow ruts (#812)', () => {
         rig.step(1 / 30)
       }
       const { batchCount, quads } = readQuads(rig.scene)
+      expect(syncSnowIndents(rig.pos.x, rig.pos.z, WORLD_SIZE), 'ruts pressed into the ground').toBe(0)
       // Strictly one unified tyre-mark batch.
       expect(batchCount).toBe(1)
       expect(quads.length).toBeGreaterThanOrEqual(offsets.length * 2)
