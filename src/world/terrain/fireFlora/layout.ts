@@ -273,8 +273,9 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   // Include the planned river footprint as well as the active, draped strips.
   // A clipped ribbon can otherwise leave a tree in the channel at a lower sea level.
   for (const river of lava.rivers) if (river.source) reserve(river.source, river.source.radius + FIRE_BANK_MARGIN)
-  for (const pool of lava.pools) reserve(pool, pool.radius + FIRE_BANK_MARGIN)
-  if (lava.lake) reserve(lava.lake, lava.lake.radius + FIRE_BANK_MARGIN)
+  // Freshwater discs can cover dry islands. Test the actual root and shore below.
+  for (const pool of lava.pools) if (pool.liquid !== 'water') reserve(pool, pool.radius + FIRE_BANK_MARGIN)
+  if (lava.lake && lava.lake.liquid !== 'water') reserve(lava.lake, lava.lake.radius + FIRE_BANK_MARGIN)
   const planned = channels(data)
   const banks = bankBounds(size, baseBanks, planned)
   const normal = { x: 0, y: 1, z: 0 },

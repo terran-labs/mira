@@ -11,6 +11,8 @@ import { forestOccupancy } from '../../src/world/terrain/forest'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { buildGrottoLayout, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../src/world/terrain/Grottos'
 import { wrapCoord } from '../../shared/wrap'
+import { fireBaseGround } from '../../src/world/terrain/fireFlora/layout'
+import { KIND_VOLCANIC } from '../../src/world/terrain/settings'
 import { cavernMagmaPoolSurfaceAt } from '../../src/world/terrain/caves/cavernShape'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import type { BankSources } from '../../src/world/terrain/lavaBanks'
@@ -20,6 +22,7 @@ import { clipRiverAboveLevel, waterRiverLines } from '../../src/world/water/fall
 
 /** Still water and banks for the plant census and the animal tests. */
 export function plantGround(sampler: HeightSampler, sea: number) {
+  if (sampler.data.settings.kind === KIND_VOLCANIC) return fireBaseGround(sampler, sea)
   const { data } = sampler, { lava, settings, size } = data, hot = settings.dry ? -Infinity : sea
   const lines = waterRiverLines(data, sampler, sea), seated = Boolean(settings.riverSeating) && !settings.waterwaysV2
   const strips = lava.rivers.flatMap((r, i) => {

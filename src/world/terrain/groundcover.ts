@@ -57,7 +57,8 @@ import { lavaSurfaceAt, riverProfileAt } from './lava'
 import { BANK_RISE, RIVER_MARGIN } from '../water/riverBed'
 import { bankAllowsPlant, bankMarginNow } from './lavaBanks'
 import type { TrailMap } from './goatTrails/lines'
-import { KIND_VOLCANIC, LOOK_ALPINE, worldSeaKind } from './settings'
+import { KIND_VOLCANIC, LOOK_ALPINE, isLandlocked, worldSeaKind } from './settings'
+import { NO_SEA_LEVEL } from './seaLeads'
 import { RIVER_WIDEN, waterRiverLines } from '../water/falls'
 import { inlandWaterFor, terrainBlendWidth, type GroundNode, type TerrainMaterial } from './material'
 import { pbrRocksActive } from './pbrTerrainPacks'
@@ -2251,8 +2252,11 @@ class Layer {
     const rivers = this.nearRivers
     // Fast-path Alpine/highland cells far above sea level with no nearby pools or rivers (~90% of hills).
     if (pools.length === 0 && rivers.length === 0 && best >= FLOW_REACH) return 0
+    // On Fire, flow feeds ember plants. Freshwater still excludes wet roots.
+    const fire = this.sampler.data.settings.kind === KIND_VOLCANIC
     for (let i = 0; i < pools.length; i++) {
       const p = pools[i]
+      if (fire && p.liquid === 'water') continue
       const cap = (best < FLOW_REACH ? best : FLOW_REACH) + p.radius
       const dx = p.x - x, dz = p.z - z
       const d2 = dx * dx + dz * dz
@@ -2265,6 +2269,7 @@ class Layer {
     }
     for (let i = 0; i < rivers.length; i++) {
       const r = rivers[i]
+      if (fire && r.liquid === 'water') continue
       const b = r.bounds
       const reach = best < FLOW_REACH ? best : FLOW_REACH
       if (x < b.minX - reach || x > b.maxX + reach || z < b.minZ - reach || z > b.maxZ + reach) continue
@@ -2642,12 +2647,15 @@ class Layer {
  */
 export function flowAt(sampler: HeightSampler, x: number, z: number, aboveSea: number): number {
   const lava = sampler.data.lava
+  const fire = sampler.data.settings?.kind === KIND_VOLCANIC
+  if (fire && isLandlocked(sampler.data.settings)) aboveSea = Infinity
   const size = sampler.data.size, half = size * 0.5
   let best = Math.max(0, aboveSea - SHORE_MARGIN) * 2.5
   if (best <= 0) return 1
   const pools = lava.pools
   for (let i = 0; i < pools.length; i++) {
     const p = pools[i]
+    if (fire && p.liquid === 'water') continue
     const cap = (best < FLOW_REACH ? best : FLOW_REACH) + p.radius
     let dx = p.x - x, dz = p.z - z
     if (size > 0) {
@@ -2665,6 +2673,7 @@ export function flowAt(sampler: HeightSampler, x: number, z: number, aboveSea: n
   const rivers = lava.rivers
   for (let i = 0; i < rivers.length; i++) {
     const r = rivers[i]
+    if (fire && r.liquid === 'water') continue
     const b = r.bounds
     const reach = best < FLOW_REACH ? best : FLOW_REACH
     if (x < b.minX - reach || x > b.maxX + reach || z < b.minZ - reach || z > b.maxZ + reach) continue
@@ -4212,7 +4221,7 @@ export class GroundCover implements System {
       const gpuSeed = seedOf(gpuSpecIndex)
       const shapes = layerShapes(gpuSpec)
       const primaryShape = shapes[0]
-      const gpuSea = glacial ? seaLevel() : worldLavaAltitude.value
+      const gpuSea = glacial ? seaLevel() : this.plantingSea()
       const gpuDryMargin = revisedAlpine ? 0.16 : (sierra ? SIERRA_PLANT_HEIGHT : SHORE_MARGIN)
       const gpuSlopeMin = glacial ? 0.56 : 0.84
       const gpuMaxHeight = gpuSpec.maxHeight ?? Infinity
@@ -4965,9 +4974,14 @@ export class GroundCover implements System {
     return l.undergrowth ? flowers * this.plantedUndergrowth : flowers
   }
 
+  private plantingSea(): number {
+    const { settings } = this.sampler.data
+    return settings.kind === KIND_VOLCANIC && isLandlocked(settings) ? NO_SEA_LEVEL : worldLavaAltitude.value
+  }
+
   /** The sea's height the plants keep to. Draped river lines are recomputed when it or the ground changes. */
   private seaForRivers(): number {
-    const sea = this.plantedSierraSea ?? worldLavaAltitude.value
+    const sea = this.plantedSierraSea ?? this.plantingSea()
     if (this.riversSea !== sea || this.riversData !== this.sampler.data) {
       this.riversLoaded = false
       this.riversSea = sea

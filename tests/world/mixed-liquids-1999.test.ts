@@ -15,17 +15,19 @@ import { defaultTerrainSettings, KIND_VOLCANIC, terrainKind, worldSeaKind } from
 import { bakeMapColours, MAP_GRID } from '../../src/world/terrain/mapColours'
 import type { CavernPlacement } from '../../src/world/terrain/caves/cavernShape'
 import { fireBaseGround } from '../../src/world/terrain/fireFlora/layout'
+import { flowAt } from '../../src/world/terrain/groundcover'
+import { faunaGround } from '../../src/world/terrain/faunaGround'
 import { describeWaterBodies } from '../../src/world/water/waterBody'
 import { WaterEffects } from '../../src/world/water/WaterEffects'
 import { Underwater, cameraMediumFor } from '../../src/world/water/underwater'
 
-function fire() {
+function fire(radius = 60) {
   const data = generateTerrain(982014, { ...defaultTerrainSettings(), look: 0, kind: KIND_VOLCANIC,
     landlocked: 1, dry: 0, riverSeating: 0 }, { size: 1024, resolution: 65, passes: [] })
   data.heights.fill(14)
   data.roadDist.fill(100)
   data.layout = { ...data.layout, summitHeight: 100 }
-  const water = { x: 200, z: 200, radius: 60, surface: 32, liquid: 'water' as const }
+  const water = { x: 200, z: 200, radius, surface: 32, liquid: 'water' as const }
   const lava = { ...water, z: -200, liquid: 'lava' as const }
   data.lava = { lake: { ...lava, floor: 14 }, pools: [water], rivers: [water, lava].map(pool => ({
     liquid: pool.liquid, pool, width: 40, drops: [],
@@ -36,7 +38,7 @@ function fire() {
   // Exercise the real ring cache, surface, waves and callers without constructing a GPU scene.
   const terrain: ProceduralTerrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
     data, sampler, version: 1, inlandBoundsVer: -1, iceTop: -Infinity, heightAt: () => 14,
-    vents: () => [], bodies: {
+    listeners: new Set(), vents: () => [], bodies: {
       sea: { kind: 'sea', liquid: 'lava', frozen: false },
       inland: { kind: 'inland', liquid: 'water', frozen: false },
       spring: { kind: 'inland', liquid: 'water', frozen: false, still: true },
@@ -61,7 +63,8 @@ describe('Fire with a freshwater and a molten catchment', () => {
   it('floats the wheels in water alone', () => {
     const { terrain } = fire()
     for (const z of [200, -200]) {
-      const body = { translation: () => ({ x: 0, y: 28, z }), rotation: () => ({ x: 0, y: 0, z: 0, w: 1 }) }
+      // The free river drapes over the bed at 14 m, well below its planned line.
+      const body = { translation: () => ({ x: 0, y: 15, z }), rotation: () => ({ x: 0, y: 0, z: 0, w: 1 }) }
       expect(hasWaterContact(body as Parameters<typeof hasWaterContact>[0], terrain)).toBe(z > 0)
     }
   })
@@ -100,7 +103,7 @@ describe('Fire with a freshwater and a molten catchment', () => {
     const fog = new Underwater({ scene, camera } as Game, terrain)
     try {
       for (const z of [200, -200, 200]) {
-        camera.position.set(0, 28, z)
+        camera.position.set(0, 15, z)
         camera.updateMatrixWorld()
         fog.update(0.1)
         expect(cameraMediumFor(camera)?.kind).toBe(z > 0 ? 'water' : 'lava')
@@ -108,10 +111,12 @@ describe('Fire with a freshwater and a molten catchment', () => {
     } finally { fog.dispose() }
   })
 
-  it('permits a water pod run only on the freshwater reach', () => {
-    const { terrain } = fire()
-    expect(podCorridorClear(terrain, -100, 200, 1, 0)).toBe(true)
-    expect(podCorridorClear(terrain, -100, -200, 1, 0)).toBe(false)
+  it('permits a water pod run only across the deep freshwater lake', () => {
+    // Fit the whole 140 m run and both wings in each lake. The river is too shallow.
+    const { terrain } = fire(90)
+    expect(podCorridorClear(terrain, 130, 200, 1, 0)).toBe(true)
+    expect(podCorridorClear(terrain, 130, -200, 1, 0)).toBe(false)
+    expect(podCorridorClear(terrain, -100, 200, 1, 0)).toBe(false)
   })
 
   it('draws only the molten catchment orange on the map', () => {
@@ -133,6 +138,12 @@ describe('Fire with a freshwater and a molten catchment', () => {
     expect(fireLightAt(sampler, ground.banks, 264, 34, -200, false, new Vector4()).w).toBeGreaterThan(0)
     expect(ground.molten(0, 200)).toBe(-Infinity)
     expect(ground.molten(0, -200)).toBeGreaterThan(14)
+    expect(flowAt(sampler, 260, 200, -1)).toBe(0)
+    expect(flowAt(sampler, 0, 200, -1)).toBe(0)
+    expect(flowAt(sampler, 0, -200, -1)).toBe(1)
+    const survey = faunaGround(sampler, 50)
+    expect(survey.stillWater(0, 0)).toBe(-Infinity)
+    expect(survey.stillWater(200, 200)).toBe(32)
   })
 
   it('keeps cascades audible and dry sinks dark with the sea slider set to lava', () => {
