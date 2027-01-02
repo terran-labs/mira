@@ -170,7 +170,7 @@ import { clearMushroomTrips } from '../world/terrain/sanctuaryVisit'
 import { arrivalLeadDue, materializeArrivalLead } from '../vehicles/effects/materializeParams'
 import { headlightsEnabled } from '../vehicles/effects/headlights'
 import { carryOverVehicleConfig } from './vehicleLoadoutCarryover'
-import { DEFAULT_DURATION_MS, ToastStack, cameraModeToastText, headlightsToastText, vehicleSwitchToastText, type ToastOptions } from './ToastStack'
+import { DEFAULT_DURATION_MS, ToastStack, bindVehicleShellToast, cameraModeToastText, headlightsToastText, vehicleSwitchToastText, type ToastOptions } from './ToastStack'
 import './shell.css'
 import './exploration.css'
 import './theme-halo.css'
@@ -523,6 +523,7 @@ export class Shell implements System {
   private activeVehicleKind: VehicleKind = this.choice.vehicleKind
   private activeVehicleConfig = vehicleConfigFor(this.choice, this.choice.vehicleKind)
   private readonly toastStack: ToastStack
+  private vehicleShellToastUnsub?: () => void
   private toastParamUnsub?: () => void
   private lastCamModeToast = normalizeCameraMode(camMode.value)
   /** The game is about to change the camera itself (build mode, #542), so no toast says the player did. */
@@ -713,6 +714,7 @@ export class Shell implements System {
     this.abort.signal.addEventListener('abort', () => this.lobbyTotals.dispose(), { once: true })
     this.game.input.onHorn = down => { if (down) this.audio.hornDown(); else this.audio.hornUp() }
     this.toastStack = new ToastStack(this.element.querySelector<HTMLElement>('.shell-toast')!, text => { shellMsgEl.textContent = text })
+    this.vehicleShellToastUnsub = bindVehicleShellToast(this.toastStack)
     // The world's composition, named once as its music comes in (#848). Keyed, so a change of world replaces it.
     this.audio.onNowPlaying = title => this.firstLook.tell([`Now playing: ${title}`, { key: 'music', durationMs: 5000 }])
     // Unified gameplay action toasts for camera mode (C) and headlights toggles (#540).
@@ -7321,6 +7323,7 @@ export class Shell implements System {
     this.skyTooltip?.dispose()
     this.colorPalette?.dispose(); this.colorPalette = null
     this.toastParamUnsub?.(); this.toastParamUnsub = undefined
+    this.vehicleShellToastUnsub?.(); this.vehicleShellToastUnsub = undefined
     this.toastStack.dispose()
     this.exitLivePhoto(false); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); this.pauseUnsubscribe = undefined; clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); clearTimeout(this.radialWarmupTimer); cancelModalDissolve(null, 'exit-confirm'); cancelModalDissolve(null, 'in-play-about'); cancelModalDissolve(null, 'vehicle-switcher'); cancelModalDissolve(null, 'twin-chooser'); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); this.accessories?.dispose(); this.cockpitZoom?.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); (this.playerPanel as { dispose?(): void } | undefined)?.dispose?.(); (this.banished as { dispose?(): void } | undefined)?.dispose?.(); (this.board as { dispose?(): void } | undefined)?.dispose?.(); (this.hudBoard as { dispose?(): void } | undefined)?.dispose?.(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
     this.game.input.throttleBlocked = false

@@ -85,6 +85,7 @@ import { downloadOmegaShape, generatedOmegaShape, loadOmegaShape } from './stock
 import { stockTrackPod } from '../tracks/stockTrackPod'
 import { loadOmegaGlb, omegaGlbNodes } from './omegaGlb'
 import { delivered, trackUnseenBody } from '../unseenBody'
+import { beginVehicleShell, shellRetryDelayMs, ShellRetryTimer, type VehicleShellHandle } from '../../core/vehicleShellStatus'
 import { TRACK_POD_TARGET_LENGTH } from '../trackPod'
 
 /** Ride and arrival own their silhouettes. Keep them out of both disposal and the
@@ -366,6 +367,11 @@ export class Omega extends Vehicle {
   private lastHeadDrl = NaN
   /** The body and running gear are one reveal. The optional sculpt may miss that deadline. */
   private readonly sculpting: Promise<boolean>
+  private finishSculpting?: (ok: boolean) => void
+  private readonly retryTimer = new ShellRetryTimer()
+  private readonly shellStatus?: VehicleShellHandle
+  private retryFailures = 0
+  private retryingBody = false
   private gone = false
 
   constructor(game: Game, terrain: Terrain, position: THREE.Vector3, heading = 0, config = 0) {
@@ -487,41 +493,116 @@ export class Omega extends Vehicle {
     if (typeof window === 'undefined') {
       this.sculpting = Promise.resolve(false)
     } else {
-      this.sculpting = this.prepareBody().catch(error => {
+      this.shellStatus = beginVehicleShell('omega')
+      let settled = false
+      let resolveSculpting!: (ok: boolean) => void
+      this.sculpting = new Promise<boolean>(resolve => { resolveSculpting = resolve })
+      this.finishSculpting = (ok: boolean) => {
+        if (settled) return
+        settled = true
+        resolveSculpting(ok)
+      }
+      void this.prepareBody().catch(error => {
         console.error('Omega generated body could not be mounted', error)
-        return false
+        this.scheduleBodyRetry(error)
       })
       trackUnseenBody(this.sculpting)
     }
   }
 
-  private async prepareBody(): Promise<boolean> {
+  private scheduleBodyRetry(error: unknown): void {
+    if (this.gone || this.bodyReady) return
+    this.retryingBody = true
+    this.retryFailures++
+    console.warn(`Omega shell failed to load (attempt ${this.retryFailures}); retrying`, error)
+    this.shellStatus?.markRetrying(error)
+    this.retryTimer.schedule(shellRetryDelayMs(this.retryFailures), () => {
+      if (!this.gone && !this.bodyReady) void this.retryBody()
+    })
+  }
+
+  private async retryBody(): Promise<void> {
+    if (this.gone || this.bodyReady) return
+    const id = this.build.id
+    try {
+      let shape = loadedShapes.get(id)
+      if (!shape) {
+        await downloadOmegaShape(id)
+        if (this.gone || this.bodyReady) return
+        const loaded = await loadOmegaShape(id)
+        if (this.gone || this.bodyReady) return
+        if (loaded[0].name === 'omega-hybrid-source') loadedShapes.set(id, loaded)
+        shape = loaded
+      }
+      if (this.gone || this.bodyReady) return
+      const target = shape
+      const ran = await this.whenUnseen(() => {
+        if (!this.gone && !this.bodyReady) this.mountSculpted(target[0], undefined, target[1])
+      })
+      if (this.gone) return
+      if (!ran && !this.bodyReady) {
+        this.scheduleBodyRetry(new Error('Held Omega shell mount failed'))
+      }
+    } catch (error) {
+      loadedShapes.delete(id)
+      this.scheduleBodyRetry(error)
+    }
+  }
+
+  private async prepareBody(): Promise<void> {
     const id = this.build.id
     const cached = loadedShapes.get(id)
-    if (!cached) {
+    let hadError = false
+    let loadError: unknown
+    if (cached) {
+      // Yield one turn so callers (e.g. BotManager setting botDriven/unmounted) finish configuring visibility first.
+      await Promise.resolve()
+    } else {
+      let here = false
+      const download = downloadOmegaShape(id).then(() => { here = true }, error => {
+        hadError = true
+        loadError = error
+      })
       const work = loadOmegaShape(id).then(shape => {
         if (shape[0].name === 'omega-hybrid-source') loadedShapes.set(id, shape)
-      }).catch(() => {})
+      }, error => {
+        hadError = true
+        loadError ??= error
+      })
       // Bound the wait for the optional sculpt's files, including its decoder and URL chunks. A late
       // result can supply another truck but must never replace a truck already on screen.
-      let here = false
-      await delivered(Promise.race([work, downloadOmegaShape(id).then(() => { here = true })]))
+      await delivered(Promise.race([work, download]))
       // With the files here only our own building is left, which gives way to the page and always ends.
       // It has no limit: a busy page must not cost a player the sculpted body (#866).
       if (here) await work
     }
-    if (this.gone) return false
+    if (this.gone) {
+      this.finishSculpting?.(false)
+      return
+    }
     const shape = loadedShapes.get(id)
+    if (hadError && !shape) {
+      this.scheduleBodyRetry(loadError)
+      return
+    }
     if (!this.bodyReady && shape && !this.seen) {
       try {
         this.mountSculpted(shape[0], undefined, shape[1])
       } catch (error) {
         loadedShapes.delete(id)
-        console.warn('Omega sculpt failed to mount, using generated geometry', error)
+        this.scheduleBodyRetry(error)
+        return
       }
     }
-    this.ensureBody()
-    return this.bodyReady
+    if (!this.bodyReady) {
+      try {
+        this.ensureBody()
+      } catch (error) {
+        this.scheduleBodyRetry(error)
+        return
+      }
+    }
+    if (this.bodyReady) this.finishSculpting?.(true)
   }
 
   /** Also called before the first visible update if a cover ends early or a direct swap skips preparation. */
@@ -620,6 +701,11 @@ export class Omega extends Vehicle {
       }
       this.craft.attachGlb(baseScene, deltaScene)
     }, 'remount')
+    this.retryingBody = false
+    this.retryTimer.cancel()
+    this.notifyBodyReady()
+    this.shellStatus?.markMounted()
+    this.finishSculpting?.(true)
   }
 
   /** Swap only the wheel mesh (e.g. for in-engine tire preview comparisons) with showroom re-applied cleanly. */
@@ -1460,7 +1546,7 @@ export class Omega extends Vehicle {
   }
 
   override update(dt: number, alpha: number): void {
-    if (typeof window !== 'undefined' && !this.bodyReady && this.seen) this.ensureBody()
+    if (typeof window !== 'undefined' && !this.bodyReady && this.seen && !this.retryingBody) this.ensureBody()
     super.update(dt, alpha)
     if (!this.object.visible && !this.isLocal) return
     this.wheelAlpha = alpha
@@ -1560,6 +1646,9 @@ export class Omega extends Vehicle {
   override dispose(): void {
     this.onBoardingReset = undefined
     this.gone = true
+    this.retryTimer.cancel()
+    this.shellStatus?.dispose()
+    this.finishSculpting?.(false)
     this.detachDetail()
     detachOverlays(this.object)
     this.detachShowroom?.()

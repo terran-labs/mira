@@ -652,7 +652,7 @@ export class BotManager implements System {
     this.effects.get(oldBot)?.(); this.effects.delete(oldBot)
     this.game.remove(oldBrain); this.removeBotVehicle(oldBot)
     const nextBot = this.acquireBotVehicle(targetKind, place.position, place.heading, config)
-    nextBot.isLocal = false; nextBot.id = oldId; nextBot.name = oldName
+    nextBot.isLocal = false; nextBot.botDriven = true; nextBot.id = oldId; nextBot.name = oldName
     if (onRift()) nextBot.setColors(...fleetPaint(index, targetKind))
     else nextBot.setColors(body, accent)
     const nextBrain = new BotBrain(this.game, this.terrain, nextBot, this.player, index)
@@ -682,7 +682,7 @@ export class BotManager implements System {
     this.game.add(nextBrain, 'Bot brain'); this.game.add(nextBot)
     this.effects.set(nextBot, attachVehicleEffects(this.game, this.terrain, nextBot, { local: false }))
     for (const controller of this.brains) controller.setPeers(this.bots)
-    if (!this.capture) void this.effect?.begin(nextBot, {
+    if (!this.capture && (nextBot.hiddenBy & VehicleHidden.unmounted) === 0) void this.effect?.begin(nextBot, {
       at: place.position,
       heading: place.heading,
       carry: { linvel: place.linvel, angvel: place.angvel },
@@ -929,6 +929,7 @@ export class BotManager implements System {
       const config = this.kindOverrides.has(index) ? 0 : fleetBuild(index, kind)
       const bot = this.acquireBotVehicle(kind, place.position, place.heading, config)
       bot.isLocal = false
+      bot.botDriven = true
       // Prefer the deterministic slot id (`bot-${botIdBase + index}`) when unoccupied so quality
       // rebuilds and pacer departures/re-arrivals preserve a slot's name and personality nature;
       // fall back to `nextBotId` when an earlier slot was ejected and its neighbour still holds it.
@@ -1023,7 +1024,8 @@ export class BotManager implements System {
       this.effects.set(bot, attachVehicleEffects(this.game, this.terrain, bot, { local: false }))
       for (const controller of this.brains) controller.setPeers(this.bots)
       // A capture wants every bot solid in its first frame: no arrival cloud.
-      if (this.effect && !this.capture) {
+      // Never materialize an unmounted bot shell: keep it hidden until its real shell mounts (#2085).
+      if (this.effect && !this.capture && (bot.hiddenBy & VehicleHidden.unmounted) === 0) {
         void this.effect.begin(bot, { at: place.position, heading: place.heading, stack: place.stacked, spill: place.spill })
       } else if (place.spill) {
         bot.body.setLinvel(place.spill, true)
@@ -1048,6 +1050,17 @@ export class BotManager implements System {
     }
     const built = this.build(index)
     if (!built) return false
+    // Wait briefly while parked so ready/cached shells mount off-screen before Materialize ghosts them (#2085).
+    if (built.bot.mountsUnseen && !built.bot.bodyReady) {
+      built.bot.setParked(true)
+      await settled(built.bot.waitForCoveredBody(), 1500)
+      if (this.disposed || this.world !== world || this.bots.length !== index || index >= this.roomBotCap) {
+        this.removeBotVehicle(built.bot)
+        return false
+      }
+      built.bot.setParked(false)
+      built.bot.botDriven = true
+    }
     this.enter(built.bot, built.place, index)
     return true
   }
