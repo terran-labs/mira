@@ -12,6 +12,9 @@ import * as THREE from 'three/webgpu'
 import { Builder } from './flora'
 
 const C = (hex: number) => new THREE.Color(hex)
+// Alpine turf doubled in linear light (#1838). Lift the same leaf colours on
+// both meshes, leaving the ribs and stems dark and some contrast with the turf.
+const meadowLeaf = (hex: number) => C(hex).multiplyScalar(1.85)
 /** A repeatable 0..1 sequence for shaping, so geometry is the same on every client. */
 const r01 = (i: number, k: number) => (((i * k) % 97) / 97)
 
@@ -25,7 +28,7 @@ export const FERN_SHAPE = { fronds: 7, pairs: 11, farFronds: 7 } as const
 export function sierraFern(far = false): THREE.BufferGeometry {
   // A short root fade, so the deep forest-emerald crown anchors cleanly into dark woodland soil.
   const b = new Builder(0.035)
-  const crown = C(0x0a1c08), rachis = C(0x173a11), leaf = C(0x1f4d16), sun = C(0x4b7d2a)
+  const rachis = C(0x173a11), leaf = meadowLeaf(0x1f4d16), sun = meadowLeaf(0x4b7d2a)
   const fronds = far ? FERN_SHAPE.farFronds : FERN_SHAPE.fronds
   for (let f = 0; f < fronds; f++) {
     const heading = (f / fronds) * Math.PI * 2 + 0.9 * r01(f + 1, 41)
@@ -47,7 +50,7 @@ export function sierraFern(far = false): THREE.BufferGeometry {
       // stays visible from the side. At 2.49 times the near fern's leaf area
       // and 86 per cent of its brightness, it became a black clump in the meadow (#1007).
       // Keep the area close (0.356 m² against 0.353 near) and the same
-      // area-weighted mean luminance (0.085 in both forms).
+      // area-weighted mean luminance.
       const foot = 0.065 + 0.06 * r01(f + 3, 37)
       const edge = (t: number, width: number, lift: number) => {
         const offset = foot * (1 - t)
@@ -101,7 +104,7 @@ export function sierraShrub(far = false, willow = false): THREE.BufferGeometry {
   const b = new Builder(0.06)
   // A dwarf willow has grey-green, narrow leaves on upright stems; woodland shrubs are deep forest green.
   const bark = C(willow ? 0x5c3a28 : 0x382d1e), dark = C(willow ? 0x263e24 : 0x0f240b)
-  const leaf = C(willow ? 0x456640 : 0x1e4716), sun = C(willow ? 0x7c9e74 : 0x477428)
+  const leaf = meadowLeaf(willow ? 0x456640 : 0x1e4716), sun = meadowLeaf(willow ? 0x7c9e74 : 0x477428)
   const stems = willow ? 6 : 5
   for (let s = 0; s < stems; s++) {
     const a = (s / stems) * Math.PI * 2 + 0.6 * r01(s + 1, 43)

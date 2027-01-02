@@ -13,7 +13,7 @@ import { defaultTerrainSettings } from '../../src/world/terrain/settings'
 import { meadow } from './meadow'
 import { terrainBenchGround } from '../../shared/previewParams'
 
-interface BatchView { shown: boolean; drawn: number; room: number; originArr: Float32Array; paramArr: Float32Array; tintArr: Float32Array; groundArr: Float32Array; mesh: THREE.Mesh }
+interface BatchView { shown: boolean; drawn: number; room: number; originArr: Float32Array; paramArr: Float32Array; tintArr: Float32Array; groundArr: Float32Array; fadeArr: Float32Array; mesh: THREE.Mesh }
 interface LayerView { kind: string; allBatches: BatchView[]; visible: boolean }
 interface MergedView { verts: Int32Array; plantAt: Int32Array; shapeAt: Int32Array }
 
@@ -43,6 +43,49 @@ function plantsOf(batches: BatchView[]): string[] {
 }
 
 describe('merged ground cover draw', () => {
+  it('pairs the two shapes at the same root and starts only late cells on a new clock', () => {
+    const { cover, camera, batches } = coverAt(true)
+    const cells = () => {
+      const byRoot = new Map<string, { born: number; split: number }[]>()
+      for (const b of batches) for (let i = 0; i < b.drawn; i++) {
+        const key = b.originArr.subarray(i * 3, i * 3 + 3).join(',')
+        const row = byRoot.get(key) ?? []
+        row.push({ born: Math.abs(b.fadeArr[i * 2]), split: b.fadeArr[i * 2 + 1] })
+        byRoot.set(key, row)
+      }
+      return byRoot
+    }
+    try {
+      const initial = cells()
+      const pairs = [...initial.values()].filter(row => row.some(x => x.split !== 0))
+      expect(pairs.length).toBeGreaterThan(0)
+      for (const row of pairs) {
+        expect(row).toHaveLength(2)
+        expect(row[0].split).toBe(-row[1].split)
+        expect(row[0].born).toBe(row[1].born)
+      }
+      cover.sliceMs = 0
+      cover.setBudget(COVER_LEVELS[2])
+      cover.update()
+      expect(cells().size).toBeGreaterThan(0)
+      cover.sliceMs = Infinity
+      cover.update()
+      const first = cells()
+      camera.position.x += 20
+      cover.update()
+      let late = 0, retained = 0
+      for (const [root, row] of cells()) {
+        const prior = first.get(root)
+        if (prior) {
+          retained++
+          expect(row[0].born).toBe(prior[0].born)
+        } else if (row[0].born > initial.values().next().value![0].born) late++
+      }
+      expect(retained).toBeGreaterThan(0)
+      expect(late).toBeGreaterThan(0)
+    } finally { cover.dispose() }
+  })
+
   it('plants exactly what the per-shape draws plant, and draws it in one mesh', () => {
     const plain = coverAt(false), merged = coverAt(true)
     try {
@@ -270,8 +313,8 @@ describe('merged ground cover draw', () => {
         const n = b.shown ? b.drawn : 0, P = m.plantsOf(i)
         expect(P.length).toBe(n * 16)
         const want = Array.from({ length: n }, (_, k) => [
-          ...b.originArr.subarray(k * 3, k * 3 + 3), 0, ...b.paramArr.subarray(k * 4, k * 4 + 4),
-          ...b.tintArr.subarray(k * 3, k * 3 + 3), 0, ...b.groundArr.subarray(k * 4, k * 4 + 4)].join(',')).sort()
+          ...b.originArr.subarray(k * 3, k * 3 + 3), b.fadeArr[k * 2], ...b.paramArr.subarray(k * 4, k * 4 + 4),
+          ...b.tintArr.subarray(k * 3, k * 3 + 3), b.fadeArr[k * 2 + 1], ...b.groundArr.subarray(k * 4, k * 4 + 4)].join(',')).sort()
         expect(rowsOf(P, n)).toEqual(want)
       })
       // Every drawn vertex lands on a plant of its row's batch and a vertex of that batch's shape.

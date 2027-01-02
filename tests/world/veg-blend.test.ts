@@ -4,9 +4,11 @@
  * own constants and the registry.
  */
 import * as THREE from 'three/webgpu'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { defaultForChannel, params } from '../../shared/params'
 import { vegBacklight, vegBlend, vegContactShade, vegRootBlend, vegSeat } from '../../shared/previewParams'
+import { GroundReader } from '../../src/world/terrain/clipmapField'
+import { FootColour } from '../../src/world/terrain/footColour'
 import { GroundCover } from '../../src/world/terrain/groundcover'
 import { SPECIES } from '../../src/world/terrain/forest'
 import { generateTerrain } from '../../src/world/terrain/generate'
@@ -17,8 +19,8 @@ import { recordSierraErraticContacts } from '../../src/world/terrain/sceneryFoot
 import { SeabedLife } from '../../src/world/terrain/SeabedLife'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import {
-  CLUMP_SHADE_TOP, PUDDLE_REACH, PlantLighting, PuddleField, bedShare, blendU, clumpShade, puddleDepth, puddleRadius, puddles, rootMix, seatDrop,
-  seatU, syncVegBlend, tipLight,
+  CLUMP_SHADE_TOP, PUDDLE_CELL, PUDDLE_N, PUDDLE_REACH, PlantLighting, PuddleField, bedShare, blendU, clumpShade, puddleDepth, puddleRadius, puddles, rootMix, seatDrop,
+  seatU, setFootGround, syncVegBlend, tipLight,
 } from '../../src/world/terrain/vegBlend'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -198,34 +200,68 @@ describe('plants blended into the ground (#330)', () => {
     const sampler = new HeightSampler(data), camera = new THREE.PerspectiveCamera()
     camera.position.set(64, 3, 0)
     const cover = new GroundCover(new THREE.Scene(), sampler, camera)
+    const end = vi.spyOn(puddles, 'end')
+    // Both contacts wrap onto row zero. During a refresh valueAt reads the
+    // unfinished pass, while the shader samples the last published bytes.
+    const contacts = [66, 71]
+    const published = (x: number) => puddles.data[Math.floor(x / PUDDLE_CELL) % PUDDLE_N]
+    const expectClear = () => {
+      expect(puddleDepth()).toBe(0)
+      for (const x of contacts) {
+        expect(published(x)).toBe(0)
+        expect(puddles.valueAt(x, 0)).toBe(0)
+      }
+    }
+    const finishPass = (mode: 'start' | 'refresh' | 'split' | 'new world') => {
+      end.mockClear()
+      for (let frame = 0; frame < 60; frame++) {
+        if (mode === 'split' && frame === 0) {
+          // Exhaust the first frame's budget even on a fast machine.
+          let now = performance.now()
+          const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 10))
+          try { cover.update(.2) } finally { clock.mockRestore() }
+          expect(puddles.centreX).toBe(camera.position.x)
+          expect(end).not.toHaveBeenCalled()
+        } else cover.update(frame === 0 ? .2 : 1 / 60)
+        if (mode === 'new world') {
+          for (const x of contacts) expect(published(x)).toBe(0)
+        } else if (mode !== 'start' || end.mock.calls.length) {
+          expect(puddleDepth()).toBeGreaterThan(0)
+          for (const x of contacts) expect(published(x)).toBeGreaterThan(0)
+        }
+        if (end.mock.calls.length) {
+          for (const x of contacts) {
+            if (mode === 'new world') expect(puddles.valueAt(x, 0)).toBe(0)
+            else expect(puddles.valueAt(x, 0)).toBeGreaterThan(0)
+          }
+          return
+        }
+      }
+      throw new Error('Contact shade did not publish within 60 updates')
+    }
     try {
       for (const level of [1, 2, 3]) {
         cover.setLevel(level, 6)
-        cover.update(.2)
-        expect(puddleDepth()).toBeGreaterThan(0)
-        expect(puddles.valueAt(66, 0)).toBeGreaterThan(0)
-        expect(puddles.valueAt(71, 0)).toBeGreaterThan(0)
+        finishPass(level === 1 ? 'start' : 'refresh')
       }
+      camera.position.x += 2
+      finishPass('split')
       params.set(vegBlend.def.id, 0)
       cover.update()
-      expect(puddleDepth()).toBe(0)
-      expect(puddles.valueAt(66, 0)).toBe(0)
+      expectClear()
       params.set(vegBlend.def.id, 1)
-      cover.update()
-      expect(puddles.valueAt(71, 0)).toBeGreaterThan(0)
+      finishPass('start')
       params.set(vegContactShade.def.id, 0)
       cover.update()
-      expect(puddles.valueAt(71, 0)).toBe(0)
+      expectClear()
       params.set(vegContactShade.def.id, vegContactShade.def.default)
-      cover.update()
-      expect(puddles.valueAt(71, 0)).toBeGreaterThan(0)
+      finishPass('start')
       sampler.data = { ...data, settings: { ...data.settings, alpineRelief: 3 } }
       cover.rebuild()
-      expect(puddleDepth()).toBe(0)
-      expect(puddles.valueAt(71, 0)).toBe(0)
-      cover.update()
-      expect(puddles.valueAt(66, 0)).toBe(0)
+      expectClear()
+      finishPass('new world')
     } finally {
+      end.mockRestore()
       cover.dispose()
       params.applySnapshot(world, 'preset')
       params.applySnapshot(client, 'preset')
@@ -359,16 +395,33 @@ describe('plants blended into the ground (#330)', () => {
       // A live change of the ground pack must not leave pale shingle on
       // the grass after the bank itself has switched to meadow (#1154).
       const previous = terrainPbrRocks.value
+      const reader = new GroundReader()
+      setFootGround({ reader, look })
+      const read = vi.spyOn(FootColour.prototype, 'sampleGround')
       try {
         look.setLook(2, false, false, 80, false, true, 4)
         params.set(terrainPbrRocks.def.id, 1)
         const turf = buildStages(mesh, THREE.WGSLNodeBuilder)
         expect(shaderScopeErrors(turf.vertex, turf.fragment, 'wgsl')).toEqual([])
+        // A flight into the meadow must connect the grass to the live ground
+        // field, and leaving it must drop the old texture from the shader.
+        expect(read).toHaveBeenCalled()
+        const half = buildStages(mesh, THREE.WGSLNodeBuilder, [], ['shader-f16'])
+        expect(shaderScopeErrors(half.vertex, half.fragment, 'wgsl')).toEqual([])
+        const gl = buildStages(mesh, THREE.GLSLNodeBuilder)
+        expect(shaderScopeErrors(gl.vertex, gl.fragment, 'glsl')).toEqual([])
         const turfVersion = mat.version
+        read.mockClear()
         params.set(terrainPbrRocks.def.id, 0)
         expect(mat.version).toBeGreaterThan(turfVersion)
         expect(buildStages(mesh, THREE.WGSLNodeBuilder).vertex).not.toBe(turf.vertex)
-      } finally { params.set(terrainPbrRocks.def.id, previous) }
+        expect(read).not.toHaveBeenCalled()
+      } finally {
+        read.mockRestore()
+        params.set(terrainPbrRocks.def.id, previous)
+        setFootGround(null)
+        reader.dispose()
+      }
 
       // Toggling terrain.vegBlend off rebuilds to compact plain shader (omits coverSurfaceF16/vPack/vMine).
       const v1 = mat.version
