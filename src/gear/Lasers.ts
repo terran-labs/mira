@@ -11,6 +11,7 @@
  *
  * The beam grows from the fired muzzle along the simulated flight path.
  */
+import { softenParticle } from '../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import { curveAttachment } from '../world/curve'
 import { normalView, positionViewDirection, uniform } from 'three/tsl'
@@ -340,6 +341,7 @@ export class Lasers implements System {
     // Facing the camera at the middle, edge on at the rim: a soft disc in every direction.
     const d = normalView.dot(positionViewDirection).max(0).toVar()
     m.opacityNode = d.mul(d).mul(d).mul(d.sqrt()).mul(0.75)
+    softenParticle(m, .08)
     return m
   }
 

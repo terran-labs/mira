@@ -17,6 +17,7 @@
  * plus one transparent draw for bubbles, registered on the water's draw order. Nothing casts a
  * shadow. Materials are built once, at construction, during entry. Frame cost not yet measured.
  */
+import { softenParticle } from '../../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import {
   abs, attribute, cameraViewMatrix, cos, dot, float, floor, fract, fwidth, length, max, mix, normalize, positionLocal,
@@ -891,6 +892,7 @@ function bubbleBatch(buf: Float32Array): THREE.Mesh<THREE.InstancedBufferGeometr
   const rim: N = float(1).sub(abs(nv.z))
   mat.colorNode = vec3(0.82, 0.93, 1.0)
   mat.opacityNode = rim.mul(rim).mul(0.55).add(0.06)
+  softenParticle(mat, .06)
   applyCurve(mat)
   const mesh = new THREE.Mesh(g, mat)
   mesh.name = 'whale-shark-bubbles'

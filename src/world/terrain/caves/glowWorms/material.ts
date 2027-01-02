@@ -32,6 +32,7 @@
  * own moment, and come back over the best part of a minute. They keep a third of their light, so a
  * roof driven under is still a sky. Nothing moves and nothing flees.
  */
+import { softenParticle } from '../../../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, abs, attribute, cameraPosition, cameraProjectionMatrix, cross, exp, float, floor, fract, fwidth, max, mix,
@@ -277,7 +278,7 @@ export function createGlowWormMaterial(): THREE.MeshBasicNodeMaterial {
   })().toVar()
 
   const material = new THREE.MeshBasicNodeMaterial({
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true, fog: false,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true,
   })
   material.name = 'cave-glow-worms'
   lightItself(material)
@@ -383,6 +384,7 @@ export function createGlowWormMaterial(): THREE.MeshBasicNodeMaterial {
   // Additive: what is added is colour times strength, and the strength follows the exposure.
   material.colorNode = shaded.xyz.mul(shaded.w).mul(u.exposure)
   material.opacityNode = float(1)
+  softenParticle(material, .035)
   applyCurve(material)
   return material
 }

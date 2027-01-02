@@ -1,3 +1,4 @@
+import { softenParticle } from '../../fx/softDepth'
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import { cachedDrapedRivers, drapedRivers } from './falls'
 import { cutCockpit, isInsideActiveCockpit, outsideCockpit, syncCutout } from './vehicleCutout'
@@ -397,6 +398,7 @@ export class UnderwaterBubbles {
     material.scaleNode=vec2(look.x.mul(outside),look.y.mul(outside))
     material.colorNode=cutCockpit(shade.xyz,positionWorld)
     material.opacityNode=shade.w
+    softenParticle(material, .08)
     this.mesh=new T.Mesh(g,material);this.mesh.name='underwater-bubbles';this.mesh.frustumCulled=false
     this.mesh.onBeforeRender=()=>{this.warmed=true}
     registerAcrossWater(this.mesh, "below")

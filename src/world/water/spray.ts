@@ -8,6 +8,7 @@ import { paletteFor } from '../terrain/palettes'
 import { graphicsLevel, resolvedQualityProfile } from '../../core/quality'
 import { applyCurve } from '../curve'
 import { waterWakeLook, type Ripples } from './ripples'
+import { surfaceOffsetNode } from './sideOfSurface'
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import { SpraySim, sizeScale, sprayCapacity, type SprayWater, type WakeShape } from './spraySim'
 export const waterSpray=defineParam<boolean>({id:'water.spray',label:'Spray and wakes',group:'Water',scope:'client',default:true})
@@ -242,6 +243,16 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
     return out
   })().toVarying('vSprayShape')
   const bigDrop = vShape.x, vStretchMix = vShape.y, vInvLen = vShape.z, vAhead = vShape.w
+  // Transparent water writes no depth. Interpolate signed height across the
+  // airborne card, using the same local surface as the water split. The
+  // separate foam batch must stay on the film.
+  const aboveWater = Fn(() => {
+    const height = float(1).toVar()
+    If(activeVert.and(lavaOn.not()), () => {
+      height.assign(surfaceOffsetNode(vertPosHalf.xyz).y.clamp(-1, 1))
+    })
+    return height
+  })().toVarying('vSprayClearance')
   const vSpraySoft = size.mul(0.6).toVarying('vSpraySoft')
   const sprayDepthTex = createSoftDepthTexture()
 
@@ -362,13 +373,7 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
           const dFade = float(1).toVar()
           If(footMist, () => { dFade.assign(smoothstep(.55, 1.1, vDist)) })
             .ElseIf(vDist.lessThan(10.0), () => { dFade.assign(hermite(vDist, 4.0, 1 / 6.0)) })
-          const soft = softParticleDepthFactor(vSpraySoft, {
-            depthTex: sprayDepthTex,
-            nearFade: false,
-            minRange: 0.35,
-            maxRange: 2.8,
-          })
-          const alpha = rawAlpha.mul(dFade).mul(soft)
+          const alpha = rawAlpha.mul(dFade)
           If(lavaOn, () => {
             const heat = rawAlpha.clamp(0, 1)
             out.assign(vec4(mix(vec3(.25, .2, .2), vec3(.9, .3, .06), heat.mul(.6)), puffAlpha.mul(alpha)))
@@ -455,13 +460,7 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
           const coarse = mx_fractal_noise_float(vec3(vRQ.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5).toVar()
           const dFade = float(1).toVar()
           If(vDist.lessThan(7.5), () => { dFade.assign(hermite(vDist, 3.0, 1 / 4.5)) })
-          const soft = softParticleDepthFactor(vSpraySoft, {
-            depthTex: sprayDepthTex,
-            nearFade: false,
-            minRange: 0.35,
-            maxRange: 2.8,
-          })
-          const alpha = rawAlpha.mul(dFade).mul(soft)
+          const alpha = rawAlpha.mul(dFade)
           If(lavaOn, () => {
             const eIn = radial.add(coarse.sub(.5).mul(.32)).toVar()
             If(eIn.lessThan(0.96), () => {
@@ -596,7 +595,17 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
   // evaluates `shaped` once at top-level before opacityNode reads shaped.w instead of
   // emitting 3 duplicate copies of the 380-line droplet/mist/wisp fragment shader (-29 KB).
   m.colorNode = shaped.xyz.mul(mix(light, vec3(1, 1, 1), isLava))
-  m.opacityNode = shaped.w
+  // The spray batch also draws sheets, glints and individual drops. Fade
+  // the final coverage once, whichever branch supplied it.
+  m.opacityNode = Fn(() => {
+    const alpha = shaped.w.mul(smoothstep(0, vSpraySoft.clamp(.025, .18), aboveWater)).toVar()
+    If(alpha.greaterThan(0), () => {
+      alpha.mulAssign(softParticleDepthFactor(vSpraySoft, {
+        depthTex: sprayDepthTex, nearFade: false, minRange: .05, maxRange: 2.8,
+      }))
+    })
+    return alpha
+  })()
   return m
 }
 

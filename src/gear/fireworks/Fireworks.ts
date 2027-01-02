@@ -187,9 +187,8 @@ export class Fireworks {
     this.dayStars = new SparkBatch(MAX_BURSTS * PER_BURST[this.starLevel], 'thunder fireworks by day', true, true)
     this.dayStars.maxLength.value = 14; this.dayStars.clock.value = this.clock
     this.game.scene.add(this.dayStars.mesh)
-    // Fog off, as for the stars: a burst high and far would otherwise fade into the sky colour.
-    this.flash = new ParticleBatch(MAX_BURSTS * 2, flashSprite, true, octaves, { fog: false })
-    this.smoke = new ParticleBatch(MAX_BURSTS * SMOKE[this.smokeLevel], dustSprite, false, octaves, { fog: false })
+    this.flash = new ParticleBatch(MAX_BURSTS * 2, flashSprite, true, octaves)
+    this.smoke = new ParticleBatch(MAX_BURSTS * SMOKE[this.smokeLevel], dustSprite, false, octaves)
     this.flash.clock.value = this.smoke.clock.value = this.clock
     this.game.scene.add(this.flash.mesh, this.smoke.mesh)
     this.glow.build(this.level)

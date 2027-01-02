@@ -14,6 +14,7 @@
  * uniform turns them; the batch, its material and its place in the water's draw order are the
  * same.
  */
+import { softenParticle } from '../../fx/softDepth'
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import { cutCockpit, isInsideActiveCockpit, outsideCockpit } from './vehicleCutout'
 import * as T from 'three/webgpu'
@@ -83,7 +84,6 @@ export class Motes {
     const localLenSq = local.dot(local).toVar()
     const inSphere = localLenSq.lessThan((BOX * 0.5) * (BOX * 0.5)).and(localLenSq.greaterThan(0.04)).and(this.amount.greaterThan(0.001)).toVar()
     const material = new T.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending })
-    material.fog = false
     const sources = this.sources.map(({hull, velocity, axis, lamps}) => ({
       hull: uniform(hull), velocity: uniform(velocity), axis: uniform(axis), lamps: lamps.map(lamp => uniform(lamp)),
     }))
@@ -241,6 +241,7 @@ export class Motes {
     })()
     material.colorNode = cutCockpit(vMote.xyz, positionWorld)
     material.opacityNode = discAlpha
+    softenParticle(material, .065)
     this.mesh = new T.Mesh(g, material)
     this.mesh.name = 'liquid-motes'
     this.mesh.frustumCulled = false

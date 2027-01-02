@@ -24,6 +24,7 @@
  * slows the streaming, fades the silhouette in instead of sweeping it, and holds the ring
  * still. Graphics level 0 uses one noise octave and a coarser sphere.
  */
+import { softenParticle } from '../../fx/softDepth'
 import * as T from 'three/webgpu'
 import type {Terrain} from '../../world/Terrain'
 import type { GroundPatch } from '../../world/terrain/groundPatch'
@@ -272,7 +273,6 @@ export const rideAuthoredMaterials = new WeakMap<T.Mesh, T.Material | T.Material
 
 function volumeMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const m = new T.MeshBasicNodeMaterial({name: 'arrival-volume', transparent: true, depthWrite: false})
-  m.fog = false
   const dir = positionLocal.normalize().toVar()
   const t: N = time.mul(u.motion).toVar()
   // A feature at q appears at q - dir * t: the pattern streams in toward the centre.
@@ -353,6 +353,7 @@ function volumeMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   })().toVar()
   m.colorNode = volOut.xyz
   m.opacityNode = volOut.w
+  softenParticle(m, .38)
   return m
 }
 
@@ -411,7 +412,6 @@ function rippleHeight(u: Uniforms): N {
 
 function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const m = new T.MeshBasicNodeMaterial({name: 'arrival-beam', transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true})
-  m.fog = false
   const live = float(1).sub(u.release)
   const flash = u.release.greaterThan(0).select(live.mul(1.6), 0)
   const gain = vec4(
@@ -452,6 +452,7 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const tint = mix(u.accent, vec3(.76, .96, 1), gain.w.mul(.22).add(pulse).add(crest.mul(.55)).clamp(0, 1))
   m.colorNode = tint.mul(gain.z).mul(float(1.3).add(gain.w).add(pulse.mul(2.4)))
   m.opacityNode = light.mul(gain.y.mul(.6).add(.85)).clamp(0, 1).mul(u.strength.clamp(0, 1))
+  softenParticle(m, .36)
   return m
 }
 

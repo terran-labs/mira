@@ -1,3 +1,4 @@
+import { softenParticle } from '../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import type Node from 'three/src/nodes/core/Node.js'
 import { Fn, If, abs, atan, attribute, clamp, cos, dot, float, floor, fract, mix, modelViewMatrix, normalView, positionGeometry, positionLocal, positionViewDirection, positionWorld, sin, smoothstep, tan, time, uniform, varying, vec2, vec3, vec4 } from 'three/tsl'
@@ -567,6 +568,7 @@ function plumeMaterial(softExhaust = false, waterOnly = false): THREE.Material {
   material.blendSrcAlpha = THREE.OneFactor; material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
   material.colorNode = shaded.xyz
   material.opacityNode = shaded.w
+  softenParticle(material, .17)
   // Unfogged (premultiplied): dims with the water as the hull does (issue 501).
   return (shared[key] = applyInlineRideFade(fadeGlowWithWater(material, 'premultiplied'), 'premultiplied'))
 }

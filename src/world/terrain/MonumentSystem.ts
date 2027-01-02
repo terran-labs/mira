@@ -6,6 +6,8 @@
  */
 import * as THREE from 'three/webgpu'
 import { Fn, If, abs, atan, attribute, float, fract, length, max, mix, modelPosition, modelViewMatrix, normalWorld, positionGeometry, positionLocal, positionView, positionWorld, sin, uniform, uv, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { softenParticle } from '../../fx/softDepth'
+import { MOTE_RADIUS, MOTE_START, RING_MOTE_RADIUS, moteSpace } from './monumentMotes'
 import type { System } from '../../core/Game'
 // The stone's grain, mottling and streaks: half-precision simplex where the GPU has shader-f16, the
 // same MaterialX noise as before on WebGL 2 and on GPUs without it (core/shaderF16.ts).
@@ -25,7 +27,7 @@ import { paletteFor } from "./palettes"
 import { type GroundTiles, sameValue } from './groundTiles'
 import type { HeightSampler } from './sampler'
 import { worldMonumentEffect, worldMonumentVariant, type MonumentPlacement } from './monumentLayout'
-import { GLACIAL_ICE, MONUMENT_ACCENT_HEX, type MonumentCollider, type MonumentShape, type ShapeMesh, buildMonumentShapeSteps, clampMonumentVariant, monumentVariantBeside } from './monumentShapes'
+import { GLACIAL_ICE, MONUMENT_ACCENT_HEX, type MonumentCollider, type MonumentShape, type ShapeMesh, buildMonumentShapeSteps, clampMonumentVariant, monumentVariantBeside, resolveMonumentVariant } from './monumentShapes'
 import { type ArchitecturePlacement, worldArchitecture } from './architectureLayout'
 import { architectureFinish, structureDetail, structureInlay, structurePolish } from './architectureFinish'
 import { buildArchitectureShape } from './architectureShapes'
@@ -663,7 +665,9 @@ export class Monument implements System {
   private readonly ringU = uniform(new THREE.Vector3(1, 0, 0))
   private readonly ringV = uniform(new THREE.Vector3(0, 1, 0))
   private readonly ringN = uniform(new THREE.Vector3(0, 0, 1))
+  private readonly moteRise = uniform(14)
   private readonly ringRadius = uniform(10)
+  private readonly ringScale = uniform(1)
   private readonly fxMaterial: THREE.SpriteNodeMaterial
   private solidMesh: THREE.Mesh | null = null
   private pavingMesh: THREE.Mesh | null = null
@@ -760,12 +764,13 @@ export class Monument implements System {
             const reach = this.ringRadius.mul(mSeed.z.sqrt().mul(0.66).add(0.16)).mul(sin(this.clock.mul(0.6).add(mSeed.x.mul(23))).mul(0.08).add(1)).toVar()
             out.assign(
               this.ringCentre.add(this.ringU.mul(turn.cos().mul(reach))).add(this.ringV.mul(turn.sin().mul(reach)))
-                .add(this.ringN.mul(sin(this.clock.mul(0.5).add(mSeed.y.mul(31))).mul(0.55))),
+                .add(this.ringN.mul(sin(this.clock.mul(0.5).add(mSeed.y.mul(31))).mul(0.55).mul(this.ringScale))),
             )
           }).Else(() => {
-            const angle = mSeed.y.mul(Math.PI * 2).add(age.mul(2.1)).toVar()
-            const rad = radiusAttr.mul(mSeed.z.mul(0.55).add(0.15)).toVar()
-            const rise = float(0.8).add(age.mul(14.5))
+            const drift = sin(age.mul(5.1).add(mSeed.x.mul(17)))
+            const angle = mSeed.y.mul(Math.PI * 2).add(age.mul(mSeed.z.mul(1.4).add(2.8))).add(drift.mul(.21)).toVar()
+            const rad = radiusAttr.add(drift.mul(.045)).toVar()
+            const rise = float(MOTE_START).add(age.mul(this.moteRise))
             out.assign(vec3(angle.cos().mul(rad), rise, angle.sin().mul(rad)))
           })
         })
@@ -804,12 +809,13 @@ export class Monument implements System {
       })
       return c
     })()
-    const moteAlphaV = fade.mul(0.42).mul(clear).toVar()
+    const glint = sin(this.clock.mul(3.7).add(mSeed.y.mul(39))).mul(.15).add(.85)
+    const moteAlphaV = fade.mul(0.54).mul(clear).mul(glint).toVar()
     const moteAlpha = moteAlphaV.toVarying('vMoteAlpha')
     // Broad and faint in a ring, so the motes run together into one soft light; collapse to zero area when effect or ambient alpha is zero.
     const effectOn = this.effect.greaterThan(0.001).select(float(1), float(0)).toVar()
     const ambientOn = moteAlphaV.greaterThan(0.001).select(effectOn, float(0)).toVar()
-    const sz = float(0.55).add(mSeed.z.mul(0.65)).mul(mix(float(1), float(2.6), this.ringMode)).toVar()
+    const sz = mSeed.z.mul(.46).add(.54).mul(mix(float(2 * MOTE_RADIUS), this.ringScale.mul(2 * RING_MOTE_RADIUS), this.ringMode)).toVar()
     fxMat.scaleNode = vec2(sz.mul(ambientOn), sz.mul(ambientOn))
     if (sanctuaryOptics) {
       // Each billboard spans consecutive knots, projected onto the camera plane. Its ends
@@ -831,11 +837,12 @@ export class Monument implements System {
       const out = float(0).toVar()
       const rSq = moteUv.dot(moteUv).toVar()
       If(rSq.lessThan(0.25), () => {
-        If(rSq.lessThanEqual(0.0025), () => { out.assign(1) })
-          .Else(() => {
-            const d = invHermite(rSq.sqrt(), 0.05, 1 / 0.45).toVar()
-            out.assign(d.mul(d))
-          })
+        const edge = float(1).sub(rSq.mul(4)).toVar()
+        const halo = edge.mul(edge).div(rSq.mul(58).add(1))
+        const core = float(1).div(rSq.mul(760).add(1)).toVar()
+        const ember = core.mul(core).mul(2.4).mul(edge).add(halo.mul(.52))
+        const broad = sanctuaryOptics ? this.ringMode.max(this.pillar) : this.ringMode
+        out.assign(mix(ember, edge.mul(edge).mul(edge), broad))
       })
       return out
     }
@@ -867,8 +874,10 @@ export class Monument implements System {
       })
       return opacity
     })()
-    // Uniform per draw: evaluate directly instead of spending a vec3 varying slot.
-    fxMat.colorNode = mix(this.fxColor, vec3(1, 1, 1), float(0.25))
+    const offset = uv().sub(.5)
+    const hot = float(1).div(offset.dot(offset).mul(320).add(1))
+    fxMat.colorNode = this.fxColor.rgb.add(vec3(1, .86, .63).mul(hot).mul(.78))
+    softenParticle(fxMat, .38)
     fxMat.maskNode = glacialDetailMask()
     applyCurve(fxMat)
     this.fxMaterial = fxMat
@@ -1240,6 +1249,8 @@ export class Monument implements System {
     this.mainTopAngleInvR = -1
     // The fx mesh is not turned with the structure, so the opening is turned here.
     const ap = shape.aperture
+    const space = moteSpace(shape, resolveMonumentVariant(this.builtVariant, m.kind))
+    this.moteRise.value = space.rise
     this.ringMode.value = ap ? 1 : 0
     if (ap) {
       const turned = (v: readonly [number, number, number], out: THREE.Vector3): THREE.Vector3 =>
@@ -1249,7 +1260,8 @@ export class Monument implements System {
       turned(ap.v, this.ringV.value)
       this.ringN.value.crossVectors(this.ringU.value, this.ringV.value)
       // Inside the opening with room to spare for the widest mote.
-      this.ringRadius.value = Math.max(1, ap.r - 1.6)
+      this.ringRadius.value = space.outer
+      this.ringScale.value = space.scale
     }
     const mesh = new THREE.Mesh(this.buildShapeGeometry(shape, m), this.solidMaterial)
     mesh.userData.archSolid = this.archSolidState
@@ -1288,7 +1300,7 @@ export class Monument implements System {
       seeds[i * 3] = hash(m.seed + i * 3)
       seeds[i * 3 + 1] = hash(m.seed + i * 3 + 1)
       seeds[i * 3 + 2] = hash(m.seed + i * 3 + 2)
-      radii[i] = Math.max(2.5, m.radius * 0.58)
+      radii[i] = space.inner + (space.outer - space.inner) * (.2 + .7 * seeds[i * 3 + 2])
     }
     const plane = new THREE.PlaneGeometry(1, 1)
     const fxGeom = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)

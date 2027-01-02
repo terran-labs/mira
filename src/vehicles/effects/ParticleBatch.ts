@@ -115,7 +115,7 @@ export interface ParticleMotion {
   aspect?: number
   /** Drawn as light plus cover (sprites.ts fireOutput), not plain added or blended colour. */
   fire?: boolean
-  /** Whether scene fog applies to this batch (default true; always false when `fire` is set). */
+  /** Whether scene fog applies to this batch (default true). */
   fog?: boolean
 }
 
@@ -123,7 +123,7 @@ interface ParticleBatchState {
   readonly clock: { value: number }
   readonly opacity: { value: number }
   readonly spriteParam: number
-  /** Per-batch fog weight (1 fogged, 0 unfogged for high-altitude fireworks), read by Underwater fogNode (#151). */
+  /** Per-batch fog weight (1 fogged, 0 unfogged), read by Underwater fogNode (#151). */
   readonly fogScale: number
   /** Vertex-stage motion constants: (lift, drag, drag > 0 ? 1/drag : 0, wander). */
   readonly motionA: T.Vector4
@@ -365,7 +365,6 @@ function buildPooledParticleMaterial(
         minRange: 0.35,
         maxRange: 3.5,
         scaleByFlameSoftness: fire,
-        bias: isDust ? 0.12 : 0,
       }).toVar()
       if (fire) {
         const w = vPart.w.mul(round).mul(soft).toVar()

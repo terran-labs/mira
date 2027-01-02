@@ -965,6 +965,13 @@ The Mire's tidal stage (#1581, 29 December 2026) uses the coastal cave survey an
 
 ## 5. Transparency
 
+Particle contact (#2011) uses `src/fx/softDepth.ts` at every quality level, including Minimal and Low.
+The materials share the opaque depth copy in `src/core/midPassCopy.ts` per render target and render ID.
+No particle scene pass is added. The first reader can still trigger a copy and split a GPU pass.
+Keep the WebKit and touch safety gate. Sand samples only this depth in the fragment shader.
+Airborne spray also samples local water height at active vertices. Foam stays on the surface.
+Check shader bindings, late builds and matched frame cost when adding a reader.
+
 Glacial tyre spray and moving hover cushions (`src/vehicles/effects/snowSpray.ts`) share
 the existing dust ring, its covered warmup and both water halves. Each contact emits at
 most 12 samples per update. Overlapping samples cost fill and can displace older dust

@@ -1,3 +1,4 @@
+import { softenParticle } from '../../../../fx/softDepth'
 import * as T from 'three/webgpu'
 import { retire } from '../../../../core/retire'
 import { applyCurve } from '../../../curve'
@@ -99,6 +100,7 @@ function ribbons(material: T.MeshBasicNodeMaterial, side: 'above' | 'below', cap
 export function waterPlay(parent: T.Group, bed: (x: number,z: number) => number) {
   const material = new T.MeshBasicNodeMaterial({vertexColors:true,side:T.DoubleSide,transparent:true,depthWrite:false})
   material.name = 'Mire droplets'
+  softenParticle(material, .025)
   material.forceSinglePass = true
   applyCurve(material)
   // 4 roots with 40 spans and 2 tendrils of 7 spans apiece, plus the flower stalk.
