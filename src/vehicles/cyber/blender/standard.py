@@ -201,25 +201,6 @@ def sides(steel, trim, windows, level):
         sill_end = tip-0.078
         sheet(DARK, [(back, low(back)-0.002), (sill_end, low(sill_end)-0.002), (sill_end, low(sill_end)+0.010),
                     (back, low(back)+0.010)], 0.003, 0.006)
-        for top_y, base_y in ((0.031, 0.063), (0.164, 0.214)):
-            sheet(SATIN, [(base_y, low(base_y)+0.012), (top_y, high(top_y)-0.014),
-                         (top_y+0.003, high(top_y)-0.014), (base_y+0.003, low(base_y)+0.012)], 0.003, 0.004)
-
-        # Forward camera and deployed, triangular mirror housing with a black foot.
-        trim.loft(TRIM, [[(s*x, y, z) for y, z in yz] for x, yz in (
-            (0.922, [(1.10, 1.215), (1.325, 1.215), (1.32, 1.255), (1.12, 1.27)]),
-            (1.053, [(1.11, 1.243), (1.307, 1.246), (1.30, 1.304), (1.12, 1.30)]))])
-        mirror = [(0.982, 1.268), (1.195, 1.278), (1.20665, 1.322), (1.028, 1.448), (0.982, 1.43)]
-        # Sweep the trailing face back towards the outer tip. The foot stays
-        # flush with the quarter light and the raised corner points inboard.
-        def trailing(x):
-            return 1.035 + (1.20665-x)*0.76
-
-        trim.loft(TRIM, [[(s*x, trailing(x), z) for x, z in mirror],
-                         [(s*(1.06+(x-1.06)*0.96), trailing(x)+0.057, z-0.004) for x, z in mirror],
-                         [(s*(1.067+(x-1.067)*0.32), 1.323, 1.282+(z-1.282)*0.34) for x, z in mirror]])
-        inset = [(1.081+(x-1.081)*0.89, 1.33+(z-1.33)*0.85) for x, z in mirror]
-        trim.sheet(SATIN, [(s*x, trailing(x)-0.002, z) for x, z in inset], (0, 0.004, 0))
 
 
 def top(steel, trim, windows, level, runtime=False):
@@ -274,11 +255,6 @@ def top(steel, trim, windows, level, runtime=False):
         # Dark returns under the two transverse glass joints stop light leaks.
         trim.block(DARK, -0.840, 0.840, -0.892, -0.843, 1.569, 1.603)
         trim.block(DARK, -0.912, 0.912, 2.153, 2.210, 1.198, 1.223)
-        # One parked wiper, offset above the driver's side glass.
-        trim.loft(TRIM, [[(-outer(y)+w, y, roof(y)+h) for w, h in
-                         ((0.066, 0.004), (0.099, 0.004), (0.094, 0.019), (0.074, 0.021))]
-                         for y in (0.574, 1.860, 2.103)])
-        trim.block(TRIM, -0.872, -0.828, 2.082, 2.147, 1.252, 1.290)
 
 
 def front(steel, trim, lamps, level):
@@ -501,7 +477,7 @@ def distant(api, mats):
 
 
 def dimensions(body, wheel_copies):
-    """Measure the evaluated assembly, excluding the mirror pods from sheet width."""
+    """Measure sheet width below the glass and overall width at every height."""
     points = [obj.matrix_world @ v.co for obj in body for v in obj.data.vertices]
     hubs = [o.matrix_world.translation for o in wheel_copies]
     def span(values):
