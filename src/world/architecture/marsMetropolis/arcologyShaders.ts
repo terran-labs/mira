@@ -175,7 +175,7 @@ export function arcologyRng(seed: number): () => number {
 
 /** Deterministic 2D hash in TSL returning [0, 1) without texture lookups. */
 function hash21(p: N): N {
-  const q = fract(p.mul(vec2(123.34, 456.21)))
+  const q: N = fract(vec2(p).mul(vec2(123.34, 456.21)))
   const d = dot(q, q.add(45.32))
   return fract(q.x.add(d).mul(q.y.add(d)))
 }
