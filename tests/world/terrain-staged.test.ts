@@ -1,7 +1,7 @@
 import { PerspectiveCamera, Scene } from 'three/webgpu'
 import { params } from '../../shared/params'
 import { applyPlanet } from '../../src/world/planets'
-import { comingOut } from '../../src/world/comingOut'
+import { comesOutAt, comingOut } from '../../src/world/comingOut'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { Volcanics } from '../../src/world/terrain/volcanics'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -427,6 +427,33 @@ describe('a staged terrain rebuild', () => {
     expect(rebuilt).toBe(true)
     expect(waiting).toBe(false)
   }, 60_000)
+
+  /** Given up, a crossing has ended for every rebuild but its own, and a dig into the ground it left unfinished. */
+  it('starts another rebuild clean after a crossing given up on the way, but not a new crossing or a dig', async () => {
+    const after = async (how: 'setting' | 'crossing' | 'dig') => {
+      const spread: boolean[] = []
+      const t = terrain(function* () { spread.push(t.spreadsSlowWork); yield }) as ReturnType<typeof terrain> & Pick<ProceduralTerrain, 'spreadSlowWork' | 'spreadsSlowWork'> & { reshapeToken: number; serial: number }
+      Object.assign(t, { reshapeToken: -1, data: { settings: {} } })
+      t.spreadSlowWork(true, () => true)
+      const first = t.regenerateStaged()
+      comesOutAt({ x: 1, y: 2, z: 3 })
+      t.spreadSlowWork(false)
+      expect(t.spreadsSlowWork).toBe(true)
+      if (how === 'crossing') t.spreadSlowWork(true, () => true)
+      if (how === 'dig') t.reshapeToken = t.serial + 1
+      const second = t.regenerateStaged()
+      const armed = t.spreadsSlowWork, exit = comingOut() !== null
+      await Promise.all([first, second])
+      const left = t.spreadsSlowWork
+      t.spreadSlowWork(false)
+      expect([t.spreadsSlowWork, comingOut()]).toEqual([false, null])
+      return { armed, exit, last: spread.at(-1), left }
+    }
+    expect(await after('setting')).toEqual({ armed: false, exit: false, last: false, left: false })
+    // The new one is still under its picture at the end.
+    expect(await after('crossing')).toEqual({ armed: true, exit: true, last: true, left: true })
+    expect(await after('dig')).toEqual({ armed: true, exit: true, last: true, left: false })
+  })
 
   // The far trees wait for their shaders. Not waited for, they were given up, and every tree stayed a full mesh out to the farthest.
   it('waits for what a system waits for, when it does that system\'s slow work', async () => {

@@ -2428,10 +2428,13 @@ export class ProceduralTerrain implements Terrain {
     this.oldRails = false
     // A tide that settled between two pieces must not start another cast beside the first.
     if (this.spreadsSlowWork && this.ready && this.data.settings.look === LOOK_MIRE) this.replantShore()
-    if (this.spreadsLast) {
-      this.spreadsLast = this.spreadsSlowWork = false
-      comesOutAt(null)
-    }
+    this.crossingEnded()
+  }
+  /** A crossing whose picture has gone asks for its pieces and its exit no longer. One still covered keeps both. */
+  private crossingEnded(): void {
+    if (!this.spreadsLast) return
+    this.spreadsLast = this.spreadsSlowWork = false
+    comesOutAt(null)
   }
   private *slowSteps(name: string, system: SlowSystem): Generator<SliceStep> {
     if (this.spreadsSlowWork) yield* this.pieces(name, system.slowSteps())
@@ -2763,6 +2766,9 @@ export class ProceduralTerrain implements Terrain {
     this.finishPart?.(true)
     longFrames.event('terrain.rebuild.staged')
     const token = ++this.serial, atOnce = this.stagedAtOnce
+    // A crossing given up on the way ends here: what overtakes its rebuild is a world like any other. A dig is
+    // not, it goes on with the same ground, and with what the crossing has still to make there.
+    if (this.building !== 0 && token !== this.reshapeToken) this.crossingEnded()
     this.stagedAtOnce = false
     this.building = token
     // A rebuild that throws must still end: otherwise the ground never reports ready and every
