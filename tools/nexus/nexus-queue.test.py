@@ -234,17 +234,21 @@ class AutoSupersedeTests(QueueCase):
         self.assertTrue(self.read_job(self.waiting, old_protected).get('keep_older'))
         self.assertTrue(self.read_job(self.waiting, new_keep).get('keep_older'))
 
-    def test_never_drops_descendant_commit_or_other_threads_bundled_branch(self):
+    def test_never_drops_descendant_commit_or_legacy_untyped_waiting_entry(self):
         c1 = self.commit('c1')
         c2 = self.commit('c2')
+        # A legacy or minimal waiting JSON lacking 'type' (as in scratch.sh) must never crash add().
+        (self.waiting / 'legacy-40.json').write_text(json.dumps({'id': 'legacy-40', 'added': 1, 'needs': [], 'args': ['x', 'y']}))
         # Queue c2 first, then move ref backwards to c1 and queue c1: c2 must not be dropped.
         self.set_remote('feat/906-order', c2)
         j_desc, _ = self.add('--by', 't1', 'suite', c2)
         self.set_remote('feat/906-order', c1)
         j_anc, _ = self.add('--by', 't1', 'suite', c1)
-        self.assertEqual(self.waiting_ids(), {j_desc, j_anc})
+        self.assertEqual(self.waiting_ids(), {'legacy-40', j_desc, j_anc})
 
-        # Bundled local branch: another thread's waiting suite is preserved; same thread's is superseded.
+    def test_bundled_branch_only_supersedes_same_thread(self):
+        c1 = self.commit('c1')
+        c2 = self.commit('c2')
         self.set_local('fix/907-bundle', c1)
         b1, _ = self.add('--by', 't1', 'suite', c1)
         self.set_local('fix/907-bundle', c2)
@@ -252,6 +256,8 @@ class AutoSupersedeTests(QueueCase):
         self.assertIn(b1, self.waiting_ids())
         self.assertIn(b2_other, self.waiting_ids())
 
+        # Remove t2's exact-same-commit suite so t1's add does not deduplicate onto b2_other.
+        self.q('drop', '--by', 't2', b2_other, 'done')
         b2_same, _ = self.add('--by', 't1', 'suite', c2)
         self.assertNotIn(b1, self.waiting_ids())
         self.assertEqual(self.read_job(self.done, b1)['rc'], 'replaced')
@@ -294,7 +300,9 @@ class NonQuietConcurrencyTests(QueueCase):
     def test_defaults_and_room_allow_four_to_six_parallel_runs_with_safety_guards(self):
         mod = load_queue_module(self.home)
         self.assertEqual(mod.MOST['run'], 6)
+        self.assertEqual(mod.MOST_LONG_RUN, 4)
         self.assertEqual(mod.FAST_SLOTS, 2)
+        self.assertEqual(mod.DEFAULT_MEMORY_GIB, 46)
 
         box = types.SimpleNamespace(idle=24.0, gpu=0.0)
         # Up to 6 parallel lightweight runs fit when cores and memory allow.

@@ -117,6 +117,7 @@ SCRIPT = {'suite': 'nexus-suite.sh', 'capture': 'nexus-capture.sh', 'film': 'nex
 # starts to lower its own quality, which would change what a capture shows. Four already fill the GPU.
 MOST = {'suite': 1, 'capture': 4, 'film': 1, 'run': int(os.environ.get('NEXUS_RUN_SLOTS') or 6), 'rest': 1, 'cost': 1}
 MOST_LONG_RUN = 4  # at most 4 runs that ask for > 900 s (or fail may_be_fast); places 5 and 6 stay reserved for lightweight runs
+DEFAULT_MEMORY_GIB = 46  # owner-approved Nexus queue memory cap (raised from 32 GiB; 24-core shared-machine gate stays strict)
 CORES = {'suite': 5, 'capture': 2, 'film': 3, 'run': 2, 'fast': 2, 'rest': 3, 'cost': 2}
 # A run, measured on 24 December 2026 from 15:36 to 16:11, the whole process tree every three seconds, at a load of 36
 # to 57: 29 in the fast lane held 2.2 GiB in the middle and 3.6 at most, leaving out one that starts several programs at
@@ -566,6 +567,8 @@ def say_what_went(text):
 
 def is_quiet_slot(job):
     """Whether a job holds or waits for a quiet/exclusive or scheduled overnight slot."""
+    if 'type' not in job:
+        return False
     return alone(job) or bool(job.get('night')) or for_night(job) or waits_for_night(job)
 
 
@@ -585,9 +588,9 @@ def can_supersede(job, old, keep_older=False, base=False):
     """Whether queueing `job` should auto-supersede unstarted waiting job `old` on matching (branch, kind, name/tag).
     Never drops distinct checks, --base baselines, quiet/scheduled slots, or jobs opted out with --keep-older.
     When git cannot verify or compare the two commits, keeps the older job."""
-    if keep_older or base or old.get('keep_older') or is_base(old) or is_quiet_slot(old):
+    if job.get('type') not in ('capture', 'film', 'run', 'suite') or old.get('type') != job['type']:
         return False
-    if job['type'] not in ('capture', 'film', 'run', 'suite') or old.get('type') != job['type']:
+    if keep_older or base or old.get('keep_older') or is_base(old) or is_quiet_slot(old):
         return False
     if not job.get('branch') or old.get('branch') != job['branch'] or not one_owner(job, old):
         return False
@@ -1916,7 +1919,7 @@ def main(argv=None):
         (ROOT / f"drain-{(ROOT / 'worker-3.lock').read_text().strip()}").touch()
     elif what == 'work':
         opts = dict(zip(rest[::2], rest[1::2]))
-        work(float(opts.get('--hours', 10)), float(opts.get('--memory', 32)))
+        work(float(opts.get('--hours', 10)), float(opts.get('--memory', DEFAULT_MEMORY_GIB)))
     else:
         sys.exit(__doc__)
 
