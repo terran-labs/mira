@@ -569,8 +569,8 @@ async function main(): Promise<void> {
     const requested = resolveInitialVehicleKind(query.get('vehicle') ?? linkVehicle, saved?.kind ?? choice.vehicleKind)
     // GLB-backed trucks start loading at construction. Keep the lobby procedural
     // even for saved preferences and explicit links. Join swaps under the cloud.
-    const useDirectConfig = Boolean(direct && requested === direct.vehicle)
-    const requestedConfig = resolveVehicleConfig(requested, useDirectConfig ? direct!.config : choice.vehicleConfigs?.[requested] ?? 0)
+    const desiredConfig = direct && requested === direct.vehicle ? direct.config : choice.vehicleConfigs?.[requested] ?? 0
+    const requestedConfig = resolveVehicleConfig(requested, desiredConfig)
     if (needsVehicleModel(requested) || (linkStart.yetiVisit && !saved && yetiRide)) {
       deferredVehicle = { kind: requested, config: requestedConfig }
     }

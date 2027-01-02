@@ -95,7 +95,7 @@ function makeWorkerEnv(ownVersion = 'v27.1.105') {
   const rooms = {
     idFromName: (name: string) => ({ name }),
     get: () => ({
-      async fetch: async () => new Response('not found', { status: 404 }),
+      fetch: async () => new Response('not found', { status: 404 }),
     }),
   }
   return { ASSETS: assets, ROOMS: rooms } as unknown as Parameters<typeof worker.fetch>[1]
@@ -350,7 +350,7 @@ describe('/spaceport launch timing & safe viewing-apron spawn (#2154)', () => {
           }
 
           // Zero overlap with portCollision.occupied or any fixed Rapier mount/leg/tower/pad collider.
-          expect(collision.occupied({ x: s.position.x, y: s.position.y + 1, z: s.position.z, radius: 3 })).toBe(false)
+          expect(collision.occupied({ id: slot, x: s.position.x, y: s.position.y + 1, z: s.position.z, radius: 3 })).toBe(false)
           const hit = world.intersectionWithShape(
             { x: s.position.x, y: s.position.y + 1.4, z: s.position.z },
             { x: 0, y: Math.sin(s.heading / 2), z: 0, w: Math.cos(s.heading / 2) },
