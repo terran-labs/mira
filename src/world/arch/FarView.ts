@@ -934,6 +934,37 @@ export class FarView {
   /** True while `release` is dissolving the picture. */
   get isReleasing(): boolean { return this.releasing > 0 }
 
+  /** Optional clear rim bend added on approach by the POOL crossing look (0 when unused). */
+  poolApproachLean = 0
+
+  /** Read-only sky mask and arriving-world sun direction for crossing looks (#993). */
+  crossingSkyState(outSun: THREE.Vector3): {
+    readonly planeTexture: THREE.Texture | null
+    readonly uR: THREE.Vector3
+    readonly uU: THREE.Vector3
+    readonly uN: THREE.Vector3
+    readonly uWin: THREE.Vector4
+    readonly uPart: THREE.Vector4
+    readonly sunWorld: THREE.Vector3
+  } {
+    const e = this.turn.elements
+    const sx = this.uOpenSun.value.x, sy = this.uOpenSun.value.y, sz = this.uOpenSun.value.z
+    outSun.set(
+      e[0] * sx + e[1] * sy + e[2] * sz,
+      e[3] * sx + e[4] * sy + e[5] * sz,
+      e[6] * sx + e[7] * sy + e[8] * sz,
+    ).normalize()
+    return {
+      planeTexture: this.plane?.texture ?? null,
+      uR: this.uR.value,
+      uU: this.uU.value,
+      uN: this.uN.value,
+      uWin: this.uWin.value,
+      uPart: this.uPart.value,
+      sunWorld: outSun,
+    }
+  }
+
   /**
    * The hand-back: dissolve the full-screen picture into the real world over `seconds`, then put
    * `fill` and `dissolve` back to 0. Keep calling `update` with the same pose until `isReleasing` is false.
@@ -1259,7 +1290,9 @@ export class FarView {
       coming: this.crossingIn, held: filling, off: Math.hypot(depth, Math.max(0, Math.hypot(a, b - ARCH_RING_CENTRE_Y) - ARCH_RING_RADIUS)), speed,
       left: 1 - this.shimmerAge / SHIMMER_SECONDS, calm: this.lessMotion?.matches === true,
     })
-    this.uPool.value.set(this.pool.lean, this.pool.mirror); this.uPoolBeat.value.fromArray(this.pool.beat)
+    const lean = this.poolApproachLean > 0 ? Math.max(this.pool.lean, this.poolApproachLean) : this.pool.lean
+    const mirror = this.poolApproachLean > 0 && this.pool.mirror <= 0 ? 0.002 : this.pool.mirror
+    this.uPool.value.set(lean, mirror); this.uPoolBeat.value.fromArray(this.pool.beat)
     const rows = this.renderer.getDrawingBufferSize?.(this.v2d.set(0, 0)).y
     this.uPoolGrain.value = rows ? 2 * Math.max(Math.hypot(a, b, depth), 1) / (camera.projectionMatrix.elements[5] * rows) : 0.05
     this.mirrorSky(exposure)

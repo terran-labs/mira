@@ -312,6 +312,8 @@ export class WorldArch implements System {
       const toRecipe = destination?.recipe ?? this.destination(front)?.recipe ?? ''
       const currentRecipe = this.options?.world?.().recipe ?? ''
       const fromRecipe = this.lastRecipe && this.lastRecipe !== toRecipe ? this.lastRecipe : currentRecipe
+      if (this.view) this.view.poolApproachLean = 0
+      if (this.other) this.other.poolApproachLean = 0
       this.crossing?.begin({
         fromRecipe,
         toRecipe,
@@ -560,6 +562,7 @@ export class WorldArch implements System {
         this.filling ? 0 : view.dissolve,
         this.options.vehicle?.()?.object.position,
         true,
+        view,
       )
       if (this.filling || view.isReleasing) {
         // In at the front, out at the back. Prepare the way home under the held picture.
@@ -599,7 +602,9 @@ export class WorldArch implements System {
         this.lastRecipe || this.options.world().recipe,
         this.destination(this.front)?.recipe ?? '',
         this.lastLook || (this.terrain.lookIndex?.() ?? 0),
+        view,
       )
+      if (this.other) this.other.poolApproachLean = 0
     }
     if (this.publicViews.size && this.site) {
       const p = this.site.pose.p, at = this.options.vehicle?.()?.body.translation()

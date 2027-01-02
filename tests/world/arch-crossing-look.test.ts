@@ -3,18 +3,20 @@
  *
  * Verifies that:
  * - the development switch `arch.crossingLook` defaults to 0 and compiles nothing when 0;
- * - each implemented look builds its crossing mesh and 12 m approach mesh with explicit water sort exemption;
+ * - each implemented look builds its crossing mesh (plus 12 m approach mesh for WRAP and ORBIT,
+ *   while POOL bends the live opening directly via `poolApproachLean`) with explicit water sort exemption;
  * - every mesh compiles cleanly to both WGSL (WebGPU) and GLSL (WebGL 2) on desktop and mobile;
- * - approach (12 m -> 0 m), 1 s and 12 s holds, normal release plus the 1.2 s free-driving tail,
+ * - approach (12 m to 0 m), 1 s and 12 s holds, normal release plus the 1.2 s free-driving tail,
  *   and immediate release (`atOnce`) keep all state finite and hide cleanly at the end;
- * - POOL copies the last rendered frame once at touch when a scene target is present and shrinks its
- *   snapshot target back to 1x1 when hidden.
+ * - POOL copies the last rendered frame once at touch, keeps its wave radius strictly monotonic
+ *   across hold and tail (never jumping inward on release), and shrinks its snapshot target back
+ *   to 1x1 when hidden.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GLSLNodeBuilder, HalfFloatType, PerspectiveCamera, RGBAFormat, RenderTarget, Scene, Vector3, WGSLNodeBuilder } from 'three/webgpu'
 import { params } from '../../shared/params'
 import type { PortalPose } from '../../src/world/arch/contract'
-import { CrossingLook, archCrossingLook, type CrossingMode } from '../../src/world/arch/crossingLook'
+import { CrossingLook, archCrossingLook, type CrossingFarSource, type CrossingMode } from '../../src/world/arch/crossingLook'
 import { waterSortOf } from '../../src/world/water/acrossSurface'
 import { buildStages, shaderScopeErrors, wgslReservedKeywordErrors } from '../lib/shaderScope'
 
@@ -49,7 +51,7 @@ describe('world arch crossing looks (#993)', () => {
         const look = new CrossingLook(scene, () => mobile)
         try {
           const meshes = [...look.precompileMeshes()]
-          expect(meshes.length).toBe(2)
+          expect(meshes.length).toBe(mode === 2 ? 1 : 2)
           for (const mesh of meshes) {
             expect(look.owns(mesh)).toBe(true)
             expect(waterSortOf(mesh)).not.toBeNull()
@@ -73,30 +75,40 @@ describe('world arch crossing looks (#993)', () => {
       camera.lookAt(0, 2, 0)
       camera.updateMatrixWorld()
       const car = new Vector3(0, 1.5, 6)
+      const farStub: CrossingFarSource = { poolApproachLean: 0 }
       try {
-        const [mesh, approachMesh] = [...look.precompileMeshes()]
-        // Far away (> 13 m): approach stays hidden.
-        look.updateApproach(camera, 1 / 60, TEST_FACE, new Vector3(0, 1.5, 25), { x: 0, y: 0, z: -16 }, 0.28, 'archipelago', 'alpine', 3)
-        expect(approachMesh.visible).toBe(false)
-        // Within 12 m approaching: approach awakens on the ring opening.
-        look.updateApproach(camera, 1 / 60, TEST_FACE, car, { x: 0, y: 0, z: -16 }, 0.28, 'archipelago', 'alpine', 3)
-        expect(approachMesh.visible).toBe(true)
+        const meshes = [...look.precompileMeshes()]
+        const mesh = meshes[0]
+        const approachMesh = meshes[1]
+        // Far away (> 13 m): approach stays inactive.
+        look.updateApproach(camera, 1 / 60, TEST_FACE, new Vector3(0, 1.5, 25), { x: 0, y: 0, z: -16 }, 0.28, 'archipelago', 'alpine', 3, farStub)
+        if (approachMesh) expect(approachMesh.visible).toBe(false)
+        expect(farStub.poolApproachLean).toBe(0)
+        // Within 12 m approaching: WRAP/ORBIT show approach mesh, POOL bends FarView opening with zero added colour.
+        look.updateApproach(camera, 1 / 60, TEST_FACE, car, { x: 0, y: 0, z: -16 }, 0.28, 'archipelago', 'alpine', 3, farStub)
+        if (mode === 2) {
+          expect(farStub.poolApproachLean).toBeGreaterThan(0)
+        } else {
+          expect(approachMesh?.visible).toBe(true)
+          expect(farStub.poolApproachLean).toBe(0)
+        }
 
         for (const holdSeconds of [1, 12]) {
           look.begin({ fromRecipe: 'archipelago', toRecipe: 'alpine', fromLook: 3, speed: 16, face: TEST_FACE, camera, exposure: 0.28 })
-          expect(approachMesh.visible).toBe(false)
+          if (approachMesh) expect(approachMesh.visible).toBe(false)
+          expect(farStub.poolApproachLean).toBe(0)
           expect(mesh.visible).toBe(true)
           expect(look.isActive).toBe(true)
           const steps = Math.round(holdSeconds * 60)
-          for (let i = 0; i < steps; i++) look.update(camera, 1 / 60, 18, 0.28, 0, car, true)
+          for (let i = 0; i < steps; i++) look.update(camera, 1 / 60, 18, 0.28, 0, car, true, farStub)
           expect(mesh.visible).toBe(true)
           look.release(false)
           // First 0.6 s dissolves alongside FarView (`inHold = true`).
-          for (let i = 1; i <= 36; i++) look.update(camera, 1 / 60, 18, 0.28, i / 36, car, true)
+          for (let i = 1; i <= 36; i++) look.update(camera, 1 / 60, 18, 0.28, i / 36, car, true, farStub)
           expect(look.isActive).toBe(true)
           expect(mesh.visible).toBe(true)
           // Remaining 0.6 s runs freely over the real world (`inHold = false`) and hides cleanly by 1.2 s.
-          for (let i = 1; i <= 38; i++) look.update(camera, 1 / 60, 0, 0.28, 1, car, false)
+          for (let i = 1; i <= 38; i++) look.update(camera, 1 / 60, 0, 0.28, 1, car, false, farStub)
           expect(look.isActive).toBe(false)
           expect(mesh.visible).toBe(false)
         }
