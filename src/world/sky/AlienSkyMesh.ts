@@ -2142,7 +2142,7 @@ export class AlienSkyMesh extends Mesh {
             })
             graded.assign(mix(graded, cVault, cAmt))
             const cClear = mix(vec3(1), vec3(...V.sunClear), cAmt.mul(cUpper))
-            night.mulAssign(mix(vec3(1), vec3(0.84, 0.56, 1.12), cAmt.mul(cUpper)))
+            night.mulAssign(mix(vec3(1), vec3(...V.nightTint), cAmt.mul(cUpper)))
             sundiscColor.mulAssign(cClear)
             sunItself.mulAssign(cClear)
           })
@@ -2256,7 +2256,7 @@ export class AlienSkyMesh extends Mesh {
             If(cStar.greaterThan(0.001), () => {
               const sunMask = float(1).sub(smoothstep(0.96, 0.996, cosTheta))
               // Midday stars start just above the blue horizon glow and fade strictly with the sky's brightness.
-              const dayVaultDark = invHermite(skyLumG, 0.020, 1 / 0.26).mul(smoothstep(FIRE_COSMIC_VAULT.starLo, FIRE_COSMIC_VAULT.starHi, skyY)).mul(sunMask).mul(cStar)
+              const dayVaultDark = invHermite(skyLumG, FIRE_COSMIC_VAULT.starSky, 1 / FIRE_COSMIC_VAULT.starSkySpan).mul(smoothstep(FIRE_COSMIC_VAULT.starLo, FIRE_COSMIC_VAULT.starHi, skyY)).mul(sunMask).mul(cStar)
               dark.assign(max(dark, dayVaultDark))
             })
           }
@@ -2270,7 +2270,7 @@ export class AlienSkyMesh extends Mesh {
             if (volcanic) {
               // Tint daytime Fire galactic nebula toward magenta and blue so it reads as cosmic vapor, never grey-brown (#1695).
               const cNebula = (this.volcanicCosmic as N).w.mul(smoothstep(-0.05, 0.25, sunDir.y))
-              radiance.mulAssign(mix(vec3(1), vec3(1.18, 0.72, 1.48), cNebula))
+              radiance.mulAssign(mix(vec3(1), vec3(...FIRE_COSMIC_VAULT.starTint), cNebula))
             }
             texColor.addAssign(radiance.mul(Fex))
           })

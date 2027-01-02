@@ -155,6 +155,14 @@ export const FIRE_COSMIC_VAULT = {
   starHi: 0.26,
   starBoost: 1.82,
   bandDay: 0.2,
+  /** The day stars' share of a night's, the most the day Milky Way is raised, the sky brightness over which they go, and the vapour's tint on them. */
+  starDay: 0.86,
+  bandMost: 4.2,
+  starSky: 0.020,
+  starSkySpan: 0.26,
+  starTint: [1.18, 0.72, 1.48] as readonly [number, number, number],
+  /** What the dark dome leaves of the night's and the twilight's own light. */
+  nightTint: [0.84, 0.56, 1.12] as readonly [number, number, number],
 } as const
 
 /**
@@ -235,6 +243,12 @@ export function applyFireCosmicVault(
   }
   return out
 }
+
+/** What a Fire storm leaves of the sun on the ground. `storm`: `fireCosmicState`'s second number; `weight`: how much of Fire's sky is over the eye. */
+export const fireStormSun = (storm: number, weight: number): number => storm > 0.001 ? 1 - 0.60 * storm * weight : 1
+
+/** What the ash of Fire's weather leaves of its stars and its Milky Way. */
+export const fireStarsClear = (storminess: number): number => 1 - smooth(0.22, 0.72, storminess)
 
 /** How far ash has filled Fire's air, 0 to 1. Above 0 only past the everyday weather (RECOMMENDED_STORMINESS, 0.5), whose sky stays clear of haze (#1813). */
 export const fireAshAir = (storminess: number): number => smooth(0.58, 0.9, Number.isFinite(storminess) ? storminess : 0)

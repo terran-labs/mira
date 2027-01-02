@@ -932,11 +932,13 @@ export function aboveLimb(dirY: number, limb: number): number {
  * The planetary sky's radiance toward `dir`, without the sun disc, stars, clouds or the
  * planet's own surface: what skyRadiance is to Preetham. Night and twilight keep their
  * colours and their shape, lowered to the planet's edge and thinned with the air crossed.
+ * `own`: given the day's light by itself, and how much air the sight line crosses, 0 to 1.
  */
-export function planetarySkyRadiance(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, p: SkyParams, out: RGB = [0, 0, 0]): RGB {
+export function planetarySkyRadiance(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, p: SkyParams, out: RGB = [0, 0, 0], own?: { day: RGB; air: number }): RGB {
   const ray = _ray2
   planetarySkyBase(dir, sun, altitude, a, p, out, ray)
   const air = Math.min(1, ray.column) * a.air
+  if (own) { own.day[0] = out[0]; own.day[1] = out[1]; own.day[2] = out[2]; own.air = air }
   const diffuse = diffuseSkyLevel(sun[1], p)
   const twAmt = twilightAmount(sun[1])
   if (diffuse === 0 && twAmt === 0) return out

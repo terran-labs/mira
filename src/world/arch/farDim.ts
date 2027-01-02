@@ -79,7 +79,7 @@ export class FarDim {
     const hue: N = mix(this.least.div(most), min(albedo.div(max(paint, 1e-4)), 3), openGroundMinimumShape.x.mul(smoothstep(0.002, 0.012, paint)))
     const floor: N = hue.mul(form).mul(max(rise.sub(shows.mul(open).div(form)), 0))
     // It is worked out as if in the open, so what a hill's shade took of the light it counts on is given back.
-    const need: N = most.mul(CAVE_MIN_EDGE).mul(rise).div(max(shows, DIM_LEAST)).toVar()
+    const need: N = form.mul(rise).div(max(shows, DIM_LEAST)).toVar()
     const back: N = min(open, need).sub(min(this.onFace(n, hill), need))
     const shown: N = lit.add(albedo.mul(back)).mul(gain)
     if (least === null) return shown.add(floor)

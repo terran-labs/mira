@@ -21,7 +21,7 @@ export const FAR_QUIET_SECONDS = 2
 /** What one day sets besides its tables, and how many numbers each takes. Those in `UNIT` are directions. */
 const PARTS = {
   sun: 3, key: 3, bearing: 3, keyLight: 3, sunUp: 1, casts: 1, up: 1, sea: 1, dim: 2, least: 3, night: 4, glass: 2, toward: 3, away: 3, side: 3, fillSky: 3, fillGround: 3, round: 27, below: 3,
-  exposure: 1, clouds: 1, cloudLight: 3, cloudSky: 3, stars: 4, starLook: 3, lamps: 1, hill: 4,
+  exposure: 1, clouds: 1, cloudLight: 3, cloudSky: 3, stars: 4, starLook: 3, starDay: 3, lamps: 1, shadeDeep: 1, hill: 4,
 } as const
 const UNIT: readonly FarHourPart[] = ['sun', 'key', 'bearing']
 export type FarHourPart = keyof typeof PARTS
@@ -48,10 +48,10 @@ export function readFarHour(day: FarDay, into: FarHour): void {
     toward: [...fog.toward], away: [...fog.away], side: [...fog.side], fillSky: [...light.fillSky], fillGround: [...light.fillGround],
     round: Array.from(round.at), below: [...round.below], exposure: [sky.exposure],
     clouds: [sky.clouds], cloudLight: [...light.cloud.light], cloudSky: [...light.cloud.sky],
-    stars: [stars.gain, stars.radius, stars.twinkle, stars.clarity], starLook: [stars.size, stars.milkyWay, stars.boost],
+    stars: [stars.gain, stars.radius, stars.twinkle, stars.clarity], starLook: [stars.size, stars.milkyWay, stars.boost], starDay: [...stars.byDay, sky.limb],
     // The game's own lamps (SpaceBaseSystem.ts `setDaylight`, meshBuilder.ts' glow): full daylight from a sun a fifth up.
     lamps: [1.05 * (1.45 - 0.83 * Math.min(1, Math.max(0, sun[1] * 5)))],
-    hill: farHill(light.key, light.casts),
+    shadeDeep: [light.shadeDeep], hill: farHill(light.key, light.casts, light.shadeDeep),
   }
   into.at = at
   for (let i = 0; i < FAR_SKY_AZ * FAR_SKY_EL; i++) {

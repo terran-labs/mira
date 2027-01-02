@@ -71,7 +71,7 @@ import { FLAT_CLOUD_FILL, cloudPalette, cloudStarlightFill, deckThickness, night
 import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyShaftCloudShade, skyShaftSkyFloor, skyShaftSkyFloorLow, skyMilkyWayByDay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, skyUpperDaylight, skyUpperDaylightFrom, skyUpperDaylightStarsFrom, skyUpperDaylightStarsTo, skyUpperDaylightSunrise, skyUpperDaylightTo, weatherCloudShadows } from '../../shared/previewParams'
 import { skyMarsWispsDebug, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsGlowClear, skyMarsSunsetDepth, skyMarsWispsDrawn, skyMarsCirrus, skyMarsCirrusScale, skyMarsCirrusStreak, skyMarsDustWarmth, skyMarsRealism, skyMarsSunSize, terrainMarsRealism } from '../../shared/previewParams'
 import { marsRealismActive } from './terrain/marsRegolith'
-import { MARS_CIRRUS_SUN_LIFT, marsDayStars, marsInsideAir, marsDustOwnsAureole, marsGlowClear, marsSunsetDisc, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape, type MarsSkySettings } from './sky/marsSky'
+import { MARS_CIRRUS_SUN_LIFT, dustFill, dustFillTint, marsDayStars, marsGroundReplace, marsInsideAir, marsDustOwnsAureole, marsGlowClear, marsSunsetDisc, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape, type MarsSkySettings } from './sky/marsSky'
 import { cloudShade, cloudShadowNoiseReady, resetCloudShadow, syncCloudShadowTexture, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
 import { disposeAirVolume } from './weather/airVolume'
 import { deferTextureDispose } from '../core/textureLifecycle'
@@ -86,7 +86,7 @@ import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, upda
 import { horizonHaze } from './weather/haze'
 import { curveFactor, curveOffset, curveParam, curveRadius, flightProgress, getWorldLowest, lowestHeight, setWorldLowest } from './curve'
 import { wrapDelta } from '../../shared/wrap'
-import { applyFireCosmicVault, FIRE_COSMIC_VAULT, fireClearFillBoost, fireCosmicState, fireLowSunFillScale, fireStormCharge, fireVaultHorizonShare, fireVolcanicDeckMultipliers, GLOW_REFERENCE_EXPOSURE, ringAxis, seedShift, skySeed, volcanicLight, volcanicSky } from './weather/volcanicSky'
+import { applyFireCosmicVault, FIRE_COSMIC_VAULT, fireClearFillBoost, fireCosmicState, fireLowSunFillScale, fireStarsClear, fireStormCharge, fireStormSun, fireVaultHorizonShare, fireVolcanicDeckMultipliers, GLOW_REFERENCE_EXPOSURE, ringAxis, seedShift, skySeed, volcanicLight, volcanicSky } from './weather/volcanicSky'
 import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
 import { WEATHER_PICTURE_READERS, createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
@@ -515,13 +515,6 @@ const FOG_MAX = 8
 const SUNWARD_ADAPT = 0.1
 /** The height the planetary atmosphere's ground sky is sampled from for the fog's colours, metres. */
 const ATMO_GROUND_EYE = 2
-
-/** Keep the meter's linear Rec. 709 luminance and fade back to starlight at night. */
-function dustFill(meter: RGB, tint: RGB, share: number, out: RGB): RGB {
-  const scale = luminance(meter) / luminance(tint)
-  for (let i = 0; i < 3; i++) out[i] = meter[i] + (tint[i] * scale - meter[i]) * share
-  return out
-}
 
 /** The most the stars are brightened above the air by day, to show as they do on a night's exposure. */
 const STAR_DAY_BOOST = 10
@@ -1660,7 +1653,7 @@ export function createEnvironment(
     evaluateNocturnalStage(lookIdx, worldSeed.value, nightIdx, hour, airVis, nocturnalStage, auroraStaged, sunrise, sunset)
     followNocturnalStage(nocturnal, nocturnalStage, dt)
     const starNight = Math.max(night, ecl.starReveal)
-    const fireStormClear = lookIdx === 0 ? 1 - smoothstep(0.22, 0.72, storminess.value) : 1
+    const fireStormClear = lookIdx === 0 ? fireStarsClear(storminess.value) : 1
     sky.starBrightness.value = starNight * P.skyStars.value * fireStormClear
     const effectiveAir = planetary ? atmoLive.air : airVis
     const starAir = skyOrbitalStars.value > 0 ? effectiveAir : airVis
@@ -1695,7 +1688,7 @@ export function createEnvironment(
       const clarity = regime === 1 ? 0.85 : 0.48
       sky.daylightStarGain.value = Math.max(sky.daylightStarGain.value, P.skyStars.value * clarity * sky.volcanicVent.value.w)
     } else if (lookIdx === 0 && regime) {
-      sky.daylightStarGain.value = Math.max(sky.daylightStarGain.value * fireStormClear, P.skyStars.value * 0.86 * sky.volcanicCosmic.value.w * sky.volcanicVent.value.w)
+      sky.daylightStarGain.value = Math.max(sky.daylightStarGain.value * fireStormClear, P.skyStars.value * FIRE_COSMIC_VAULT.starDay * sky.volcanicCosmic.value.w * sky.volcanicVent.value.w)
     }
     sky.auroraStrength.value = Math.max(nightVis, ecl.auroraReveal) * P.skyAurora.value * airVis * nocturnal.auroraBoost
     const days = dayLength > 0 ? (now - sunDayEpoch.value) / dayLength + P.sunTimeOfDay.value * INV_24 : 0
@@ -1885,15 +1878,13 @@ export function createEnvironment(
       dimLook = lookIdx
       dimLight.reference = groundReference(lookIdx)
     }
-    const fireStormSun = lookIdx === 0 && regime > 0 && sky.volcanicCosmic.value.y > 0.001
-      ? 1 - 0.60 * sky.volcanicCosmic.value.y * sky.volcanicVent.value.w
-      : 1
+    const stormSun = lookIdx === 0 && regime > 0 ? fireStormSun(sky.volcanicCosmic.value.y, sky.volcanicVent.value.w) : 1
     if (moon <= 0) {
       if (!sunlightValid) {
         sanitizeRGB(sunlightColor(sun, sp, cachedSunlight), 1)
         sunlightValid = true
       }
-      const k = P.sunIntensity.value * ecl.directScale * fireStormSun
+      const k = P.sunIntensity.value * ecl.directScale * stormSun
       sunColor.setRGB(cachedSunlight[0] * k, cachedSunlight[1] * k, cachedSunlight[2] * k, THREE.LinearSRGBColorSpace)
       light.position.copy(sunDirection).multiplyScalar(500)
     } else if (starlightOn) {
@@ -1946,7 +1937,7 @@ export function createEnvironment(
       tl.camLight[0] = sunColor.r; tl.camLight[1] = sunColor.g; tl.camLight[2] = sunColor.b
       const bearing = Math.sqrt(sun[0] * sun[0] + sun[2] * sun[2])
       if (bearing > 1e-6) { const invB = 1 / bearing; termBx = sun[0] * invB; termBz = sun[2] * invB }
-      const k = P.sunIntensity.value * ecl.directScale * fireStormSun, warmth = skyTerminatorWarmth.value - 1
+      const k = P.sunIntensity.value * ecl.directScale * stormSun, warmth = skyTerminatorWarmth.value - 1
       if (!sunKeysValid || k !== lastTermK || warmth !== lastTermWarmth || termBx !== lastTermBx || termBz !== lastTermBz) {
         sunKeysValid = true; lastTermK = k; lastTermWarmth = warmth; lastTermBx = termBx; lastTermBz = termBz
         for (let i = 0; i < LIGHT_KEYS; i++) {
@@ -2122,10 +2113,7 @@ export function createEnvironment(
     // longer path at low sun by easing from one scattering to two (marsSky.ts).
     const cloudZenith = z
     if (marsSky && planetary && night < 1 && airVis > 0) {
-      for (let i = 0; i < 3; i++) {
-        const albedo = atmo.dust.broad[i] / atmo.dust.ext[i]
-        dustTint[i] = albedo * (1 + low * (albedo - 1))
-      }
+      dustFillTint(atmo.dust, low, dustTint)
       z = dustFill(z, dustTint, 1 - night, dustZenith)
       m = dustFill(m, dustTint, 1 - night, dustHorizon)
     }
@@ -2227,9 +2215,7 @@ export function createEnvironment(
     // so bright snow/ice does not overpower the deep indigo sky fill from below (#808).
     applyBounce(hemi.groundColor, skyGround, sunColor, moon <= 0 ? sunDirection.y : lightDirection.y * (starlightOn ? STARLIGHT_GROUND_SHARE : 1))
     const twilightBoost = lightTwilightReadability.value
-    const marsGroundReflect = marsRealismActive(Number(terrainLookParam?.value ?? 0), terrainMarsRealism.value) && sunDirection.y > 0.02
-      ? 0.85 * Math.min(1, sunDirection.y * 4.5)
-      : 0
+    const marsGroundReflect = marsRealismActive(Number(terrainLookParam?.value ?? 0), terrainMarsRealism.value) ? marsGroundReplace(sunDirection.y) : 0
     const bounceGain = twilightBoost > 0
       ? IBL_GROUND_BOUNCE_GAIN * twilightBoost * (1 + marsGroundReflect * 0.45)
       : (marsGroundReflect > 0 ? IBL_GROUND_BOUNCE_GAIN * marsGroundReflect : 0)
@@ -2250,7 +2236,7 @@ export function createEnvironment(
       sky.volcanicLook.value.x = Math.max(0, volcanicRingBrightness.value) * Math.min(2, Math.max(0.2, liveExposure / GLOW_REFERENCE_EXPOSURE))
       // Compensate Fire's daytime galactic nebula band for daylight exposure so it shimmers subtly in clear cosmic sky and hides in storms (#1695).
       if (lookIdx === 0 && skyOrbitalStars.value > 0) {
-        const fireNebulaDay = Math.min(4.2, FIRE_COSMIC_VAULT.bandDay / Math.max(0.22, liveExposure)) * sky.volcanicCosmic.value.w * sky.volcanicVent.value.w
+        const fireNebulaDay = Math.min(FIRE_COSMIC_VAULT.bandMost, FIRE_COSMIC_VAULT.bandDay / Math.max(0.22, liveExposure)) * sky.volcanicCosmic.value.w * sky.volcanicVent.value.w
         sky.milkyWay.value = Math.max(sky.milkyWay.value, skyMilkyWay.value * fireNebulaDay)
       }
     }

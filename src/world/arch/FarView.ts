@@ -74,6 +74,7 @@ import {
 import { FIRE_ASH, fireFlowRelief, fireGround } from '../terrain/fireGround'
 import { FIRE_SUN, fireEdgeSpark, fireSkyFloor } from '../terrain/fireReflection'
 import { fireShells, phoneFireShells } from '../terrain/fireShell'
+import { FIRE_COSMIC_VAULT } from '../weather/volcanicSky'
 import { FIRE_REFLECTION } from '../terrain/fireSkyReturn'
 import { PACK_ROLE_COVER, PACK_ROLE_LOOSE, PACK_ROLE_SHORE, PACK_ROLE_WALL, fireGroundLook } from '../terrain/pbrTerrainPackRegistry'
 import { LOOK_KALRAITH } from '../terrain/regionalGeology'
@@ -629,6 +630,8 @@ export class FarView {
   /** Gain, size in its cell, twinkle, clearness of the air; and size in pixels, Milky Way, boost. */
   private readonly uStars: N = uniform(new THREE.Vector4(0, 0.12, 0, 0))
   private readonly uStarLook: N = uniform(new THREE.Vector3(1.8, 0.4, 2.2))
+  /** Fire's stars by day (FarStars.byDay), and how far under level the edge of that world lies, as a sine. */
+  private readonly uStarDay: N = uniform(new THREE.Vector3())
   private readonly uFill: N = uniform(0)
   /** The light of a vehicle's passing: where in the opening it began, how far on it is (0 to 1), and its strength (0: none). */
   private readonly uShimmer: N = uniform(new THREE.Vector4(0, 0, 1, 0))
@@ -1671,8 +1674,8 @@ export class FarView {
   private shadeDue(): { heights: Float32Array; size: number; key: readonly number[] } | null {
     const next = this.pendingWorld?.world, land = next ? { heights: next.shade, size: next.size } : this.phase === 'show' || this.phase === 'idle' ? this.shadeLand : null
     if (!land) return null
-    const { key, casts } = this.day?.sky.light ?? { key: this.dayNow.at.key, casts: this.dayNow.at.casts[0] }
-    return farHill(key, casts)[0] > 0 && !this.shade.has(land.heights, key) ? { ...land, key } : null
+    const { key, casts, shadeDeep: deep } = this.day?.sky.light ?? { key: this.dayNow.at.key, casts: this.dayNow.at.casts[0], shadeDeep: this.dayNow.at.shadeDeep[0] }
+    return farHill(key, casts, deep)[0] > 0 && !this.shade.has(land.heights, key) ? { ...land, key } : null
   }
 
   /** One stage of that shade. It is shown with its day or its land; where both are on show already, as when a setting brings it, as soon as it is whole. */
@@ -1728,10 +1731,10 @@ export class FarView {
   private takeSettings(): void {
     const detail = archFarDetail.value, share = own('light.skyReflection', 0.15), rock = own('terrain.cliffRelief', 0.35), all = own('terrain.relief', 0.2), ledges = own('terrain.cliffGeologyRelief', 1)
     const beds = geologyTier(own('terrain.cliffGeology', 1), own('terrain.cliffGeologyDetail', 2)), r = this.uRelief.value, { dayNow: { at: now }, dayWas: { at: was } } = this
-    const hill = farHill(now.key, now.casts[0])
+    const hill = farHill(now.key, now.casts[0], now.shadeDeep[0])
     if (this.dayShown && hill.some((v, i) => v !== now.hill[i])) {
       now.hill = hill
-      was.hill = farHill(was.key, was.casts[0])
+      was.hill = farHill(was.key, was.casts[0], was.shadeDeep[0])
       if (this.fade >= 1 || this.tier === FAR_VIEW_PAINTED) this.lightScene(1)
       this.lightAnew()
     }
@@ -1821,7 +1824,7 @@ export class FarView {
     this.farExposure = this.uOpenExpose.value = at.exposure[0]
     this.uClouds.value = at.clouds[0]
     this.uCloudLight.value.fromArray(at.cloudLight); this.uCloudSky.value.fromArray(at.cloudSky)
-    this.uStars.value.fromArray(at.stars); this.uStarLook.value.fromArray(at.starLook)
+    this.uStars.value.fromArray(at.stars); this.uStarLook.value.fromArray(at.starLook); this.uStarDay.value.fromArray(at.starDay)
   }
 
   /** The light goes on from the last day shown toward the newest: the sky and all else in the opening, and the land with them. One not begun waits while a crossing is close. */
@@ -2686,14 +2689,21 @@ export class FarView {
     // is open and dark enough. The light so far is exposed as the far world's, and so are they.
     const toStars = vec3(this.uStarTurn.mul(sight)).toVar(), stepX = dFdx(toStars).toVar(), stepY = dFdy(toStars).toVar()
     If(this.uStars.x.greaterThan(0), () => {
-      const dark = float(1).sub(smoothstep(0.015, 0.335, dot(light, vec3(0.2126, 0.7152, 0.0722)).div(max(this.uOpenExpose, 1e-4))))
+      const skyLum: N = dot(light, vec3(0.2126, 0.7152, 0.0722)).div(max(this.uOpenExpose, 1e-4)).toVar()
+      const dark: N = float(1).sub(smoothstep(0.015, 0.335, skyLum)).toVar(), tint: N = vec3(1).toVar()
+      // Fire's are out by day from just above the glow along its horizon, in the colour of its vapour, and not round the sun.
+      If(this.uStarDay.x.greaterThan(0.001), () => {
+        const V = FIRE_COSMIC_VAULT, high: N = smoothstep(V.starLo, V.starHi, toSky.y.add(this.uStarDay.z).div(this.uStarDay.z.add(1)))
+        dark.assign(max(dark, float(1).sub(smoothstep(V.starSky, V.starSky + V.starSkySpan, skyLum)).mul(high).mul(float(1).sub(smoothstep(0.96, 0.996, dot(toSky, this.uOpenSun)))).mul(this.uStarDay.x)))
+        tint.assign(mix(tint, vec3(...V.starTint), this.uStarDay.y))
+      })
       const gain = this.uStars.x.mul(sky.a).mul(open).mul(dark).toVar()
       If(gain.greaterThan(0.002), () => {
-        light.addAssign(galacticSkyNode({
+        light.addAssign(tint.mul(galacticSkyNode({
           skyDir: normalize(toStars), pixelAngle: sqrt(max(dot(stepX, stepX), dot(stepY, stepY))), gain, starSize: this.uStarLook.x, radius: this.uStars.y,
           twinkle: this.uStars.z, clarity: this.uStars.w, orbitalStars: float(1), milkyWay: this.uStarLook.y, boost: this.uStarLook.z, exposure: float(1),
           milkyWayLookMode: milkyWayLook.value >= 0.5 ? 1 : 0, leanMobile: resolvedQualityProfile() === 'mobile',
-        }))
+        })))
       })
     })
     if (opening) If(this.uShimmer.w.greaterThan(0), () => { light.addAssign(this.shimmerLight(across, out)) })

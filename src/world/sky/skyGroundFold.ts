@@ -20,3 +20,12 @@ export function foldGround(sky: any, dirY: any, bounce: any, gain: any, replace:
   const nadirShade = float(0.72).add(dirY.negate().clamp(0, 1).mul(0.38))
   return mix(sky, mix(max(sky, ground), ground.mul(nadirShade), replace), mask)
 }
+
+const clamp01 = (v: number): number => Math.min(1, Math.max(0, v))
+const blend = (a: number, b: number, t: number): number => a + (b - a) * t
+const smooth = (a: number, b: number, v: number): number => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t) }
+/** `foldGround` in plain numbers, for a sky that is worked out without a renderer (arch/farAir.ts, #993): how much of the map is ground in a direction `dirY` up, and how bright `bounce * gain` is there. */
+export function groundFold(dirY: number, replace: number, dip: number): { mask: number; shade: number } {
+  const sharp = smooth(0.85, 1, replace)
+  return { mask: 1 - smooth(blend(-0.22, -0.01, sharp), blend(0.16, 0.015, sharp), dirY + dip * sharp), shade: 0.72 + clamp01(-dirY) * 0.38 }
+}

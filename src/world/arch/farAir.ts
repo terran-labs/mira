@@ -25,6 +25,7 @@ import { aerialLive, aerialPerspective, createAerialResult, updateAerialLive, ty
 import { fireVaultHorizonShare } from '../weather/volcanicSky'
 import { aboveLimb, RAYLEIGH_SCALE_SHARE } from '../sky/planetaryAtmo'
 import { IBL_GROUND_BOUNCE_GAIN } from '../sky/SkyEnvironmentMap'
+import { groundFold } from '../sky/skyGroundFold'
 import { lowSunGrade, luminance, moonAmount, nightAmount, type RGB, type Vec3 } from '../sky/skyMath'
 import { MOON_MIST, MOON_MIST_THICKER, alpineValleyMistFactorCpu, hazeDepth, valleyCompression } from '../weather/fog'
 import { moonlightHere, moonlitHaze } from '../sky/starlightNight'
@@ -252,25 +253,28 @@ export interface FarDay { sky: FarWorld['sky']; air: FarAirTable; sea: number; r
  * directions say it for every face: `at` nine RGB weights, in the order `FarView.around` reads them.
  * `below`: the ground's light in that map. `dip`: how far under level the land's edge lies, as a sine.
  * The sky goes on that far down as it is at level, and past it there is only the ground.
+ * `replace`: how far the ground takes the place of that map's lower half instead of lifting it, on sunlit Mars and on Fire by day (`sky/skyGroundFold.ts`).
  */
 export interface FarRound { at: Float32Array; below: RGB }
-export function farRound(dome: Float32Array, fillGround: RGB, dip: number): FarRound {
-  const gain = IBL_GROUND_BOUNCE_GAIN * Math.max(0, own('light.twilightReadability', 1)), at = new Float32Array(27), RISES = 36
+export function farRound(dome: Float32Array, fillGround: RGB, dip: number, replace = 0, strength = own('light.twilightReadability', 1)): FarRound {
+  const gain = IBL_GROUND_BOUNCE_GAIN * Math.max(0, strength), at = new Float32Array(27), RISES = 36
   const below: RGB = [fillGround[0] * gain, fillGround[1] * gain, fillGround[2] * gain]
   for (let j = 0; j < RISES; j++) {
     const el = ((j + 0.5) / RISES - 0.5) * Math.PI, y = Math.sin(el), flat = Math.cos(el), size = flat * (Math.PI / RISES) * (Math.PI * 2 / FAR_SKY_AZ)
-    const row = Math.sqrt(Math.max(0, el) / (Math.PI / 2)) * (FAR_SKY_EL - 1), low = Math.min(FAR_SKY_EL - 2, Math.floor(row)), up = row - low, ground = 1 - smooth(-0.22, 0.16, y)
+    const row = Math.sqrt(Math.max(0, el) / (Math.PI / 2)) * (FAR_SKY_EL - 1), low = Math.min(FAR_SKY_EL - 2, Math.floor(row)), up = row - low, fold = groundFold(y, replace, dip)
     for (let i = 0; i < FAR_SKY_AZ; i++) {
       const az = i / FAR_SKY_AZ * Math.PI * 2, x = Math.cos(az) * flat, z = Math.sin(az) * flat, o = (low * FAR_SKY_AZ + i) * 3
       // Each wave's own size, by how much of it is left when a matt face has taken its mean.
       const wave = [1 / (4 * Math.PI), x / (2 * Math.PI), y / (2 * Math.PI), z / (2 * Math.PI), 5 / (64 * Math.PI) * (3 * y * y - 1), 15 / (64 * Math.PI) * (x * x - z * z), 15 / (16 * Math.PI) * x * y, 15 / (16 * Math.PI) * y * z, 15 / (16 * Math.PI) * x * z]
       for (let c = 0; c < 3; c++) {
-        const sky = y < -dip ? 0 : dome[o + c] * (1 - up) + dome[o + FAR_SKY_AZ * 3 + c] * up, light = (sky + (Math.max(sky, below[c]) - sky) * ground) * size
+        const sky = y < -dip ? 0 : dome[o + c] * (1 - up) + dome[o + FAR_SKY_AZ * 3 + c] * up, lifted = Math.max(sky, below[c]), ground = lifted + (below[c] * fold.shade - lifted) * replace, light = (sky + (ground - sky) * fold.mask) * size
         for (let k = 0; k < 9; k++) at[k * 3 + c] += light * wave[k]
       }
     }
   }
-  return { at, below }
+  // What a glossy face that looks down has before it: the same, as it stands half way to straight down.
+  const under = 1 + (groundFold(-0.5, replace, dip).shade - 1) * replace
+  return { at, below: [below[0] * under, below[1] * under, below[2] * under] }
 }
 /** Where a day's tables are written while they are worked out: never what is on show. */
 export interface FarDayTables { dome: Float32Array; air: FarAirTable }
@@ -291,5 +295,5 @@ export function* farDaySteps(recipe: PlanetRecipe, at: FarSkyAt & { eye: number;
   yield
   yield* hazeFarSky(air, sky.dome, sky.stars.clear)
   const dip = sky.limb
-  return { sky, air: into.air, sea, round: farRound(sky.dome, sky.light.fillGround, dip) }
+  return { sky, air: into.air, sea, round: farRound(sky.dome, sky.light.mirror.ground, dip, sky.light.mirror.replace, sky.light.mirror.strength) }
 }

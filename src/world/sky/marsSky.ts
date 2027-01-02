@@ -88,6 +88,28 @@ export function marsForwardShare(sunY: number, noon: number, low: number): numbe
 
 export interface MarsSkySettings { warmth: number; blueNoon: number; blueLow: number; tightness: number; spread: number }
 
+/**
+ * The hue of the sky's light under dust: its broad scattering albedo, with the Mie correction divided out.
+ * `low`: how low the sun is, 0 to 1, which eases from one scattering to two for the longer path.
+ */
+export function dustFillTint(dust: DustOptics, low: number, out: [number, number, number]): [number, number, number] {
+  for (let i = 0; i < 3; i++) {
+    const albedo = dust.broad[i] / dust.ext[i]
+    out[i] = albedo * (1 + low * (albedo - 1))
+  }
+  return out
+}
+
+/** How far Mars' own rust ground takes the place of the sky map's lower half, by its sun's height (`Environment.ts`). */
+export const marsGroundReplace = (sunY: number): number => sunY > 0.02 ? 0.85 * Math.min(1, sunY * 4.5) : 0
+
+/** Keep the meter's linear Rec. 709 luminance and fade back to starlight at night. */
+export function dustFill(meter: readonly [number, number, number], tint: readonly [number, number, number], share: number, out: [number, number, number]): [number, number, number] {
+  const scale = (0.2126 * meter[0] + 0.7152 * meter[1] + 0.0722 * meter[2]) / (0.2126 * tint[0] + 0.7152 * tint[1] + 0.0722 * tint[2])
+  for (let i = 0; i < 3; i++) out[i] = meter[i] + (tint[i] * scale - meter[i]) * share
+  return out
+}
+
 /** The dust's optics for this frame into `out`. `active` false leaves it off, as shipped. */
 export function marsDustOptics(active: boolean, sunY: number, s: MarsSkySettings, out: DustOptics = createDustOptics()): DustOptics {
   if (!active) {

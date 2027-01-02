@@ -18,6 +18,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { defineParam, params } from '../../shared/params'
+import { mirroredGroundLight } from './terrain/fireSkyReturn'
 import { paletteFor } from './terrain/palettes'
 import { dimReference } from './sky/dimLight'
 
@@ -67,9 +68,9 @@ export function mirroredGround(out: THREE.Color, ground: THREE.Color, sunColor: 
   if (day <= 0) return 0
   const pal = paletteFor(look), up = Number.isFinite(sunY) ? Math.min(1, Math.max(0, sunY)) : 0
   albedo.setHex(pal.groundLight, THREE.SRGBColorSpace).lerp(dark.setHex(pal.groundDark, THREE.SRGBColorSpace), 0.5)
-  out.r += (albedo.r * (sunColor.r * up + skyLight.r) / Math.PI - out.r) * day
-  out.g += (albedo.g * (sunColor.g * up + skyLight.g) / Math.PI - out.g) * day
-  out.b += (albedo.b * (sunColor.b * up + skyLight.b) / Math.PI - out.b) * day
+  out.r = mirroredGroundLight(out.r, albedo.r, sunColor.r, up, skyLight.r, day)
+  out.g = mirroredGroundLight(out.g, albedo.g, sunColor.g, up, skyLight.g, day)
+  out.b = mirroredGroundLight(out.b, albedo.b, sunColor.b, up, skyLight.b, day)
   return day
 }
 

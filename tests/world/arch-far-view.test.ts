@@ -60,7 +60,7 @@ import { copyFarHour, emptyFarHour, readFarHour, slideAir, slideNumbers, slideSk
 import { FarPool } from '../../src/world/arch/farPool'
 import { farEyeOverSill } from '../../src/world/arch/farSight'
 import { groundReference } from '../../src/world/lightRig'
-import { DIM_FROM, DIM_GROUND_PART, dimAmount, dimGain, dimShown, lightDimContrast, moonlitDimShare } from '../../src/world/sky/dimLight'
+import { DIM_FROM, DIM_GROUND_PART, DUSK_FLOOR_FROM, dimAmount, dimGain, dimShown, duskGroundFloor, lightDimContrast, moonlitDimShare } from '../../src/world/sky/dimLight'
 import { luminance, type RGB, type Vec3 } from '../../src/world/sky/skyMath'
 import { NIGHT_SKY_DIR_Y, STARLIGHT_EXPOSED_TARGET } from '../../src/world/sky/starlightNight'
 import { openGroundMinimumShape } from '../../src/world/terrain/caves/skyAccessNodes'
@@ -422,13 +422,13 @@ describe('world arch far world', () => {
     const relief = Number(nightGroundRelief.value)
     openGroundMinimumShape.value.set(Number(nightGroundOwnColour.value), relief)
     const PAINTS: Record<string, RGB> = { needles: [0.012, 0.03, 0.014], turf: [0.06, 0.1, 0.03], leaves: [0.42, 0.58, 0.1], rock: [0.3, 0.3, 0.3] }
-    for (const recipe of DESTINATIONS) for (const height of [0.3, DIM_FROM, 0.1, 0.02, -0.03, -0.1, -0.5]) {
+    for (const recipe of DESTINATIONS) for (const height of [0.4, DUSK_FLOOR_FROM, 0.3, DIM_FROM, 0.1, 0.02, -0.03, -0.1, -0.5]) {
       const far = farRecipe({ recipe, seed: 7 }), look = Number(far.values['terrain.look'] ?? 0), kind = Number(far.values['terrain.kind'] ?? 0)
-      const { light, exposure } = farSky(far, { sun: [Math.sqrt(1 - height * height), height, 0] }).sky, amount = dimAmount(height)
+      const { light, exposure } = farSky(far, { sun: [Math.sqrt(1 - height * height), height, 0] }).sky, amount = dimAmount(height), air = Math.min(1, Math.max(0, farSkyParams(far).atmosphere ?? 1)), floored = Math.max(amount, duskGroundFloor(height, air))
       dusk.show(light); key.value.fromArray(light.key)
       // What the game sets for that world and that hour (Environment.ts, skyAccessNodes.ts).
       const strength = amount * Number(lightDimContrast.value) * moonlitDimShare(light.sunUp ? 0 : light.casts), reference = groundReference(look), target = openGroundTarget(Number(nightGroundMinimum.value), Number(caveMinimum.value))
-      const least = Math.max(amount * exposedForShown(target, greyGrade(worldGrade(kind, look)), shownTone()) / exposure, 1e-9), tint = ([0, 1, 2] as const).map(c => openMinimumTint(c, light.sunUp ? 0 : light.casts)) as RGB, floor = least * luminance(tint)
+      const least = Math.max(floored * exposedForShown(target, greyGrade(worldGrade(kind, look)), shownTone()) / exposure, 1e-9), tint = ([0, 1, 2] as const).map(c => openMinimumTint(c, light.sunUp ? 0 : light.casts)) as RGB, floor = least * luminance(tint)
       const above = luminance(light.fillSky) / Math.PI, below = luminance(light.fillGround) / Math.PI, star = light.sunUp ? 0 : luminance(light.keyLight) / Math.PI, level = above + star * NIGHT_SKY_DIR_Y
       // A low sun's hill shadow, and the moon's.
       const share = 0.4, moon = light.sunUp ? 1 : 1 - light.casts, shaded = above * share + star * moon * light.night[3] * NIGHT_SKY_DIR_Y
@@ -439,7 +439,7 @@ describe('world arch far world', () => {
         const open = nightLightOnFace(face[1], toKey, above, below, star), there = nightLightOnFace(face[1], toKey, above * share, below * share, star * moon)
         paint.value.fromArray(colour); lit.value.fromArray(colour).multiplyScalar(there); n.value.fromArray(face); sight.value.set(-toward[2], 0, toward[0])
         const near = (got: number, want: number, what: string) => expect(Math.abs(got / want - 1), `${what}, ${at}: ${got} for ${want}`).toBeLessThan(1e-6)
-        if (amount === 0) { for (const sum of [ground, solid, crown]) sumOf(sum).forEach((v, c) => near(v, colour[c] * there, 'by day')); continue }
+        if (floored === 0) { for (const sum of [ground, solid, crown]) sumOf(sum).forEach((v, c) => near(v, colour[c] * there, 'by day')); continue }
         const shown = pale * dimGain(pale, reference, strength * DIM_GROUND_PART)
         near(luminance(sumOf(ground) as RGB), floor * nightGroundShown(pale, shown * open / floor, open > 0 ? there / open : 1, relief, nightReliefOnFace(face[1], open, level)), 'ground')
         const own = pale * dimGain(pale, reference, strength)
@@ -590,7 +590,8 @@ describe('world arch far colours', () => {
     for (const recipe of DESTINATIONS) for (const hour of [0, 12]) {
       const world = farRecipe({ recipe, seed: 7 }), { sun, stars, light } = farSky(world, { hour, place: [120, -80] }).sky
       const airless = world.id === 'moon' || Number(world.values['world.atmosphere'] ?? 1) <= 0
-      if (hour === 0 || airless) expect(stars.gain, `${recipe} at ${hour}`).toBeGreaterThan(0)
+      // Over Fire's thin dark sky they are out by day as well.
+      if (hour === 0 || airless || recipe === 'volcanic') expect(stars.gain, `${recipe} at ${hour}`).toBeGreaterThan(0)
       else expect(stars.gain, `${recipe} at ${hour}`).toBe(0)
       // Turned as the game turns them at that hour: out of step with it, the sky would turn at the hand-back.
       planetStarFrame(hour, Number(world.values['sun.tilt'] ?? sunTilt.def.default), Number(world.values['sun.azimuth'] ?? sunAzimuth.def.default)).forEach((v, i) => expect(stars.frame[i]).toBeCloseTo(v, 5))

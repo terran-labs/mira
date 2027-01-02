@@ -3,50 +3,20 @@
  * Each inactive effect is an identity or zero, including in the reflection capture. */
 import { Fn, If, dot, exp, float, inverseSqrt, max, mix, smoothstep, sqrt, vec3, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
+import { BELT, INDIGO, OZONE, ROSE, SHADOW, TW, clamp01, smooth } from './twilightSky'
+
+export { twilightOpticsWeight, twilightSky } from './twilightSky'
 
 type N = any // TSL node
 type RGB = readonly [number, number, number]
 const rgb = (component: (i: 0 | 1 | 2) => number): RGB => [component(0), component(1), component(2)]
-const clamp01 = (x: number) => Math.max(0, Math.min(1, x))
-function smooth(a: number, b: number, x: number): number {
-  const t = clamp01((x - a) / (b - a))
-  return t * t * (3 - 2 * t)
-}
 const cosine = (a: RGB, b: RGB) => Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]))
 const kernel = (x: number) => Math.max(0, 1 - x * x) ** 2
 const kernelNode = (x: N): N => { const k = x.mul(x).oneMinus().max(0).toVar(); return k.mul(k) }
-const TW = [-0.26, -0.14, 0.025, 0.19] as const
 const ICE = [-0.025, 0.055, 0.29, 0.50] as const
 const windowWeight = (s: number, w: typeof TW | typeof ICE) => smooth(w[0], w[1], s) * (1 - smooth(w[2], w[3], s))
 const windowNode = (s: N, w: typeof TW | typeof ICE): N => smoothstep(w[0], w[1], s).mul(smoothstep(w[2], w[3], s).oneMinus())
-export const twilightOpticsWeight = (sunY: number) => windowWeight(sunY, TW)
 export const iceHaloWeight = (sunY: number) => windowWeight(sunY, ICE)
-
-// Broad linear RGB approximation to Chappuis absorption in the orange/yellow.
-// The finite thickness of the ozone layer bounds the grazing column at the horizon.
-const OZONE: RGB = [1.02, 0.84, 0.095]
-const SHADOW: RGB = [0.45, 0.50, 0.75]
-// Even where the underlying antisolar sky is almost black, the shadow contains
-// scattered blue skylight. Warm backscatter emerges gradually at its upper edge.
-const INDIGO: RGB = [0.009, 0.014, 0.040]
-const ROSE: RGB = [0.108, 0.045, 0.060]
-const BELT = [-0.063, 0.033, 0.32] as const
-export function twilightSky(base: RGB, ray: RGB, sun: RGB, strength: number): RGB {
-  const w = clamp01(strength) * twilightOpticsWeight(sun[1])
-  if (!w) return base
-  const horizon = smooth(-0.045, 0.018, ray[1])
-  const az = ray[0] * sun[0] + ray[2] * sun[2]
-  const sunward = smooth(0, 0.85, az) * (1 - smooth(0.03, 0.50, ray[1]))
-  const path = 0.14 / Math.sqrt(sun[1] ** 2 + 0.017) * (0.18 + 0.82 * smooth(0.01, 0.78, ray[1])) * (1 - 0.86 * sunward)
-  const anti = smooth(0.10, 0.88, -az)
-  const dep = Math.max(0, -sun[1])
-  const top = 0.016 + 1.42 * dep * anti
-  const dusk = w * horizon * anti * smooth(-0.015, 0.028, -sun[1])
-  const height = ray[1] - top
-  const shadow = dusk * (1 - smooth(-0.048, 0.095, height))
-  const rose = dusk * smooth(BELT[0], BELT[1], height) * (1 - smooth(BELT[1], BELT[2], height))
-  return rgb(i => base[i] * Math.exp(-OZONE[i] * w * horizon * path) * (1 - (1 - SHADOW[i]) * shadow) + INDIGO[i] * shadow + ROSE[i] * rose)
-}
 
 const twilightSkyFn = Fn(([baseCol, rayDir, sunDir, strVal, winVal, horizonY]: [N, N, N, N, N, N]) => {
   const result = vec3(baseCol).toVar()

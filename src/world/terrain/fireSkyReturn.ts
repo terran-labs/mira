@@ -12,3 +12,10 @@ export interface FireSky { sky: number; bounce: number; night: number; groundLig
 /** At low sun the shaded side sees mostly the opposite bank in the mirror direction. Unresolved facets still catch the open hemisphere. */
 export const fireSkyReturn = ({ sky, bounce, night, groundLight }: FireSky): number =>
   Math.min(.25, sky + bounce) * (1 - night) + groundLight * 1.58 * night
+
+/**
+ * One channel of what the sky map holds below Fire's horizon by day (`lightRig.ts` `mirroredGround`, #1813): the light its
+ * ground sends back of the sun and the sky on it, and `day` 0 the fill that the hemisphere light has there. `up`: the sun's height.
+ */
+export const mirroredGroundLight = (fill: number, albedo: number, sun: number, up: number, sky: number, day: number): number =>
+  fill + (albedo * (sun * up + sky) / Math.PI - fill) * day

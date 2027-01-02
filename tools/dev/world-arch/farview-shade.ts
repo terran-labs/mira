@@ -83,7 +83,7 @@ for (const text of worlds.length > 0 ? worlds : ['volcanic:982014:8']) {
   }
 
   // Level ground's light: the sun's, the sky's fill and the sky's map, as the picture adds them up.
-  const { light } = sky, round = farRound(sky.dome, light.fillGround).at, map = [0, 1, 2].map(c => Math.max(0, [1, 0, 1, 0, 2, 0, 0, 0, 0].reduce((sum, v, k) => sum + v * round[k * 3 + c], 0)) * SKY_MAP)
+  const { light } = sky, round = farRound(sky.dome, light.mirror.ground, sky.limb, light.mirror.replace, light.mirror.strength).at, map = [0, 1, 2].map(c => Math.max(0, [1, 0, 1, 0, 2, 0, 0, 0, 0].reduce((sum, v, k) => sum + v * round[k * 3 + c], 0)) * SKY_MAP)
   const direct = light.keyLight.map(v => v * light.key[1] / Math.PI), fill = light.fillSky.map(v => v / Math.PI)
   const sums = { picture: [0, 0, 0], shaded: [0, 0, 0], both: [0, 0, 0] }
   let counted = 0

@@ -85,14 +85,14 @@ function fireShaftLook(storm: number): ShaftLook {
   return fireLook
 }
 
-/** The look in force. A value off the list reads as the nearest one on it. */
-export function shaftLook(value?: number): ShaftLook {
+/** The look in force. A value off the list reads as the nearest one on it. `world`: another world than the one round the player (arch/farLight.ts, #993). */
+export function shaftLook(value?: number, world?: { look: number; seed: number; regime: number; storminess: number }): ShaftLook {
   if (value === undefined) {
     value = postVolumetricFogLook.value
     if (value === postVolumetricFogLook.def.default) {
-      const lookIdx = Math.round(Number(params.get('terrain.look')?.value ?? 2))
-      const regime = volcanicSky(lookIdx)
-      if (lookIdx === 0 && regime >= 3) return fireShaftLook(fireAshAir(storminess.value))
+      const lookIdx = Math.round(world ? world.look : Number(params.get('terrain.look')?.value ?? 2))
+      const regime = world ? volcanicSky(lookIdx, world.seed, world.regime) : volcanicSky(lookIdx)
+      if (lookIdx === 0 && regime >= 3) return fireShaftLook(fireAshAir(world ? world.storminess : storminess.value))
       if (regime === 4) value = 3
     }
   }
