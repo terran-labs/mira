@@ -53,5 +53,5 @@ for (const [id, seed, index, points] of sweeps) {
       expect(support.y, `vehicle at ${x}, ${z}`).toBeLessThan(y)
       expect(support.kind).toBe('cave')
     }
-  }, 30_000)
+  })
 }

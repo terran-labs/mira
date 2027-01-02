@@ -18,7 +18,7 @@ import { curveOffset, updateCurve } from '../../src/world/curve'
 import { Floes } from '../../src/world/terrain/floes/Floes'
 import { buildFloeGeometry, CAP_RADII, FLOE_LODS, floeSolid } from '../../src/world/terrain/floes/geometry'
 import { FLOE_FREEBOARD, type FloePlan } from '../../src/world/terrain/floes/plan'
-import { FLOE_SHAPES, floeOutline } from '../../src/world/terrain/floes/shape'
+import { FLOE_DRIFT_SHAPES, FLOE_SHAPES, TONGUE, TONGUE_RADIUS, TONGUE_SHAPE, floeOutline } from '../../src/world/terrain/floes/shape'
 
 /** The side of the world, metres. */
 const WORLD = 2048
@@ -48,10 +48,11 @@ function iceUnder(corners: THREE.Vector3[], drawnTriangles: ArrayLike<number>, x
   return top
 }
 
-/** A still sea with a slab of this size in the middle and one of the smallest, of the same outline, beside it: the two share a draw. */
+/** A still sea with a slab of this size in the middle and one of the smallest, of the same outline, beside it: the two share a draw. Tongues come in one size. */
 function sea(radius: number, shape: number): FloePlan {
+  const other = shape === TONGUE_SHAPE ? radius : SMALLEST
   const none = () => new Float32Array(2)
-  return { count: 2, size: WORLD, sea: 0, homeX: Float64Array.of(0, radius + SMALLEST + 4), homeZ: new Float64Array(2), radius: Float32Array.of(radius, SMALLEST), shape: Uint8Array.of(shape, shape),
+  return { count: 2, size: WORLD, sea: 0, homeX: Float64Array.of(0, radius + other + 4), homeZ: new Float64Array(2), radius: Float32Array.of(radius, other), shape: Uint8Array.of(shape, shape),
     amp: none(), rate: none(), phaseA: none(), phaseB: none(), yaw: none(), swing: none(), swingRate: none(), swingPhase: none() }
 }
 
@@ -66,7 +67,7 @@ describe('the drawn top of an ice slab', () => {
     const camera = new THREE.Vector3(build ? -radius - 2 : 0, 2, 0)
     if (!build) params.set(seaFloeNear.def.id, 120)
     updateCurve(camera, WORLD)
-    for (let shape = 0; shape < FLOE_SHAPES; shape++) {
+    for (let shape = 0; shape < FLOE_DRIFT_SHAPES; shape++) {
       const plan = sea(radius, shape)
       const floes = new Floes(new THREE.Scene(), { plan: () => plan, revision: () => 1, roomTime: () => 0, riders: () => [], view: out => out.copy(camera),
         tuning: () => ({ tipGiant: seaFloeTipAtRim.value, tipSmall: seaFloeTipSmall.value, refMass: seaFloeRefMass.value, period: seaFloePeriod.value, damping: seaFloeDamping.value, giantRadius: seaFloeGiant.value / 2, gravity: 9.81, massShare: seaFloeMassShare.value }) }, null)
@@ -93,6 +94,37 @@ describe('the drawn top of an ice slab', () => {
     }
     expect(looked).toBeGreaterThan(0)
     expect(Math.abs(worst.off), `${(worst.off * 100).toFixed(1)} cm of air under the tyre (negative: sunk in) at ${worst.at}`).toBeLessThan(LIMIT)
+  })
+})
+
+describe('the drawn top of a tongue', () => {
+  afterEach(() => { params.set(seaFloeNear.def.id, seaFloeNear.def.default); params.set(seaFloeMid.def.id, seaFloeMid.def.default) })
+
+  it.each([0, 1])('build %s: a tyre on its way over stands on the ice it is drawn on, and no crack under it is wider than a hand', build => {
+    // The bug: the cracks are open to the eye and closed to a wheel. A wide one, or a plate set too high or low, shows the wheel rolling on air or through ice.
+    const HAND = 0.15, STEP = 0.03, UNEVEN = 0.03
+    params.set(seaFloeNear.def.id, build ? 0 : 120); params.set(seaFloeMid.def.id, 400)
+    const camera = new THREE.Vector3(0, 2, 0), plan = sea(TONGUE_RADIUS, TONGUE_SHAPE)
+    updateCurve(camera, WORLD)
+    const floes = new Floes(new THREE.Scene(), { plan: () => plan, revision: () => 1, roomTime: () => 0, riders: () => [], view: out => out.copy(camera),
+      tuning: () => ({ tipGiant: seaFloeTipAtRim.value, tipSmall: seaFloeTipSmall.value, refMass: seaFloeRefMass.value, period: seaFloePeriod.value, damping: seaFloeDamping.value, giantRadius: seaFloeGiant.value / 2, gravity: 9.81, massShare: seaFloeMassShare.value }) }, null)
+    floes.update()
+    const mesh = floes.meshes[build * FLOE_SHAPES + TONGUE_SHAPE], { position } = mesh.geometry.attributes, { start, count } = mesh.geometry.drawRange
+    const triangles = Array.from(mesh.geometry.index!.array).slice(start, start + count), at = new THREE.Matrix4()
+    mesh.getMatrixAt(0, at)
+    const corners = Array.from({ length: position.count }, (_, v) => drawn(new THREE.Vector3().fromBufferAttribute(position, v).applyMatrix4(at)))
+    let cracks = 0, widest = 0
+    for (let z = -3; z <= 3; z++) {
+      let open = 0
+      for (let x = TONGUE.hinge + STEP; x < TONGUE.joint; x += STEP) {
+        const tyre = drawn(new THREE.Vector3(x / TONGUE_RADIUS, 0, z / TONGUE_RADIUS).applyMatrix4(at))
+        if (Math.abs(tyre.y - iceUnder(corners, triangles, tyre.x, tyre.z)) <= UNEVEN) open = 0
+        else { if (!open) cracks++; open += STEP; widest = Math.max(widest, open) }
+      }
+    }
+    floes.dispose()
+    expect(cracks, 'the cracks are there to be seen').toBeGreaterThan(8)
+    expect(widest, 'metres of nothing drawn under a tyre').toBeLessThanOrEqual(HAND + STEP)
   })
 })
 

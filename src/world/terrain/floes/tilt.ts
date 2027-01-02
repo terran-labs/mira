@@ -15,8 +15,8 @@
  * State is six numbers per floe, in a flat array a simulator can send and a follower can adopt:
  * heave (m, up), slope x, slope z (rise per metre toward +x and +z), and their three rates.
  */
-import { FLOE_FREEBOARD, type FloePlan, type FloePose } from './plan'
-import { floeArea, floeInside } from './shape'
+import { FLOE_FREEBOARD, HELD, TONGUE_HINGE, type FloeMooring, type FloePlan, type FloePose } from './plan'
+import { TONGUE, floeArea, floeInside } from './shape'
 
 export const FLOE_STATE = 6
 /** Past this slope (about 12 degrees) the low rim is awash and the slab stiffens. */
@@ -34,6 +34,8 @@ export interface FloeTuning {
   /** Lean at the rim under the reference mass, degrees: a giant's, and the smallest floe's. */
   tipGiant: number
   tipSmall: number
+  /** The same for a moored slab. Absent: as one adrift. */
+  tipMoored?: number
   refMass: number
   /** Seconds a giant takes to rock once. */
   period: number
@@ -57,6 +59,8 @@ export function floeLoadMass(mass: number, t: FloeTuning): number {
   return mass > 0 ? ref * Math.pow(mass / ref, share) : 0
 }
 
+/** A moored slab is so much slower to rock than one adrift of its size. */
+const MOORED_SLOW = 1.6
 /** Each floe's spring, worked out once from the tuning: tilt and heave stiffness, inertia and damping. */
 export interface FloeSprings {
   kTilt: Float64Array
@@ -65,18 +69,28 @@ export interface FloeSprings {
   kHeave: Float64Array
   mHeave: Float64Array
   cHeave: Float64Array
+  /**
+   * For a moored slab the way out to sea, a unit vector. 0, 0 for one adrift, which leans alike in every direction.
+   * A moored one is held along its shore side and leans along that way alone. Its tongue lies level from side to side, so
+   * any lean across is a sheer step where the two join, and no step there is small enough: the Jet's gear is a hard box.
+   * With a Buggy and an Omega at one side rim 3 cm of it, 3 m off the middle, threw the Jet 80 cm up at full speed.
+   */
+  wayX: Float64Array
+  wayZ: Float64Array
 }
 
 export function floeSprings(plan: FloePlan, t: FloeTuning): FloeSprings {
   const n = plan.count
-  const s: FloeSprings = { kTilt: new Float64Array(n), jTilt: new Float64Array(n), cTilt: new Float64Array(n), kHeave: new Float64Array(n), mHeave: new Float64Array(n), cHeave: new Float64Array(n) }
+  const s: FloeSprings = { kTilt: new Float64Array(n), jTilt: new Float64Array(n), cTilt: new Float64Array(n), kHeave: new Float64Array(n), mHeave: new Float64Array(n), cHeave: new Float64Array(n), wayX: new Float64Array(n), wayZ: new Float64Array(n) }
+  for (const m of plan.moorings ?? []) { s.wayX[m.slab] = m.x; s.wayZ[m.slab] = m.z }
   const g = t.gravity > 0 ? t.gravity : 9.81
   const big = Math.max(1, t.giantRadius), small = big * 0.2
   const zeta = Math.max(0.05, t.damping)
   for (let i = 0; i < n; i++) {
     const r = plan.radius[i]
     const u = Math.min(1, Math.max(0, (r - small) / (big - small)))
-    const tip = (t.tipSmall + (t.tipGiant - t.tipSmall) * u) * RAD
+    const moored = plan.held?.[i] === HELD.moored
+    const tip = (moored && t.tipMoored !== undefined ? t.tipMoored : t.tipSmall + (t.tipGiant - t.tipSmall) * u) * RAD
     // The reference weight on the rim holds the slab at `tip`: K * tan(tip) = m g r. No lean asked for: rigid.
     const slope = Math.tan(Math.min(tip, 1.2))
     // The stiffening is counted in, so the stated lean is the lean a player gets.
@@ -85,7 +99,7 @@ export function floeSprings(plan: FloePlan, t: FloeTuning): FloeSprings {
     // axis and a little less on a short one.
     const rim = r * Math.sqrt(floeArea(plan.shape[i]) / Math.PI)
     const k = slope > 1e-4 ? t.refMass * g * rim / (slope * (1 + slope * slope / (HARD_SLOPE * HARD_SLOPE))) : Infinity
-    const w = 2 * Math.PI / Math.max(1.2, t.period * Math.sqrt(r / big))
+    const w = 2 * Math.PI / Math.max(1.2, t.period * Math.sqrt(r / big) * (moored ? MOORED_SLOW : 1))
     s.kTilt[i] = k; s.jTilt[i] = k / (w * w); s.cTilt[i] = 2 * zeta * k / w
     // Heave: the reference weight settles a giant about 4 cm and a small floe more, and it bobs faster than it rocks.
     const sink = Math.min(0.2, 0.04 * big / r)
@@ -113,9 +127,11 @@ export const FLOE_RIM = 0.9
  * holds near the surface while the far side lifts out: without this an 80 m slab leaning 8 degrees
  * would push its low rim five metres under, and a vehicle parked there would be sunk where it
  * stood instead of sliding off (seen in the first browser run, 24 December 2026). Smooth through
- * level, and a pure function of the slopes, so it adds nothing to what the room carries.
+ * level, and a pure function of the slopes, so it adds nothing to what the room carries. A tongue
+ * does not float: it is held at both ends (tongueRide).
  */
 export function floeLift(plan: FloePlan, state: ArrayLike<number>, i: number): number {
+  if (plan.held?.[i] === HELD.tongue) return 0
   const k = i * FLOE_STATE
   const dip = Math.hypot(state[k + 1], state[k + 2]) * plan.radius[i] * FLOE_RIM
   return Math.sqrt(dip * dip + FLOE_FREEBOARD * FLOE_FREEBOARD) - FLOE_FREEBOARD
@@ -125,14 +141,38 @@ export function floeLift(plan: FloePlan, state: ArrayLike<number>, i: number): n
  * How floe `i` lies, written into `out` (the same layout as `state`): its lean under load plus
  * the slope the swell gives it now (plan.ts floeSwellAt). Everything that shows a floe or stands on one reads this; the
  * springs and the network keep to `state`, so the swell is never integrated or sent. The swell
- * fades as the load leans a slab toward its limit, so the two together never pass MAX_SLOPE.
+ * fades as the load leans a slab toward its limit, so the two together never pass MAX_SLOPE. A moored slab takes
+ * none of it across its way out, which its springs tell.
  */
-export function floeRide(state: ArrayLike<number>, i: number, swell: { x: number; z: number }, out: Float64Array): Float64Array {
+export function floeRide(state: ArrayLike<number>, i: number, swell: { x: number; z: number }, out: Float64Array, springs?: FloeSprings): Float64Array {
   const k = i * FLOE_STATE
   for (let n = 0; n < FLOE_STATE; n++) out[k + n] = state[k + n]
   const room = 1 - Math.min(1, Math.hypot(state[k + 1], state[k + 2]) / MAX_SLOPE)
-  out[k + 1] += swell.x * room; out[k + 2] += swell.z * room
+  const ux = springs ? springs.wayX[i] : 0, uz = springs ? springs.wayZ[i] : 0, held = swell.z * ux - swell.x * uz
+  out[k + 1] += (swell.x + held * uz) * room; out[k + 2] += (swell.z - held * ux) * room
   return out
+}
+
+/**
+ * How a tongue lies, written into `ride` from how its slab does there: level across, from the firm ice where it turns
+ * up or down to the slab's rim. It is the slab's lean seen from the shore, so it needs no spring and no word in the
+ * room, and its two ends are flush with what they meet on every screen.
+ */
+export function tongueRide(plan: FloePlan, ride: Float64Array, m: FloeMooring): void {
+  const s = m.slab * FLOE_STATE, k = m.tongue * FLOE_STATE
+  const joint = FLOE_FREEBOARD + ride[s] + floeLift(plan, ride, m.slab) + ride[s + 1] * m.jointX + ride[s + 2] * m.jointZ
+  const slope = (joint - TONGUE_HINGE) / (TONGUE.joint - TONGUE.hinge)
+  ride[k] = TONGUE_HINGE - slope * TONGUE.hinge - FLOE_FREEBOARD
+  ride[k + 1] = slope * m.x; ride[k + 2] = slope * m.z
+  ride[k + 3] = ride[k + 4] = ride[k + 5] = 0
+}
+
+/** Pass what presses on a tongue on to its slab: the firm ice bears the share nearer the shore, the slab's rim the rest. */
+export function passToSlab(m: FloeMooring, tongue: FloeLoad, slab: FloeLoad): void {
+  const share = (force: number, x: number, z: number): number => Math.max(0, (x * m.x + z * m.z - force * TONGUE.hinge) / (TONGUE.joint - TONGUE.hinge))
+  const force = share(tongue.force, tongue.momentX, tongue.momentZ), impulse = share(tongue.impulse, tongue.impulseX, tongue.impulseZ)
+  slab.force += force; slab.momentX += force * m.jointX; slab.momentZ += force * m.jointZ
+  slab.impulse += impulse; slab.impulseX += impulse * m.jointX; slab.impulseZ += impulse * m.jointZ
 }
 
 /** The height of the middle of floe `i`'s top, metres: its freeboard, its heave and its lift. */
@@ -193,10 +233,14 @@ export function stepFloe(state: Float64Array, springs: FloeSprings, i: number, d
   const K = springs.kTilt[i], J = springs.jTilt[i], C = springs.cTilt[i]
   const Kh = springs.kHeave[i], M = springs.mHeave[i], Ch = springs.cHeave[i]
   let y = state[k], gx = state[k + 1], gz = state[k + 2], vy = state[k + 3], vx = state[k + 4], vz = state[k + 5]
-  const F = load ? load.force : 0, mx = load ? load.momentX : 0, mz = load ? load.momentZ : 0
+  // A moored slab: what would lean it across its way out is held.
+  const ux = springs.wayX[i], uz = springs.wayZ[i]
+  const F = load ? load.force : 0, held = load ? load.momentZ * ux - load.momentX * uz : 0
+  const mx = load ? load.momentX + held * uz : 0, mz = load ? load.momentZ - held * ux : 0
   if (load && load.impulse > 0) {
     vy -= load.impulse / M
-    if (Number.isFinite(K)) { vx -= load.impulseX / J; vz -= load.impulseZ / J }
+    const jolt = load.impulseZ * ux - load.impulseX * uz
+    if (Number.isFinite(K)) { vx -= (load.impulseX + jolt * uz) / J; vz -= (load.impulseZ - jolt * ux) / J }
   }
   const steps = Math.min(64, Math.max(1, Math.ceil(dt / MAX_STEP))), h = dt / steps
   for (let n = 0; n < steps; n++) {

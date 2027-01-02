@@ -1,5 +1,5 @@
 /**
- * Space inside the Zorb is the ball's, on every vehicle (issue 527): each press pulses and hops, and the
+ * Space inside the Zorb is the ball's on every vehicle that has one (issue 527). Each press pulses and hops, and the
  * player stays in the ball. To change the vehicle's own Space mode (wings, flight, sub, roof) they turn the
  * Zorb off first. Bugs caught: Space leaving the ball (the old 30 November rule), or reaching the vehicle.
  */
@@ -8,6 +8,7 @@ import * as THREE from 'three/webgpu'
 import { Input } from '../../src/core/Input'
 import { initPhysics } from '../../src/core/physics'
 import { createVehicle, VEHICLE_KINDS } from '../../src/vehicles'
+import { Rey } from '../../src/vehicles/rey/Rey'
 import { harness } from '../vehicles2/harness'
 import { vehicleHelp } from '../../src/ui/VehicleHelp'
 
@@ -36,7 +37,28 @@ describe('Space in the Zorb', () => {
     expect(i.state.special).toBe(false)
   })
 
-  it.each(VEHICLE_KINDS.map(k => k.kind))('%s hops and pulses on Space in the ball, keeps its own Space mode stowed, and gets it back after', kind => {
+  it('uses the Zorb control to mount and stow Rey’s board without entering the ball', () => {
+    const h = harness()
+    const i = input()
+    i.jumpOnSpace = true
+    Object.assign(h.game, { input: i, time: 0 })
+    const rey = new Rey(h.game, h.terrain, new THREE.Vector3(0, 2, 0))
+    try {
+      h.step(rey, 120)
+      for (const mounted of [true, false]) {
+        i.toggleZorb()
+        h.step(rey, 3)
+        expect(rey.isHoverboarding).toBe(mounted)
+        expect(i.state.zorb).toBe(false)
+        expect(rey.zorbed).toBe(false)
+      }
+    } finally {
+      rey.dispose()
+      h.world.free()
+    }
+  })
+
+  it.each(VEHICLE_KINDS.map(k => k.kind).filter(kind => kind !== 'rey'))('%s hops and pulses on Space in the ball, keeps its own Space mode stowed, and gets it back after', kind => {
     const h = harness()
     const i = input()
     const game = h.game as unknown as { input: Input; time: number }

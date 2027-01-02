@@ -46,10 +46,10 @@ describe('#1680 single vaulted Tidal Cathedral Gecko Rave on Mire', () => {
       const finds = placeFinds({ size: data.size, heightAt: (x, z) => sampler.heightAt(x, z), geckoRaves: sites })
       const raves = finds.filter(f => f.name === 'Gecko Rave')
       expect(raves).toHaveLength(1)
-      expect(raves[0]).toMatchObject({ name: 'Gecko Rave', kind: 'Tidal Cathedral', x: cathedral.x, y: cathedral.y, z: cathedral.z })
+      expect(raves[0]).toMatchObject({ group: 'gathering', name: 'Gecko Rave', kind: 'Tidal Cathedral', x: cathedral.x, y: cathedral.y, z: cathedral.z })
 
       const fromSpawn = { x: 0, z: 0 }
-      for (const query of ['Gecko Rave', 'Tidal Cathedral', 'rave', 'geckos', 'music', 'dj']) {
+      for (const query of ['Gecko Rave', 'Tidal Cathedral', 'gecko', 'rave', 'geckos', 'music', 'dj']) {
         const hit = searchFinds(finds, query, fromSpawn, data.size)
         expect(hit[0], `query "${query}" on seed ${seed}`).toMatchObject({
           name: 'Gecko Rave',

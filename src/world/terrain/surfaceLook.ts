@@ -1,5 +1,5 @@
 /**
- * Two looks the land's materials share, each a preview with no texture behind it.
+ * Two looks the land's materials share. The local runup reads the existing breaker tile.
  *
  * Wet shores (issue 429, terrain.wetShores). A beach ran dry and chalky straight into the
  * waterline. Sand and rock just above the water are wet: darker and richer (water fills the
@@ -19,6 +19,9 @@
  */
 import * as THREE from 'three/webgpu'
 import { BRDF_GGX, Fn, If, diffuseColor, dot, float, mix, normalView, positionViewDirection, renderGroup, roughness, smoothstep, specularColorBlended, specularF90, uniform, vec3 } from 'three/tsl'
+import { varying, textureLoad, ivec2, abs, max, positionWorld } from 'three/tsl'
+import { resolvedQualityProfile } from '../../core/quality'
+import { shorelineMap, shoreWindow } from '../water/shorelineFoam'
 import { terrainSubsurfaceLook, terrainWetShores } from '../../../shared/previewParams'
 import { addPoolHeadlightDiffuse } from '../../vehicles/effects/poolLight'
 
@@ -28,6 +31,25 @@ const clamp01 = (x: number) => (Number.isFinite(x) ? Math.min(1, Math.max(0, x))
 const ease = (lo: number, hi: number, x: number) => { const t = clamp01((x - lo) / (hi - lo)); return t * t * (3 - 2 * t) }
 
 // Wet shores -------------------------------------------------------------------------------------
+
+/** Interpolate a single wetness value from the near terrain grid. The
+ * fragment stage needs neither a sampler nor a texture binding. */
+export function swashWetness() {
+  return Fn((_: unknown[], builder: N) => {
+    if (resolvedQualityProfile() !== 'desktop' || typeof builder?.enableDirective !== 'function' || builder.renderer?.backend?.isWebGPUBackend === false) return float(0)
+    return varying(Fn(() => {
+      const wet = float(0).toVar()
+      const delta = positionWorld.xz.sub(shoreWindow.xy).toVar()
+      const edge = max(abs(delta.x), abs(delta.y)).toVar()
+      If(shoreWindow.w.greaterThan(.5).and(edge.lessThan(32)), () => {
+        const cell = ivec2(delta.add(32).mul(4))
+        const data = textureLoad(shorelineMap(), cell).rg.toVar()
+        wet.assign(data.x.mul(smoothstep(.47, .5, data.y).oneMinus()).mul(smoothstep(22, 31, edge).oneMinus()))
+      })
+      return wet
+    })())
+  })()
+}
 
 /** The highest the wet band reaches above the sea, metres, and the least, where the ground's noise is lowest. */
 export const WET_REACH = 1.65, WET_REACH_LEAST = 0.55

@@ -21,8 +21,9 @@ import { wrapDelta } from '../../shared/wrap'
 import '../../src/world/terrain/settings'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
-import { generateTerrain, SEA_LEVEL } from '../../src/world/terrain/generate'
-import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { SEA_LEVEL } from '../../src/world/terrain/generate'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { sharedTerrain } from './sharedTerrain'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { centreline, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { isCoastalGrotto, isSubmergedCavern } from '../../src/world/terrain/caves/seaCaveLayout'
@@ -52,8 +53,7 @@ describe('cavern mouth approach stays free of cliff drops and blocking walls out
     applyPlanet('desert', 1, { nameSeed: 0 })
     snapSeaLevel()
     params.set(terrainCaves.def.id, 1)
-    const data = generateTerrain(1, currentTerrainSettings())
-    sealSeam(data)
+    const data = sharedTerrain(1, currentTerrainSettings(), { sealed: true })
     const ground = new HeightSampler(data)
     const spawn = data.layout.spawns[0]
     const dry = (data.caverns ?? []).filter(c => !isSubmergedCavern(c) && !isCoastalGrotto(c))
@@ -113,8 +113,7 @@ describe('cavern mouth approach stays free of cliff drops and blocking walls out
     applyPlanet(planet, seed, { nameSeed: 0 })
     snapSeaLevel()
     params.set(terrainCaves.def.id, 1)
-    const data = generateTerrain(seed, currentTerrainSettings())
-    sealSeam(data)
+    const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
     const ground = new HeightSampler(data)
 
     for (let i = 0; i < (data.caverns ?? []).length; i++) {
