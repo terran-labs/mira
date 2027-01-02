@@ -191,6 +191,7 @@ import { Volcanics } from './volcanics'
 import { activeVehicles, type Vehicle } from '../../vehicles/Vehicle'
 import { groundColour } from '../../vehicles/effects/groundTone'
 import { caveBounce, caveMouthSky } from './caves/caveBounce'
+import { thrownIn } from './caves/mouthGround'
 import { type Enclosure, buildEnclosureGridSteps, enclosureFrame, worldEnclosures } from './caves/skyAccess'
 import { type AccessGrid } from './caves/skyAccessParams'
 import { beginSkyAccess, fillSkyAccess, followSkyAccess, nearestUnbuilt, setSkyAccessGrids } from './caves/skyAccessNodes'
@@ -1375,8 +1376,8 @@ export class ProceduralTerrain implements Terrain {
             if (this.sunLight && this.sunDirScratch.y > 0) onGround.copy(this.sunLight.color).multiplyScalar(this.sunLight.intensity * this.sunDirScratch.y)
             else onGround.setRGB(0, 0, 0)
             if (caveBounce.value > 0) {
-              const g = groundColour(this.data.settings.look, 'dust')
-              this.caveRock.outsideGround.value.set(g[0], g[1], g[2])
+              const look = this.data.settings.look
+              thrownIn(look, groundColour(look, 'dust'), this.caveRock.outsideGround.value)
               this.caverns?.setSun(this.sunDirScratch)
             }
           }

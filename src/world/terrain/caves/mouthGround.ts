@@ -24,6 +24,9 @@ const EARTH: Readonly<Record<number, readonly [number, number, number]>> = {
 export const greenLook = (look: number): boolean => Math.round(look) in EARTH
 export const mouthEarthOf = (look: number): readonly [number, number, number] => EARTH[Math.round(look)] ?? [0, 0, 0]
 
+/** What a mouth's own stone and earth throw back, at a light of 1. */
+export const STONY_LIGHT = [1.1, 0.98, 0.87] as const
+
 export const MOUTH_GROUND = {
   /** The floor's slope, as the normal's y: earth lies on it from `steep` up, and covers it from `level` up. */
   steep: 0.6, level: 0.88,
@@ -33,9 +36,21 @@ export const MOUTH_GROUND = {
   foot: 0.58, climb: 0.7, grit: 2.6, ripple: 0.5,
   /** Earth on the rock above that: how far up it goes, metres, and how much of the rock it covers at the foot. */
   dust: 1.05, dusty: 0.8,
-  /** The rock of the edge: moss thins out over these metres under the hill, and the cave's own fresh stone comes in over those. */
-  moss: [0.2, 2.6], fresh: [1.6, 4.2],
+  /** The rock of the edge, by metres under the hill: moss comes in over the first two and thins out over the next, and the cave's own
+   * fresh stone comes in over the last. The lip first shows some 0.3 m under its hill, and moss there already drew that step. */
+  moss: [0.4, 1.5, 1, 3.2], fresh: [1.6, 4.2],
+  /** How much of the daylight thrown into a cave comes off the earth and stone of its mouth, and how much off the open land. */
+  thrown: 0.7,
 } as const
+
+/**
+ * The colour of the ground in front of a cave, `ground`, as its daylight carries it in (`light.caveBounce`). Only the colour counts
+ * there, not how bright it is. On the green worlds stone and earth lie in the mouth: off turf alone, rock and floor inside were acid green.
+ */
+export function thrownIn(look: number, ground: readonly [number, number, number], to: { set(r: number, g: number, b: number): unknown }): void {
+  const s = greenLook(look) ? MOUTH_GROUND.thrown : 0, most = Math.max(ground[0], ground[1], ground[2], 1e-3), stone = STONY_LIGHT
+  to.set(ground[0] * (1 - s) + most * stone[0] / stone[0] * s, ground[1] * (1 - s) + most * stone[1] / stone[0] * s, ground[2] * (1 - s) + most * stone[2] / stone[0] * s)
+}
 
 /** How far a mouth's rock has turned from its hill's weathered rock into fresh stone, `under` metres below the uncut hill. */
 export const mouthFresh = (under: N, mid: N, fine: N): N =>
@@ -45,8 +60,8 @@ export const mouthFresh = (under: N, mid: N, fine: N): N =>
  * It starts from nothing where the rock leaves the hill, and only darkens the rock: a colour of its own drew that edge. Nothing at all
  * lies `under` other land. */
 export const mouthMoss = (rock: N, under: N, up: N, mid: N, fine: N): N => {
-  const share = float(1).sub(smoothstep(MOUTH_GROUND.moss[0], MOUTH_GROUND.moss[1], float(under).add(float(mid).mul(1.3)).add(float(fine).mul(0.8))))
-    .mul(float(1).sub(smoothstep(MOUTH_GROUND.steep, MOUTH_GROUND.level, up))).mul(smoothstep(0, 0.9, float(under).mul(float(fine).mul(0.5).add(1))))
+  const share = float(1).sub(smoothstep(MOUTH_GROUND.moss[2], MOUTH_GROUND.moss[3], float(under).add(float(mid).mul(1.3)).add(float(fine).mul(0.8))))
+    .mul(float(1).sub(smoothstep(MOUTH_GROUND.steep, MOUTH_GROUND.level, up))).mul(smoothstep(MOUTH_GROUND.moss[0], MOUTH_GROUND.moss[1], float(under).add(float(fine).mul(0.2))))
   return mix(vec3(rock), vec3(rock).mul(vec3(0.5, 0.62, 0.3)), share.mul(0.85))
 }
 

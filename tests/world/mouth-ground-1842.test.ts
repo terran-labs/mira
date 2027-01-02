@@ -8,7 +8,7 @@ import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { presetFor, qualityLevel, qualityProfile, type QualityLevel } from '../../src/core/quality'
 import { type CavernPlacement, centreline } from '../../src/world/terrain/caves/cavernShape'
-import { greenLook } from '../../src/world/terrain/caves/mouthGround'
+import { greenLook, thrownIn } from '../../src/world/terrain/caves/mouthGround'
 import { caveRockGeometry, createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { mouthMark, setMark, wayAt } from '../../src/world/terrain/caves/mouthMarks'
 import { groundLightFor, setHillSkyShare } from '../../src/world/terrain/caves/skyAccessNodes'
@@ -23,6 +23,16 @@ const before = new Map([...Object.keys(presetFor(4)), qualityProfile.def.id, qua
 const as = (profile: number, level: QualityLevel) => {
   params.set(qualityProfile.def.id, profile); params.set(qualityLevel.def.id, level)
   for (const [id, v] of Object.entries(presetFor(level))) params.set(id, v)
+}
+
+const derivativesInBranches = (fragment: string): string[] => {
+  const found: string[] = []
+  let depth = 0
+  for (const line of fragment.slice(fragment.indexOf('fn main(')).split('\n')) {
+    if (depth > 1 && /\b(dpdx|dpdy|fwidth)\w*\(/.test(line)) found.push(line.trim())
+    depth += (line.match(/\{/g) ?? []).length - (line.match(/\}/g) ?? []).length
+  }
+  return found
 }
 
 it('lays the same earth on both sides of the seam, on the green worlds alone', () => {
@@ -44,6 +54,8 @@ it('lays the same earth on both sides of the seam, on the green worlds alone', (
           for (const [name, geometry, material, lays] of [['hill', hill, ground.material, greenLook(look)], ['stone', stone, rock.material, greenLook(look)], ['arch', stone, arch.material, false]] as const) {
             const { vertex, fragment } = buildStages(new THREE.Mesh(geometry, material), THREE.WGSLNodeBuilder)
             expect(shaderScopeErrors(vertex, fragment, 'wgsl'), `${tag} ${name}`).toEqual([])
+            // WebGPU refuses a shader that takes a derivative in a branch, and `select` is one. Mars and Glacial do, where a uniform decides.
+            if (name === 'hill' && planet.id !== 'ares' && planet.id !== 'ice') expect(derivativesInBranches(fragment), `${tag} ${name}`).toEqual([])
             const earth = /\bmouthEarth\b/.test(fragment)
             expect(earth, `earth on the ${name} of ${tag}`).toBe(lays)
             if (earth) green++
@@ -57,6 +69,16 @@ it('lays the same earth on both sides of the seam, on the green worlds alone', (
     for (const [id, v] of before) if (v !== undefined) params.set(id, v)
   }
 }, 240_000)
+
+it('throws the light of earth and stone into the caves of the green worlds, and of the open land into all others', () => {
+  const to = new THREE.Vector3(), turf = [0.225, 0.44, 0.082] as const
+  for (const planet of PLANETS) {
+    const { look } = settingsForRecipe(planet)
+    thrownIn(look, turf, to)
+    if (!greenLook(look)) expect(to.toArray(), planet.id).toEqual([...turf])
+    else expect(Math.max(to.x, to.y, to.z) / Math.min(to.x, to.y, to.z), planet.id).toBeLessThan(2)
+  }
+})
 
 it('reads a mark back out of a normal of any direction', () => {
   for (let i = 0; i < 4000; i++) {

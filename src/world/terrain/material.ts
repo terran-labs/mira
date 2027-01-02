@@ -2623,7 +2623,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })().toVar()
       const share: GroundNode = bed.y.mul(bed.z)
       return {
-        bed, seen: bed.y, share, mark: vec4(core.z, 0, core.y, 0).toVar(), ledge: core.w.mul(share).toVar(),
+        bed, seen: bed.y, share, mark: vec4(core.z, 0, core.y, 0).toVar(), ledge: core.w.mul(share).toVar(), ledgeShare: share,
         state: null, joint: null, footX: bed.x,
       }
     }
@@ -2753,6 +2753,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     })().toVar() : bed.y
     /** How much of the pixel is geology: rock, and the beds resolved. */
     const share: GroundNode = seen.mul(bed.z)
+    /** How much of a ledge's height the rock shows here. */
+    const ledgeShare: GroundNode = !state && withTier2 ? bed.z : bed.y.mul(bed.z)
     /** Height of the ledge above the face in metres. */
     const ledge: GroundNode = Fn(() => {
       const out = float(0).toVar()
@@ -2798,8 +2800,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const whole: GroundNode = foot && glassWorld() ? invHermite(foot.div(bedWidth), 0.045, 1 / 0.1).toVar() : float(1)
           if (foot && glassWorld()) nose = mix(float(0.4), nose, whole)
         }
-        const exposure = !stateIn && withTier2 ? bedIn.z : bedIn.y.mul(bedIn.z)
-        out.assign(nose.mul(NOSE_HEIGHT).mul(bedWidth).mul(exposure))
+        out.assign(nose.mul(NOSE_HEIGHT).mul(bedWidth).mul(ledgeShare))
       })
       return out
     })().toVar()
@@ -2809,7 +2810,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
      */
     const footX: GroundNode = state ? mix(float(0.5), bed.x.fract(), state.w) : bed.x
     // `state` and `joint` are null where the breakup is compiled out, and `joint` below the full geology tier too.
-    return { bed, seen, mark, share, ledge, state, joint, footX }
+    return { bed, seen, mark, share, ledge, ledgeShare, state, joint, footX }
   }
   let geologyOn = uGeology.value > 0
   let geoTier2 = uGeology.value > 1.5
@@ -4144,11 +4145,19 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     if (ascentStone && curGraniteFace) {
       terrainHeight = terrainHeight.add(float(curGraniteFace.w).mul(ascentStone.w).mul(uCliffRelief).mul(uRelief))
     }
-    const totalH = (glacial
-      ? terrainHeight.mul(float(1).sub(glacial.ice.mul(0.87)).sub(glacial.snow.mul(0.8))).add(glacial.relief)
-      : terrainHeight
-    ).toVar()
+    const bareOfIce = glacial ? float(1).sub(glacial.ice.mul(0.87)).sub(glacial.snow.mul(0.8)) : null
+    const totalH = (bareOfIce ? terrainHeight.mul(bareOfIce).add(glacial!.relief) : terrainHeight).toVar()
     const dH = vec2(totalH.dFdx(), totalH.dFdy()).toVar()
+    if (withGeo && clipmap && !glassFault) {
+      // On open land bare rock comes in over metres of slope. At the foot of a mouth's wall the rock turns from floor to wall within
+      // a hand, a whole ledge rose with it, and its flank faced the ground: a dark line ran along every wall (#1842). On a
+      // cave's lip a ledge tilts the light by its own shape alone, never by how much of it shows.
+      const shown = curGeo.ledgeShare.toVar(), ledge = curGeo.ledge, lip = clipmap.native.oneMinus().mul(bedRelief)
+      // Taken before the choice: `select` is a branch in the shader, and no derivative may stand in one.
+      const ofShare = vec2(shown.dFdx(), shown.dFdy()).toVar(), ofLedge = vec2(ledge.dFdx(), ledge.dFdy()).toVar()
+      const come = select(shown.greaterThan(0.02), ofShare.mul(ledge.div(shown.max(0.02))), ofLedge)
+      dH.subAssign(come.mul(bareOfIce ? lip.mul(bareOfIce) : lip))
+    }
     if (glassFault && !biomeFire) {
       // A fault shifts the beds. Comparing heights across that jump tilts the glass
       // into bright dots, even across molten rock (#1545). Fade the slope after

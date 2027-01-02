@@ -20,6 +20,7 @@ import { useShaderF16 } from '../../../core/shaderF16'
 import { deferTextureDispose, stampSwappableTexture } from '../../../core/textureLifecycle'
 import { wrapDelta } from '../../../../shared/wrap'
 import { NIGHT_SKY_DIR_Y } from '../../sky/starlightNight'
+import { STONY_LIGHT } from './mouthGround'
 import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, MOONLIT_OWN_COLOUR, NIGHT_RELIEF_FACE_MAX, NIGHT_RELIEF_FROM, NIGHT_RELIEF_LEAST, NIGHT_RELIEF_TO, NIGHT_RELIEF_UP_FROM, NIGHT_RELIEF_UP_TO, ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, exposedForShown, liveGrade, liveTone, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, openGroundTarget, openMinimumTint, type AccessGrid } from './skyAccessParams'
 import type { GridFrame } from './skyAccess'
 import { gridDistanceAt, skyAccess } from './skyAccessParams'
@@ -304,8 +305,6 @@ export function setSkyAccessShare(material: Material, share: N): void {
 }
 
 const hillSkyShare = new WeakMap<Material, { share: N; stony: () => boolean }>()
-/** What a mouth's own stone and earth throw back, at a light of 1. */
-const STONY_LIGHT = [1.1, 0.98, 0.87] as const
 
 /**
  * How far a surface takes the light from below as a hill does, 0 to 1 per pixel. The hemisphere light's ground colour knows

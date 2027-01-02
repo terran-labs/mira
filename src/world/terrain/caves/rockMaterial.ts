@@ -359,7 +359,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     const wantRock = archOn.or(inside.greaterThan(0.001)).or(overHill)
     // On the green worlds the bare soil of the mouth goes on over the cave's own level floor and up the foot of its walls (#1842), and
     // thins out where no day comes. Ended with the level floor, it left each foot standing as a bright green wedge of moss.
-    const earth = !isArch && look.activeGroundBiomes?.green ? smoothstep(0.18, 0.55, ny.add(fastNoise3(pN.mul(1.3)).mul(0.16))).mul(smoothstep(0.12, 0.45, light)).mul(inside).toVar() : null
+    const earth = !isArch && look.activeGroundBiomes?.green ? smoothstep(-0.08, 0.6, ny.add(fastNoise3(pN.mul(1.3)).mul(0.2))).mul(smoothstep(0.12, 0.45, light)).mul(inside).toVar() : null
     const outside = inside.lessThan(0.999)
     const wantGround = archOn.not().and(earth ? outside.or(earth.greaterThan(0.004)) : outside).and(overHill.not())
     // On the green worlds the hill's turf climbs the rock beside a mouth in patches. The stone behind the lip is asked at the slope
