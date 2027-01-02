@@ -5,6 +5,7 @@ import { CAVERN_REACH } from './caves/cavernShape'
 import { length2D, perlin, rng, smoothstep as ease, subSeed } from './noise'
 import { ROAD_FLAT_HALF } from './roadConstants'
 import { fireGrade } from './fireApron'
+import { launchHalfWidth, type LaunchCorridor } from './launchCorridor'
 
 type Point = { x: number; z: number }
 type Form = 'bench' | 'ring' | 'valley' | 'fan'
@@ -52,6 +53,15 @@ export function reserves(d: TerrainData, fitted = false, openOutlets = false) {
   for (const p of d.bladeClusters ?? []) keep(p, p.radius + 5)
   for (const p of d.fireShelves ?? []) {
     keep({ x: p.x - 14 * p.dirX, z: p.z - 14 * p.dirZ }, length2D(26, p.width / 2 + 11) + cell)
+    const c = (p as typeof p & { corridor?: LaunchCorridor }).corridor
+    if (!c) continue
+    // Overlap at one grid cell intervals so even the steering margin
+    // at the two ends retains its original collision triangles.
+    const steps = Math.ceil((c.run + c.end) / cell)
+    for (let i = 0; i <= steps; i++) {
+      const along = -c.run + (c.run + c.end) * i / steps
+      keep({ x: c.x + along * c.dirX, z: c.z + along * c.dirZ }, launchHalfWidth(c, along) + 2 * cell)
+    }
   }
   if (lava.lake) keep(lava.lake, lava.lake.radius + 20)
   for (const p of lava.pools) keep(p, p.radius + 10)

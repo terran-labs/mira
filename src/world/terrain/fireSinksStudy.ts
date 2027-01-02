@@ -740,13 +740,16 @@ export function newLand(d: TerrainData, mix: Mix) {
         const u0 = u / radius,
           t = b / radius
         const wake = ease(0.26, -0.56, u0)
-        const warp = ease(12, 34, Math.abs(v) + Math.max(0, -u) * 0.5)
+        const warp = ease(14, 32, Math.abs(v) + Math.max(0, -u) * 0.5)
         const turn = wake * (0.09 + 0.35 * bias)
-        const first = length2D((u0 - 0.305) / 0.568, (t + 0.045) / (0.36 + 0.11 * horn))
-        const arm = length2D((u0 + 0.59) / 0.336, (t - turn) / (0.245 + 0.18 * horn))
-        const neck = length2D((u0 + 0.261) / 0.36, (t - turn * 0.7) / (0.088 + 0.07 * cross))
-        const broken = warp * (7.1 * folding + 3.6 * fine)
-        const shape = radius * Math.min(0.44 * (first - 1), 0.32 * (arm - 1), 0.17 * (neck - 1)) + broken
+        const first = length2D((u0 - 0.27) / 0.62, (t + 0.035) / (0.338 + 0.09 * horn))
+        const arm = length2D((u0 + 0.65) / 0.278, (t - turn) / (0.177 + 0.09 * horn))
+        const neck = length2D((u0 + 0.34) / 0.35, (t - turn * 0.74) / (0.086 + 0.06 * cross))
+        // Break the banks without cutting through the saddle or the central driving lane.
+        const point = ease(29, 10, Math.abs(u - radius * (0.29 + horn * 0.42))) * ease(-14, -30, b)
+        const inlet = ease(36, 6, Math.abs(u - radius * (0.54 + bias * 0.3))) * ease(8, 27, b)
+        const broken = warp * (20 * folding + 9 * fine - 12 * inlet) * ease(0.09, 0.28, Math.abs(u0 + 0.34))
+        const shape = radius * Math.min(0.44 * (first - 1), 0.25 * (arm - 1), 0.17 * (neck - 1)) + broken + 16 * point
         const beach = ease(-0.22, 0.08, u0) * ease(0.24, 0.1, Math.abs(t))
         const sideDist = shape + beach * (u - entry - shape)
         shore = Math.max(sideDist, r - radius * 0.951)
@@ -758,6 +761,8 @@ export function newLand(d: TerrainData, mix: Mix) {
           Math.max(3 + 17 * glass + 2 * folding, h[k] - surface),
         )
         y = surface + (shore > 0 ? bank : bed)
+        // A low, broad nose of rock with room to pull up above the waterline.
+        if (shore > 0 && point > 0) y += (surface + Math.min(1.45, shore * 0.18) - y) * point * ease(24, 11, shore)
         ground[k] *= 1 - glass * ease(39 + 18 * folding, 14, shore)
       } else if (island) {
         const rock = length2D((u + radius * 0.22) * 0.77, (b + radius * 0.32) * 1.24) + 4 * fine
@@ -824,6 +829,27 @@ export function newLand(d: TerrainData, mix: Mix) {
       sum += y
     }
     const surface = Math.max(9, Math.min(48, low * 0.38 + sum * 0.155 - 4))
+    if (radius > 108) {
+      // Follow the trough between high flanks. Sample both directions
+      // so the gentler end takes the beach. Preserve the original centre.
+      const turn = rng(subSeed(seed, 21009))
+      let score = -Infinity
+      for (let i = 0; i < 32; i++) {
+        const axis = { ...pick, ...direction(turn() - 0.5, turn() - 0.5) }
+        const height = (u: number, v: number) => {
+          const q = off(axis, u * radius, v * radius)
+          return h[at(q.x, q.z)]
+        }
+        let value = -Math.abs(height(1, 0) - surface - 3)
+        for (const u of [-0.75, -0.4, 0.35, 0.75]) {
+          value += (height(u, -0.48) + height(u, 0.48)) / 2 - height(u, 0)
+        }
+        if (value > score) {
+          pick = axis
+          score = value
+        }
+      }
+    }
     bowl(pick, radius, surface)
   }
   makeStudyRiver(d, { country, space, quiet: roomForWater, at, free, keep: protectedLand, wet, bound })
@@ -898,6 +924,49 @@ export function districts(d: TerrainData, mix: Mix, land: ReturnType<typeof newL
         const margin = gap + 52 * perlin(x / 150, z / 137, salt) + 14 * perlin(x / 47, z / 53, salt + 1)
         if (margin < front[k]) front[k] = margin
       }
+    }
+  }
+  // Carry the deposit up both banks, including where the stream wraps.
+  // Merge into the distance field before budgeting the area of the districts.
+  function flow(p: XZ, width: number, salt: number) {
+    const reach = Math.ceil((width + 64) / pitch)
+    const cx = Math.round((p.x + half) / pitch), cz = Math.round((p.z + half) / pitch)
+    for (let j = cz - reach; j <= cz + reach; j++) {
+      const row = (j - side * Math.floor(j / side)) * side
+      for (let i = cx - reach; i <= cx + reach; i++) {
+        const k = row + i - side * Math.floor(i / side)
+        const x = i * pitch - half, z = j * pitch - half
+        const distance = length2D(x - p.x, z - p.z) - width
+        if (distance > 64 || 160 + distance > front[k]) continue
+        front[k] = Math.min(front[k], 192 + 1.5 * distance + 26 * perlin(x / 83, z / 78, salt))
+      }
+    }
+  }
+  for (const stream of country.streams)
+    for (let i = 0; i < stream.points.length; i += 4) flow(stream.points[i], 48, d.seed)
+
+  // Continue two other districts through low passes. Prefer an open
+  // valley over the shortest way into another patch of existing soil.
+  const drift = rng(subSeed(d.seed, 19927))
+  for (const p of country.basins.filter((_, i) => !country.streams.some(s => s.basin === i)).slice(0, 2)) {
+    let best = -Infinity, axis = { ...p, ...cardinal[0] }
+    for (let i = 0; i < 24; i++) {
+      const q = { ...p, ...direction(drift() - 0.5, drift() - 0.5) }
+      let score = 0
+      for (let u = 160; u <= 360; u += 40) {
+        const a = land.off(q, u, 0)
+        const k = land.at(a.x, a.z)
+        const ix = Math.floor((a.x + half) / pitch), iz = Math.floor((a.z + half) / pitch)
+        score += Math.min(320, front[iz * side + ix]) * 0.25 - h[k] - (wet[k] || ground[k] < 0.5 ? 90 : 0)
+      }
+      if (score > best) {
+        best = score
+        axis = q
+      }
+    }
+    const run = 310 + 58 * drift(), bend = 82 * drift() - 41
+    for (let u = 120; u <= run; u += 16) {
+      flow(land.off(axis, u, bend * ease(160, run, u)), 69 - 38 * ease(150, run, u), d.seed)
     }
   }
   const edge = expandField(front, side, coarse)
