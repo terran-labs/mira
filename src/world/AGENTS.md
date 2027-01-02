@@ -43,7 +43,7 @@ Apply better terrain to saves and old links; never add a setting or link row for
 
 ## Vehicles resting on drifting ice slabs
 
-Ice slabs (#1019, `src/world/terrain/floes/`) drift by room clock while paused. Vehicles resting on one resume at the same slab-local spot, heading, and speed after pause, hidden tab, room join, or reload. One step, once, never a rescue; move nothing in water, on shore, or in air. If the slab is gone, stay put (or lift above newly risen ground on reload). Held by `tests/vehicles2/no-reset.test.ts`.
+Keep resting vehicles fixed to drifting ice in slab coordinates across pauses, hidden tabs, joins and reloads. Never move other vehicles. For drift, moorings and animal routes, follow the [ice slab rules](terrain/floes/README.md) (#1019).
 
 ## Art style, creatures, and performance
 

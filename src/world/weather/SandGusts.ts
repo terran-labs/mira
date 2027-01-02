@@ -1,18 +1,19 @@
 /**
- * Bufferless `@builtin(instance_index)` / TSL wind-transport sand gusts for Desert and Mars (#1430).
+ * Bufferless `@builtin(instance_index)` / TSL wind-transport sand gusts for Desert and Mars (#1430, #2066).
  *
  * Complements Glacial/Alpine `Spindrift.ts` (never duplicates snow streams) and Mars `DustDevils.ts`.
  * Texture counts below cover gust generation. The shared contact fade samples opaque depth
  * separately on devices that support a depth copy.
  *  - Zero CPU per-particle updates and zero per-frame JS vertex-buffer uploads.
- *  - One static 4-vertex / 6-index unit quad geometry (`StaticDrawUsage`, 1 vertex buffer slot)
- *    instanced via `instanceCount` (`0` off, `480` light, `1280` full); every particle's position,
- *    wind-aligned saltation hop, gust front surge, and grain/veil shape is reconstructed purely on
- *    the GPU from `instanceIndex`.
+ *  - One static subdivided unit ribbon geometry (`PlaneGeometry(2, 2, 16, 1)`, `StaticDrawUsage`,
+ *    1 vertex buffer slot) instanced via `instanceCount` (`0` off, `480` light, `1280` full);
+ *    every particle's position, wind-aligned saltation hop, gust front surge, per-vertex dune
+ *    draping, and grain/veil shape is reconstructed purely on the GPU from `instanceIndex`.
  *  - Zero fragment textures and zero fragment samplers; vertex-stage terrain hugging reads a
- *    lazily baked `256x256` `R32F` world heightfield (`textureLoad`, zero samplers) allocated ONLY
- *    when Desert or Mars is active with `weather.sandGusts > 0` (`0 B` VRAM on all other biomes
- *    and on Mobile Minimal..Medium).
+ *    lazily allocated camera-local toroidal `128x128` `R32F` height patch (`0.625 m/texel`,
+ *    `80 m` span, `64 KiB` VRAM, `textureLoad`, zero samplers) scrolled incrementally as the
+ *    camera moves and allocated ONLY when Desert or Mars is active with `weather.sandGusts > 0`
+ *    (`0 B` VRAM on all other biomes and on Mobile Minimal..Medium).
  *  - Integrated with Mira's live wind (`prevailingWindHeading` / `prevailingWindStrength`), shared
  *    atmosphere fog (`material.fog = true`), round-planet curvature (`applyCurve`), and water
  *    transparency draw order (`registerAcrossWater(mesh, 'above')`, `#736`).
@@ -21,8 +22,8 @@ import { softenParticle } from '../../fx/softDepth'
 import * as T from 'three/webgpu'
 import {
   Fn, cameraPosition, cameraWorldMatrix, clamp, float, floor, fract, instanceIndex, int, ivec2,
-  max, mix, positionGeometry, pow, renderGroup, select, sin, smoothstep, texture, uniform,
-  uv, varying, vec3, vec4,
+  max, min, mix, positionGeometry, pow, renderGroup, select, sin, smoothstep, texture, uniform,
+  uv, varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { sandGusts } from '../../../shared/params'
 import { flashSwitches } from '../../core/flashSwitches'
@@ -44,8 +45,22 @@ import {
 
 type N = any // TSL node
 
-/** Heightfield side length (texels) baked lazily once per Desert/Mars world (`256 KiB` R32F). */
-export const SAND_HEIGHT_RES = 256
+/** Camera-local toroidal heightfield side length (`128x128` R32F = `64 KiB`, #2066). */
+export const SAND_HEIGHT_RES = 128
+/** Exact binary-float spacing (m/texel) of the camera-local height patch (`128 * 0.625 = 80 m` span). */
+export const SAND_HEIGHT_CELL = 0.625
+export const SAND_HEIGHT_SPAN = SAND_HEIGHT_RES * SAND_HEIGHT_CELL
+/** Lengthwise subdivisions on the static unit ribbon so strands bend cleanly over dune crests (#2066). */
+export const SAND_RIBBON_SEGMENTS = 16
+/** Minimum vertical clearance floors (m) above interpolated ground so zero vertices clip into sand (#2066). */
+export const SAND_MIN_CLEARANCE = 0.11
+export const SAND_GRAIN_MIN_CLEARANCE = 0.08
+/** Extra clearance per unit `tan(slope)` (capped at `1.2`) to clear steep slip-face facets (#2066). */
+export const SAND_SLOPE_CLEARANCE_GAIN = 0.14
+export const SAND_SLOPE_CLEARANCE_CAP = 1.2
+/** Slope `tan(angle)` band where sand veils fade gently out against steep rocky mesa/cliff walls (#2066). */
+export const SAND_SLOPE_FADE_START = 0.85
+export const SAND_SLOPE_FADE_END = 1.85
 /** Instance counts by `weather.sandGusts` tier (`0` off, `1` light, `2` full). */
 export const SAND_GUST_COUNTS = { off: 0, light: 480, full: 1280 } as const
 /** Horizontal radius (m) of the toroidal follow volume around the camera. */
@@ -187,6 +202,95 @@ const smooth01 = (e0: number, e1: number, x: number): number => {
   return t * t * (3 - 2 * t)
 }
 
+/**
+ * Exact CPU mirror of the GPU 4-tap toroidal bilinear height and slope lookup from the
+ * camera-local `R32F` height patch (#2066).
+ */
+export function sampleSandHeightPatch(
+  data: Float32Array,
+  res: number,
+  cell: number,
+  minIx: number,
+  minIz: number,
+  wx: number,
+  wz: number,
+): { readonly h: number; readonly slope: number } {
+  const invCell = 1 / cell
+  const maxLocal = Math.max(0, res - 1.001)
+  const patchMinX = (minIx + 0.5) * cell
+  const patchMinZ = (minIz + 0.5) * cell
+  const lx = Math.min(maxLocal, Math.max(0, (wx - patchMinX) * invCell))
+  const lz = Math.min(maxLocal, Math.max(0, (wz - patchMinZ) * invCell))
+  const ixLocal = Math.floor(lx)
+  const izLocal = Math.floor(lz)
+  const fx = lx - ixLocal
+  const fz = lz - izLocal
+  const originModX = ((minIx % res) + res) % res
+  const originModZ = ((minIz % res) + res) % res
+  const x0 = (ixLocal + originModX) % res
+  const z0 = (izLocal + originModZ) % res
+  const x1 = (x0 + 1) % res
+  const z1 = (z0 + 1) % res
+  const h00 = data[z0 * res + x0]
+  const h10 = data[z0 * res + x1]
+  const h01 = data[z1 * res + x0]
+  const h11 = data[z1 * res + x1]
+  const h0 = h00 + (h10 - h00) * fx
+  const h1 = h01 + (h11 - h01) * fx
+  const h = h0 + (h1 - h0) * fz
+  const dhdx = ((h10 - h00) + ((h11 - h01) - (h10 - h00)) * fz) * invCell
+  const dhdz = ((h01 - h00) + ((h11 - h10) - (h01 - h00)) * fx) * invCell
+  const slope = Math.hypot(dhdx, dhdz)
+  return { h, slope }
+}
+
+/**
+ * Exact CPU mirror of the per-vertex terrain-draping placement for a sand veil ribbon (#2066),
+ * verifying that every lengthwise station stays strictly above curved dune surfaces.
+ */
+export function sandGustVeilVertexAt(params: {
+  readonly wx: number
+  readonly wz: number
+  readonly horizX: number
+  readonly horizZ: number
+  readonly quadX: number
+  readonly quadY: number
+  readonly halfLen: number
+  readonly halfThick: number
+  readonly h2: number
+  readonly h3: number
+  readonly storm: number
+  readonly liftScale: number
+  readonly hop: number
+  readonly bendPhase: number
+  readonly sampleGround: (x: number, z: number) => { readonly h: number; readonly slope: number }
+}): {
+  readonly vx: number
+  readonly vy: number
+  readonly vz: number
+  readonly groundY: number
+  readonly slope: number
+  readonly slopeFade: number
+  readonly clearance: number
+} {
+  const vx = params.wx + params.horizX * (params.quadX * params.halfLen)
+  const vz = params.wz + params.horizZ * (params.quadX * params.halfLen)
+  const { h: groundY, slope } = params.sampleGround(vx, vz)
+  const slopeBoost = Math.min(slope, SAND_SLOPE_CLEARANCE_CAP) * SAND_SLOPE_CLEARANCE_GAIN
+  const waveRipple = (Math.sin(params.quadX * 2.4 + params.h3 * 13.7 - params.bendPhase * 1.2) * 0.5 + 0.5)
+    * (0.04 + params.storm * 0.16)
+  const veilBaseLift = SAND_MIN_CLEARANCE
+    + (0.03 + params.h2 * 0.22) * Math.max(params.liftScale - 0.6, 0.4)
+    + params.h3 * params.storm * 1.6
+    + params.hop * (0.05 + params.storm * 0.25)
+    + slopeBoost
+    + waveRipple
+  const v = params.quadY * 0.5 + 0.5
+  const vy = groundY + veilBaseLift + v * (2.0 * params.halfThick)
+  const slopeFade = 1 - smooth01(SAND_SLOPE_FADE_START, SAND_SLOPE_FADE_END, slope)
+  return { vx, vy, vz, groundY, slope, slopeFade, clearance: vy - groundY }
+}
+
 export interface SandGustStormProfile {
   /** Combined storm intensity in [0, 1] (0 calm, ~0.13 fresh drop-in, ~0.98+ active storm). */
   readonly storm: number
@@ -302,6 +406,9 @@ export class SandGusts implements System {
   private heightAllocated = false
   private bakedWorldSize = 0
   private bakedLook: number | null = null
+  private patchMinIx = 0
+  private patchMinIz = 0
+  private patchInitialized = false
   private dirtyHeight = true
   private disposed = false
   private readonly unlisten?: () => void
@@ -311,7 +418,10 @@ export class SandGusts implements System {
   private readonly uClock = uniform(new T.Vector2(0, 0)).setGroup(renderGroup)
   private readonly uWind = uniform(new T.Vector4(0.82, 0.57, 0.4, SAND_GUST_COUNTS.full)).setGroup(renderGroup) // live dx, live dz, strength, tier cap
   private readonly uDrift = uniform(new T.Vector4(0, 0, 0.82, 0.57)).setGroup(renderGroup) // driftX, driftZ, baseDx, baseDz
-  private readonly uWorld = uniform(new T.Vector4(2048, 1 / 2048, -1e4, 1)).setGroup(renderGroup) // worldSize, invSize, seaFloor, texRes
+  // invCell, texRes, seaFloor, maxLocal (texRes - 1.001 when active, 0 for 1x1 placeholder)
+  private readonly uWorld = uniform(new T.Vector4(1 / SAND_HEIGHT_CELL, 1, -1e4, 0)).setGroup(renderGroup)
+  // Camera-local toroidal height patch: patchMinX, patchMinZ, originModX, originModZ (#2066)
+  private readonly uHeightPatch = uniform(new T.Vector4(0, 0, 0, 0)).setGroup(renderGroup)
   private readonly uTint = uniform(new T.Vector3(...SAND_GUST_TINTS.desert)).setGroup(renderGroup)
   private readonly uSunCol = uniform(new T.Vector3(1, 0.96, 0.88)).setGroup(renderGroup)
   private readonly uSunDir = uniform(new T.Vector3(0.4, 0.8, 0.4)).setGroup(renderGroup)
@@ -340,8 +450,8 @@ export class SandGusts implements System {
     this.heightTex = makePlaceholderHeight()
     this.heightTexNode = texture(this.heightTex)
 
-    // Purely static 4-vertex / 6-index quad: ZERO per-instance buffers, ZERO dynamic uploads.
-    const quad = new T.PlaneGeometry(2, 2)
+    // Purely static subdivided ribbon (`16x1` segments): ZERO per-instance buffers, ZERO dynamic uploads (#2066).
+    const quad = new T.PlaneGeometry(2, 2, SAND_RIBBON_SEGMENTS, 1)
     this.geometry = new T.InstancedBufferGeometry()
     this.geometry.setIndex(quad.index)
     this.geometry.setAttribute('position', quad.attributes.position)
@@ -411,28 +521,53 @@ export class SandGusts implements System {
     }
   }
 
+  /** Snapshot of the active camera-local height patch for quantitative terrain-draping tests (#2066). */
+  get heightPatchState(): {
+    readonly data: Float32Array | null
+    readonly res: number
+    readonly cell: number
+    readonly minIx: number
+    readonly minIz: number
+  } {
+    const raw = this.heightAllocated ? (this.heightTex.image?.data as Float32Array | undefined) : undefined
+    return {
+      data: raw ?? null,
+      res: SAND_HEIGHT_RES,
+      cell: SAND_HEIGHT_CELL,
+      minIx: this.patchMinIx,
+      minIz: this.patchMinIz,
+    }
+  }
+
   private buildMaterial(): void {
-    // 4-tap toroidal bilinear heightfield lookup using `load` (0 samplers in vertex AND fragment).
-    const sampleGroundY = (wx: N, wz: N): N => Fn(() => {
-      const res = this.uWorld.w
-      const u = wx.mul(this.uWorld.y).add(0.5).mul(res).sub(0.5)
-      const v = wz.mul(this.uWorld.y).add(0.5).mul(res).sub(0.5)
-      const ix0 = floor(u).toVar()
-      const iz0 = floor(v).toVar()
-      const fx = u.sub(ix0)
-      const fz = v.sub(iz0)
-      const wx0 = ix0.sub(floor(ix0.div(res)).mul(res))
-      const wz0 = iz0.sub(floor(iz0.div(res)).mul(res))
+    // 4-tap toroidal bilinear height & slope lookup from the camera-local 0.625 m/texel patch
+    // using `load` (0 samplers in vertex AND fragment, #2066).
+    const sampleGroundInfo = (wx: N, wz: N): N => Fn(() => {
+      const invCell = this.uWorld.x
+      const res = this.uWorld.y
+      const maxLocal = this.uWorld.w
+      const lx = clamp(wx.sub(this.uHeightPatch.x).mul(invCell), float(0), maxLocal).toVar()
+      const lz = clamp(wz.sub(this.uHeightPatch.y).mul(invCell), float(0), maxLocal).toVar()
+      const ixLocal = floor(lx).toVar()
+      const izLocal = floor(lz).toVar()
+      const fx = lx.sub(ixLocal).toVar()
+      const fz = lz.sub(izLocal).toVar()
       const resI = int(res)
-      const x0 = int(wx0)
-      const z0 = int(wz0)
+      const x0 = int(ixLocal).add(int(this.uHeightPatch.z)).mod(resI)
+      const z0 = int(izLocal).add(int(this.uHeightPatch.w)).mod(resI)
       const x1 = x0.add(int(1)).mod(resI)
       const z1 = z0.add(int(1)).mod(resI)
-      const h00 = this.heightTexNode.load(ivec2(x0, z0)).r
-      const h10 = this.heightTexNode.load(ivec2(x1, z0)).r
-      const h01 = this.heightTexNode.load(ivec2(x0, z1)).r
-      const h11 = this.heightTexNode.load(ivec2(x1, z1)).r
-      return mix(mix(h00, h10, fx), mix(h01, h11, fx), fz)
+      const h00 = this.heightTexNode.load(ivec2(x0, z0)).r.toVar()
+      const h10 = this.heightTexNode.load(ivec2(x1, z0)).r.toVar()
+      const h01 = this.heightTexNode.load(ivec2(x0, z1)).r.toVar()
+      const h11 = this.heightTexNode.load(ivec2(x1, z1)).r.toVar()
+      const h0 = mix(h00, h10, fx)
+      const h1 = mix(h01, h11, fx)
+      const h = mix(h0, h1, fz)
+      const dhdx = mix(h10.sub(h00), h11.sub(h01), fz).mul(invCell)
+      const dhdz = mix(h01.sub(h00), h11.sub(h10), fx).mul(invCell)
+      const slope = dhdx.mul(dhdx).add(dhdz.mul(dhdz)).max(float(0)).sqrt()
+      return vec2(h, slope)
     })()
 
     // Deterministic Hoskins-style hash from `@builtin(instance_index)`: zero per-instance buffers.
@@ -450,12 +585,11 @@ export class SandGusts implements System {
     const cap = this.uWind.w
     const inVeilBand = idx.lessThan(cap.mul(SAND_VEIL_BAND_SHARE))
     const veilPick = fract(idx.mul(SAND_ROLE_HASH)).greaterThanEqual(SAND_VEIL_BAND_GRAIN_CUT)
-    const isVeil = select(inVeilBand, select(veilPick, float(1), float(0)), float(0))
+    const isVeil = select(inVeilBand, select(veilPick, float(1), float(0)), float(0)).toVar()
     const slotFade = float(1).sub(smoothstep(this.uCount.sub(max(this.uCount.mul(0.14), 16)), this.uCount, idx))
 
     const windDx = this.uWind.x
     const windDz = this.uWind.y
-    const windStr = this.uWind.z
     const driftX = this.uDrift.x
     const driftZ = this.uDrift.y
     const baseDx = this.uDrift.z
@@ -480,12 +614,11 @@ export class SandGusts implements System {
     // eliminates the world-origin lever arm when prevailing wind heading turns far from origin (#1692).
     const worldOriginX = h0.mul(SAND_GUST_BOX_SPAN).add(driftX.mul(speedScale)).add(baseCrossDx.mul(sway))
     const worldOriginZ = h1.mul(SAND_GUST_BOX_SPAN).add(driftZ.mul(speedScale)).add(baseCrossDz.mul(sway))
-    const relX = fract(worldOriginX.sub(cameraPosition.x).div(SAND_GUST_BOX_SPAN).add(0.5)).sub(0.5).mul(SAND_GUST_BOX_SPAN)
-    const relZ = fract(worldOriginZ.sub(cameraPosition.z).div(SAND_GUST_BOX_SPAN).add(0.5)).sub(0.5).mul(SAND_GUST_BOX_SPAN)
+    const relX = fract(worldOriginX.sub(cameraPosition.x).div(SAND_GUST_BOX_SPAN).add(0.5)).sub(0.5).mul(SAND_GUST_BOX_SPAN).toVar()
+    const relZ = fract(worldOriginZ.sub(cameraPosition.z).div(SAND_GUST_BOX_SPAN).add(0.5)).sub(0.5).mul(SAND_GUST_BOX_SPAN).toVar()
 
     const wx = cameraPosition.x.add(relX).toVar()
     const wz = cameraPosition.z.add(relZ).toVar()
-    const groundY = sampleGroundY(wx, wz).toVar()
 
     // Travelling gust wave envelope aligned with stationary `prevailingWindBaseHeading()` so
     // live heading swings never whip the wave phase across the desert (#1692).
@@ -496,58 +629,96 @@ export class SandGusts implements System {
     const gustWave = sin(gustPhase).mul(0.5).add(0.5).toVar()
     const gustEnvelope = float(0.24).add(gustWave.mul(gustWave).mul(0.76)).toVar()
 
-    // Calm/default: low dune-hugging wisps (~0.06..0.75 m). Active storm: high-lofted desert sand (~0.25..5.8 m).
+    const farFade = float(1).sub(smoothstep(SAND_GUST_HALF_SPAN * 0.60, SAND_GUST_HALF_SPAN * 0.96, max(relX.abs(), relZ.abs())))
+    const baseActive = farFade.mul(gustEnvelope).mul(slotFade).toVar()
+    const alive = select(baseActive.greaterThan(0.005), float(1), float(0))
+
+    // Fine wind-aligned saltation grains capped at <= 0.35 m full length; soft terrain-hugging sand veils scaling into storm curtains.
+    const quadXY = positionGeometry.xy
+    const horizDist = relX.mul(relX).add(relZ.mul(relZ)).max(float(0)).sqrt()
+    const grainLen = float(SAND_GRAIN_HALF_LEN_BASE).add(h3.mul(SAND_GRAIN_HALF_LEN_SPREAD))
+      .mul(float(SAND_GRAIN_LEN_CALM_SCALE).add(storm.mul(SAND_GRAIN_LEN_STORM_ADD)))
+    const grainThick = float(0.011).add(h2.mul(0.010)).add(horizDist.mul(0.00050))
+    const veilLen = float(1.10).add(h3.mul(1.30)).mul(veilScale).mul(float(1).add(calmVeil.mul(SAND_CALM_VEIL_LEN_MUL - 1)))
+    const veilThick = float(0.24).add(h2.mul(0.30)).mul(veilScale).mul(float(1).sub(calmVeil.mul(1 - SAND_CALM_VEIL_THICK_MUL)))
+
+    const streakLen = mix(grainLen, veilLen, isVeil).mul(alive).toVar()
+    const streakThick = mix(grainThick, veilThick, isVeil).mul(alive).toVar()
+
+    // Horizontal ribbon axis in XZ: grains follow live wind strictly; veils blend smoothly onto
+    // horizontal `camRightXZ` when viewing straight downwind/upwind so curtains stay broad and
+    // never mirror-flicker (`qDir` passes blend weight to the even/odd fragment pattern, #1692).
+    const windXZ = vec2(windDx, windDz)
+    const camRightRaw = cameraWorldMatrix.mul(vec4(1, 0, 0, 0)).xz
+    const camRightLen = camRightRaw.length().max(float(0.001))
+    const camRightXZ = camRightRaw.div(camRightLen)
+    const camUp = cameraWorldMatrix.mul(vec4(0, 1, 0, 0)).xyz.normalize()
+    const windRight = windXZ.dot(camRightXZ)
+    const blendToRight = float(1).sub(smoothstep(0.35, 0.85, windRight.abs()))
+    const veilSign = select(windRight.greaterThanEqual(0), float(1), float(-1))
+    const veilHorizRaw = mix(windXZ, camRightXZ.mul(veilSign), blendToRight)
+    const veilHorizXZ = veilHorizRaw.div(veilHorizRaw.length().max(float(0.001)))
+    const horizXZ = mix(windXZ, veilHorizXZ, isVeil)
+    const horizAxis = horizXZ.div(horizXZ.length().max(float(0.001))).toVar()
+
+    // Per-vertex world XZ: veils keep strictly vertical cross-sections (`(vx, vz)` independent of
+    // `quadXY.y`) so bottom and top edges share exact ground elevation; tiny grains billboard via `camUp` (#2066).
+    const along = quadXY.x.mul(streakLen)
+    const grainCrossXZ = camUp.xz.mul(quadXY.y.mul(streakThick)).mul(float(1).sub(isVeil))
+    const vx = wx.add(horizAxis.x.mul(along)).add(grainCrossXZ.x).toVar()
+    const vz = wz.add(horizAxis.y.mul(along)).add(grainCrossXZ.y).toVar()
+
+    // Sample exact bilinear terrain height & slope AT EVERY VERTEX `(vx, vz)` from the 0.625 m/texel patch (#2066).
+    const groundInfo = sampleGroundInfo(vx, vz).toVar()
+    const groundY = groundInfo.x.toVar()
+    const slope = groundInfo.y.toVar()
+    const slopeBoost = min(slope, float(SAND_SLOPE_CLEARANCE_CAP)).mul(SAND_SLOPE_CLEARANCE_GAIN)
+    const slopeFade = float(1).sub(smoothstep(float(SAND_SLOPE_FADE_START), float(SAND_SLOPE_FADE_END), slope))
+
+    // Dual-clock vertical saltation & gentle lengthwise undulation, strictly positive above ground (#2066).
     const hopPhase = this.uClock.x.mul(float(SAND_PHASE_RATES.hopBase).add(h2.mul(SAND_PHASE_RATES.hopSpread)))
       .add(this.uClock.y.mul(SAND_PHASE_RATES.hopStorm))
       .add(h3.mul(18.7))
     const hop = sin(hopPhase).mul(0.5).add(0.5)
+    const bendPhaseV = this.uClock.x.mul(SAND_PHASE_RATES.bendBase).add(this.uClock.y.mul(SAND_PHASE_RATES.bendStorm))
+    const waveRipple = sin(quadXY.x.mul(2.4).add(h3.mul(13.7)).sub(bendPhaseV.mul(1.2))).mul(0.5).add(0.5)
+      .mul(float(0.04).add(storm.mul(0.16)))
+
+    // Grains keep their lively saltation hop with a hard positive clearance floor above `groundY`.
     const grainLift = float(0.05).add(storm.mul(0.18))
       .add(hop.mul(float(0.12).add(h2.mul(0.36))).mul(liftScale))
       .add(h2.mul(h2).mul(storm).mul(2.1))
-    const veilLift = float(0.14).add(h2.mul(0.36)).mul(liftScale)
-      .add(h3.mul(storm).mul(1.8))
-      .add(sin(hopPhase.mul(0.28)).mul(float(0.06).add(storm.mul(0.22))))
-    const wy = groundY.add(mix(grainLift, veilLift, isVeil)).toVar()
+    const grainY = max(
+      groundY.add(grainLift).add(camUp.y.mul(quadXY.y.mul(streakThick))),
+      groundY.add(float(SAND_GRAIN_MIN_CLEARANCE).add(slopeBoost)),
+    )
 
-    // Suppress particles over water/sea basins; fade grains in gently over 5..10 m while leaving curtains at 2.4..5.8 m (#1692).
+    // Veils anchor their bottom edge (`v = 0`) strictly above `groundY + SAND_MIN_CLEARANCE + slopeBoost`
+    // and rise vertically by `v * 2 * streakThick`, draping smoothly over every dune crest & slip-face (#2066).
+    const veilBaseLift = float(SAND_MIN_CLEARANCE)
+      .add(float(0.03).add(h2.mul(0.22)).mul(max(liftScale.sub(0.6), float(0.4))))
+      .add(h3.mul(storm).mul(1.6))
+      .add(hop.mul(float(0.05).add(storm.mul(0.25))))
+      .add(slopeBoost)
+      .add(waveRipple)
+    const vEdge = quadXY.y.mul(0.5).add(0.5)
+    const veilY = groundY.add(veilBaseLift).add(vEdge.mul(streakThick.mul(2.0)))
+
+    const vy = mix(grainY, veilY, isVeil).toVar()
+    const worldPos = vec3(vx, vy, vz)
+    this.material.positionNode = worldPos
+
+    // Suppress particles over water/sea basins and fade gently against near camera and steep rock cliffs (#1692, #2066).
     const dryLand = smoothstep(this.uWorld.z.add(0.2), this.uWorld.z.add(0.95), groundY)
-    const center = vec3(wx, wy, wz)
-    const toCenter = center.sub(cameraPosition)
-    const dist = toCenter.length().toVar()
+    const toVert = worldPos.sub(cameraPosition)
+    const dist = toVert.length().toVar()
     const grainNearFade = smoothstep(SAND_GRAIN_NEAR_FADE_START, SAND_GRAIN_NEAR_FADE_END, dist)
     const veilNearFade = smoothstep(2.4, 5.8, dist)
     const nearFade = mix(grainNearFade, veilNearFade, isVeil)
-    const farFade = float(1).sub(smoothstep(SAND_GUST_HALF_SPAN * 0.60, SAND_GUST_HALF_SPAN * 0.96, max(relX.abs(), relZ.abs())))
-    const active = dryLand.mul(nearFade).mul(farFade).mul(gustEnvelope).mul(slotFade).toVar()
-
-    // Fine wind-aligned saltation grains capped at <= 0.35 m full length; soft terrain-hugging sand veils scaling into storm curtains.
-    const quadXY = positionGeometry.xy
-    const grainLen = float(SAND_GRAIN_HALF_LEN_BASE).add(h3.mul(SAND_GRAIN_HALF_LEN_SPREAD))
-      .mul(float(SAND_GRAIN_LEN_CALM_SCALE).add(storm.mul(SAND_GRAIN_LEN_STORM_ADD)))
-    const grainThick = float(0.011).add(h2.mul(0.010)).add(dist.mul(0.00050))
-    const veilLen = float(1.10).add(h3.mul(1.30)).mul(veilScale).mul(float(1).add(calmVeil.mul(SAND_CALM_VEIL_LEN_MUL - 1)))
-    const veilThick = float(0.24).add(h2.mul(0.30)).mul(veilScale).mul(float(1).sub(calmVeil.mul(1 - SAND_CALM_VEIL_THICK_MUL)))
-
-    const streakLen = mix(grainLen, veilLen, isVeil).mul(select(active.greaterThan(0.005), float(1), float(0)))
-    const streakThick = mix(grainThick, veilThick, isVeil).mul(select(active.greaterThan(0.005), float(1), float(0)))
-
-    // Align grains strictly along live wind direction; for broad drifting veils, blend smoothly onto
-    // exact camera-horizontal `camRight` whenever `|windAxis · camRight|` drops below 0.35 (downwind/upwind
-    // at any camera pitch) and pass `qDir` so the fragment pattern is strictly even in `q.x` across
-    // `windAxis · camRight == 0`, guaranteeing zero mirror flicker when wind or camera crosses downwind (#1692).
-    const windAxis = vec3(windDx, float(0.02).add(storm.mul(0.04)).mul(max(windStr, 0.25)), windDz).normalize()
-    const viewRay = toCenter.div(max(dist, 0.001)).toVar()
-    const camRight = cameraWorldMatrix.mul(vec4(1, 0, 0, 0)).xyz.normalize()
-    const camUp = cameraWorldMatrix.mul(vec4(0, 1, 0, 0)).xyz.normalize()
-    const windRight = windAxis.dot(camRight)
-    const blendToRight = float(1).sub(smoothstep(0.35, 0.85, windRight.abs()))
-    const veilSign = select(windRight.greaterThanEqual(0), float(1), float(-1))
-    const veilAxis = mix(windAxis, camRight.mul(veilSign), blendToRight).normalize()
-    const ribbonAxis = mix(windAxis, veilAxis, isVeil).normalize()
-    const worldPos = center.add(ribbonAxis.mul(quadXY.x.mul(streakLen))).add(camUp.mul(quadXY.y.mul(streakThick)))
-    this.material.positionNode = worldPos
+    const active = baseActive.mul(dryLand).mul(nearFade).mul(mix(float(1), slopeFade, isVeil)).toVar()
 
     // Lighting with Mie-like forward scatter toward low sun; cleanly darkens at twilight/night.
+    const viewRay = toVert.div(max(dist, 0.001))
     const forward = clamp(viewRay.dot(this.uSunDir), 0, 1)
     const forwardGlow = pow(forward, float(3.0)).mul(0.55).add(0.26)
     const lit = this.uTint.mul(this.uSkyCol.mul(0.68).add(this.uSunCol.mul(forwardGlow)))
@@ -570,7 +741,10 @@ export class SandGusts implements System {
       const r2 = q.x.mul(q.x).add(qy.mul(qy))
       const core = float(1).sub(r2).clamp(0, 1)
       const grainSoft = core.mul(core)
-      const veilSoft = core.mul(core).mul(core)
+      // Tuck opacity cleanly to 0 at every geometric ribbon boundary so bend never exposes a hard edge (#2066).
+      const edgeMask = float(1).sub(smoothstep(float(0.74), float(1.0), q.y.abs()))
+        .mul(float(1).sub(smoothstep(float(0.78), float(1.0), q.x.abs())))
+      const veilSoft = core.mul(core).mul(core).mul(edgeMask)
       // Multi-harmonic wispy dust breakup inside drifting sand veils, fading cleanly to 0 at every tip.
       const wispA = sin(qy.mul(5.2).add(qx.mul(2.3)).add(vMeta.z.mul(19.0))).mul(0.5).add(0.5)
       const wispB = sin(qx.mul(6.8).sub(qy.mul(3.1)).add(vMeta.w.mul(9.0))).mul(0.5).add(0.5)
@@ -591,32 +765,82 @@ export class SandGusts implements System {
     this.heightTex = makePlaceholderHeight()
     this.heightTexNode.value = this.heightTex
     this.heightAllocated = false
+    this.patchInitialized = false
     this.bakedLook = null
     this.bakedWorldSize = 0
     this.dirtyHeight = true
-    this.uWorld.value.w = 1
+    this.uWorld.value.set(1 / SAND_HEIGHT_CELL, 1, -1e4, 0)
+    this.uHeightPatch.value.set(0, 0, 0, 0)
     deferTextureDispose(prev)
   }
 
-  private ensureHeightfield(): void {
+  private ensureHeightfield(centerX: number, centerZ: number): void {
     const size = Math.max(64, this.ground.size)
     const look = this.ground.lookIndex?.() ?? -1
-    if (this.heightAllocated && !this.dirtyHeight && this.bakedWorldSize === size && this.bakedLook === look) return
-
     const n = SAND_HEIGHT_RES
-    const data = this.heightAllocated && this.heightTex.image?.data instanceof Float32Array && this.heightTex.image.data.length === n * n
+    const mask = n - 1
+    const cell = SAND_HEIGHT_CELL
+    const cx = Number.isFinite(centerX) ? centerX : 0
+    const cz = Number.isFinite(centerZ) ? centerZ : 0
+    const newMinIx = Math.floor(cx / cell) - (n >> 1)
+    const newMinIz = Math.floor(cz / cell) - (n >> 1)
+
+    const needsFullBake = !this.heightAllocated
+      || !this.patchInitialized
+      || this.dirtyHeight
+      || this.bakedWorldSize !== size
+      || this.bakedLook !== look
+      || Math.abs(newMinIx - this.patchMinIx) >= n
+      || Math.abs(newMinIz - this.patchMinIz) >= n
+
+    const data = this.heightAllocated
+      && this.heightTex.image?.data instanceof Float32Array
+      && this.heightTex.image.data.length === n * n
       ? this.heightTex.image.data
       : new Float32Array(n * n)
-    const half = size * 0.5
-    const step = size / n
-    for (let iz = 0; iz < n; iz++) {
-      const wz = -half + (iz + 0.5) * step
-      const row = iz * n
-      for (let ix = 0; ix < n; ix++) {
-        const wx = -half + (ix + 0.5) * step
-        const h = this.ground.heightAt(wx, wz)
-        data[row + ix] = Number.isFinite(h) ? h : 0
+
+    const writeCell = (ix: number, iz: number): void => {
+      const h = this.ground.heightAt((ix + 0.5) * cell, (iz + 0.5) * cell)
+      data[((iz & mask) * n) + (ix & mask)] = Number.isFinite(h) ? h : 0
+    }
+
+    let uploaded = false
+    if (needsFullBake) {
+      for (let iz = newMinIz, zEnd = newMinIz + n; iz < zEnd; iz++) {
+        const wz = (iz + 0.5) * cell
+        const row = (iz & mask) * n
+        for (let ix = newMinIx, xEnd = newMinIx + n; ix < xEnd; ix++) {
+          const h = this.ground.heightAt((ix + 0.5) * cell, wz)
+          data[row + (ix & mask)] = Number.isFinite(h) ? h : 0
+        }
       }
+      uploaded = true
+    } else if (newMinIx !== this.patchMinIx || newMinIz !== this.patchMinIz) {
+      const dx = newMinIx - this.patchMinIx
+      const dz = newMinIz - this.patchMinIz
+      // Bake newly entered columns across the full updated Z range.
+      if (dx > 0) {
+        for (let ix = this.patchMinIx + n, xEnd = newMinIx + n; ix < xEnd; ix++) {
+          for (let iz = newMinIz, zEnd = newMinIz + n; iz < zEnd; iz++) writeCell(ix, iz)
+        }
+      } else if (dx < 0) {
+        for (let ix = newMinIx; ix < this.patchMinIx; ix++) {
+          for (let iz = newMinIz, zEnd = newMinIz + n; iz < zEnd; iz++) writeCell(ix, iz)
+        }
+      }
+      // Bake newly entered rows across the surviving X range.
+      const xStart = dx > 0 ? newMinIx : this.patchMinIx
+      const xEnd = dx > 0 ? this.patchMinIx + n : newMinIx + n
+      if (dz > 0) {
+        for (let iz = this.patchMinIz + n, zEnd = newMinIz + n; iz < zEnd; iz++) {
+          for (let ix = xStart; ix < xEnd; ix++) writeCell(ix, iz)
+        }
+      } else if (dz < 0) {
+        for (let iz = newMinIz; iz < this.patchMinIz; iz++) {
+          for (let ix = xStart; ix < xEnd; ix++) writeCell(ix, iz)
+        }
+      }
+      uploaded = true
     }
 
     if (!this.heightAllocated) {
@@ -632,14 +856,23 @@ export class SandGusts implements System {
       this.heightTexNode.value = tex
       this.heightAllocated = true
       deferTextureDispose(prev)
-    } else {
+    } else if (uploaded) {
       this.heightTex.needsUpdate = true
     }
 
+    this.patchMinIx = newMinIx
+    this.patchMinIz = newMinIz
+    this.patchInitialized = true
     this.bakedWorldSize = size
     this.bakedLook = look
     this.dirtyHeight = false
-    this.uWorld.value.set(size, 1 / size, seaLevel(), n)
+    this.uWorld.value.set(1 / cell, n, seaLevel(), n - 1.001)
+    this.uHeightPatch.value.set(
+      (newMinIx + 0.5) * cell,
+      (newMinIz + 0.5) * cell,
+      newMinIx & mask,
+      newMinIz & mask,
+    )
   }
 
   private eligible(): boolean {
@@ -688,7 +921,7 @@ export class SandGusts implements System {
       return
     }
 
-    this.ensureHeightfield()
+    this.ensureHeightfield(eye.x, eye.z)
 
     const heading = prevailingWindHeading()
     const baseHeading = prevailingWindBaseHeading()
@@ -733,7 +966,7 @@ export class SandGusts implements System {
     this.uWind.value.set(dx, dz, windStr, tierCap)
     this.uDrift.value.set(this.driftX, this.driftZ, baseDx, baseDz)
     this.uStorm.value.set(profile.storm, profile.liftScale, profile.veilScale, profile.gustPace)
-    this.uWorld.value.set(this.bakedWorldSize, 1 / Math.max(1, this.bakedWorldSize), seaLevel(), SAND_HEIGHT_RES)
+    this.uWorld.value.z = seaLevel()
     const tint = SAND_GUST_TINTS[biome]
     this.uTint.value.set(tint[0], tint[1], tint[2])
     this.uSunCol.value.setFromColor(this.sky.sunColor)
@@ -763,7 +996,8 @@ export class SandGusts implements System {
 
   *precompileMeshes(): Generator<T.Mesh> {
     if (this.eligible()) {
-      this.ensureHeightfield()
+      const eye = this.game.camera.position
+      this.ensureHeightfield(eye.x, eye.z)
       this.uWind.value.w = sandGustTierCap(sandGusts.value)
       this.geometry.instanceCount = Math.max(1, sandGustInstanceCount())
       yield this.mesh

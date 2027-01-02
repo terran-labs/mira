@@ -9,26 +9,39 @@ const { sin, cos } = Math
 export const shellRest = { bodyDrop: .218, shellDrop: .18, pitch: .092 } as const
 type Corner = [course:number, angle:number]
 
+// Moth combs sculpted in millimetres use large positive U values. Keep the
+// shell below the other coats' range. The shader projects its grain from
+// the unposed position, leaving both coordinates for the seam.
+export const PLATE_U = -64
+
+// Integrate smoothstep(.4,.8,red-blue) from the hot edge down to the
+// dark lip. This is the width of an equally bright, fully lit strip in
+// units of one lip. A cooler edge contributes less light, even from afar.
+function litShare(rb: number) {
+  if (rb <= .4) return 0
+  if (rb >= .8) return 1 - .6/rb
+  const t = (rb-.4)/.4
+  return .4*t*t*t*(1-.5*t)/rb
+}
+
 // Five vertebral pillows, six costals per side and ten small marginal plates.
 // The two banks of each joint use the same edge. Extra rows on the inside of
 // each plate control its lip independently of the distance to the next joint.
-function carve(variant: number, level: number) {
+function carve(variant: number, near: boolean) {
   const xyz: number[] = [], normals: number[] = [], tint: number[] = [], uv: number[] = [], faces: number[] = []
-  const near = level === 0, far = level === 2
-  const vertex = (p: Vector3, n: Vector3, c: Color) => {
+  const vertex = (p: Vector3, n: Vector3, c: Color, inset = 0) => {
     xyz.push(p.x,p.y,p.z)
     normals.push(n.x,n.y,n.z)
     tint.push(c.r,c.g,c.b)
-    // Pack the coat grain into fine ash on the crown. Below the
-    // shoulders it averages away in the smaller texture levels.
-    const grain = 4+9*Math.max(0,.87-p.y)
-    uv.push(grain*(p.x+.31*p.y),grain*(p.z-.37*p.y))
+    uv.push(PLATE_U+inset,0)
     return xyz.length/3-1
   }
   const strip = (a: number[], b: number[]) => {
     for (let i=0;i<a.length;i++) {
       const j = (i+1)%a.length
-      faces.push(a[i],a[j],b[j], a[i],b[j],b[i])
+      // A cold bevel can run out at either end of the segment.
+      if (a[j] !== b[j]) faces.push(a[i],a[j],b[j])
+      if (a[i] !== b[i]) faces.push(a[i],b[j],b[i])
     }
   }
   const fan = (ring: number[], center: number) => {
@@ -58,24 +71,38 @@ function carve(variant: number, level: number) {
     return vertex(p,n,mix(basalt,mix(ember,gold,heat**6),heat**2))
   }
   const rows = Array.from({length:31},(_,i)=>i)
-  // The union of the rows to either side includes every T junction.
-  const high = rows.filter(i=>near || i%6===0 || i%5===0 || (!far && i%3===0))
+  // The spine needs the cool samples between the T junctions as much as
+  // the hot ones. Only the unlit skirt can skip rows between plates.
   const low = rows.filter(i=>near || i%3===0 || i%5===0)
   const outer = rows.filter(i=>i%3===0 || (near && i%3===1))
   const a = .408, b = 1.164, c = 1.61
   const end: Corner[][] = [[],[]]
+  // Neighbouring plates can have different sampling rates and lip widths.
+  // Both sides of a joint must give a passing pixel the same amount of
+  // light. Accumulate it by length at each shared point on the shell.
+  type Joint = { light: number, length: number, vertices: number[] }
+  const joints = rows.map(()=>new Map<number,Joint>())
+  function jointAt([t,y]: Corner) {
+    let point = joints[t].get(y)
+    if (!point) {
+      point = { light:0, length:0, vertices:[] }
+      joints[t].set(y,point)
+    }
+    return point
+  }
   function band(left: number, right: number, width: number, across: number, lower: number[], upper: number[]) {
-    const angle = (k: number) => left+(right-left)*k/across
-    for (let i=0;i<across;i++) {
+    const angle = (k: number) => k===across ? right : left+(right-left)*k/across
+    const endStep = near ? 1 : Math.max(1,across/2)
+    for (let i=0;i<across;i+=endStep) {
       end[0].push([0,angle(i)])
-      end[1].unshift([30,angle(i+1)])
+      end[1].unshift([30,angle(i+endStep)])
     }
     for (let start=0;start<30;start+=width) {
       const stop = start+width
       const corners: Corner[] = []
-      for (let k=0;k<across;k++) corners.push([start,angle(k)])
+      for (let k=0;k<across;k+=start===0 ? endStep : 1) corners.push([start,angle(k)])
       for (const t of upper) if (t>=start && t<stop) corners.push([t,right])
-      for (let k=across;k>0;k--) corners.push([stop,angle(k)])
+      for (let k=across;k>0;k-=stop===30 ? endStep : 1) corners.push([stop,angle(k)])
       for (let k=lower.length-1;k>=0;k--) if (lower[k]<=stop && lower[k]>start) corners.push([lower[k],left])
       const center: Corner = [start+width/2,(left+right)/2]
       const stone = mix(shale,ash,.29+.15*sin(31*left+start*2.1+variant))
@@ -83,6 +110,27 @@ function carve(variant: number, level: number) {
       const seat = start===12 && width===6
       const rise = (.037+.009*sin(19*left+start+variant))*(width===3 ? .58 : 1)*(.42+.58*cos((center[0]-15)*.102))
       let loop = corners.map(edge)
+      const lip = width===3 ? .115 : .068
+      // An inset runs from the rim to the centre of the plate. Keep the
+      // field going beyond the lip so adjacent pixels can see it too.
+      const span = .5*Math.min(.84*.102*width,.6*(right-left))
+      // Integrate each joint one fine row at a time on every model. The
+      // midpoint is the colour interpolated by the near mesh, not another
+      // peak of the heat function between its samples.
+      const bank = corners.map(jointAt)
+      const bevel = corners.map(()=>near || seat)
+      for (let i=0;i<loop.length;i++) {
+        const j = (i+1)%loop.length, v = 3*loop[i], w = 3*loop[j]
+        const r = tint[v]-tint[v+2], s = tint[w]-tint[w+2]
+        const length = Math.hypot(xyz[v]-xyz[w],xyz[v+1]-xyz[w+1],xyz[v+2]-xyz[w+2])
+        const light = length*lip*span*(litShare(r)+4*litShare(.5*(r+s))+litShare(s))/6
+        if (light > 0) bevel[i] = bevel[j] = true
+        bank[i].vertices.push(loop[i])
+        bank[i].length += length
+        bank[j].length += length
+        bank[i].light += light
+        bank[j].light += light
+      }
       // Roll each face towards its narrow hot rim. Radial normals at
       // the shoulders keep even the smaller pillows smooth on a phone.
       if (seat) {
@@ -90,37 +138,39 @@ function carve(variant: number, level: number) {
         middle.n.set(0,1,0)
       }
       for (const shoulder of near || seat ? [false,true] : [false]) {
-        // Fewer samples spread a hot junction across a longer edge. Keep the recessed
-        // strip wide enough at middle and far LODs to span multiple pixels instead of
-        // collapsing into sub-pixel sparks (#1318), while preserving LOD area parity.
-        const scale = near ? 1 : far ? .56 : .72
-        const f = shoulder ? .42 : (width===3 ? .115 : .068)*scale
-        const inside = corners.map(([t,y])=>{
+        const f = shoulder ? .42 : lip
+        const inside = corners.map(([t,y],i)=>{
+          if (!bevel[i]) return loop[i]
           // A worn oval under both moths. The same plane at every level
           // keeps their six feet at the height used by volcanicPose.
           if (seat && shoulder) {
             const x = (t-15)/3, z = y/a, r = Math.hypot(x,z)
-            return vertex(new Vector3(.193*x/r,1.06,.152*z/r),middle.n,stone)
+            return vertex(new Vector3(.193*x/r,1.06,.152*z/r),middle.n,stone,f*span)
           }
           const {p,n} = surface([t+(center[0]-t)*f,y+(center[1]-y)*f])
           const out = p.clone().sub(middle.p)
           out.addScaledVector(n,-out.dot(n)).normalize()
-          p.addScaledVector(n,rise*(shoulder ? .77 : .105*scale))
+          p.addScaledVector(n,rise*(shoulder ? .77 : .105))
           n.addScaledVector(out,shoulder ? .22 : .51).normalize()
-          return vertex(p,n,mix(basalt,stone,shoulder ? .94 : .29))
+          return vertex(p,n,mix(basalt,stone,shoulder ? .94 : .29),f*span)
         })
+        for (let i=0;i<inside.length;i++) if (bevel[i]) bank[i].vertices.push(inside[i])
         strip(loop,inside)
         loop = inside
       }
-      fan(loop,vertex(middle.p.addScaledVector(middle.n,seat ? 0 : rise),middle.n,stone))
+      fan(loop,vertex(middle.p.addScaledVector(middle.n,seat ? 0 : rise),middle.n,stone,span))
     }
   }
-  const marginal = near ? 2 : 1, costal = near ? 4 : 2
+  const marginal = near ? 2 : 1
   band(-c,-b,3,marginal,outer,low)
-  band(-b,-a,5,costal,low,high)
-  band(-a,a,6,near ? 6 : far ? 2 : 4,high,high)
-  band(a,b,5,costal,high,low)
+  band(-b,-a,5,4,low,rows)
+  band(-a,a,6,6,rows,rows)
+  band(a,b,5,4,rows,low)
   band(b,c,3,marginal,low,outer)
+  for (const row of joints) for (const point of row.values()) {
+    const width = point.light/point.length
+    for (const id of point.vertices) uv[2*id+1] = width
+  }
   // The plastron lies level with the soles once the shell tips forward.
   // Build that plane in shell coordinates so every level rests on it.
   const { bodyDrop, shellDrop, pitch } = shellRest
@@ -150,6 +200,11 @@ function carve(variant: number, level: number) {
 
 export function pillowBasalt(ctx: Coat, torso: Group, variant: number) {
   const shell = joint(torso,'Pillow basalt')
-  ctx.batch!.add(shell,false,ctx.batch!.worn ? [] : [0,1,2].map(level=>carve(variant,level)))
+  const batch = ctx.batch!
+  if (batch.worn) batch.add(shell,false,[])
+  else {
+    const distant = carve(variant,false)
+    batch.add(shell,false,[carve(variant,true),distant,distant])
+  }
   return shell
 }

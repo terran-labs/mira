@@ -4,7 +4,7 @@ This source audit groups emitters by the material they draw. “Depth fade” me
 
 | System and source | Previous contact behaviour | Current treatment |
 | --- | --- | --- |
-| MonumentSystem, monumentMotes | Clearing radius could send the orbit through stone. Discs ended abruptly at walls. | Fit the orbit to generated triangles. Reserve space for drift, halo and lintels. Circle a solid spire outside its foot. Add a hot centre, coloured halo and depth fade. |
+| MonumentSystem, monumentMotes | Clearing radius could send the orbit through stone. Discs ended abruptly at walls. | Fit every orbit, including extra chorus motes, to generated triangles. Reserve room for drift and cap the halo at the available clearance on each note. Circle a solid spire outside its foot. Add a hot centre, coloured halo and depth fade. |
 | MaterializationPad, arrivalLook | Soft edges on pad sparks and arrival light, hard against solids. | Depth fade on sparks, column and light volume. The floor flash and vehicle silhouette follow their surfaces. |
 | SunkenStructureSystem, biosphereFx | Beam, aura and mist could cut through scenery. | Fade at opaque depth. Retain the structure and glass materials. |
 | fireflies, mireFireflies, glowWorms, skyFloor/lights | Luminous sprites and cave cards had soft rims only. | Depth fade on both swarms, cave lights, silk and seabed lights. The cave wall wash stays on the rock. |

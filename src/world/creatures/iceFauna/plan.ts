@@ -25,6 +25,7 @@
  *
  * Open leads split the frozen sea. The slope files keep clear of them. One seal can haul out
  * beside the water when a stretch of the bank is clear of the crossing files and resident homes.
+ * No seal rests on the way up to a moored slab (terrain/floes/plan.ts): its shield would turn a car aside at the tongue.
  */
 import { wrapDelta } from '../../../../shared/wrap'
 import { drain, type SliceStep } from '../../../core/sliced'
@@ -32,6 +33,7 @@ import type { Arrival } from '../arrival'
 import { plantClearance, type WorldPlant } from '../plantClearance'
 import type { Way } from '../ways'
 import type { LeadCrossing } from './leadPenguins'
+import { onTongueWay, type FloePlan } from '../../terrain/floes/plan'
 import { hash2, subSeed } from '../../terrain/noise'
 import { leadEdgeAt, nearestLead, RAGGED_AMP, type LeadPlan } from '../../terrain/seaLeads'
 
@@ -347,8 +349,11 @@ function planFile(world: IceWorld, index: number, taken: [number, number][]): Pe
   return undefined
 }
 
+/** Metres a seal's resting places keep from the way up to a moored slab: more than its shield reaches. */
+const SEAL_OFF_WAY = 3
+
 /** The usual resting places on flat ice near the first file's home. */
-function planSeals(world: IceWorld, files: PenguinFile[], foxes: FoxRound[]): SealMember[] {
+function planSeals(world: IceWorld, files: PenguinFile[], foxes: FoxRound[], floes: FloePlan | null): SealMember[] {
   const near = files[0]?.home
   const seed = subSeed(world.seed, 0x5ea1)
   const seals: SealMember[] = []
@@ -376,6 +381,7 @@ function planSeals(world: IceWorld, files: PenguinFile[], foxes: FoxRound[]): Se
     direction(seed ^ 0x77, i, turn)
     const b: [number, number] = [a[0] + turn[0] * 5, a[1] + turn[1] * 5]
     if (!flatIce(world, b[0], b[1])) continue
+    if (floes && (onTongueWay(floes, ...a, SEAL_OFF_WAY) || onTongueWay(floes, ...b, SEAL_OFF_WAY))) continue
     if (paths.some(path => beside(path, a, b, 3.5)) || foxes.some(fox => beside(fox.route, a, b, 6))) continue
     const ha: [number, number] = [0, 0], hb: [number, number] = [0, 0]
     direction(seed ^ 0x91, i, ha)
@@ -457,7 +463,7 @@ function* planFoxes(world: IceWorld, files: readonly PenguinFile[], index: numbe
 
 /** A clear strip from the lip to both resting places. The lead planner already
  * keeps the shore well away from roads, route anchors, pads and bases. */
-function byBreathingHole(world: IceWorld, files: PenguinFile[], foxes: FoxRound[], crossings: readonly LeadCrossing[], seals: SealMember[]) {
+function byBreathingHole(world: IceWorld, files: PenguinFile[], foxes: FoxRound[], crossings: readonly LeadCrossing[], seals: SealMember[], floes: FloePlan | null) {
   const { leads, size } = world
   if (!leads?.count) return
   // Foxes follow the file home, then leave it for a circuit of their
@@ -490,6 +496,7 @@ function byBreathingHole(world: IceWorld, files: PenguinFile[], foxes: FoxRound[
       // Reserve both the queue and the walk to either bank, and the
       // gathering places and wide turns of the files on land.
       if (crossings.some(c => !free(c.mx, c.mz, c.r + 34))) continue
+      if (floes && (onTongueWay(floes, ...a, SEAL_OFF_WAY) || onTongueWay(floes, ...b, SEAL_OFF_WAY))) continue
       if (routes.some(({ pts }) => {
         for (let j = 0; j < pts.length; j += 3) if (!free(pts[j], pts[j+2], 16)) return true
         return false
@@ -612,19 +619,25 @@ export function* iceWays({ files, seals, foxes }: IcePlan): Generator<Way> {
   for (const { route: { pts } } of foxes) for (let i = 0; i < pts.length; i += 3) yield { x: pts[i], z: pts[i + 2], radius: FOX_ROOM + ROUTE_STEP / 2 }
 }
 
-/** Everything on the ice, planned. Lists are empty where the world offers no place for them. With an `arrival` the last file lives near it. */
-export function planIce(world: IceWorld, crossings: readonly LeadCrossing[] = [], arrival?: Arrival, plants: readonly WorldPlant[] = []): IcePlan {
-  return drain(planIceSteps(world, crossings, arrival, plants))
+/**
+ * Everything on the ice, planned. Lists are empty where the world offers no place for them. With an `arrival` the last file lives near it.
+ * The seals keep off the ways up to the moored slabs of `floes`.
+ */
+export function planIce(world: IceWorld, crossings: readonly LeadCrossing[] = [], arrival?: Arrival, plants: readonly WorldPlant[] = [], floes: FloePlan | null = null): IcePlan {
+  return drain(planIceSteps(world, crossings, arrival, plants, floes))
 }
 
 /** `planIce`, a home at a time (#866). */
-export function* planIceSteps(world: IceWorld, crossings: readonly LeadCrossing[] = [], arrival?: Arrival, plants: readonly WorldPlant[] = []): Generator<SliceStep, IcePlan> {
+export function* planIceSteps(world: IceWorld, crossings: readonly LeadCrossing[] = [], arrival?: Arrival, plants: readonly WorldPlant[] = [], floes: FloePlan | null = null): Generator<SliceStep, IcePlan> {
   // Require physical sea ice for sea-ice haul-outs and flat-ice penguin homes (#1296 P1).
   if (!Number.isFinite(world.ice)) return { files: [], seals: [], foxes: [] }
+  // Both the slope files and the file near arrival need the full width of their walk.
+  const penguinWorld = floes?.moorings?.length ? { ...world, clear: (x: number, z: number, r: number) =>
+    world.clear?.(x, z, r) !== false && !onTongueWay(floes, x, z, r) } : world
   const files: PenguinFile[] = []
   const taken: [number, number][] = []
   for (let i = 0; i < PENGUIN_FILES; i++) {
-    const f = planFile(world, i, taken)
+    const f = planFile(penguinWorld, i, taken)
     if (f) files.push(f)
     yield
   }
@@ -636,9 +649,9 @@ export function* planIceSteps(world: IceWorld, crossings: readonly LeadCrossing[
     }
     yield
   }
-  const seals = planSeals(world, files, foxes)
+  const seals = planSeals(world, files, foxes, floes)
   yield
-  const shore = byBreathingHole(world, files, foxes, crossings, seals)
+  const shore = byBreathingHole(world, files, foxes, crossings, seals, floes)
   if (shore) {
     // Keep the other animals, their sizes and their clocks where they were.
     if (seals.length) Object.assign(seals[seals.length - 1], shore)
@@ -648,7 +661,7 @@ export function* planIceSteps(world: IceWorld, crossings: readonly LeadCrossing[
   // Keep the file the foxes follow, and the first one beside the seals.
   let movable = files.length - 1
   while (movable > 0 && foxes.some(r => r.file === movable)) movable--
-  const near = arrival && movable > 0 ? yield* nearFile(world, arrival, plants, files[movable], plan, crossings) : undefined
+  const near = arrival && movable > 0 ? yield* nearFile(penguinWorld, arrival, plants, files[movable], plan, crossings) : undefined
   if (near) files[movable] = near
   return plan
 }

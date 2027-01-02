@@ -19,6 +19,7 @@ import { retire } from '../../core/retire'
 import { drain, type SliceStep } from '../../core/sliced'
 import { params } from '../../../shared/params'
 import { worldArch } from '../arch/params'
+import { dayNow } from '../sky/dayCycle'
 import { glacialDetailMask } from '../sky/glacialOrbitNodes'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -30,9 +31,11 @@ import { GLACIAL_ICE, MONUMENT_ACCENT_HEX, type MonumentCollider, type MonumentS
 import { type ArchitecturePlacement, worldArchitecture } from './architectureLayout'
 import { architectureFinish, structureDetail, structureInlay, structurePolish } from './architectureFinish'
 import { buildArchitectureShape } from './architectureShapes'
-import { landmarkResonance, stepResonance } from './landmarkResonance'
+import { CHORUS_MAX, chorusLight, countGathered, landmarkResonance, stepChorus, stepResonance } from './landmarkResonance'
+import { clearTune, landmarkTune, stepTune } from './landmarkTune'
 import { clearSanctuary, sanctuaryVisit } from './sanctuaryVisit'
-import { monumentPhenomena } from '../../../shared/previewParams'
+import { landmarkChorus, monumentPhenomena } from '../../../shared/previewParams'
+import { worldPeople } from '../people'
 import { landmarkAnswer } from '../../audio/params'
 import { freezeMatrix } from '../staticMatrix'
 import { conduitGlow, wakeFlare } from './bioGlow'
@@ -568,6 +571,13 @@ export function monumentColliderDesc(
 }
 
 const MOTE_COUNT = 28
+/** The motes each person after the first brings to a gathering (#939), up to four people. */
+const MOTES_EACH = 14
+/** How much brighter the accent is at the top of a struck note (landmarkTune.ts), as a share of itself. */
+const NOTE_LIGHT = 2
+/** How much denser and larger the motes are at the top of a note: a strip at full white has no more light to show. */
+const NOTE_MOTE = 1.4
+const NOTE_SIZE = 0.6
 const BOLT_STEP = 100 / MOTE_COUNT
 
 const hermite = (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, invSpan: number): THREE.Node<'float'> => {
@@ -652,6 +662,10 @@ export class Monument implements System {
   private readonly effect = uniform(1)
   private readonly emissiveGain = uniform(2.1)
   private readonly fxColor = uniform(new THREE.Color(0x48e8d8))
+  /** The chorus as the motes show it: 1 alone, 2 to 4 with company. */
+  private readonly company = uniform(1)
+  /** The struck note now sounding, 0 to 1, as the motes show it. Always 0 alone. */
+  private readonly note = uniform(0)
   /** The biome's accent before the landmark's answer brightens it (landmarkResonance.ts). */
   private readonly accent = new THREE.Color(0x48e8d8)
   private readonly lastCamera = { x: 0, y: 0, z: 0, set: false }
@@ -744,7 +758,10 @@ export class Monument implements System {
       })
       return delta
     })().toVar() : vec2(0, 1)
-    const radiusAttr = attribute('moteRadius', 'float')
+    // The column's radius, and how much company brings this mote: 0 is always here, 1 comes with the second person.
+    const place = attribute('motePlace', 'vec2')
+    const radiusAttr = place.x
+    const present = this.company.sub(place.y).clamp(0, 1)
     const age = fract(this.clock.mul(1 / 5.5).add(mSeed.x)).toVar()
     const fxMat = new THREE.SpriteNodeMaterial({
       transparent: true,
@@ -808,19 +825,22 @@ export class Monument implements System {
       return c
     })()
     const glint = sin(this.clock.mul(3.7).add(mSeed.y.mul(39))).mul(.15).add(.85)
-    const moteAlphaV = fade.mul(0.54).mul(clear).mul(glint).toVar()
+    const moteAlphaV = fade.mul(0.54).mul(clear).mul(glint).mul(this.note.mul(NOTE_MOTE).add(1)).toVar()
     const moteAlpha = moteAlphaV.toVarying('vMoteAlpha')
     // Broad and faint in a ring, so the motes run together into one soft light; collapse to zero area when effect or ambient alpha is zero.
     const effectOn = this.effect.greaterThan(0.001).select(float(1), float(0)).toVar()
     const ambientOn = moteAlphaV.greaterThan(0.001).select(effectOn, float(0)).toVar()
-    const sz = mSeed.z.mul(.46).add(.54).mul(mix(float(2 * MOTE_RADIUS), this.ringScale.mul(2 * RING_MOTE_RADIUS), this.ringMode)).toVar()
+    // A note can brighten every mote, but its halo must fit the opening even at the peak.
+    const diameter = mix(float(2 * MOTE_RADIUS), this.ringScale.mul(2 * RING_MOTE_RADIUS), this.ringMode)
+    const pulse = mSeed.z.mul(.46).add(.54).mul(this.note.mul(NOTE_SIZE).add(1)).min(1)
+    const sz = diameter.mul(pulse).mul(present).toVar()
     fxMat.scaleNode = vec2(sz.mul(ambientOn), sz.mul(ambientOn))
     if (sanctuaryOptics) {
       // Each billboard spans consecutive knots, projected onto the camera plane. Its ends
       // overlap slightly so the channel stays joined through sharp bends at any view angle.
       fxMat.scaleNode = Fn(() => {
         const active = this.pillar.greaterThan(0).select(effectOn, ambientOn)
-        const size = vec2(sz.add(this.pillar.mul(6)), sz.add(this.pillar.mul(11))).mul(active).toVar()
+        const size = vec2(sz.add(this.pillar.mul(6)), sz.add(this.pillar.mul(11))).mul(active).mul(present).toVar()
         If(this.bolt.greaterThan(0), () => { size.assign(vec2(1.2, boltDelta.length().add(0.45)).mul(effectOn)) })
         return size
       })()
@@ -1074,7 +1094,7 @@ export class Monument implements System {
       fxGeom.setAttribute('moteHeight', new THREE.InstancedBufferAttribute(new Float32Array([0.5]), 1))
     }
     fxGeom.setAttribute('moteSeed', new THREE.InstancedBufferAttribute(new Float32Array([0.5, 0.5, 0.5]), 3))
-    fxGeom.setAttribute('moteRadius', new THREE.InstancedBufferAttribute(new Float32Array([4]), 1))
+    fxGeom.setAttribute('motePlace', new THREE.InstancedBufferAttribute(new Float32Array([4, 0]), 2))
     const mesh = new THREE.Mesh(fxGeom, this.fxMaterial)
     mesh.frustumCulled = false
     mesh.renderOrder = 2
@@ -1151,6 +1171,9 @@ export class Monument implements System {
     landmarkResonance.active = false
     clearSanctuary()
     landmarkResonance.swell = 0
+    landmarkResonance.gathered = 0
+    landmarkResonance.chorus = 1
+    clearTune(landmarkTune)
     this.lastPlaceX = NaN
   }
 
@@ -1275,19 +1298,21 @@ export class Monument implements System {
     }
 
     // Subtle resonance motes (28 sprites, 1 draw): rising over a courtyard, or dancing inside a ring.
-    const count = MOTE_COUNT
+    // Those that company brings follow them in the same buffers and are drawn only while somebody has.
+    const count = MOTE_COUNT + MOTES_EACH * (CHORUS_MAX - 1)
     const seeds = new Float32Array(count * 3)
-    const radii = new Float32Array(count)
+    const places = new Float32Array(count * 2)
     for (let i = 0; i < count; i++) {
       seeds[i * 3] = hash(m.seed + i * 3)
       seeds[i * 3 + 1] = hash(m.seed + i * 3 + 1)
       seeds[i * 3 + 2] = hash(m.seed + i * 3 + 2)
-      radii[i] = space.inner + (space.outer - space.inner) * (.2 + .7 * seeds[i * 3 + 2])
+      places[i * 2] = space.inner + (space.outer - space.inner) * (.2 + .7 * seeds[i * 3 + 2])
+      places[i * 2 + 1] = i < MOTE_COUNT ? 0 : 1 + Math.floor((i - MOTE_COUNT) / MOTES_EACH)
     }
     const plane = new THREE.PlaneGeometry(1, 1)
     const fxGeom = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)
     plane.dispose()
-    fxGeom.instanceCount = count
+    fxGeom.instanceCount = MOTE_COUNT
     if (this.sanctuaryOptics) {
       const ends = new Float32Array(count * 4)
       let x = 0, z = 0
@@ -1298,10 +1323,10 @@ export class Monument implements System {
         x = nextX; z = nextZ
       }
       fxGeom.setAttribute('boltEnds', new THREE.InstancedBufferAttribute(ends, 4))
-      fxGeom.setAttribute('moteHeight', new THREE.InstancedBufferAttribute(Float32Array.from({ length: count }, (_, i) => (i + 0.5) / count), 1))
+      fxGeom.setAttribute('moteHeight', new THREE.InstancedBufferAttribute(Float32Array.from({ length: count }, (_, i) => (i + 0.5) / MOTE_COUNT), 1))
     }
     fxGeom.setAttribute('moteSeed', new THREE.InstancedBufferAttribute(seeds, 3))
-    fxGeom.setAttribute('moteRadius', new THREE.InstancedBufferAttribute(radii, 1))
+    fxGeom.setAttribute('motePlace', new THREE.InstancedBufferAttribute(places, 2))
     const fxMesh = new THREE.Mesh(fxGeom, this.fxMaterial)
     fxMesh.frustumCulled = false
     fxMesh.renderOrder = 2
@@ -1943,11 +1968,23 @@ export class Monument implements System {
     r.x = this.mainGroup.position.x; r.z = this.mainGroup.position.z
     stepResonance(r, dt, cam.x, cam.y, cam.z, this.lastCamera)
     r.clock = this.clock.value
+    // The chorus (#939): count the people gathered here, the same on every client, from each
+    // person's vehicle and not this camera. Off, the count is 0 and the chorus rests on 1.
+    const chorusOn = landmarkChorus.value > 0 && eff > 0
+    stepChorus(r, dt, chorusOn ? countGathered(r, worldPeople(), this.sampler.data.size) : 0)
+    // What the company plays (landmarkTune.ts): every note is a pulse of this same light.
+    stepTune(landmarkTune, r, dt, dayNow())
     const lift = r.swell * Math.max(0, Math.min(2, landmarkAnswer.value)) * Math.min(1, eff) * 0.9
-    this.fxColor.value.copy(this.accent).multiplyScalar(1 + lift)
+    // The private swell answers this player; the chorus is shared, whatever the camera's distance.
+    this.fxColor.value.copy(this.accent).multiplyScalar(1 + lift + (chorusLight(r.chorus) + NOTE_LIGHT * landmarkTune.glow) * Math.min(1, eff))
     const visit = sanctuaryVisit
     this.pillar.value = monumentPhenomena.value && visit.effect === 5 ? visit.strength : 0
     this.bolt.value = monumentPhenomena.value && visit.effect === 3 ? Math.max(0, 1 - visit.elapsed * 2) : 0
+    // Each person brings some motes too: a line already at full white cannot show that it got brighter, least of all
+    // on a phone. The sanctuary's pillar and bolt are drawn with the first 28 alone.
+    this.company.value = 1 + (r.chorus - 1) * (1 - Math.min(1, this.pillar.value))
+    this.note.value = this.pillar.value || this.bolt.value ? 0 : Math.min(1, landmarkTune.glow)
+    if (this.fxMesh) (this.fxMesh.geometry as THREE.InstancedBufferGeometry).instanceCount = MOTE_COUNT + (this.bolt.value ? 0 : MOTES_EACH * Math.ceil(this.company.value - 1))
     if (this.bolt.value) this.fxColor.value.lerp(this.skyWhite, this.bolt.value)
     if (this.pillar.value) this.fxColor.value.setHSL((visit.elapsed * 0.1) % 1, 0.85, 0.62).multiplyScalar(2)
     if (monumentPhenomena.value && visit.charge) {

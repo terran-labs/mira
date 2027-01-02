@@ -39,14 +39,13 @@ import {
 import { buildRtinChunks, RTIN_LEVELS } from '../../src/world/terrain/rtin/rtinMesh'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings, defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
+import { sharedTerrain } from './sharedTerrain'
 
 afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
 function buildWorld(planet: string, seed: number, ridgeSmooth = 1): TerrainData {
   applyPlanet(planet, seed, { nameSeed: 1, fresh: true })
-  const data = generateTerrain(seed, { ...currentTerrainSettings(), ridgeSmooth })
-  sealSeam(data)
-  return data
+  return sharedTerrain(seed, { ...currentTerrainSettings(), ridgeSmooth }, { sealed: true })
 }
 
 function steepRidgeCurvatureEnergy(data: TerrainData): { samples: number; meanAbsLap: number } {
@@ -81,8 +80,8 @@ describe('Phase 1: physical heightfield ridge/Nyquist smoothing (#1352)', () => 
     for (const seed of [1, 373048]) {
       for (const relief of [0, 1, 2, 3]) {
         const base = { ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1, alpineRelief: relief, spaceBases: 0 }
-        const off = generateTerrain(seed, { ...base, ridgeSmooth: 0 })
-        const on = generateTerrain(seed, { ...base, ridgeSmooth: 1 })
+        const off = sharedTerrain(seed, { ...base, ridgeSmooth: 0 })
+        const on = sharedTerrain(seed, { ...base, ridgeSmooth: 1 })
         expect(terrainChecksum(on), `seed ${seed} relief ${relief}`).toBe(terrainChecksum(off))
       }
     }
@@ -92,7 +91,10 @@ describe('Phase 1: physical heightfield ridge/Nyquist smoothing (#1352)', () => 
     const raw = buildWorld('ice', 827566, 0)
     const smooth = buildWorld('ice', 827566, 1)
     expect(terrainChecksum(smooth)).not.toBe(terrainChecksum(raw))
-    expect(terrainChecksum(smooth)).toBe(terrainChecksum(buildWorld('ice', 827566, 1)))
+    applyPlanet('ice', 827566, { nameSeed: 1, fresh: true })
+    const freshSmooth = generateTerrain(827566, { ...currentTerrainSettings(), ridgeSmooth: 1 })
+    sealSeam(freshSmooth)
+    expect(terrainChecksum(smooth)).toBe(terrainChecksum(freshSmooth))
 
     const { heights: h, resolution: n, cell, size } = smooth
     const period = n - 1
@@ -110,12 +112,8 @@ describe('Phase 1: physical heightfield ridge/Nyquist smoothing (#1352)', () => 
     expect(eSmooth.meanAbsLap).toBeLessThan(eRaw.meanAbsLap * 0.80)
 
     // Preserves spawn pad interiors, roads, and shorelines strictly when comparing isolated ridgeSmoothPass.
-    applyPlanet('ice', 827566, { nameSeed: 1, fresh: true })
-    const s = currentTerrainSettings()
-    const before = generateTerrain(827566, { ...s, ridgeSmooth: 0 })
-    sealSeam(before)
-    const after = generateTerrain(827566, { ...s, ridgeSmooth: 1 })
-    sealSeam(after)
+    const before = raw
+    const after = smooth
     const half = size * 0.5
     for (const sp of before.layout.spawns) {
       const reach = Math.floor(SPAWN_FLAT_RADIUS / cell)
@@ -276,8 +274,7 @@ describe('Waterway clipmap welding (#1352, #816)', () => {
   it('welds river channels, inland lakes, and lava/water pools while keeping steep Alpine ridges smooth', () => {
     // Public Alpine seed 373048 (alpineRevision=2): exact steep riverbank site (-150, -560).
     applyPlanet('alpine', 373048, { nameSeed: 1, fresh: true })
-    const alpine = generateTerrain(373048, { ...currentTerrainSettings(), alpineRevision: 2 })
-    sealSeam(alpine)
+    const alpine = sharedTerrain(373048, { ...currentTerrainSettings(), alpineRevision: 2 }, { sealed: true })
     const rgba = packClipmap(alpine, false)
     const n = alpine.resolution - 1
     const half = alpine.size * 0.5

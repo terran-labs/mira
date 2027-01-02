@@ -2,7 +2,7 @@ import { softenParticle } from '../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import { Fn, If, attribute, clamp, float, materialColor, max, mix, positionView, select, sin, smoothstep, time, uv, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
-import { feederSurface, lavaFallLine } from '../terrain/obsidianBlades/falls'
+import { feederSurface, lavaFallLine, spillRibbon } from '../terrain/obsidianBlades/falls'
 import { lavaFeeders, DROP_FALL, RIVER_DRAPE_DEPTH, findDrops, riverSpeed, waterStrips, type LavaFeatures, type RiverDrop } from '../terrain/lava'
 import { distanceToPolyline } from '../terrain/raster'
 import { RIVER_WIDEN } from '../terrain/riverConstants'
@@ -184,10 +184,11 @@ export function waterRiverLines(data: { lava: LavaFeatures; settings: { kind: nu
     let still: ReturnType<typeof receivingWater> | undefined
     for (let i = 0; i < lines.length; i++) {
       const river = data.lava.rivers[i], line = lines[i]
-      if (!river.glassLips?.length || line.length < 2 || lavaFeeders.has(line)) continue
+      if ((!river.glassLips?.length && !river.spill) || line.length < 2 || lavaFeeders.has(line)) continue
       still ??= receivingWater(data.lava, level, true)
       const ribbon = lavaFallLine(ground, river, clipRiverAboveLevel(confluenceLine(line, still), level), level)
-      lavaFeeders.set(line, { ribbon, surface: feederSurface(ribbon) })
+      const spill = river.spill && spillRibbon(ground, ribbon, river.spill, river.width)
+      lavaFeeders.set(line, { ribbon: spill?.ribbon ?? ribbon, surface: feederSurface(ribbon), spill: spill?.surface, banks: spill?.banks })
     }
   }
   if (data.settings.kind !== KIND_VOLCANIC && lines.length && !waterStrips.has(lines[0])) {

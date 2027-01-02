@@ -8,6 +8,7 @@ import { beforeAll, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { FIXED_DT, initPhysics, RAPIER, TIMBER_GROUPS } from '../../src/core/physics'
 import { createVehicle, VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
+import { reyWalkSpeed } from '../../src/vehicles/rey/params'
 import { AstraFloraPhysics, cachedAstraChainShape } from '../../src/world/terrain/astraFloraPhysics'
 import { grow as fire } from '../../src/world/terrain/fireFlora/plants'
 import type { HardShape } from '../../src/world/terrain/hardParts'
@@ -121,13 +122,18 @@ const reyAt = (h: ReturnType<typeof harness>, x: number, z: number) => {
 }
 
 it.each([{ pace: 'walking', pedal: .3 }, { pace: 'running', pedal: 1 }])('Rey, $pace, is stopped by the bark, not before it, and stays on the ground', ({ pedal }) => {
+  // Keep the nonlocal collision probe independent of automatic wall climbs.
+  // Give the partial walk time to cover the approach plus two seconds at the stem.
+  const start = 6
+  const approach = pedal < 1 ? start / (reyWalkSpeed.value * pedal) : 0
+  const steps = Math.max(300, 50 + Math.ceil((approach + 2) / FIXED_DT))
   for (const plant of PLANTS) for (const size of plant.sizes) for (let turn = 0; turn < 8; turn++) {
     const h = harness(), tree = stand(h.world, plant, turn * Math.PI / 4, size)
     try {
       // Every other side a little off the middle, where a stem is easiest to slip into.
-      const rey = reyAt(h, turn % 2 ? .3 : 0, 6)
+      const rey = reyAt(h, turn % 2 ? .3 : 0, start)
       let near = Infinity, rest = 0, rise = 0
-      for (let i = 0; i < 300; i++) {
+      for (let i = 0; i < steps; i++) {
         rey.input.y = i < 50 ? 0 : pedal
         tree.physics.syncColliders(0, 0)
         tree.physics.stepSprings(rey.body, FIXED_DT)
