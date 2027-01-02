@@ -3,6 +3,7 @@ import { Matrix4, Vector3 } from 'three/webgpu'
 import { buildNewt } from '../../src/world/creatures/featherNewts/model'
 import { newtShelf, type NewtHabitat } from '../../src/world/creatures/featherNewts/habitat'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
+import { walkStroke, walkSpeed, newtStep, swimStroke } from '../../src/world/creatures/featherNewts/motion'
 import { slotsOf } from './skinSlots'
 
 it.each([false,true])('binds every newt vertex and keeps four feet on the bed (mobile %s)', mobile => {
@@ -31,4 +32,45 @@ it('excludes lava, dry ground, blocked columns and missing beach directions', ()
     {liquid:'lava'},{liquid:null},{depth:0},{depth:9},{clearRadius:.2},{shoreDistance:.1},
     {bedY:NaN},{beachDirection:{x:0,z:0}},
   ] as const) expect(newtShelf({...sample,...invalid},.5)).toBe(false)
+})
+
+it('holds toes still through stance and returns to the same pose after swimming', () => {
+  const {mesh,root,rig} = buildNewt()
+  const p = new Vector3()
+  const tips = rig.legs.map(({paw,foot}) => {
+    const slot = rig.bones.indexOf(paw)
+    let farthest = 0, index = -1
+    const {position,skinWeight,skinIndex} = mesh.geometry.attributes
+    for (let i=0;i<position.count;i++) {
+      if (skinIndex.getX(i)!==slot || skinWeight.getX(i)!==1) continue
+      const d = p.fromBufferAttribute(position,i).distanceTo(foot)
+      if (d>farthest) { farthest=d; index=i }
+    }
+    expect(index).toBeGreaterThanOrEqual(0)
+    return index
+  })
+  for (const seed of [0,29]) {
+    const fixed = new Map<number,Vector3>()
+    let pairs = 0
+    for (let i=0;i<64;i++) {
+      const time = i/48, d = time*walkSpeed
+      root.position.x = d
+      walkStroke(rig,time,seed)
+      root.updateMatrixWorld(true)
+      const at = skinPlacer(mesh,new Matrix4())
+      for (const [j,{fore,side}] of rig.legs.entries()) {
+        if (!newtStep(d,seed,fore===(side>0)).planted) { fixed.delete(j); continue }
+        at(tips[j],p)
+        const previous = fixed.get(j)
+        if (previous) { expect(p.distanceTo(previous)).toBeLessThan(1e-6); pairs++ }
+        else fixed.set(j,p.clone())
+      }
+    }
+    expect(pairs).toBeGreaterThan(0)
+    const pose = rig.bones.map(b=>b.matrixWorld.clone())
+    swimStroke(rig,13,seed)
+    walkStroke(rig,63/48,seed)
+    root.updateMatrixWorld(true)
+    rig.bones.forEach((b,i)=>expect(b.matrixWorld.elements).toEqual(pose[i].elements))
+  }
 })
