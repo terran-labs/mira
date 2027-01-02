@@ -466,7 +466,7 @@ describe('host settings survive a reload across named, ?world= and public rooms 
 
     params.applySnapshot(defaults, 'preset')
     expect(applyStartWorld(new URLSearchParams(), storage).source).toBe('resume')
-    expect(worldSeed.value).toBe(canonicalSeed(planet))
+    expect(worldSeed.value).toBe(dailySeed(planet))
     expect(worldGravity.value).toBe(3)
     expect(params.get('sun.dayLength')?.value).toBe(1800)
     expect(params.get('sky.aurora')?.value).toBe(1.9)

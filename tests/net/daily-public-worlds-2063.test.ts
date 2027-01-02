@@ -160,10 +160,13 @@ describe('24-hour continuity and midnight UTC rollover in Room', () => {
     const alice = joinRoom(room, 'Alice')
     expect(alice.params).toMatchObject({ 'world.seed': day1.seed, 'world.nameSeed': day1.nameSeed })
 
-    // Cross midnight UTC while Alice is active in the room.
-    clock = Date.UTC(2027, 0, 2, 0, 5, 0)
-    room.receive(alice.peer, driveState(clock))
-    room.tick()
+    // Cross midnight UTC while Alice is actively driving in the room (periodic state updates so idle reset never trips).
+    for (let minute = 1; minute <= 10; minute++) {
+      clock = Date.UTC(2027, 0, 1, 23, 55, 0) + minute * 60_000
+      room.receive(alice.peer, driveState(clock))
+      room.tick()
+    }
+    expect(clock).toBe(Date.UTC(2027, 0, 2, 0, 5, 0))
     expect(alice.peer.closed).toBe(false)
     expect(alice.peer.last('reset')).toBeUndefined()
     expect(room.snapshot().params).toMatchObject({ 'world.seed': day1.seed, 'world.nameSeed': day1.nameSeed })
