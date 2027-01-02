@@ -19,57 +19,64 @@ export type SoilRise = Point & {
  * from the soil. Retain the long slope and round the last quarter into
  * a lip. Road grades, launch triangles and the drainage stay fixed. */
 export function rollingSoil(d: TerrainData, land: ReturnType<typeof newLand>, blend: Float32Array) {
-  const { resolution:n, cell, heights:h, size } = d
+  const { resolution: n, cell, heights: h, size } = d
   const { country, bound } = land
   const fixed = new Uint8Array(h.length)
   for (const c of country.corridors) {
-    const reach = Math.max(c.run,c.end) + c.width + 32
-    bound(c,reach, (k,x,z) => {
+    const reach = Math.max(c.run, c.end) + c.width + 32
+    bound(c, reach, (k, x, z) => {
       const along = x * c.dirX + z * c.dirZ
       if (along < -c.run - 36 || along > c.end + 36) return
-      if (touchesLaunch(c,c.x+x,c.z+z,6,size)) {blend[k] = 0;fixed[k]=255}
-      else if (touchesLaunch(c,c.x+x,c.z+z,24,size)) {
-        const cross = Math.abs(x * c.dirZ - z * c.dirX) - launchHalfWidth(c,along)
-        const w=ease(6,24,Math.max(-c.run-along,along-c.end,cross))
+      if (touchesLaunch(c, c.x + x, c.z + z, 6, size)) {
+        blend[k] = 0
+        fixed[k] = 255
+      } else if (touchesLaunch(c, c.x + x, c.z + z, 24, size)) {
+        const cross = Math.abs(x * c.dirZ - z * c.dirX) - launchHalfWidth(c, along)
+        const w = ease(6, 24, Math.max(-c.run - along, along - c.end, cross))
         blend[k] *= w
-        fixed[k]=Math.max(fixed[k],Math.round(255*(1-w)))
+        fixed[k] = Math.max(fixed[k], Math.round(255 * (1 - w)))
       }
     })
   }
-  const m=n-1, tmp=new Float32Array(h.length), roll=new Float32Array(h.length)
-  function blur(src:Float32Array,dst:Float32Array,r:number) {
-    const factor=1/(2*r+1)
-    for (let j=0;j<m;j++) {
-      const row=j*n
-      let sum=0
-      for (let i=-r;i<=r;i++) sum+=src[row+(i<0?i+m:i)]
-      let left=m-r,right=r+1
-      for (let i=0;i<m;i++) {
-        dst[i*n+j]=sum*factor
-        sum+=src[row+right]-src[row+left]
-        if(++left===m)left=0
-        if(++right===m)right=0
+  const m = n - 1,
+    tmp = new Float32Array(h.length),
+    roll = new Float32Array(h.length)
+  function blur(src: Float32Array, dst: Float32Array, r: number) {
+    const factor = 1 / (2 * r + 1)
+    for (let j = 0; j < m; j++) {
+      const row = j * n
+      let sum = 0
+      for (let i = -r; i <= r; i++) sum += src[row + (i < 0 ? i + m : i)]
+      let left = m - r,
+        right = r + 1
+      for (let i = 0; i < m; i++) {
+        dst[i * n + j] = sum * factor
+        sum += src[row + right] - src[row + left]
+        if (++left === m) left = 0
+        if (++right === m) right = 0
       }
     }
   }
-  const radius=Math.max(1,Math.round(41/cell))
-  blur(h,tmp,radius);blur(tmp,roll,radius)
-  blur(roll,tmp,radius);blur(tmp,roll,radius)
+  const radius = Math.max(1, Math.round(41 / cell))
+  blur(h, tmp, radius)
+  blur(tmp, roll, radius)
+  blur(roll, tmp, radius)
+  blur(tmp, roll, radius)
   // Keep a broad travelling swell on the long slopes. A soft toe
   // feeds a late steepening at the crown. Both axes wrap, including
   // the domain warp, so a hill straddling the seam stays continuous.
   const wave = land.swells
-  for(let k=0;k<h.length;k++) {
+  for (let k = 0; k < h.length; k++) {
     // Keep the relief of the outer glass shoulders when the soil has
     // settled. Preserve the old seam, roads, drainage and launch masks.
-    if(h[k]>35&&land.sea[k]>0&&land.space[k]>5&&land.apron[k]>8){
-      const lift=10*ease(35,57,h[k])*ease(0,28,land.sea[k])
-      h[k]+=lift*ease(5,26,land.space[k])*ease(8,38,land.apron[k])*(1-fixed[k]/255)
+    if (h[k] > 35 && land.sea[k] > 0 && land.space[k] > 5 && land.apron[k] > 8) {
+      const lift = 10 * ease(35, 57, h[k]) * ease(0, 28, land.sea[k])
+      h[k] += lift * ease(5, 26, land.space[k]) * ease(8, 38, land.apron[k]) * (1 - fixed[k] / 255)
     }
-    if(!blend[k])continue
-    const u=wave[k]
-    const y=roll[k]+1.9*ease(25,57,roll[k])+u*9.5+7.8*ease(.083,.39,u)
-    h[k]+=(y-h[k])*blend[k]
+    if (!blend[k]) continue
+    const u = wave[k]
+    const y = roll[k] + 1.9 * ease(25, 57, roll[k]) + u * 9.5 + 7.8 * ease(0.083, 0.39, u)
+    h[k] += (y - h[k]) * blend[k]
   }
 }
 
@@ -116,7 +123,7 @@ export function carveHighGround(d: TerrainData, land: ReturnType<typeof newLand>
     const group = []
     const count = 3 + Math.floor(draw() * 2)
     for (let i = 0; i < count; i++) {
-      const q = off(p, -16 - draw() * 4, (i - (count - 1) / 2) * 20 - (flank>0 ? 19 : -19))
+      const q = off(p, -16 - draw() * 4, (i - (count - 1) / 2) * 20 - (flank > 0 ? 19 : -19))
       const k = at(q.x, q.z)
       if (space[k] < 16 || apron[k] < 16) continue
       const x = (k % resolution) * cell - size / 2,
@@ -132,92 +139,105 @@ export function carveHighGround(d: TerrainData, land: ReturnType<typeof newLand>
         const rim = cap.radius + perlin(x / 7, z / 6, salt)
         const mask = ease(10.8, rim, radius)
         h[k] += Math.max(0, cap.top - h[k]) * mask
-        if (mask>.02) country.faces.push(k)
+        if (mask > 0.02) country.faces.push(k)
       })
       caps.push(cap)
     }
   }
 
-  let bluffs = 0, terraces = 0
+  let bluffs = 0,
+    terraces = 0
   // Follow a contour across the hillside. Fade the rise into a rounded
   // spur rather than cutting out a rectangular platform at each end.
-  for (const {x,z,dx,dz,cliff} of candidates) {
+  for (const { x, z, dx, dz, cliff } of candidates) {
     if (cliff ? bluffs >= 3 : terraces >= 6) continue
     const span = (cliff ? 77 : 49) + draw() * (cliff ? 41 : 30)
-    if (rises.some(p => gap({x,z},p) < p.span + span)) continue
+    if (rises.some((p) => gap({ x, z }, p) < p.span + span)) continue
     const reach = length2D(span, 48)
-    if(corridors.some(c => touchesLaunch(c,x,z,reach+2*cell,size)))continue
+    if (corridors.some((c) => touchesLaunch(c, x, z, reach + 2 * cell, size))) continue
     if (cliff) {
       let available = true
-      for (const v of [-60,-40,40,60]) {
-        const q = off({x,z,dx,dz},0,v), k=at(q.x,q.z)
-        if (space[k]<16 || apron[k]<16) available=false
+      for (const v of [-60, -40, 40, 60]) {
+        const q = off({ x, z, dx, dz }, 0, v),
+          k = at(q.x, q.z)
+        if (space[k] < 16 || apron[k] < 16) available = false
       }
-      if (!available)continue
+      if (!available) continue
     }
     // Find the clear end of the landform for the climb. No cap sits
     // on that side. Choose by the room available across the whole tread.
-    let flank=0,room=0
-    for(const ratio of [.68,.58,.48,.38,-.7,-.57]) {
-      const v=ratio*span
-      let width=Infinity
-      for(let u=-24;u<=24;u+=8) {
-        const q=off({x,z,dx,dz},u,v),k=at(q.x,q.z)
-        width=Math.min(width,space[k],apron[k])
+    let flank = 0,
+      room = 0
+    for (const ratio of [0.68, 0.58, 0.48, 0.38, -0.7, -0.57]) {
+      const v = ratio * span
+      let width = Infinity
+      for (let u = -24; u <= 24; u += 8) {
+        const q = off({ x, z, dx, dz }, u, v),
+          k = at(q.x, q.z)
+        width = Math.min(width, space[k], apron[k])
       }
-      if(width>room){room=width;flank=v}
-      if (room>=27)break
+      if (width > room) {
+        room = width
+        flank = v
+      }
+      if (room >= 27) break
     }
-    if(room<19) continue
-    const steps = draw() < .5 ? 2 : 3
-    const rise = cliff ? 10 + draw()*5 : steps*(1.8+draw()*.62)
-    const p:SoilRise = { x,z,dx,dz,span,rise,kind: cliff?'bluff':'terrace' }
-    const pitch=12+7*draw(), id=salt+rises.length
-    const centre=h[at(x,z)]
-    const bow=(draw()<.5?-1:1)*(12+draw()*15)
-    bound(p,reach,(k,a,b)=>{
-      const u=a*dx+b*dz,v=b*dx-a*dz
-      const clear=ease(5,20,Math.min(space[k],apron[k]))
-      if (!clear || Math.abs(v)>span) return
-      const warp=perlin(v/37,u/64,id)
-      const curve=bow*(v/span)*(v/span)+warp*8
-      const hill=h[k]-centre
-      const t=cliff ? u+curve : .53*(u+curve)+.47*hill*7
-      const taper=ease(span,span*(v>0?.38:.69),Math.abs(v))
-      const width=cliff?32:30+7*warp
-      if (Math.abs(t)>=width) return
-      if(cliff){
-        const phase=(v+5*warp)/pitch
-        const groove=ease(.42,.05,Math.abs(phase-Math.floor(phase+.5)))
-        const cut=t-6*groove+3
-        if (cut > -15 && cut < 11 && clear*taper>.23) country.faces.push(k)
-        const face=(ease(-7,7,cut)-.5)*rise-1.6*groove*ease(18,6,Math.abs(t))
-        const target=face+.04*t+1.8*warp
-        h[k]+=clear*taper*ease(width,10,Math.abs(t))*(target-hill)
-      }else{
+    if (room < 19) continue
+    const steps = draw() < 0.5 ? 2 : 3
+    const rise = cliff ? 10 + draw() * 5 : steps * (1.8 + draw() * 0.62)
+    const p: SoilRise = { x, z, dx, dz, span, rise, kind: cliff ? 'bluff' : 'terrace' }
+    const pitch = 12 + 7 * draw(),
+      id = salt + rises.length
+    const centre = h[at(x, z)]
+    const bow = (draw() < 0.5 ? -1 : 1) * (12 + draw() * 15)
+    bound(p, reach, (k, a, b) => {
+      const u = a * dx + b * dz,
+        v = b * dx - a * dz
+      const clear = ease(5, 20, Math.min(space[k], apron[k]))
+      if (!clear || Math.abs(v) > span) return
+      const warp = perlin(v / 37, u / 64, id)
+      const curve = bow * (v / span) * (v / span) + warp * 8
+      const hill = h[k] - centre
+      const t = cliff ? u + curve : 0.53 * (u + curve) + 0.47 * hill * 7
+      const taper = ease(span, span * (v > 0 ? 0.38 : 0.69), Math.abs(v))
+      const width = cliff ? 32 : 30 + 7 * warp
+      if (Math.abs(t) >= width) return
+      if (cliff) {
+        const phase = (v + 5 * warp) / pitch
+        const groove = ease(0.42, 0.05, Math.abs(phase - Math.floor(phase + 0.5)))
+        const cut = t - 6 * groove + 3
+        if (cut > -15 && cut < 11 && clear * taper > 0.23) country.faces.push(k)
+        const face = (ease(-7, 7, cut) - 0.5) * rise - 1.6 * groove * ease(18, 6, Math.abs(t))
+        const target = face + 0.04 * t + 1.8 * warp
+        h[k] += clear * taper * ease(width, 10, Math.abs(t)) * (target - hill)
+      } else {
         // Quantise elevation along the curved hill, with broad landings
         // between the lips. Both step count and spacing vary per terrace.
-        let profile=0
-        const stride=14+4*warp
-        for(let i=0;i<steps;i++){
-          const lip=t-(i-(steps-1)/2)*stride
-          profile+=rise/steps*(ease(-5,3,lip)-.5+.08*ease(8,2,Math.abs(lip-3)))
+        let profile = 0
+        const stride = 14 + 4 * warp
+        for (let i = 0; i < steps; i++) {
+          const lip = t - (i - (steps - 1) / 2) * stride
+          profile += (rise / steps) * (ease(-5, 3, lip) - 0.5 + 0.08 * ease(8, 2, Math.abs(lip - 3)))
         }
-        h[k]+=clear*taper*ease(width,width*.55,Math.abs(t))*(profile-.13*t)
+        h[k] += clear * taper * ease(width, width * 0.55, Math.abs(t)) * (profile - 0.13 * t)
       }
     })
-    const lane=off(p,0,flank)
-    const shoulder=h[at(lane.x,lane.z)]
-    const grade=Math.min(.24,rise/48)
-    bound(lane,44,(k,a,b)=>{
-      const u=a*dx+b*dz,v=b*dx-a*dz
-      const dist=length2D(u*.14,v-.002*u*u)
-      const w=ease(23,9,dist)*ease(42,24,Math.abs(u))*ease(3,12,Math.min(space[k],apron[k]))
-      if(w)h[k]+=w*(shoulder+grade*u-h[k])
+    const lane = off(p, 0, flank)
+    const shoulder = h[at(lane.x, lane.z)]
+    const grade = Math.min(0.24, rise / 48)
+    bound(lane, 44, (k, a, b) => {
+      const u = a * dx + b * dz,
+        v = b * dx - a * dz
+      const dist = length2D(u * 0.14, v - 0.002 * u * u)
+      const w = ease(23, 9, dist) * ease(42, 24, Math.abs(u)) * ease(3, 12, Math.min(space[k], apron[k]))
+      if (w) h[k] += w * (shoulder + grade * u - h[k])
     })
     rises.push(p)
-    if(cliff){bluffs++;if(caps.length<7)pillars(p,flank)}else terraces++
-    if(bluffs===3&&terraces===6)break
+    if (cliff) {
+      bluffs++
+      if (caps.length < 7) pillars(p, flank)
+    } else terraces++
+    if (bluffs === 3 && terraces === 6) break
   }
   const m = resolution - 1
   for (let i = 0; i <= m; i++) {
