@@ -7,6 +7,9 @@
  * there, and the digging brings up the paler dust from under them. The outer third has no edge: it is thrown out in
  * clods and crumbs, with more and more of the sand between them. Those gaps are cut out, not see-through, so the banks
  * stay one solid draw.
+ *
+ * On Mars the banks announce the town: nobody can make out a prairie dog at 60 m. What came up out of each burrow lies in
+ * a pale heap round its outer side, away from where the animals walk, and is drawn from `SEEN_FROM` on.
  */
 import * as T from 'three/webgpu'
 import { attribute, cameraViewMatrix, color, float, mix, normalView, positionGeometry, positionView, smoothstep, vec3, vec4 } from 'three/tsl'
@@ -35,6 +38,28 @@ const LEDGE = RINGS[3][0], BROW = RINGS[4][0]
 const RIM = RINGS[RINGS.length-1][0]
 /** From here out a bank comes apart. */
 const CRUMBLES_FROM = .41
+
+/** The heaps of Mars are drawn from here on, metres, and have their full colour from `PALE_FROM`. */
+export const SEEN_FROM = 175
+const PALE_FROM = 152
+/** A heap begins at the bank's seventh ring. How far out it reaches and how high its crest is, metres. */
+const HEAP_FOOT = RINGS[7][0], HEAP_RIM = 1.6, HEAP_HEIGHT = .34
+/** Its rings, from its foot at 0 to its rim at 1. */
+const HEAP_RINGS = [.14,.28,.42,.52,.64,.78,.9,1] as const
+
+/** How much of a heap lies at the angle `a` round the bank at (u, v): all of it on the side away from the town's middle, none towards it. */
+export function heapAt(u: number, v: number, a: number): number {
+  const off = Math.abs(Math.atan2(Math.sin(a-Math.atan2(v-.3,u)),Math.cos(a-Math.atan2(v-.3,u))))
+  const round = 1-T.MathUtils.smoothstep(off,1.15,1.95)
+  // It is lower in front of the lookout, whom a visitor sees over it, and nowhere quite even.
+  const saddle = u ? 0 : .5*Math.exp(-((off/.5)**2))
+  return round*(1-saddle)*(1+.13*Math.sin(4*a+u)+.08*Math.sin(7*a+v))
+}
+/** The heap's height at `t` between its foot and its rim, as a share of its crest: loose earth, never steeper than it would lie. */
+function heapShape(t: number): number {
+  const up = t<.48 ? t/.48 : (1-t)/.52
+  return .5*up+.5*up*up*(3-2*up)
+}
 
 const wobble = (a: number, u: number, v: number) => 1+.06*Math.sin(3*a+u)+.05*Math.cos(5*a+v)
 /** The mouth opens on the pad's side of the ledge, so the rings are not about one middle. */
@@ -83,7 +108,7 @@ export function moundGround(site: DrylandPlan, ground: Ground): Ground {
 }
 
 /** The desert's ground with fresh earth in it. Without the terrain's material (labs, tests) the sand is the palette's. */
-function earth(terrain: TerrainMaterial | undefined, sand: T.Color, look: number): T.MeshStandardNodeMaterial {
+function earth(terrain: TerrainMaterial | undefined, sand: T.Color, look: number, pale?: T.Color): T.MeshStandardNodeMaterial {
   const material = new T.MeshStandardNodeMaterial({ name: 'Burrow bank', roughness: .9, metalness: 0 })
   useAdaptiveRoughEnvironment(material)
   // x: how freshly dug, y: volcanic share of the ground, z: how level the ground is, w: how deep in the mouth, and below 0 how far gone at the rim.
@@ -92,7 +117,9 @@ function earth(terrain: TerrainMaterial | undefined, sand: T.Color, look: number
   // stood out pale at the foot of a hill, rim and all.
   const shade: N = attribute('aShade','vec2')
   const ground = terrain?.openGround(kind.z,kind.y,look,shade.y)
-  const clods: N = fastNoise3(positionGeometry.mul(19)).toVar()
+  const far: N = positionView.length()
+  // Seen from afar the clods are smaller than a pixel too, and would only flicker.
+  const clods: N = (pale ? fastNoise3(positionGeometry.mul(19)).mul(float(1).sub(smoothstep(35,70,far))) : fastNoise3(positionGeometry.mul(19))).toVar()
   // Crumbs a centimetre or two across go before they are smaller than a pixel.
   const crumbs: N = fastNoise3(positionGeometry.mul(61)).mul(float(1).sub(smoothstep(3,9,positionView.z.negate()))).toVar()
   const dug: N = kind.x.add(kind.x.mul(float(1).sub(kind.x)).mul(clods).mul(.9)).clamp(0,1).toVar()
@@ -101,7 +128,8 @@ function earth(terrain: TerrainMaterial | undefined, sand: T.Color, look: number
   const weathered = float(1).sub(shade.y.max(0).mul(CREVICE_TINT)).add(shade.y.min(0).negate().mul(CREST_WEAR))
   const bare: N = vec3(ground?.col ?? color(sand)).mul(weathered).toVar(), tint: N = mix(vec3(1),fresh,dug).toVar()
   // Mars's dust from under the sand. It is gone before the bank comes apart, so the crumbs are the sand's own.
-  const dust: N = look === LOOK_MARS ? mix(bare,color(sand).mul(weathered).mul(grain),dug.mul(.8)).toVar() : null
+  // Where the heap first comes into sight it has the ground's colour, and grows paler on the way to it: nothing pops up.
+  const dust: N = look === LOOK_MARS ? mix(bare,color(pale ?? sand).mul(weathered).mul(grain),pale ? dug.mul(.88).mul(float(1).sub(smoothstep(PALE_FROM,SEEN_FROM-5,far))) : dug.mul(.8)).toVar() : null
   material.colorNode = (dust ?? bare.mul(tint)).mul(float(1).sub(deep.mul(.8)))
   material.roughnessNode = mix(ground?.roughness ?? float(.9),float(.96),dug)
   if (ground) material.normalNode = ground.normal(normalView)
@@ -142,26 +170,49 @@ export function buildMounds(top: T.Group, site: DrylandPlan, data: TerrainData, 
       const ix = Math.round((cx+data.size/2)/data.cell), iz = Math.round((cz+data.size/2)/data.cell)
       const rock = data.volcanic[iz*data.resolution+ix] ?? 0
       let previousCount = 0
-      for (const [j,[radius,h]] of RINGS.entries()) {
+      const heaped = !!site.barren
+      for (const [j,[radius,h]] of (heaped ? RINGS.slice(0,8) : RINGS).entries()) {
         if (sides < 20 && (j === 1 || j === 5 || j === 7)) continue
         const row = pos.length/3, n = j ? sides : 1
         const dug = 1-T.MathUtils.smoothstep(radius,.14,.5)
         const deep = 1-T.MathUtils.smoothstep(radius,.1,LEDGE)-T.MathUtils.clamp((radius-CRUMBLES_FROM)/(RIM-CRUMBLES_FROM),0,1)
         for (let i=0;i<n;i++) {
           const a = 2*Math.PI*i/n, r = radius*wobble(a,u,v)
+          // Under the heap the bank neither comes apart nor turns back into sand.
+          const heap = heaped && j>2 ? Math.min(1,heapAt(u,v,a)) : 0
           locate(site,u+r*Math.cos(a),v+middle(radius)+r*Math.sin(a),p)
           const y = floor+h+follows(radius)*(ground(p.x,p.z)-floor)
           up.set(ground(p.x-.5,p.z)-ground(p.x+.5,p.z),1,ground(p.x,p.z-.5)-ground(p.x,p.z+.5)).normalize()
           pos.push(p.x-site.x,y-site.floor,p.z-site.z)
-          kind.push(dug,rock,up.y,deep)
+          kind.push(Math.max(dug,.85*heap),rock,up.y,Math.max(deep,deep*(1-heap)))
           shades.push(hollows ? sampleCavity(hollows,data.size,data.cell,p.x,p.z) : 1,baked ? sampleCavity(baked,data.size,data.cell,p.x,p.z) : 0)
-          grounds.push(up.x,up.y,up.z,T.MathUtils.smoothstep(radius,BROW,.54))
+          grounds.push(up.x,up.y,up.z,(1-heap)*T.MathUtils.smoothstep(radius,BROW,.54))
           if (!j) continue
           const b = row+i, c = row+(i+1)%n
           if (previousCount === 1) indices.push(row-1,c,b)
           else indices.push(b-n,c-n,b,c-n,c,b)
         }
         previousCount = n
+      }
+      if (heaped) for (const [j,t] of HEAP_RINGS.entries()) {
+        if (sides < 20 && (j === 0 || j === 2 || j === 6)) continue
+        const row = pos.length/3
+        for (let i=0;i<sides;i++) {
+          const a = 2*Math.PI*i/sides, heap = heapAt(u,v,a), wide = Math.min(1,heap)
+          // Without a heap these rings are the bank's own crumbling edge.
+          const edge = HEAP_FOOT+(RIM-HEAP_FOOT)*t, out = HEAP_FOOT+(HEAP_RIM-HEAP_FOOT)*t
+          const radius = edge+(out-edge)*wide, r = radius*(1+(wobble(a,u,v)-1)*(1-.6*wide*t))
+          const gone = T.MathUtils.lerp(T.MathUtils.clamp((edge-CRUMBLES_FROM)/(RIM-CRUMBLES_FROM),0,1),T.MathUtils.clamp((t-.66)/.34,0,1),wide)
+          locate(site,u+r*Math.cos(a),v+middle(radius)+r*Math.sin(a),p)
+          const y = ground(p.x,p.z)+.003+.033*(1-t)*(1-t)*(1-wide)+heap*HEAP_HEIGHT*heapShape(t)
+          up.set(ground(p.x-.5,p.z)-ground(p.x+.5,p.z),1,ground(p.x,p.z-.5)-ground(p.x,p.z+.5)).normalize()
+          pos.push(p.x-site.x,y-site.floor,p.z-site.z)
+          kind.push(wide*(1-.45*T.MathUtils.smoothstep(t,.8,1)),rock,up.y,-gone)
+          shades.push(hollows ? sampleCavity(hollows,data.size,data.cell,p.x,p.z) : 1,baked ? sampleCavity(baked,data.size,data.cell,p.x,p.z) : 0)
+          grounds.push(up.x,up.y,up.z,1-wide*(1-T.MathUtils.smoothstep(t,.82,1)))
+          const b = row+i, c = row+(i+1)%sides
+          indices.push(b-sides,c-sides,b,c-sides,c,b)
+        }
       }
     }
     const g = new T.BufferGeometry()
@@ -180,7 +231,9 @@ export function buildMounds(top: T.Group, site: DrylandPlan, data: TerrainData, 
     return g
   }
   const pal = paletteFor(data.settings.look)
-  const material = keepsake('bank',() => earth(look,new T.Color(pal.groundDark).lerp(new T.Color(pal.groundLight),.5),data.settings.look),look)
+  // The heaps are the palest dust in the planet's own colours, from deep under the sand: paler than the ripples that run past them.
+  const pale = site.barren ? new T.Color(pal.groundLight).lerp(new T.Color(pal.roadLine),.55) : undefined
+  const material = keepsake('bank',() => earth(look,new T.Color(pal.groundDark).lerp(new T.Color(pal.groundLight),.5),data.settings.look,pale),look)
   const meshes = [40,26,14].map((sides,level) => {
     const mesh = new T.Mesh(bank(sides),material)
     mesh.name = 'Burrow town, '+['near','middle','far'][level]

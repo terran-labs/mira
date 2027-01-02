@@ -56,6 +56,16 @@ function mars(seed: number) {
   return { data, sampler, rocks, clear, arrival, liquid, scene, camera, systems, game, cast, town, size }
 }
 
+/** The nearest shape of the banks, and the height of their earth over a place. */
+function bank(scene: T.Scene) {
+  scene.updateMatrixWorld(true)
+  const mesh = scene.getObjectByName('Burrow town, near') as T.Mesh, ray = new T.Raycaster(), down = new T.Vector3(0,-1,0)
+  return { mesh, height(x: number, z: number) {
+    ray.set(new T.Vector3(x,mesh.getWorldPosition(new T.Vector3()).y+20,z),down)
+    return ray.intersectObject(mesh)[0]?.point.y ?? -Infinity
+  } }
+}
+
 describe('where the town of Mars lies', () => {
   it.each([canonicalSeed('ares'), 373048, 1, 7, 42, 4242, 5309, 90210, 463380, 894493, 100028, 526290])('on seed %i', seed => {
     const world = mars(seed), { data, sampler, rocks, clear, arrival, liquid, cast, size } = world
@@ -83,6 +93,24 @@ describe('where the town of Mars lies', () => {
         if (from(at) > CLEARING) throw Error(`${role} leaves the town at ${i/10} s`)
         for (const r of near) if (Math.hypot(wrapDelta(at.x,r.x,size),wrapDelta(at.z,r.z,size)) < r.radius+.25) throw Error(`${role} walks into a stone at ${i/10} s`)
         if (at.y < sampler.heightAt(at.x,at.z)-1e-6) throw Error(`${role} stands in the ground at ${i/10} s`)
+      }
+      // The pale heaps lie on the town's own clear ground, and nobody walks through one.
+      const { mesh, height } = bank(world.scene), { position } = mesh.geometry.attributes, p = new T.Vector3()
+      let highest = 0
+      for (let i=0; i<position.count; i++) {
+        p.fromBufferAttribute(position,i)
+        if (Math.hypot(p.x,p.z) > CLEARING) throw Error('a heap leaves the town')
+        highest = Math.max(highest,p.y+site.floor-sampler.heightAt(site.x+p.x,site.z+p.z))
+      }
+      expect(highest,'metres of earth, to be seen from afar').toBeGreaterThan(.25)
+      for (const role of ['west','east'] as const) for (let i=0; i<CYCLE*4; i++) {
+        now.seconds = i/4
+        drylandPose(site,role,now,at)
+        const nose = .25, c = Math.cos(at.yaw), d = -Math.sin(at.yaw)
+        for (const along of [-nose,0,nose]) {
+          const x = at.x+c*along, z = at.z+d*along, over = height(x,z)-sampler.heightAt(x,z)
+          if (over > .02) throw Error(`${role} walks through ${over.toFixed(3)} m of earth at ${i/4} s`)
+        }
       }
     } finally { cast.dispose() }
   },60_000)
@@ -146,6 +174,28 @@ describe.each([1,2])('the town of Mars at quality profile %i', level => {
     } finally { cast.dispose(); said.mockRestore() }
     expect(scene.children).toHaveLength(0)
   },60_000)
+
+  it('is announced by its mounds from 150 m, and not from the start', () => {
+    params.set(qualityProfile.def.id,level)
+    const { scene, camera, game, cast, town } = mars(canonicalSeed('ares')), site = town.site!
+    const earth = () => ['near','middle','far'].filter(name => {
+      const mesh = scene.getObjectByName('Burrow town, '+name)!
+      let on = mesh.visible
+      mesh.traverseAncestors(o => { on &&= o.visible })
+      return on
+    })
+    try {
+      game.worldInView = true
+      let t = .1
+      cast.update(t)
+      expect(earth(),'from the start').toEqual([])
+      const at = (metres: number) => { camera.position.set(site.x+metres,site.floor+2,site.z); cast.update(t += .1); return earth() }
+      expect(at(190)).toEqual([])
+      expect(at(150)).toEqual(['far'])
+      expect(at(60)).toEqual(['far'])
+      expect(at(24)).toEqual(['near'])
+    } finally { cast.dispose() }
+  })
 
   it('is whole before anybody drives into sight of it', () => {
     params.set(qualityProfile.def.id,level)

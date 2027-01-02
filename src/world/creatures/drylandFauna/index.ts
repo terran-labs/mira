@@ -26,7 +26,7 @@ import { fennecFox } from './models/fennecFox'
 import { jerboa } from './models/jerboa'
 import { prairieDog } from './models/prairieDog'
 import type { DrylandModel } from './models/types'
-import { buildMounds, moundGround } from './mounds'
+import { buildMounds, moundGround, SEEN_FROM } from './mounds'
 import { homeAhead, homeSteps, staysHome } from '../home'
 import { keepsake } from '../keepsakes'
 import { CLEARING, DRYLAND_HOME, DRYLAND_SIZE, matchesDrylands, type DrylandPlan } from './plan'
@@ -92,15 +92,15 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   const roles: readonly Role[] = site.town ? TOWN : SAND
   // Until `dispose` can take it all back.
   let banks: ReturnType<typeof buildMounds> | undefined
+  // On Mars the banks are seen from much further off than anybody who lives there, and so they stand by themselves.
+  const earth = late ? joint(scene,'Drylands earth') : top
   const visuals: CreatureShieldVisual[] = []
   made.drop = () => {
     for (const visual of visuals) visual.dispose()
     batch.dispose()
     banks?.dispose()
     palette.dispose()
-    top.removeFromParent()
-    retire(top)
-    top.clear()
+    for (const group of new Set([top,earth])) { group.removeFromParent(); retire(group); group.clear() }
   }
   const shapeOf = (role: Role, i: number) => `${role} ${site.seed ^ (863+i*137)}`
   const rigOf = (role: Role, i: number) => {
@@ -118,12 +118,13 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     const head = role === 'owl' ? root.getObjectByName('crown') : undefined
     return { role, root, model: figure, frame, head, nose: figure.nose }
   }
-  banks = site.town ? buildMounds(top,site,ctx.data,moment.ground,ctx.look) : undefined
+  banks = site.town ? buildMounds(earth,site,ctx.data,moment.ground,ctx.look) : undefined
   const walked = site.town ? moundGround(site,moment.ground) : moment.ground
   if (late) batch.standIn(top,palette.fur,palette.polished,!mobile,TOWN_BONES,walked)
   // Made again after a brush stroke, they wear the shapes they had, and nobody sees them go and come (#542).
   const worn = late && batch.expect(roles.map(shapeOf))
   markStaticCurveTree(top)
+  if (late) markStaticCurveTree(earth)
   // The covered draw needs one before anybody is there to wear it.
   const firstVisual = new CreatureShieldVisual(scene)
   visuals.push(firstVisual)
@@ -171,7 +172,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   function* warmMeshes() {
     if (disposed) return
     yield* batch.warmMeshes(camera)
-    if (banks) yield banks.meshes[0]
+    if (banks && !late) yield banks.meshes[0]
     firstVisual.prepareForWarm(camera)
     warming = true
     yield firstVisual.mesh
@@ -181,10 +182,15 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   const away = (p: { x: number; z: number }) => Math.hypot(wrapDelta(p.x,site.x,ctx.data.size),wrapDelta(p.z,site.z,ctx.data.size))
   const nearTown = () => nearArrival(game,away,sight())
   const far = late ? new FarGroup('Mars town',warmMeshes,away,eye => away(eye) < sight(),'there',undefined,{ inSight: nearTown, sight }) : undefined
+  function* warmBanks() { if (!disposed && banks) yield banks.meshes[0] }
+  const seenFrom = SEEN_FROM+CLEARING
+  const farBanks = late ? new FarGroup('Mars burrow banks',warmBanks,away,eye => away(eye) < seenFrom,'hidden',seenFrom,
+    { inSight: () => nearArrival(game,away,seenFrom), sight: () => seenFrom }) : undefined
+  function* warmAll() { yield* warmMeshes(); if (late) yield* warmBanks() }
   const cover = {
-    precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, dispose() {},
-    ...(far && {
-      farGroups: () => [far],
+    precompileMeshes: warmAll, precompileQualityMeshes: warmAll, dispose() {},
+    ...(far && farBanks && {
+      farGroups: () => [far,farBanks],
       async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
         if (!ready && nearTown()) await bodies.covered(yieldFrame,'Building Mars animals',2)
       },
@@ -239,6 +245,16 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     }
   }
 
+  // The town keeps its whole shape as far as the gate asks. The Desert's pair has its own, older steps.
+  const nearTo = (range: number) => Math.max((faunaDetail.value ? 5 : 3)*range,late ? WHOLE_TO : 0)
+  const midTo = (range: number) => Math.max((mobile ? 12 : 19)*range,late ? WHOLE_TO+15 : 0)
+  function showBanks({ root, meshes }: NonNullable<typeof banks>, eye: T.Vector3, tx: number, tz: number, drawn: number, near: number, mid: number) {
+    const d2 = (site.x+tx-eye.x)**2+(site.floor-eye.y)**2+(site.z+tz-eye.z)**2
+    root.visible = d2 < drawn*drawn && site.floor > worldLavaAltitude.value+.5 && !overHorizon(site.x+tx,site.z+tz,HORIZON_ROOM,site.floor+HORIZON_ROOM)
+    root.userData.level = d2 < near*near ? 0 : d2 < mid*mid ? 1 : 2
+    for (let i=0;i<meshes.length;i++) meshes[i].visible = root.visible && i === root.userData.level
+  }
+
   // Camera and quality enter only here, after every animal has its world pose.
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
@@ -247,6 +263,12 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       warming = false
     }
     const eye = camera.position, range = faunaRange.value
+    const tx = nearestImage(site.x,eye.x,moment.size)-site.x
+    const tz = nearestImage(site.z,eye.z,moment.size)-site.z
+    if (banks && farBanks) {
+      earth.position.set(tx,0,tz)
+      showBanks(banks,eye,tx,tz,range > 0 && farBanks.mayDraw(eye) ? SEEN_FROM : 0,nearTo(range),midTo(range))
+    }
     if (far) {
       const canDraw = range > 0 && (ready || game.worldInView) && far.mayDraw(eye)
       if (!ready && game.worldInView) buildResident(bodies,game,away,eye,sight(),{ canDraw })
@@ -261,13 +283,8 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     }
     const frozen = Number.isFinite(shown) && (game.isPaused || seconds<=last)
     if (!frozen) advance(seconds)
-    const tx = nearestImage(site.x,eye.x,moment.size)-site.x
-    const tz = nearestImage(site.z,eye.z,moment.size)-site.z
     top.position.set(tx,0,tz)
-    const drawn = range > 0 ? reach() : 0
-    // The town keeps its whole shape as far as the gate asks. The Desert's pair has its own, older steps.
-    const near = Math.max((faunaDetail.value ? 5 : 3)*range,site.barren ? WHOLE_TO : 0)
-    const mid = Math.max((mobile ? 12 : 19)*range,site.barren ? WHOLE_TO+15 : 0)
+    const drawn = range > 0 ? reach() : 0, near = nearTo(range), mid = midTo(range)
     function detail(root: T.Group) {
       const p = root.position
       const d2 = (p.x+tx-eye.x)**2+(p.y-eye.y)**2+(p.z+tz-eye.z)**2
@@ -282,12 +299,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       else a.visual.update(dt,last,a.shield,actor.x+tx,actor.y,actor.z+tz,
         bounds.rx,bounds.ry,bounds.rz,a.frame.yaw,mobile)
     }
-    if (banks) {
-      const { root, meshes } = banks
-      detail(root)
-      if (overHorizon(site.x+tx,site.z+tz,HORIZON_ROOM,site.floor+HORIZON_ROOM)) root.visible = false
-      for (let i=0;i<meshes.length;i++) meshes[i].visible = root.visible && i === root.userData.level
-    }
+    if (banks && !late) showBanks(banks,eye,tx,tz,drawn,near,mid)
     batch.sync()
   }
   // The map and Search know where everybody is while nobody is drawn, or made yet.
@@ -314,16 +326,15 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     unregister()
     unhear()
     far?.dispose()
+    farBanks?.dispose()
     game.remove?.(cover)
     for (const visual of visuals) visual.dispose()
     cooldowns.clear()
     batch.dispose()
     banks?.dispose()
     palette.dispose()
-    top.removeFromParent()
     top.userData.fauna = undefined
-    retire(top)
-    top.clear()
+    for (const group of new Set([top,earth])) { group.removeFromParent(); retire(group); group.clear() }
     animals.length = 0
   }
   if (worn || !game.add) bodies.now()
