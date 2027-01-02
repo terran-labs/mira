@@ -801,6 +801,9 @@ describe('somebody else\'s ground', () => {
     if (at.places().length === hills) { at.move(700); at.light(); press() }
     const [X, Z] = at.places()[hills] ?? at.me.copy.paths(KEY)!.r.at(-1)!
     expect(Math.hypot(X - x, Z - z), 'and that is where the next hill, or the road, begins').toBeLessThan(2)
+    // Taken back for the tests after this one: the browsers of one file share the roads they remember.
+    at.me.undo(); play(500, at.me)
+    expect(at.me.copy.paths(KEY)?.r ?? []).toEqual([])
   })
 
   it('takes two places on either side of the world\'s edge for neighbours', () => {
