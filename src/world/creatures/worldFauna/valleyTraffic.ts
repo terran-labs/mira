@@ -51,11 +51,11 @@ export const VEER = 1.4, SWAY = 3
  * further round. A swimmer whose goal jumps to its other side leans over to it, where it used to swing round in a frame
  * (#2182). `lead` is how fast the heading it wants turns itself.
  */
-export function easeTurn(spin:number, off:number, dt:number, lead=0) {
+export function easeTurn(spin:number, off:number, dt:number, lead=0, sway=SWAY) {
   if (!(dt>0)) return spin
   const rest=off-lead*dt
-  const rate=lead+Math.sign(rest)*Math.min(VEER,Math.sqrt(SWAY*Math.abs(rest)),Math.abs(rest)/dt)
-  return spin+Math.max(-SWAY*dt,Math.min(SWAY*dt,rate-spin))
+  const rate=lead+Math.sign(rest)*Math.min(VEER,Math.sqrt(sway*Math.abs(rest)),Math.abs(rest)/dt)
+  return spin+Math.max(-sway*dt,Math.min(sway*dt,rate-spin))
 }
 /** At that heading, and turning as it does: it can go on with it from this frame, and nobody sees a change of turn. */
 export const turned = (off:number, spin:number, dt:number, lead=0) =>
@@ -93,6 +93,7 @@ export class ValleyPassage {
   private yaw = 0
   private spin = 0
   private asked = 0
+  private pace = 0
   private next = 0
   private back?: ReturnWalk
   private obstacles: readonly Parked[] = []
@@ -442,7 +443,9 @@ export class ValleyPassage {
         const target=recover || (x===a.x && z===a.z) ? yaw : course
         const off=angle(target-this.yaw)
         const lead=dt && target===yaw ? Math.max(-VEER,Math.min(VEER,angle(yaw-this.asked)/dt)) : 0
-        this.spin=easeTurn(this.spin,off,dt,lead)
+        // With no way on it must come round on the spot first, and takes that turn up faster than one in its stroke.
+        const sway=SWAY*(1+2*Math.max(0,1-this.pace/.3))
+        this.spin=easeTurn(this.spin,off,dt,lead,sway)
         const next=this.yaw+(target===yaw && turned(off,this.spin,dt,lead) ? off : this.spin*dt)
         const thrust=Math.max(0,Math.min(1,1.25*Math.cos(next-course)))
         x=a.x+(x-a.x)*thrust
@@ -465,6 +468,7 @@ export class ValleyPassage {
     this.held ||= this.cut
     this.last=t
     this.yaw=heading?.y ?? 0
+    if (dt) this.pace=Math.hypot(this.delta(a.x,p.x),this.delta(a.z,p.z))/dt
     a.x=p.x; a.y=p.y ?? level; a.z=p.z
     return true
   }
