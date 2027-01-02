@@ -15,7 +15,7 @@ const OPERATORS: Record<string, (a: number, b: number) => number> = {
   '<': (a, b) => +(a < b), '>': (a, b) => +(a > b), '<=': (a, b) => +(a <= b), '>=': (a, b) => +(a >= b), '&&': (a, b) => a && b, '||': (a, b) => a || b,
 }
 const METHODS: Record<string, (...v: number[]) => number> = {
-  max: Math.max, min: Math.min, sqrt: Math.sqrt, abs: Math.abs, floor: Math.floor, sin: Math.sin, cos: Math.cos,
+  max: Math.max, min: Math.min, sqrt: Math.sqrt, abs: Math.abs, floor: Math.floor, fract: v => v - Math.floor(v), sin: Math.sin, cos: Math.cos,
   pow: Math.pow, negate: v => -v, oneMinus: v => 1 - v, clamp: (v, low = 0, high = 1) => Math.min(high, Math.max(low, v)),
   mix: (a, b, t) => a + (b - a) * t,
   smoothstep: (low, high, x) => { const t = clamp((x - low) / (high - low)); return t * t * (3 - 2 * t) },

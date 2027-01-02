@@ -23,14 +23,16 @@ import { skyMarsRealism, skyMarsDusk, skyMarsDustWarmth, skyMarsBlueNoon, skyMar
 import { applyFireCosmicVault, fireCosmicState, volcanicSky } from '../weather/volcanicSky'
 import { settingsForRecipe } from '../planetMap'
 import { generateTerrain, passesForWorld, terrainPassRunner, type TerrainData, type TerrainPass } from '../terrain/generate'
+import { cachedCavitySteps, sampleCavity, type CavityField } from '../terrain/cavity'
 import { TREE_STRIDE } from '../terrain/forest'
 import { lavaSurfaceAt } from '../terrain/lava'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from '../terrain/glacialFields'
 import { paletteFor, SEA_ICE } from '../terrain/palettes'
+import { fireGroundLook } from '../terrain/pbrTerrainPackRegistry'
 import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
 import {
-  BADLANDS_PROVINCE_COLORS, KALRAITH_OBSIDIAN_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
-  badlandsProvinces, kalraithObsidianZone, type BadlandsProvinces,
+  BADLANDS_PROVINCE_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
+  badlandsProvinces, type BadlandsProvinces,
 } from '../terrain/regionalGeology'
 import { KIND_VOLCANIC } from '../terrain/settings'
 import { nightClouds, storminess } from '../weather/params'
@@ -114,8 +116,8 @@ export interface FarWorld {
   colors: Uint8Array
   /**
    * What the ground's shader needs to draw bare rock as the game does, bytes per sample: how much of
-   * it is basalt, how much is Fire's volcanic glass (regionalGeology.ts), and how much of the rock
-   * is covered, by snow, a road, a shore or trees. The fourth is spare.
+   * it is basalt, on Fire how far it lies in a hollow (terrain/cavity.ts, -1 to 1 over the byte), and how
+   * much of the rock is covered, by snow, a road, a shore or trees: on Fire by a road alone. The fourth is spare.
    */
   rocks: Uint8Array
   /** The world's own ground at the middle of each of FAR_SHADE_CELLS cells a side, as `sampleShadeGround` takes it: what its hills' shade is swept over. */
@@ -193,6 +195,8 @@ function mixInto(out: Rgb3, c: Rgb3, t: number): void {
 const TREE = rgb(0x1d3a1a)
 const LAVA_HOT = rgb(0xff7a1a)
 const GLACIER = rgb(0xb8d3d7)
+/** Fire's glass as a byte of sRGB (`fireGroundLook`). */
+const GLASS = 255 * fireGroundLook.colour[3][0] ** (1 / 2.2)
 /** How far from its middle a road shows on the finer ring, metres: its lane and its worn edge. */
 const ROAD_SHOWN = ROAD_FLAT_HALF + 2
 
@@ -573,11 +577,17 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
   const isAlpine = look === 2
   const alpineBroaden = isAlpine && settings.snowLine < 1
   const effSnow = alpineBroaden ? snowLine * 0.62 : snowLine
+  // Fire's ground is black glass all over, and its shader works the glass out as the game's does (FarView.ts). It is
+  // told the hollows, where the fines collect, from the same bake of the same heights.
+  let hollows: CavityField | null = null
+  if (look === LOOK_KALRAITH) {
+    const bake = cachedCavitySteps(full)
+    for (;;) { const step = bake.next(); if (step.done) { hollows = step.value; break } yield 'hollows' }
+  }
   const C = {
     gd: rgb(groundPal.groundDark), gl: rgb(groundPal.groundLight), rd: rgb(groundPal.rockDark), rl: rgb(groundPal.rockLight),
     ba: rgb(groundPal.darkRockA), bb: rgb(groundPal.darkRockB), shore: rgb(lavaSea ? 0x241715 : pal.shore), snow: rgb(pal.snow),
     road: rgb(pal.roadLight), deep: rgb(pal.seaDeep), shallow: rgb(pal.seaShallow),
-    obsDark: rgb(KALRAITH_OBSIDIAN_COLORS.groundDark), obsLight: rgb(KALRAITH_OBSIDIAN_COLORS.groundLight),
     alkali: rgb(BADLANDS_PROVINCE_COLORS.alkaliFlat), basalt: rgb(BADLANDS_PROVINCE_COLORS.basaltDark), hoodoo: rgb(BADLANDS_PROVINCE_COLORS.hoodooOchre),
   }
   // Keep thin rivers visible between samples. A lake's radius only bounds its bowl:
@@ -607,7 +617,7 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
   const colors = new Uint8Array(n * n * 4), rocks = new Uint8Array(n * n * 4), depth = new Uint8Array(n * n)
   const col: Rgb3 = [0, 0, 0], rock: Rgb3 = [0, 0, 0]
   const prov: BadlandsProvinces = { painted: 1, alkali: 0, basalt: 0, hoodoo: 0 }
-  /** The sample's basalt, its volcanic glass and how much of its rock is covered, as `FarWorld.rocks`. */
+  /** The sample's basalt, how far it lies in a hollow on Fire and how much of its rock is covered, as `FarWorld.rocks`. */
   const laid = [0, 0, 0]
   const cover = (colour: Rgb3, amount: number): void => { mixInto(col, colour, amount); laid[2] = 1 - (1 - laid[2]) * (1 - clamp01(amount)) }
   /**
@@ -617,6 +627,19 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
    * from its middle, `share` of its colour.
    */
   const colourAt = (wx: number, wz: number, h: number, gx: number, gz: number, vol: number, wetHere: number, leaf: number, road: number, wide: number, share: number): number => {
+      const wet = (): number => {
+        if (wetHere <= 0) return 1
+        cover(inlandLava ? LAVA_HOT : frozen ? rgb(SEA_ICE.floe) : C.shallow, wetHere * (inlandLava ? 1 : 0.8))
+        return 1 - wetHere
+      }
+      if (hollows) {
+        // The shader has the glass's own colour: this one only meets the lava at a pool's edge.
+        col[0] = col[1] = col[2] = GLASS
+        laid[0] = laid[2] = 0
+        laid[1] = sampleCavity(hollows, full.size, full.cell, wx, wz) * 0.5 + 0.5
+        if (road < wide) laid[2] = clamp01(smooth(wide, wide * 0.25, road) * share)
+        return wet()
+      }
       const slope = 1 - 1 / Math.sqrt(gx * gx + gz * gz + 1)
       // A cheap stable variation, so flats are not one flat colour before the shader adds its grain.
       const v = 0.5 + 0.5 * Math.sin(wx * 0.011 + Math.sin(wz * 0.007) * 2.1) * Math.cos(wz * 0.013 + Math.sin(wx * 0.005) * 1.7)
@@ -630,13 +653,7 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
         rock[0] = C.ba[0] + (C.bb[0] - C.ba[0]) * v; rock[1] = C.ba[1] + (C.bb[1] - C.ba[1]) * v; rock[2] = C.ba[2] + (C.bb[2] - C.ba[2]) * v
         mixInto(col, rock, clamp01(vol * (0.45 + smooth(0.03, 0.2, slope) * 0.35)))
       }
-      if (look === LOOK_KALRAITH) {
-        const obs = laid[1] = clamp01(kalraithObsidianZone(wx, wz, size))
-        if (obs > 0.01) {
-          rock[0] = C.obsDark[0] + (C.obsLight[0] - C.obsDark[0]) * v; rock[1] = C.obsDark[1] + (C.obsLight[1] - C.obsDark[1]) * v; rock[2] = C.obsDark[2] + (C.obsLight[2] - C.obsDark[2]) * v
-          mixInto(col, rock, obs * 0.92)
-        }
-      } else if (look === LOOK_BADLANDS) {
+      if (look === LOOK_BADLANDS) {
         badlandsProvinces(wx, wz, size, prov)
         if (prov.alkali > 0.02) mixInto(col, C.alkali, prov.alkali * (1 - cliff * 0.8) * 0.82)
         if (prov.basalt > 0.02) mixInto(col, C.basalt, clamp01(prov.basalt * (0.3 + 0.65 * Math.max(cliff, vol))))
@@ -650,9 +667,7 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
         cover(C.snow, alpineBroaden ? clamp01(amt * 1.15) : amt)
       }
       if (road < wide) cover(C.road, smooth(wide, wide * 0.25, road) * share)
-      if (wetHere <= 0) return 1
-      cover(inlandLava ? LAVA_HOT : frozen ? rgb(SEA_ICE.floe) : C.shallow, wetHere * (inlandLava ? 1 : 0.8))
-      return 1 - wetHere
+      return wet()
   }
   let lowest = Infinity, highest = -Infinity
   const inv2Cell = 0.5 / cell

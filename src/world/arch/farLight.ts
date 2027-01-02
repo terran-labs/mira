@@ -18,6 +18,8 @@ import { dimAmount, dimReference, lightDimContrast, moonlitDimShare } from '../s
 import { lowSunGrade, luminance, moonAmount, nightAmount, smoothstep, sunE, sunlightColor, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
 import { moonShadowShare, moonlightHere, moonlitLeafShare, moonlitShade, NIGHT_SKY_DIR_Y, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from '../sky/starlightNight'
 import { CAVE_MIN_EDGE, caveMinimum, exposedForShown, nightGroundMinimum, openGroundTarget, openMinimumTint } from '../terrain/caves/skyAccessParams'
+import { fireSkyReturn } from '../terrain/fireSkyReturn'
+import { LOOK_KALRAITH } from '../terrain/regionalGeology'
 import { fireClearFillBoost, fireLowSunFillScale } from '../weather/volcanicSky'
 import { paletteFor } from '../terrain/palettes'
 import { greyGrade, shownTone, worldGrade } from './farGrade'
@@ -47,6 +49,8 @@ export interface FarLight {
   /** What open ground shows after dark whatever its colour, as radiance seen face on; and the light it is measured from, luminances over pi: the night's from above, from below, the starlight key's, and the share of that key foliage is credited with. */
   least: RGB
   night: [number, number, number, number]
+  /** Fire's black glass: how much of its sky it gives back at least (`fireSkyReturn`), and how far the sun is up for the flash on its edges. 0 and 0 on every other world. */
+  glass: [number, number]
   /** High cloud: its own light, and the share of the sky behind it that it adds. */
   cloud: { light: RGB; sky: RGB }
 }
@@ -148,10 +152,13 @@ export function farLight(sun: Vec3, p: SkyParams, sky: FarLightSky, world: FarLi
     cloud.light[i] = keyLight[i] * sunlit * tints.lit[i] * raised * (1 - dark) + lit * tints.shade[i] * CLOUD_BODY * dark
     cloud.sky[i] = tints.shade[i] * (raised * (1 - dark) + 0.75 * dark)
   }
+  const above = luminance(fill) / Math.PI, below = luminance(under) / Math.PI, star = moon > 0 ? luminance(keyLight) / Math.PI : 0
   return {
     cloud, key, keyLight, sunUp: moon > 0 ? 0 : 1, casts: moon > 0 ? moon * moonShadowShare(moonlight) : 1, fillSky: fill, fillGround: under,
     least: [openMinimumTint(0, moonUp) * least, openMinimumTint(1, moonUp) * least, openMinimumTint(2, moonUp) * least],
     dim: [dusk * Math.max(0, Number(lightDimContrast.value)) * moonlitDimShare(moonUp), dimReference(linear(pal.groundLight), linear(pal.groundDark))],
-    night: [luminance(fill) / Math.PI, luminance(under) / Math.PI, moon > 0 ? luminance(keyLight) / Math.PI : 0, moon > 0 ? moonlitLeafShare(moonlight) : 1],
+    night: [above, below, star, moon > 0 ? moonlitLeafShare(moonlight) : 1],
+    // The ground's daylight is full from a sun a fifth up (`ProceduralTerrain.ts`), and the edges have theirs from its first twentieth (`material.ts`).
+    glass: world.look === LOOK_KALRAITH ? [fireSkyReturn({ sky: above, bounce: below, night: dusk, groundLight: above + star * NIGHT_SKY_DIR_Y }), smoothstep(0, 0.05, Math.min(1, Math.max(0, sun[1] * 5)))] : [0, 0],
   }
 }

@@ -54,9 +54,10 @@ export class FarDim {
   /**
    * What far ground, rock or low cover shows. `lit`: what it gives back of the light there; `albedo` its
    * colour, `n` the way it faces, `sight` from the eye to it, `hill` the shares of the direct and of the
-   * sky's light its hills leave it. `where`: 0 on a pixel that is something else. Call inside an `Fn`.
+   * sky's light its hills leave it. `where`: 0 on a pixel that is something else. `least`: a variable that is
+   * given the night's least light apart, for a surface that adds more before it. Call inside an `Fn`.
    */
-  ground(lit: N, albedo: N, n: N, sight: N, hill: N, where: N = null): N { return this.once(lit, where, () => this.groundSum(lit, albedo, n, sight, hill)) }
+  ground(lit: N, albedo: N, n: N, sight: N, hill: N, where: N = null, least: N = null): N { return this.once(lit, where, () => this.groundSum(lit, albedo, n, sight, hill, least)) }
 
   /** The same for what stands on the ground. `leaf`: 1 for foliage, whose light is counted as level ground's, or a crown would lose its form. `matt`: the share of its colour that is paint, and not metal. */
   standing(lit: N, albedo: N, n: N, hill: N, leaf: N = null, where: N = null, matt = 1): N { return this.once(lit, where, () => this.standingSum(lit, albedo, n, hill, leaf, matt)) }
@@ -68,7 +69,7 @@ export class FarDim {
   }
 
   /** `ground` as plain arithmetic, for the test to work out. */
-  groundSum(lit: N, albedo: N, n: N, sight: N, hill: N): N {
+  groundSum(lit: N, albedo: N, n: N, sight: N, hill: N, least: N = null): N {
     const paint: N = dot(albedo, WEIGHTS).toVar(), gain: N = this.gain(paint, DIM_GROUND_PART).toVar(), shows: N = paint.mul(gain).toVar()
     const open: N = this.onFace(n, null).toVar(), most: N = max(dot(this.least, WEIGHTS), 1e-9).toVar(), form: N = most.mul(clamp(dot(n, sight).negate(), 0, 1).mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE)).toVar()
     // Paler ground a little brighter, and that only as the night's light falls on the face (`openGroundMinimumRise`).
@@ -80,7 +81,10 @@ export class FarDim {
     // It is worked out as if in the open, so what a hill's shade took of the light it counts on is given back.
     const need: N = most.mul(CAVE_MIN_EDGE).mul(rise).div(max(shows, DIM_LEAST)).toVar()
     const back: N = min(open, need).sub(min(this.onFace(n, hill), need))
-    return lit.add(albedo.mul(back)).mul(gain).add(floor)
+    const shown: N = lit.add(albedo.mul(back)).mul(gain)
+    if (least === null) return shown.add(floor)
+    least.assign(floor)
+    return shown
   }
 
   /** `standing` as plain arithmetic, for the test to work out. */

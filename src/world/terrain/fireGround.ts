@@ -2,11 +2,14 @@ import { cos, float, max, mix, sin, smoothstep, vec2, vec3 } from 'three/tsl'
 import type { GroundNode } from './material'
 import { fireGroundLook } from './pbrTerrainPackRegistry'
 
+/** The reflectance of the ash on a road's middle, before its rut and its grit. */
+export const FIRE_ASH = .035
+
 /** The old basalt kerb and its luminous inlay stay exposed. Only the
  * travelled centre carries a layer of compacted ash over the glass. */
 export function compactFireAsh(colour: GroundNode, rough: GroundNode, pattern: GroundNode, rut: GroundNode, grit: GroundNode) {
   const inside = pattern.z.mul(pattern.w.oneMinus()).toVar()
-  const ash = pattern.x.mul(.27).add(.91).add(grit.mul(.46)).sub(rut.mul(.31)).mul(.035)
+  const ash = pattern.x.mul(.27).add(.91).add(grit.mul(.46)).sub(rut.mul(.31)).mul(FIRE_ASH)
   return {
     colour: mix(vec3(colour), vec3(ash), inside),
     roughness: mix(float(rough), rut.mul(-.08).add(.9), inside),

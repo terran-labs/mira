@@ -32,6 +32,9 @@ import type { FarPlanets } from '../../src/world/arch/farPlanets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { treeContact } from '../../src/world/terrain/trees'
+import { FIRE_ASH, fireGround } from '../../src/world/terrain/fireGround'
+import { fireSkyReturn } from '../../src/world/terrain/fireSkyReturn'
+import { PACK_ROLE_COVER, PACK_ROLE_LOOSE, PACK_ROLE_SHORE, PACK_ROLE_WALL, fireGroundLook } from '../../src/world/terrain/pbrTerrainPackRegistry'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import '../../src/world/water/params'
 import { presetCell } from '../../src/core/quality'
@@ -72,7 +75,7 @@ import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder
 import { gardenDesign } from '../../src/world/architecture/spaceBaseGardens'
 import { wrapCoord } from '../../shared/wrap'
 import { buildStages, shaderScopeErrors, wgslReservedKeywordErrors } from '../lib/shaderScope'
-import { sumOf } from '../lib/shaderSum'
+import { runShader, sumOf } from '../lib/shaderSum'
 
 // Each far world also generates the destination's full ground to find its arch site: seconds, not milliseconds, on a busy machine.
 vi.setConfig({ testTimeout: 180_000 })
@@ -688,6 +691,41 @@ describe('world arch far colours', () => {
       }
       if (i !== j) expect(after, `${DESTINATIONS[i]} looking into ${DESTINATIONS[j]}`).toBeLessThan(before / 2)
     }))
+  })
+})
+
+describe('world arch far glass', () => {
+  it("is Fire's own: its ground's colours, its roads' ash and its sky's return are the game's, and no other world has any: else the land turns another black as the driver comes out on it", () => {
+    const view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_LIVE, worker: false, holdGround: true, curve: false })
+    try {
+      // Worked out beyond the reach of the close cuts, which need a pixel's own size.
+      const at = uniform(new Vector3()), up = uniform(new Vector3(0, 1, 0)), big = uniform(0), mid = uniform(0), far = uniform(300), slope = uniform(0), foot = uniform(0.5), rocks = uniform(new Vector4(0, 0.5, 0, 0))
+      const colour = (): number[] => runShader(() => (view as unknown as { glassGround(...v: unknown[]): { colour: unknown } }).glassGround(at, up, big, mid, far, slope, foot, rocks).colour)
+      const game = (): { tone: number; broken: number } => {
+        const { tone, flow } = fireGround(slope, rocks.g.mul(2).sub(1), uniform(0), big, mid, uniform(0), uniform(0), foot)
+        return { tone: sumOf(tone)[0], broken: sumOf(flow.broken)[0] }
+      }
+      const look = fireGroundLook.colour
+      for (const [steep, high, hollow, swell] of [[0, 40, 0.5, 0], [0, 40, 1, -1], [0.14, 40, 0, 0.6], [1, 40, 0.5, 0.3], [0, 0, 1, -1]]) {
+        slope.value = steep; at.value.set(0, high, 0); rocks.value.set(0, hollow, 0, 0); big.value = mid.value = swell
+        view['uSeaCut'].value = 0
+        const { tone, broken } = game(), wall = steep > fireGroundLook.wallSlope[1] + 0.1, got = colour(), here = `slope ${steep}, ${high} m up, hollow ${hollow}`
+        const layers = wall ? [look[PACK_ROLE_WALL]] : broken === 0 ? [look[high ? PACK_ROLE_COVER : PACK_ROLE_SHORE]] : broken === 1 ? [look[PACK_ROLE_LOOSE]] : look
+        for (let c = 0; c < 3; c++) {
+          expect(got[c], here).toBeGreaterThanOrEqual(Math.min(...layers.map(l => l[c])) * tone - 1e-9)
+          expect(got[c], here).toBeLessThanOrEqual(Math.max(...layers.map(l => l[c])) * tone + 1e-9)
+        }
+      }
+      rocks.value.set(0, 0.5, 1, 0)
+      colour().forEach(v => expect(v).toBeCloseTo(FIRE_ASH, 9))
+    } finally { view.dispose() }
+    for (const recipe of DESTINATIONS) for (const height of [0.6, 0.1, -0.03, -0.5]) {
+      const { light } = farSky(farRecipe({ recipe, seed: 7 }), { sun: [Math.sqrt(1 - height * height), height, 0] }).sky
+      if (recipe !== 'volcanic') { expect(light.glass).toEqual([0, 0]); continue }
+      // As the game counts its own light (Environment.ts).
+      const sky = luminance(light.fillSky) / Math.PI, star = light.sunUp ? 0 : luminance(light.keyLight) / Math.PI
+      expect(light.glass[0]).toBeCloseTo(fireSkyReturn({ sky, bounce: luminance(light.fillGround) / Math.PI, night: dimAmount(height), groundLight: sky + star * NIGHT_SKY_DIR_Y }), 9)
+    }
   })
 })
 
