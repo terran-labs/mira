@@ -121,7 +121,9 @@ export function paddleStrokes(m: Walrus) {
       const limb = { upper, lower, foot }
       const spec = { upper: -lower.position.y, lower: -foot.position.y, fore: false }
       const reach = spec.upper + spec.lower - 0.002
-      const goal = { at, turn, pole: new Vector3(1, 0.85, 0.18 * side) }
+      const goal = { at, turn, pole: new Vector3() }
+      // How a hind leg hangs. It reaches forward, back and far out, but never up, the one way opposite to this.
+      const hang = new Vector3(0, -0.94, 0.34 * side).normalize()
       const outside = (index === 0 && side < 0) || (index === 3 && side > 0)
       const swim = [upper, lower, foot, tip].map((b) => ({ b, q: new Quaternion() }))
 
@@ -188,6 +190,12 @@ export function paddleStrokes(m: Walrus) {
           dz = at.z - shoulder.z
         const vertical = sqrt(max(0, reach * reach - dx * dx - dz * dz))
         at.y = max(0.06 + (h.sea - p.y) / scale + lift - under, shoulder.y - vertical)
+        // The knee faces out on the move and in when tucked, and turns along with the leg. A fixed direction would
+        // lie along the leg in the middle of a push, and the knee would jump to the other side.
+        // In the first shallows it turns toward the swimmer's leg, so the two blend the short way round.
+        const knee = 0.7 - 1.28 * (outside ? 0 : p.rest) + 1.3 * ease(0, 0.12, max(p.water, tow))
+        goal.pole.set(cos(knee), 0.34 * sin(knee), 0.94 * side * sin(knee))
+        goal.pole.applyQuaternion(turn.setFromUnitVectors(hang, across.subVectors(at, shoulder).normalize()))
         across.set(side * axis.z, 0, -side * axis.x).normalize()
         axis.negate()
         turn.setFromRotationMatrix(basis.makeBasis(across, axis, up.crossVectors(across, axis)))

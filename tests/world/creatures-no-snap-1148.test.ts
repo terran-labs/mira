@@ -35,7 +35,7 @@ const SNAPPED: Record<string, { world: string; moments: [body: string, ...second
   'volcanic-cast': { world: 'volcanic', moments: [['Basalt tortoise 1', 25.87, 102.514], ['Basalt tortoise 2', 26.946]] },
   'drylands-cast': { world: 'desert', moments: [['Fennec fox', 42.42]] },
   'desert-lizards': { world: 'desert', moments: [['Desert lizard 0', 98.101, 135.76], ['Desert lizard 1', 36.8]] },
-  'glacial-ice': { world: 'ice', moments: [['Arctic fox 0.0', 3.052, 97.937, 119.981], ['Weddell seal 1', 4.215, 147.309, 223.09], ['Penguin 0.1', 77.581], ['Lead penguin 0.0', 162.882], ['Lead penguin 0.1', 1346.071]] },
+  'glacial-ice': { world: 'ice', moments: [['Arctic fox 0.0', 3.052, 97.937, 119.981], ['Weddell seal 1', 4.215, 147.309, 223.09], ['Penguin 0.1', 77.581], ['Lead penguin 0.0', 162.882], ['Lead penguin 0.1', 1346.071], ['Walrus mother', 47.614]] },
   'alpine-valley-fauna': { world: 'alpine', moments: [['Mule deer doe', 20.23, 75.34], ['Painted pond turtle', 17.287], ['Pond turtle', 95.752]], hops: 'Cottontail' },
 }
 

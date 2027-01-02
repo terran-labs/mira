@@ -12,6 +12,7 @@ import { walrusSkeleton, walrusBody, sizes, tusk } from '../../src/world/creatur
 import { place, walrusAt, walrusClock, ROUND } from '../../src/world/creatures/iceFauna/walrus/day'
 import { LANE, MARGIN, type HaulOut } from '../../src/world/creatures/iceFauna/walrus/site'
 import { walrusMotion } from '../../src/world/creatures/iceFauna/walrus/pose'
+import { placeOf } from '../../src/world/creatures/chain'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -105,6 +106,36 @@ it('keeps the high and low detail skins on the same joints through a climb', () 
   } finally {
     material.dispose()
   }
+})
+
+it('never throws the knee of a hind flipper to the other side between two looks', () => {
+  // The leg once swung through the fixed direction its knee was told to point in, and the web turned over at once.
+  const knee = new Vector3(), found: string[] = []
+  for (const i of [0, 2, 3]) {
+    const batch = new FaunaBatch(), m = walrusSkeleton(i)
+    try {
+      drain(walrusBody(batch, m, true))
+      const animate = drain(walrusMotion(m)), p = place()
+      for (const [from, to] of [[0, 24], [84, 113]]) {
+        const seen = [-1, 1].map(() => ({ last: new Vector3(NaN), went: [] as number[] }))
+        for (let k = from * 240; k < to * 240; k++) {
+          const t = k / 240 - (i >= 2 ? ROUND / 2 : 0)
+          animate(walrusAt(bank, i, t, p), t, 0, bank)
+          seen.forEach(({ last, went }, n) => {
+            placeOf(m.ids['aftE' + (n ? 1 : -1)], m.root, knee)
+            went.push(knee.distanceTo(last) * sizes[i])
+            last.copy(knee)
+            const [a, b, it, c, d] = went.slice(-5)
+            // What really moves is on its way in the looks before or after as well.
+            if (it > 0.025 && it > 3 * Math.max(a, b, c, d)) found.push(`${i}, ${(it * 100).toFixed(1)} cm at ${(k / 240).toFixed(2)} s`)
+          })
+        }
+      }
+    } finally {
+      batch.dispose()
+    }
+  }
+  expect(found).toEqual([])
 })
 
 it('plants the underside of both palms on the snowy lip through the pull', () => {
