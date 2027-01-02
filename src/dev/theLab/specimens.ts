@@ -1,3 +1,4 @@
+import { softenParticle } from '../../fx/softDepth'
 import * as T from 'three/webgpu'
 import { flowerTuft, motes, tuft } from '../../world/terrain/flora'
 import { applyFireflyParams, fireflies, fireflyMaterial } from '../../world/terrain/fireflies'
@@ -125,6 +126,7 @@ function thermal(): Model {
   const object = new T.Group()
   const mat = new T.SpriteNodeMaterial({ transparent: true, depthWrite: false, color: 0xe2b396 })
   mat.opacityNode = uv().sub(0.5).length().smoothstep(0.46, 0.04).mul(0.32)
+  softenParticle(mat, .25)
   const sprites = Array.from({ length: 18 }, () => new T.Sprite(mat))
   object.add(...sprites)
   let age = 0
@@ -152,6 +154,7 @@ function plasma(): Model {
     blending: T.AdditiveBlending,
   })
   material.colorNode = plasmaSprite(false)(uv().mul(2).sub(1), vec2(0.3, 0.79), time, 2).rgb
+  softenParticle(material, .13)
   return {
     object: new T.Sprite(material),
     radius: 0.6,

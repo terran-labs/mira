@@ -19,6 +19,7 @@
  * - Mobile uses `leanFog = 'fx'`, `castShadow = false`, and lower-poly smooth welded meshes.
  * - Accepts arbitrary `LakeBasinDescriptor[]` so multi-lake worlds plug in directly.
  */
+import { softenParticle } from '../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import {
   attribute, color, cos, float, Fn, fwidth, mix, normalWorld, positionGeometry, positionLocal, positionWorld, sin,
@@ -1331,6 +1332,7 @@ function createBubbleMaterial(): THREE.MeshBasicNodeMaterial {
   const rad = bMeta.z.mul(float(0.75).add(cycle.mul(0.45))).mul(env)
 
   mat.positionNode = vec3(bOrig.x.add(wx), riseY, bOrig.z.add(wz)).add(positionLocal.mul(rad))
+  softenParticle(mat, .06)
   applyCurve(mat)
   return mat
 }

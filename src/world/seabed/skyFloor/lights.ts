@@ -21,6 +21,7 @@
  * the air. An exception to the draw order rule for these lights alone (the coordinator, 25 December
  * 2026). From under water they are ordinary lights in the water, and the fog is all they need.
  */
+import { softenParticle } from '../../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import { Fn, If, attribute, cameraPosition, cos, exp, float, fract, inverseSqrt, max, mix, renderGroup, sin, smoothstep, time, uniform, uv, varying, vec2, vec3, vec4 } from 'three/tsl'
 import { skyFloorLights, skyFloorLightsGlow } from '../../../../shared/skyFloorParams'
@@ -164,6 +165,7 @@ export class SkyLights {
     })()
     material.colorNode = vec3(...PALE).mul(mix(float(GAIN.day), float(GAIN.night), nightVisNode)).mul(glow)
     material.opacityNode = shaded.min(1)
+    softenParticle(material, .12)
     applyCurve(material)
     return material
   }

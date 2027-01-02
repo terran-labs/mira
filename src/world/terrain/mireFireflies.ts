@@ -1,5 +1,6 @@
 /** The Mire's sparse reed-bed flies reuse the cover batch. Only lit insects need
  * terrain and wave samples, taken at their final position after flight and scare. */
+import { softenParticle } from '../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import { attribute, smoothstep, uv, varying, vec2, vec3, vec4 } from 'three/tsl'
 import { vertexStageOnly } from '../../vehicles/effects/vertexStage'
@@ -72,6 +73,7 @@ export function mireFlyMaterial(): THREE.SpriteNodeMaterial {
   const r2 = p.dot(p)
   material.colorNode = light.xyz.mul(3.2)
   material.opacityNode = smoothstep(0, 0.055, r2).oneMinus().add(r2.oneMinus().clamp().pow(4).mul(0.09)).mul(light.w)
+  softenParticle(material, .08)
   material.name = 'fireflies'
   applyCurve(material)
   return material

@@ -301,6 +301,7 @@ export function createChimeLook(curved: boolean): ChimeLook {
   plate.emissiveNode = mix(drum.light, shine.xyz, stone)
   if (curved) applyCurve(plate)
 
+  // soft-particle-exempt: Ash lies on the chime plate like a decal. Depth fading would erase the pattern.
   const grains = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, transparent: true, depthWrite: false })
   grains.name = 'Chime ash grains'
   const fromTo = attribute('aChimeFromTo', 'vec4') as N, seed = attribute('aChimeSeed', 'vec4') as N

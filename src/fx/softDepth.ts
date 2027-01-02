@@ -13,15 +13,15 @@
  *     read (`GatedViewportDepthTexture`, `viewportUV`, `perspectiveDepthToViewZ`) and keeps smooth
  *     camera-near fading + geometric edge feathering with zero dead depth WGSL (#151/#445).
  *   - On Desktop (or when `gfx.depthEffectsUnproven` is enabled), full soft-depth feathering is
- *     compiled; at Minimal quality (`gfx.quality = 0`) or when `fx.softParticles = 0`, both the
+ *     compiled at every quality level. When `fx.softParticles = 0`, both the
  *     CPU copy gate (`depthTex.gate`) and GPU branch skip the depth fetch cleanly.
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, cameraFar, cameraNear, clamp, float, perspectiveDepthToViewZ, positionView, positionWorld, renderGroup,
+  Fn, If, cameraFar, cameraNear, clamp, float, materialOpacity, orthographicDepthToViewZ, perspectiveDepthToViewZ, positionView, positionWorld, renderGroup,
   uniform,
 } from 'three/tsl'
-import { defineParam, params } from '../../shared/params'
+import { defineParam } from '../../shared/params'
 import { caveSkyAccess } from '../world/terrain/caves/skyAccessNodes'
 import { GatedViewportDepthTexture, midPassCopyAllowed, midPassCopyNode } from '../core/midPassCopy'
 
@@ -66,12 +66,9 @@ export const flameSoftness = defineParam<number>({
   step: 0.05,
 })
 
-/** True when depth-aware soft particle reads should execute on this device and quality level. */
+/** Player switch shared by every preset. The device gate still controls copying. */
 export function softParticlesActiveNow(): boolean {
-  if (!(Number(softParticles.value) > 0.5)) return false
-  const q = params.get('gfx.quality')
-  if (q && !(Number(q.value) > 0)) return false
-  return true
+  return Number(softParticles.value) > 0.5
 }
 
 /** Clamped live dust cloud scale value. */
@@ -90,7 +87,7 @@ const sharedSoftActive: THREE.Node<'float'> = uniform(1).setGroup(renderGroup).o
 const sharedDustScale: THREE.Node<'float'> = uniform(1).setGroup(renderGroup).onRenderUpdate(dustScaleNow)
 const sharedFlameSoftness: THREE.Node<'float'> = uniform(1.35).setGroup(renderGroup).onRenderUpdate(flameSoftnessNow)
 
-/** Render-group uniform: 1 when soft depth fading is active, 0 on Minimal or when toggled off. */
+/** Render-group uniform: 1 when soft depth fading is active, 0 when toggled off. */
 export function softParticlesActiveNode(): THREE.Node<'float'> { return sharedSoftActive }
 /** Render-group uniform: live `fx.dustScale` multiplier (0.4..2.2). */
 export function dustScaleNode(): THREE.Node<'float'> { return sharedDustScale }
@@ -129,11 +126,6 @@ export interface SoftDepthOptions {
   /** Multiply `fadeRange` by `fx.flameSoftness` before clamping (default false). */
   scaleByFlameSoftness?: boolean
   /**
-   * Optional positive view-Z depth offset in metres (default 0). Useful for ground-spawned dust
-   * whose billboard centre sits just above terrain so it feathers softly without vanishing at birth.
-   */
-  bias?: number
-  /**
    * Override whether to emit the scene depth read into the shader graph (defaults to
    * `midPassCopyAllowed()`, pruning dead depth-copy WGSL on mobile/touch/WebKit).
    */
@@ -148,7 +140,7 @@ export interface SoftDepthOptions {
  *
  * Blending contract:
  *   - `NormalBlending`: multiply into `opacityNode`.
- *   - `AdditiveBlending`: multiply into `colorNode` (additive ignores alpha on some paths).
+ *   - `AdditiveBlending`: attenuate emission once, via RGB or standard source alpha.
  *   - Premultiplied `applyFireBlend` (`One / OneMinusSrcAlpha`): multiply into BOTH `colorNode`
  *     and `opacityNode` so neither light nor cover leaves a hard edge.
  */
@@ -182,11 +174,10 @@ export function softParticleDepthFactor(fadeRangeNode: N, opts: SoftDepthOptions
   const minRange = opts.minRange ?? 0.35
   const maxRange = opts.maxRange ?? 3.5
   const scaleByFlame = opts.scaleByFlameSoftness ?? false
-  const bias = opts.bias ?? 0
 
   // Zero-arg Fn inlines into fragment main() so `positionView` and `depthTex` (`viewportUV` /
   // `screenCoordinate` varyings) stay cleanly in lexical scope in both WGSL and GLSL (#503).
-  return Fn(() => {
+  return Fn(({ camera }) => {
     const soft = float(1).toVar()
     if (nearFade) {
       const camDist = positionView.z.negate().toVar()
@@ -199,9 +190,10 @@ export function softParticleDepthFactor(fadeRangeNode: N, opts: SoftDepthOptions
       })
     }
     If(soft.greaterThan(0.001).and(midPassCopyNode.greaterThan(0.5)).and(sharedSoftActive.greaterThan(0.5)), () => {
-      const sceneZ = perspectiveDepthToViewZ(depthTex.x, cameraNear, cameraFar) as N
-      const rawDz = positionView.z.sub(sceneZ)
-      const dz = (bias > 0 ? rawDz.add(bias) : rawDz).toVar()
+      const sceneZ = camera instanceof THREE.OrthographicCamera
+        ? orthographicDepthToViewZ(depthTex.x, cameraNear, cameraFar)
+        : perspectiveDepthToViewZ(depthTex.x, cameraNear, cameraFar)
+      const dz = positionView.z.sub(sceneZ).toVar()
       const scaled = scaleByFlame ? fadeRangeNode.mul(sharedFlameSoftness) : fadeRangeNode
       const softSpan = clamp(scaled, minRange, maxRange).toVar()
       If(dz.lessThan(softSpan), () => {
@@ -214,6 +206,30 @@ export function softParticleDepthFactor(fadeRangeNode: N, opts: SoftDepthOptions
       })
     })
     return soft
+  })()
+}
+
+/**
+ * Finish a card after its shape and water weight are set. Three's standard
+ * additive blend takes source alpha, so fade once. A premultiplied fire
+ * also emits at zero alpha and must fade both outputs together.
+ */
+export function softenParticle(material: THREE.NodeMaterial, metres: number): void {
+  if (!midPassCopyAllowed()) return
+  const factor = softParticleDepthFactor(float(metres), {
+    nearFade: false, minRange: 0.01,
+  })
+  if (material.blending === THREE.CustomBlending && material.blendSrc === THREE.OneFactor) {
+    const soft = factor.toVar()
+    material.colorNode = (material.colorNode as THREE.Node<'vec3'>).mul(soft)
+    material.opacityNode = (material.opacityNode as THREE.Node<'float'>).mul(soft)
+    return
+  }
+  const alpha = (material.opacityNode as THREE.Node<'float'> | null) ?? materialOpacity
+  material.opacityNode = Fn(() => {
+    const coverage = float(0).toVar()
+    If(alpha.greaterThan(0), () => { coverage.assign(alpha.mul(factor)) })
+    return coverage
   })()
 }
 

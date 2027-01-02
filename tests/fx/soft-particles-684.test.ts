@@ -5,7 +5,7 @@
  *   1. Unified parameter defaults (zero `betaDefault`, channel parity per #680) + Inspector descriptions.
  *   2. WGSL (f16 + f32, reversed-Z + standard-Z) and GLSL ES 3.00 shader compilation with zero scope
  *      errors or WGSL reserved keyword collisions across every upgraded particle system.
- *   3. `midPassCopyNode` guard presence + CPU `depthTex.gate` shutdown on Minimal / `fx.softParticles = 0`.
+ *   3. `midPassCopyNode` guard presence + CPU `depthTex.gate` shutdown on `fx.softParticles = 0`.
  *   4. AdditiveBlending particles scale RGB color directly (not opacity alone), premultiplied fire
  *      scales both RGB and alpha, and zero extra pooled pipelines are added.
  */
@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { params } from '../../shared/params'
 import { DESCRIPTIONS } from '../../src/ui/inspector/descriptions'
+import type { Game } from '../../src/core/Game'
 import { qualityLevel } from '../../src/core/quality'
 import { midPassCopyNode } from '../../src/core/midPassCopy'
 import { shaderF16Enabled } from '../../src/core/shaderF16'
@@ -32,6 +33,7 @@ import { WaterfallMist } from '../../src/world/water/mist'
 import { Spray } from '../../src/world/water/spray'
 import type { Ripples } from '../../src/world/water/ripples'
 import { PesterCloud } from '../../src/gear/pester/cloud'
+import { LiftFieldLook } from '../../src/gear/yoink/field'
 import { buildStages, shaderScopeErrors, validateShaderMesh } from '../lib/shaderScope'
 
 type Built = {
@@ -126,7 +128,7 @@ describe('Global AAA soft particles (#684)', () => {
     expect(runFrame(nightScene, 1002)).toBe(0)
   })
 
-  it('disables soft depth gate on Minimal quality or when fx.softParticles = 0 without recompiling', () => {
+  it('keeps soft depth on every preset and honours fx.softParticles = 0 without recompiling', () => {
     params.set(qualityLevel.def.id, 3)
     params.set(softParticles.def.id, 1)
     expect(softParticlesActiveNow()).toBe(true)
@@ -138,9 +140,30 @@ describe('Global AAA soft particles (#684)', () => {
     expect(tex.gate(fakeRenderer)).toBe(false)
 
     params.set(softParticles.def.id, 1)
-    params.set(qualityLevel.def.id, 0)
-    expect(softParticlesActiveNow()).toBe(false)
-    expect(tex.gate(fakeRenderer)).toBe(false)
+    for (const level of [0, 1, 2, 3, 4, 5]) {
+      params.set(qualityLevel.def.id, level)
+      expect(softParticlesActiveNow()).toBe(true)
+      expect(tex.gate(fakeRenderer)).toBe(true)
+    }
+  })
+
+  it('fades both Yoink emission and opacity against solid geometry', () => {
+    const lift = new LiftFieldLook({ scene: new T.Scene() } as Game)
+    const { material, geometry } = lift
+    const mesh = new T.Mesh(geometry, material)
+    try {
+      expect(validateShaderMesh(mesh)).toEqual([])
+      // OneFactor emits RGB even at zero opacity. Compile each output alone
+      // so an opacity-only depth read cannot hide an unfaded amber seam.
+      const { colorNode, opacityNode } = material
+      for (const output of ['color', 'opacity']) {
+        material.colorNode = output === 'color' ? colorNode : null
+        material.opacityNode = output === 'opacity' ? opacityNode : null
+        expect(buildStages(mesh, T.WGSLNodeBuilder).fragment, output).toContain('texture_depth_2d')
+      }
+    } finally {
+      lift.dispose()
+    }
   })
 
   it('compiles ParticleBatch (dust, contact fire, additive plasma/flash) cleanly across WGSL f16/f32, reversed-Z/standard-Z, and GLSL', () => {

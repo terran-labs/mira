@@ -1,6 +1,6 @@
 # World, rendering, and creature instructions (`src/world/`)
 
-Domain rules for terrain, water, sky, atmosphere, flora, structures, creatures, and shaders. Read `docs/ART-STYLE.md`, `docs/PERFORMANCE-STANDARDS.md`, `.claude/skills/mira-art-style/SKILL.md`, and `.claude/skills/mira-performance/SKILL.md`, and run `node tools/living-docs.mjs report` before editing. Root invariants remain in `AGENTS.md`.
+Read `docs/ART-STYLE.md`, `docs/PERFORMANCE-STANDARDS.md`, `.claude/skills/mira-art-style/SKILL.md`, and `.claude/skills/mira-performance/SKILL.md`, and run `node tools/living-docs.mjs report` before editing.
 
 ## Driving
 
@@ -8,13 +8,17 @@ Leave a way out after a missed jump.
 
 ## Distance fog and occlusion
 
-Every world surface and effect at the same point on a sight line takes the same air.
+Surfaces and effects share the same air.
 
 - Evaluate shared air via `src/world/weather/atmosphere.ts` using terrain depth, height, and sight-line conventions (haze, aerial scattering, horizon veil, fog banks), once per segment (refraction undoes sampled air).
 - Keep base air parity across lite (volumetrics off), full, fallback, instanced, and LOD paths.
 - Composite by blend state: normal alpha keeps coverage; premultiplied RGB weights scatter by coverage; additive uses transmission only; custom blends attenuate emission and weight scatter by replacement coverage; empty sprites add nothing; bypassed fog hooks (including emissive fire) apply shared air explicitly.
 - Hide objects behind solid terrain with depth, culling, and geometry, never thicker fog.
 - Review matched lite/full desktop and phone before/after frames (with foreground occluder and motion/LOD clip) and add non-tuning regression tests.
+
+## Particles
+
+Keep paths and halos clear of solids. Fade cards with `src/fx/softDepth.ts` on every preset. Apply shared air and water sorting. Explain exemptions beside the material. See `docs/ART-STYLE.md` section 7.
 
 ## Water transparency and refraction draw order
 

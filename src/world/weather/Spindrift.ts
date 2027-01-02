@@ -1,3 +1,4 @@
+import { softenParticle } from '../../fx/softDepth'
 import * as T from 'three/webgpu'
 import {
   attribute, cameraPosition, cameraWorldMatrix, positionGeometry, sin, smoothstep, uniform,
@@ -378,6 +379,7 @@ export class Spindrift implements System {
       .mul(smoothstep(0, .27, a.x)).mul(smoothstep(.58, 1, a.x).oneMinus())
     m.opacityNode = edge.mul(a.w).mul(smoothstep(-.42, .65, strand))
       .mul(fine.mul(.16).add(.84)).mul(this.strength)
+    softenParticle(m, .22)
   }
 
   private buildMotes() {
@@ -416,6 +418,7 @@ export class Spindrift implements System {
     const spot = uv().sub(.5).mul(2)
     m.opacityNode = spot.dot(spot).oneMinus().clamp().pow(2).mul(this.snow)
       .mul(varying(fade.mul(flutter.mul(.16).add(.62)).mul(seed.w.mul(.6).add(.4)).mul(tuft.mul(.46).oneMinus())))
+    softenParticle(m, .055)
   }
 
   private eligible() {

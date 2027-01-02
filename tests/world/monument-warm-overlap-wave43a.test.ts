@@ -23,6 +23,8 @@ import { lavaPass } from '../../src/world/terrain/lava'
 import { roadsPass } from '../../src/world/terrain/roads'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { Monument } from '../../src/world/terrain/MonumentSystem'
+import { moteSpace } from '../../src/world/terrain/monumentMotes'
+import { buildMonumentShape } from '../../src/world/terrain/monumentShapes'
 import { landmarkResonance } from '../../src/world/terrain/landmarkResonance'
 import { worldArchitecture } from '../../src/world/terrain/architectureLayout'
 import { monumentPass, worldMonumentVariant } from '../../src/world/terrain/monumentLayout'
@@ -124,6 +126,15 @@ describe('Wave 43A: Monument main geometry warmCpuDuringBatch deferral (#151)', 
       const syncSolid = syncScene.getObjectByName('monument-structure') as THREE.Mesh
       const syncPaving = syncScene.getObjectByName('monument-paving')?.children.find(o => o instanceof THREE.Mesh) as THREE.Mesh | undefined
       const syncFx = syncScene.getObjectByName('monument-resonance') as THREE.Mesh
+      if (planetId === 'volcanic') {
+        // Check the entire buffer, including motes hidden until more players gather.
+        const places = syncFx.geometry.getAttribute('motePlace')
+        const space = moteSpace(buildMonumentShape(mSite!, 0), 0)
+        for (let i = 0; i < places.count; i++) {
+          expect(places.getX(i)).toBeGreaterThanOrEqual(space.inner)
+          expect(places.getX(i)).toBeLessThanOrEqual(space.outer)
+        }
+      }
 
       const warmSolid = defPre.find(m => m.name === 'monument-structure-warm')
       const warmFx = defPre.find(m => m.name === 'monument-resonance-warm')
@@ -154,6 +165,10 @@ describe('Wave 43A: Monument main geometry warmCpuDuringBatch deferral (#151)', 
         const glsl = compileMesh(warm, THREE.GLSLNodeBuilder, false)
         expect(shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl'), `${warm.name} WGSL`).toEqual([])
         expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl'), `${warm.name} GLSL`).toEqual([])
+        if (warm === warmFx) {
+          expect(wgsl.fragment).toMatch(/textureLoad|textureSample/)
+          expect(glsl.fragment).toMatch(/texelFetch|texture\(/)
+        }
       }
 
       // 3. warmCpuDuringBatch builds bit-identical geometry and retires all warm placeholders.

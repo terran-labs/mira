@@ -147,7 +147,7 @@ describe('Bufferless instanceIndex wind-transport SandGusts (#1430)', () => {
     expect(presetFor(5, 'mobile')['weather.sandGusts']).toBe(2)
   })
 
-  it('uses bufferless instancing with zero per-frame JS buffer uploads, zero fragment samplers, and clean lifecycle', () => {
+  it('uses bufferless instancing with zero per-frame JS buffer uploads, only shared depth in the fragment shader, and clean lifecycle', () => {
     const scene = new T.Scene()
     const camera = new T.PerspectiveCamera(60, 16 / 9, 0.1, 1000)
     camera.position.set(10, 14, 10)
@@ -207,12 +207,13 @@ describe('Bufferless instanceIndex wind-transport SandGusts (#1430)', () => {
       expect(uvAttr.version).toBe(uvVer)
       expect(idxAttr.version).toBe(idxVer)
 
-      // Shader validation (#504) + zero fragment textures and zero fragment samplers in both f32 and f16.
+      // The only fragment texture is the shared opaque depth for soft intersections.
       expect(validateShaderMesh(gusts.mesh)).toEqual([])
       for (const f16 of [false, true]) {
         const built = compileGustWgsl(gusts.mesh, f16)
-        expect(built.fragTextures).toBe(0)
-        expect(built.fragSamplers).toBe(0)
+        expect(built.fragTextures).toBe(1)
+        expect(built.fs).toContain('texture_depth_2d')
+        expect(built.fragSamplers).toBeLessThanOrEqual(1)
         expect(built.vs).toContain('instance_index')
         expect(wgslSyntaxErrors(built.vs, 'vertex')).toEqual([])
         expect(wgslSyntaxErrors(built.fs, 'fragment')).toEqual([])

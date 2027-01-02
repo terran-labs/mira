@@ -1,4 +1,5 @@
 /** Amber light rising around a carried vehicle, computed from cylinder coordinates. */
+import { softenParticle } from '../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import { Fn, If, color, float, max, positionWorld, uniform, uv } from 'three/tsl'
 import type { Game } from '../../core/Game'
@@ -15,7 +16,7 @@ export const liftFieldOptions: LiftFieldOptions = { radius: 3.2, height: 3.8, se
 function liftFieldMaterial(clock: N, breath: N, detail: N, seed: number, half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMaterial {
   const m = new THREE.MeshBasicNodeMaterial({
     name: half === 'far' ? 'gear yoink lift field beyond water' : 'gear yoink lift field',
-    transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, fog: false,
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
   })
   const p: N = uv()
   const vTint: N = color(new THREE.Color(2.5, 1.25, 0.16)).mul(hotExposureNode()).toVarying('vLiftTint')
@@ -58,6 +59,7 @@ function liftFieldMaterial(clock: N, breath: N, detail: N, seed: number, half: '
   m.blendDst = THREE.OneMinusSrcAlphaFactor
   m.blendSrcAlpha = THREE.OneFactor
   m.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
+  softenParticle(m, .18)
   return m
 }
 

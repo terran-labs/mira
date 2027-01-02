@@ -1,7 +1,9 @@
 /**
  * Bufferless `@builtin(instance_index)` / TSL wind-transport sand gusts for Desert and Mars (#1430, #2066).
  *
- * Complements Glacial/Alpine `Spindrift.ts` (never duplicates snow streams) and Mars `DustDevils.ts`:
+ * Complements Glacial/Alpine `Spindrift.ts` (never duplicates snow streams) and Mars `DustDevils.ts`.
+ * Texture counts below cover gust generation. The shared contact fade samples opaque depth
+ * separately on devices that support a depth copy.
  *  - Zero CPU per-particle updates and zero per-frame JS vertex-buffer uploads.
  *  - One static subdivided unit ribbon geometry (`PlaneGeometry(2, 2, 16, 1)`, `StaticDrawUsage`,
  *    1 vertex buffer slot) instanced via `instanceCount` (`0` off, `480` light, `1280` full);
@@ -16,6 +18,7 @@
  *    atmosphere fog (`material.fog = true`), round-planet curvature (`applyCurve`), and water
  *    transparency draw order (`registerAcrossWater(mesh, 'above')`, `#736`).
  */
+import { softenParticle } from '../../fx/softDepth'
 import * as T from 'three/webgpu'
 import {
   Fn, cameraPosition, cameraWorldMatrix, clamp, float, floor, fract, instanceIndex, int, ivec2,
@@ -725,7 +728,7 @@ export class SandGusts implements System {
 
     this.material.colorNode = vColor.xyz
 
-    // Fragment shader: ZERO textures, ZERO samplers. Pure analytical soft organic wind-streaked plume.
+    // The plume shape is analytical. Only contact fading samples scene depth.
     this.material.opacityNode = Fn(() => {
       const q = uv().sub(0.5).mul(2.0)
       // Smoothly transition q.x to C-infinity-even q.x^2 when viewing straight downwind (qDir -> 0)
@@ -753,6 +756,7 @@ export class SandGusts implements System {
       const shape = mix(grainSoft, veilSoft.mul(wisp), vMeta.y)
       return shape.mul(baseAlpha).mul(vMeta.x).mul(this.uOpacity).clamp(0, 0.55)
     })()
+    softenParticle(this.material, .32)
   }
 
   private releaseHeightfield(): void {

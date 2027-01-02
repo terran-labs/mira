@@ -7,6 +7,7 @@
  * solid material, one additive column material and one additive aura material, so shader work
  * compiles once at startup.
  */
+import { softenParticle } from '../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, attribute, cos, float, mix, positionGeometry, positionView, sin, uniform, uv, vec2, vec3,
@@ -324,6 +325,7 @@ export class SunkenStructures implements System {
       })
       return out
     })()
+    softenParticle(beamMat, .34)
     applyCurve(beamMat)
     this.beamMaterial = beamMat
 
@@ -382,6 +384,7 @@ export class SunkenStructures implements System {
     // Paler where the wisps are thickest.
     auraMat.colorNode = mix(attribute('color', 'vec3'), vec3(1, 1, 1), auraOut.x)
     auraMat.opacityNode = auraOut.y.mul(auraGain)
+    softenParticle(auraMat, .42)
     applyCurve(auraMat)
     this.auraMaterial = auraMat
 

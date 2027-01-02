@@ -1,3 +1,4 @@
+import { softenParticle } from '../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import { Fn, If, abs, attribute, dot, float, max, min, mix, normalView, positionGeometry, positionViewDirection, smoothstep, uniform, uv, vec3 } from 'three/tsl'
 import { defineParam, localizedThermals, worldSeed } from '../../../shared/params'
@@ -124,6 +125,7 @@ export class ThermalPlumes implements System {
       const fresnel = rim.mul(rim)
       mat.colorNode = mix(vec3(0.55, 0.78, 0.74), vec3(0.92, 0.99, 0.98), fresnel.mul(0.75).add(normalView.y.max(0).mul(0.25)))
       mat.opacityNode = float(0.16).add(fresnel.mul(0.38))
+      softenParticle(mat, .07)
       return mat
     })(),
     12 * 8,
@@ -163,6 +165,7 @@ export class ThermalPlumes implements System {
       })
       return out
     })()
+    softenParticle(this.material, .12)
     this.mesh.name = 'thermal-plumes'
     applyCurve(this.material)
     this.mesh.frustumCulled = false

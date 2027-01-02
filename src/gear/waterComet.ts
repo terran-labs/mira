@@ -1,3 +1,4 @@
+import { softenParticle } from '../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import { mix, normalGeometry, positionGeometry, positionViewDirection, positionWorld, select, smoothstep, transformNormalToView, uniform, vec3, varying } from 'three/tsl'
 import { surfaceOffsetNode } from '../world/water/sideOfSurface'
@@ -54,6 +55,7 @@ export class WaterComet {
     const halo = facing.pow(4).mul(0.12)
     const tailFade = smoothstep(-0.90, -0.075, positionGeometry.y)
     material.opacityNode = core.add(halo).mul(tailFade).mul(submerged)
+    softenParticle(material, .12)
   }
 
   createMesh(): WaterCometMesh {
