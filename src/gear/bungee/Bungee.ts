@@ -24,7 +24,7 @@ import { flashSwitches } from '../../core/flashSwitches'
 import { VehicleAim, guideHook, hitchNear } from './vehicleAim'
 import { readGamepads } from '../../../shared/gamepad'
 import { whaleSharkTowPull, whaleSharkTowStiffness } from '../../../shared/whaleSharkParams'
-import { reyVehicleAimAssist, worldGravity, zorbMaglevBank, zorbMaglevLevel } from '../../../shared/params'
+import { reyVehicleAimAssist, whaleSharkBreachLift, worldGravity, zorbMaglevBank, zorbMaglevLevel } from '../../../shared/params'
 import { reyGrappleReelMult } from '../../vehicles/rey/params'
 import type { Traversal } from '../../vehicles/rey/traversal'
 import * as THREE from 'three/webgpu'
@@ -126,6 +126,8 @@ export interface BungeeMovers {
   catch(colliderHandle: number, at: THREE.Vector3): { key: number; local: Vec3 } | null
   /** Where point `local` of mover `key` is now and how fast it moves; false when it is gone from this world. */
   anchor(key: number, local: Vec3, pos: THREE.Vector3, vel: THREE.Vector3): boolean
+  /** True only during a live breach of this towed adult. */
+  breaching?(key: number): boolean
   /** A cord took hold of mover `key`, or let go: for the animal's calm acknowledgement only. */
   held?(key: number, on: boolean): void
 }
@@ -1454,7 +1456,8 @@ export class Bungee implements System {
     if (!Number.isFinite(rate)) return
     const mu = reducedMass(e.ma, e.mb)
     // A short cord (issue 530) is damped past critical and pulls more gently: no bounce against the anchor.
-    const f = cordPull(length, c.rest, rate, mu, shortCordTuning(c.rest, c.mover ? this.sharkTuning() : this.tuning(), this.shortScratch))
+    const tuning = shortCordTuning(c.rest, c.mover ? this.sharkTuning() : this.tuning(), this.shortScratch)
+    const f = cordPull(length, c.rest, rate, mu, tuning)
     c.pull = f
     c.mass = mu
     // Notify wakeboarding craft (e.g. Rey on hoverboard behind a Hovercraft, #459) of live tow craft pose & velocity.
@@ -1486,6 +1489,9 @@ export class Bungee implements System {
           const pt = pullPoint(bodyCom(owner.body, this.pullCom), this.ownerEnd(owner, this.pullNose, c.to !== null, undefined, c.fromEnd), NOSE_LEVER, this.pullAt)
           if (Number.isFinite(pt.x + pt.y + pt.z)) owner.body.applyImpulseAtPoint(this.impulseScratch, pt, true)
         }
+        if (c.mover && dir.y > 0 && e.vb.y > 0 && this.hooks.movers?.()?.breaching?.(c.mover.key)) {
+          this.breachLift(owner.body, e.vb.y, f, mu, tuning, dt)
+        }
       }
     }
     if (ownsB && other && (typeof other.body.isValid !== 'function' || other.body.isValid())) {
@@ -1502,6 +1508,27 @@ export class Bungee implements System {
         c.floraHandle, -dir.x * floraPush, -dir.y * floraPush, -dir.z * floraPush, e.b.y,
       )
     }
+  }
+
+  /**
+   * On a shallow tow the radial spring misses most of the shark's upstroke.
+   * Model the upward whip of the loaded energy cord as an elastic rebound.
+   * A ratio of one follows the shark, two is a perfectly elastic bounce from
+   * a moving anchor. Tension below one body weight weakens the coupling.
+   */
+  private breachLift(body: RAPIER.RigidBody, rise: number, pull: number, mass: number, tuning: CordTuning, dt: number): void {
+    // Measure after the radial impulse. Falling faster must never amplify the launch.
+    const gap = whaleSharkBreachLift.value * rise - Math.max(0, body.linvel().y)
+    if (!(gap > 0)) return
+    const load = Math.min(1, pull / (mass * EARTH_G))
+    const accel = Math.min(tuning.maxAccel, 2 * tuning.omega * load * gap)
+    const impulse = mass * Math.min(gap, accel * dt)
+    if (!(impulse > 0) || !Number.isFinite(impulse)) return
+    // Spread the lift through the body. Only the ordinary nose pull pitches it.
+    this.impulseScratch.x = 0
+    this.impulseScratch.y = impulse
+    this.impulseScratch.z = 0
+    body.applyImpulse(this.impulseScratch, true)
   }
 
   /** Apply smooth maglev leveling + centrifugal turn banking to a Zorbed vehicle on a tether (#515). */
