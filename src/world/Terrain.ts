@@ -95,6 +95,10 @@ export interface MeetStart extends MeetAnswer, SpawnPoint {
   /** Surface at this start only, when a raised deck spans the ground. */
   deckY?: number
   look: number
+  /** Optional camera vertical tilt (radians, negative tilts up toward tall structures such as Starship). */
+  tip?: number
+  /** Optional chase camera arm distance (metres) held until the player looks, zooms, or drives. */
+  arm?: number
   pose?: MeetPose
   follow?: string
   /** Where others who open the same link are put while somebody stands at the start, nearest first. */
@@ -291,6 +295,10 @@ export interface Terrain {
   meetSteps?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }, soFar?: (one: MeetSoFar) => void): Iterator<SliceStep, MeetStart | (MeetAnswer & { position?: undefined }) | undefined>
   /** A plain start beside it, at once: for a visitor whose time was up before the look had begun. */
   meetPlain?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number): MeetStart | undefined
+  /** Cue imminent solo/room-opener Spaceport launch countdown, or clear any local cue when joining an occupied room (#2154). */
+  cueSpaceportLaunch?(opens: boolean): void
+  /** Re-anchor a solo `/spaceport` countdown right as the cover lifts so shader warm-up never consumes liftoff (#2154). */
+  reanchorSpaceportLaunch?(): void
   /** How many questions the looks have asked the ground so far, for the console. */
   readonly meetAsked?: number
   /** Where that animal is now, by the plan that draws it: for a lens that goes with it. Moves nothing. */

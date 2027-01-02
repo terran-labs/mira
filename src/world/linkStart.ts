@@ -19,7 +19,7 @@ import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { cleanKind } from '../../shared/protocol'
 import { SIGNATURE_TINTS } from '../vehicles/tints'
 import type { ResolvedVanityAlias } from '../../shared/vanityAliases'
-import { CYBER_MEET, directMeet, MEET, MEET_LINKS, meetAnimal, type MeetEntry } from './meetLinks'
+import { CYBER_MEET, directMeet, MEET, MEET_LINKS, meetAnimal, SPACEPORT_MEET, type MeetEntry } from './meetLinks'
 import { runSliced, type SliceStep } from '../core/sliced'
 import { currentHour, dayNow } from './sky/dayCycle'
 import { hourWhere } from './sky/hourWhere'
@@ -64,7 +64,7 @@ export function planetHourFor(x: number, size: number, wanted: number, now: numb
 
 /** What the start asks of the game at the moment of the first arrival. */
 export interface LinkWorld {
-  terrain: Pick<Terrain, 'meetStart' | 'meetSteps' | 'meetPlain' | 'meetAsked' | 'wrapSize' | 'size'>
+  terrain: Pick<Terrain, 'meetStart' | 'meetSteps' | 'meetPlain' | 'meetAsked' | 'wrapSize' | 'size' | 'cueSpaceportLaunch'>
   /** This visitor opened the room, or plays alone, and may set its hour. */
   opens: boolean
   /** Set the planet's hour, as the sky card's slider does. */
@@ -154,7 +154,7 @@ export function readLinkStart(
   clock: () => number = () => performance.now(),
   vanity: ResolvedVanityAlias | null = null,
 ): LinkStart {
-  const raw = query.get('meet'), direct = directMeet(query), asked = linkHour(query.get('time'))
+  const raw = query.get('meet'), direct = directMeet(query, vanity?.canonicalPath), asked = linkHour(query.get('time'))
   // A room, a seed or a world in the link is the world it means, whichever that is. Else it is its planet's public one.
   const own = ['room', 'seed', 'world'].some(key => query.has(key))
   const activeVanity = !raw && !direct && !own && !query.has('forge') ? vanity : null
@@ -162,7 +162,7 @@ export function readLinkStart(
   const animal = meetAnimal(raw) ?? (activeVanity?.meet && !vanityCyber ? meetAnimal(activeVanity.meet) : undefined)
   // The aerodrome uses first-entry placement only. Reloads still restore the saved pose.
   const runway = query.get('planet') === 'moon' && raw && /^perilune(?:-low|-medium|-steep|-bank)?$/.test(raw)
-  const destination = animal ?? direct?.vehicle ?? (vanityCyber ? CYBER_MEET.vehicle : undefined) ?? (runway ? raw : undefined)
+  const destination = animal ?? direct?.meet ?? direct?.vehicle ?? (vanityCyber ? CYBER_MEET.vehicle : undefined) ?? (runway ? raw : undefined)
   if (raw && !destination) log(`[meet] "${raw}" is not a destination this link knows (${MEET_LINKS.join(', ')}); starting at the pad`)
   let taken = false, restored = false, used = false, left = LINK_WAIT
   // A different ledge may be half a world away. Keep the requested local hour with the
@@ -205,6 +205,7 @@ export function readLinkStart(
   const taking = function* (world: LinkWorld, look: Pick<Look, 'soFar' | 'lit' | 'found'>): Generator<SliceStep, Found | undefined> {
     const { terrain, opens, setHour, slot } = world, soFar = (one: MeetSoFar) => { look.soFar = one }
     if (elsewhere(world)) { log(`[meet] the link's ${destination} is on another planet; starting at the pad`); return undefined }
+    if (destination === SPACEPORT_MEET.id) terrain.cueSpaceportLaunch?.(opens)
     // Where it is depends on nobody's number: the visitor's own place is looked for once, when the hour is set.
     // Whoever sets the hour needs only its home and its hour for that. Those are told at once, and the whole look is made in that light.
     // Not where another band may be met: only a whole look says whose home it is.
