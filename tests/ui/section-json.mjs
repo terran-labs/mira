@@ -59,6 +59,7 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
       ? await browser.newContext({ ...devices['iPhone 14'] })
       : await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ['clipboard-read', 'clipboard-write'] })
     const page = await context.newPage()
+    page.setDefaultNavigationTimeout(120000)
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
     page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
@@ -119,6 +120,10 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     if (!touch) {
       // Hover tooltip check on desktop
       const copyTipBtn = orbits.locator('[data-wi-json="copy"]')
+      // A scroll dismisses tooltips. Let the newly opened group settle before pointer entry.
+      await copyTipBtn.scrollIntoViewIfNeeded()
+      await page.mouse.move(10, 10)
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
       await copyTipBtn.hover()
       await page.waitForFunction(() => document.querySelector('.ui-tip.is-shown'))
       const tipInfo = await page.evaluate(() => {

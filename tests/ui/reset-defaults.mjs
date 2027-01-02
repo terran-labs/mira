@@ -83,15 +83,27 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     assert.deepEqual(coverage.missing, [], 'every available setting has a row')
     assert.deepEqual(coverage.exposed, [], 'public sessions hide creator controls')
 
-    // ---- 3. At the default, no reset is active. A fresh device in a fresh room is all defaults. ----
-    const live = await page.evaluate(() => [...document.querySelectorAll('.wi-row[data-id] > .reset-control.is-live')].map(b => b.closest('.wi-row').dataset.id))
-    assert.deepEqual(live, [], 'no row at its default shows an active reset')
+    // LandingHour adjusts UTC for the landing longitude. Check that reset before the
+    // first edit, then restore the recipe hour so the walk starts at the defaults.
+    const clock = rail.locator('.wi-row[data-id="sun.timeOfDay"] > .reset-control')
+    const hour = await page.evaluate(async () => {
+      const { openingHour } = await import('/src/world/landingHour.ts')
+      return { actual: mira.params.get('sun.timeOfDay').value, target: openingHour() }
+    })
+    const adjusted = hour.actual !== hour.target
+    const live = () => rail.locator('.wi-row[data-id] > .reset-control.is-live').evaluateAll(buttons => buttons.map(b => b.closest('.wi-row').dataset.id))
+    assert.deepEqual(await live(), adjusted ? ['sun.timeOfDay'] : [], 'only an adjusted landing hour starts changed')
     // Only the declared exceptions (src/ui/inspector/defaults.ts NOT_RESET) opt out, each with its reason.
     const optOut = await page.evaluate(() => [...new Set([...document.querySelectorAll('.reset-control[data-no-reset]')].map(b => b.closest('[data-id]').dataset.id))])
     assert.deepEqual(optOut.sort(), ['sky.preset', 'terrain.look', 'world.nameSeed', 'world.seed'], 'only the declared exceptions have no reset')
     const focusable = await rail.locator('.wi-row[data-id] > .reset-control:not(.is-live)').evaluateAll(buttons =>
       buttons.filter(b => !b.inert || b.tabIndex !== -1).map(b => b.closest('.wi-row').dataset.id))
     assert.deepEqual(focusable, [], 'inactive resets are inert before the first edit')
+    if (adjusted) {
+      await clock.evaluate(button => button.click())
+      assert.equal(await page.evaluate(() => mira.params.get('sun.timeOfDay').value), hour.target)
+    }
+    assert.deepEqual(await live(), [], 'no row at its default shows an active reset')
 
     // ---- 2. Every row's reset restores its true default. Each setting is moved and reset in
     // one task, so no frame ever draws the moved value. ----
