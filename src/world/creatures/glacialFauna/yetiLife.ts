@@ -51,6 +51,8 @@ export interface YetiContext {
   steppingAside?: boolean
   visiting?: boolean
   voiceOpen?: number
+  /** Share of the lesson gesture while the family starts or ends listening to the harp. */
+  signWeight?: number
   /** One exchange shared by all the walkers, sampled at seconds + gathering.phase. */
   speech?: { speaker: number; voiceOpen: number; meaning: string; untilCall: number; replyDelay: number; skipped?: boolean }
 }

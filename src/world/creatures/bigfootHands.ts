@@ -60,7 +60,9 @@ export function homeHands(b:YetiSkeleton) {
       const knock=!held ? smooth(day.atLog,.3,1.45)*(1-smooth(day.atLog,14.8,16.7)) : 0
       const weight=Math.max(held?1:0,near,knock)
       if(!weight) continue
-      goal.set(.79,1.56+.034*Math.cos(pose.stride*Math.PI*2),s*.54)
+      // The feet can reset their stride while planted. Only a walking step lifts the find.
+      const pace=pose.gait ? smooth(pose.speed,0,pose.gait.speed) : 0
+      goal.set(.79,1.56+.034*pace*Math.cos(pose.stride*Math.PI*2),s*.54)
       if(near && h) {
         const p=toward(pose,shelf(targets[item],h,item,slot))
         p.y-=.045
