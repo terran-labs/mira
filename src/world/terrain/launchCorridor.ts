@@ -21,14 +21,16 @@ export interface LaunchCorridor extends Launch {
   end: number
 }
 
+type LaunchBounds = Launch & Pick<LaunchCorridor, 'run' | 'fullEnd' | 'end'>
+
 /** tan(5°). Steering room grows towards the standing start only. */
-export function launchHalfWidth(c: LaunchCorridor, along: number) {
+export function launchHalfWidth(c: LaunchBounds, along: number) {
   if (along > c.fullEnd) return 6
   return c.width * .5 + 6 + Math.max(0, -along) * .087489
 }
 
 /** Test a solid footprint, including its overhang at either end. */
-export function touchesLaunch(c: LaunchCorridor, x: number, z: number, radius: number, size: number) {
+export function touchesLaunch(c: LaunchBounds, x: number, z: number, radius: number, size: number) {
   const u = wrapDelta(c.x, x, size), v = wrapDelta(c.z, z, size)
   const d = u * c.dirX + v * c.dirZ
   return d >= -c.run - radius && d <= c.end + radius &&
@@ -43,6 +45,12 @@ export function inLaunch(world: { size: number; fireShelves?: readonly { corrido
     if (c && touchesLaunch(c, x, z, radius, world.size)) return true
   }
   return false
+}
+
+/** Upper envelope of v² = 2as for standing starts without thrusters.
+ * Leviathan with launch control reached 36.43 m/s on the 24 Fire worlds. */
+export function stockLaunchSpeedSquared(squared: number, run: number) {
+  return Math.max(squared, Math.min(37 * 37, 26.5 * run))
 }
 
 /**
@@ -82,10 +90,9 @@ export function launchCorridor(lip: Launch, gap: number, grade: number, gravity:
   }
   const apron = flight(squared, 2) + 25
   if (apron > 425) return
-  // Upper envelopes of v² = 2as from standing starts on 24 Fire worlds.
-  // Leviathan with launch control reached 36.43 m/s, boosted Cyber 51.75.
   // Only reserve scenery beyond the apron. Never grade a second river.
-  const stock = Math.max(squared, Math.min(37 * 37, 26.5 * run))
+  // The boosted Cyber reached 51.75 m/s on the same worlds.
+  const stock = stockLaunchSpeedSquared(squared, run)
   const thrust = Math.max(stock, Math.min(52 * 52, 52 * run))
   const fullEnd = Math.max(apron + 5, flight(stock, 8) + 30)
   const end = Math.max(fullEnd, flight(thrust, 8) + 30)

@@ -9,7 +9,7 @@ import { wrapDelta } from '../landforms'
 import { withinPolyline } from '../raster'
 import { PAD_SURFACE_RADIUS, ROAD_FLAT_HALF } from '../roadConstants'
 import type { HeightSampler } from '../sampler'
-import { launchCorridor, touchesLaunch } from '../launchCorridor'
+import { launchCorridor, stockLaunchSpeedSquared, touchesLaunch } from '../launchCorridor'
 import { sillSites } from './obstacles'
 import type { BladeCluster, Shelf } from './layout'
 
@@ -62,17 +62,24 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
   const sills = [...sillSites(lava.rivers)]
   const cells: number[] = [], levels: number[] = [], old: number[] = []
   let needDryExit = false
+  let returning = false
 
   // A long flight can clear the intended river and find another one.
   // Keep those crossings, but find at least one exit onto open land.
   function dryExit(s: Shelf) {
     const c = s.corridor
     if (!c) return false
-    for (let d = c.gap; d <= c.fullEnd; d += cell) {
+    let end = c.fullEnd
+    const range = stockLaunchSpeedSquared(c.speed ** 2, c.run) / worldGravity.def.default
+    for (let d = c.gap; d <= end; d += cell) {
       const x = s.x + d * s.dirX, z = s.z + d * s.dirZ
       if (Math.max(Math.abs(x), Math.abs(z)) >= half - cell) return false
       const k = Math.round((z + half) / cell) * n + Math.round((x + half) / cell)
       if (taken[k] === 1 || heights[k] < 1) return false
+      // A rising bank can intersect every launch angle well before the
+      // flat-ground range. Still clear scenery over the entire corridor.
+      if (returning && d + 30 < end &&
+        sample.heightAt(x, z) > s.ground + s.rise + 2 + .5 * (range - d * d / range)) end = d + 30
     }
     return true
   }
@@ -138,18 +145,19 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
         const a = x - d * dx + dz * across, b = z - d * dz - dx * across
         if (Math.max(Math.abs(a), Math.abs(b)) >= half - cell) return false
         const k = Math.round((b + half) / cell) * n + Math.round((a + half) / cell)
-        if (taken[k] === 1 || heights[k] < 1) return false
+        if ((taken[k] === 1 && (!returning || d >= 5)) || heights[k] < 1) return false
       }
     }
     // Clamp the change of grade over a wheelbase to avoid a kick as
-    // the suspension unloads. A receiving bank falls away from the lip.
-    const line = [s.corridor ? s.ground : Math.min(s.ground + s.rise - 1, Math.max(at(0), at(12) + 1))]
+    // the suspension unloads. A return can land on a natural upslope.
+    const downhill = !s.corridor && !returning
+    const line = [s.corridor ? s.ground : downhill ? Math.min(s.ground + s.rise - 1, Math.max(at(0), at(12) + 1)) : at(0)]
     let grade = 0
     const nSteps = Math.max(1, Math.ceil((run - start) / cell) + 2)
     for (let j = 1; j <= nSteps; j++) {
       const d = start + j * cell
       const want = ((at(d + cell) + at(d + cell, -4) + at(d + cell, 4)) / 3 - line[j - 1]) / (2 * cell)
-      grade = Math.max(-.24, grade - .12, Math.min(s.corridor ? .24 : 0, grade + .12, want))
+      grade = Math.max(-.24, grade - .12, Math.min(downhill ? 0 : .24, grade + .12, want))
       line.push(line[j - 1] + cell * grade)
     }
     // Both rasters visit increasing grid indices, so the overlap
@@ -193,11 +201,22 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
     }
     return true
   }
+  function clearToe(s: Shelf) {
+    // The loose plates at the nose project farther sideways than the toe.
+    // Test both widths against the actual road lines on confined banks.
+    for (const d of [0, 8]) {
+      const step = (s.width / 2 + (d === 0 ? 7 : 3)) / 3
+      for (const w of [-2 * step, 0, 2 * step]) {
+        if (!rootClear(data, s.x - s.dirX * d + s.dirZ * w, s.z - s.dirZ * d - s.dirX * w, length2D(step, 4))) return false
+      }
+    }
+    return true
+  }
   function cap(x: number, z: number, dx: number, dz: number, gap: number, width: number, river: boolean, landing = 0) {
     const extent = gap + 39, flank = width / 2 + 10
     if (Math.max(Math.abs(x), Math.abs(z)) + extent + flank >= half) return false
     const at = (d: number) => sample.heightAt(x + d * dx, z + d * dz)
-    if (river && !surveying) {
+    if (river && !surveying && !returning) {
       // Probe both banks before rasterising a deck. Every approach
       // must already have room for the wheels at these samples.
       for (let sign = -1; sign <= 1; sign += 2) {
@@ -239,12 +258,14 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
         const d = Math.abs(along) - gap, side = Math.abs(dz * u - dx * v)
         if (d >= 39 || side >= flank) continue
         const k = j * n + i
-        const apron = d > 24 || side > width / 2 + 2
+        const apron = returning ? d > 14 || side > width / 2 : d > 24 || side > width / 2 + 2
         if (held?.[k] || roadDist[k] < ROAD_FLAT_HALF || taken[k] >= 2) {
           if (apron) continue
           return false
         }
-        if (d < -4 && river) continue
+        // On the narrow returns let the last three metres of plate
+        // overhang the bank. Leave the channel and its bed untouched.
+        if (d < (returning ? 3 : -4) && river) continue
         if (taken[k] || heights[k] < 1) {
           if (apron) continue
           return false
@@ -267,7 +288,7 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
     // Three overlapping discs cover the corners without reserving a
     // whole slab width ahead of a lip on the opposite side of a road.
     const band = (width / 2 + 7) / 3, root = length2D(band, 8)
-    for (const sign of [-1, 1]) {
+    if (!returning) for (const sign of [-1, 1]) {
       const offset = sign * (gap + 4)
       for (const across of [-2 * band, 0, 2 * band]) {
         if (!rootClear(data, x + dx * offset + dz * across, z + dz * offset - dx * across, root)) return false
@@ -298,7 +319,7 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
     patch.length = before.length = 0
     if ((landing !== -1 && !fit(a, 2 * gap, !landing)) || (landing !== 1 && !fit(b, 2 * gap, !landing))
       || (needDryExit && !dryExit(a) && !dryExit(b))
-      || !approach(a, b) || !approach(b, a)) {
+      || !approach(a, b) || !approach(b, a) || (returning && !clearToe(a))) {
       for (let i = patch.length - 1; i >= 0; i--) heights[patch[i]] = before[i]
       for (let i = 0; i < cells.length; i++) heights[cells[i]] = old[i]
       return false
@@ -436,6 +457,125 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
   }
   if (placed < 2) fill(2, true)
   dryLedges(ledges.length - 2 * placed + result.length)
+
+  // Commit all the original sites first. The outward drive, its landing
+  // and the triangle corners supporting its wheels must stay unchanged.
+  const outward = result.filter(s => s.overRiver)
+  const missing = outward.filter(s => {
+    const c = s.corridor!
+    return !outward.some(q => q !== s &&
+      Math.abs(q.x - c.x - c.dirX * c.gap) < .01 && Math.abs(q.z - c.z - c.dirZ * c.gap) < .01)
+  })
+  function protect(s: Shelf) {
+    const c = s.corridor!
+    // A returning apron must also leave the old boosted flight path alone.
+    const span = c.run + c.end
+    const cnt = Math.ceil(span / cell)
+    for (let i = 0; i <= cnt; i++) {
+      const d = i * span / cnt - c.run
+      const cx = Math.round((s.x + d * s.dirX + half) / cell)
+      const cz = Math.round((s.z + d * s.dirZ + half) / cell)
+      const reach = Math.ceil(6 / cell) + 1
+      for (let j = cz - reach; j <= cz + reach; j++) {
+        if (j < 0 || j >= n) continue
+        for (let k = j * n + Math.max(cx - reach, 0); k <= j * n + Math.min(cx + reach, n - 1); k++) {
+          if (!taken[k]) taken[k] = 4
+        }
+      }
+    }
+  }
+  // Eliminate pinched banks before rasterising either width. Screen the
+  // smallest plate and an open approach first. fit tests the actual flight.
+  function openBank(x: number, z: number, dx: number, dz: number, gap: number) {
+    if (Math.max(Math.abs(x), Math.abs(z)) + gap + 39 >= half) return false
+    for (let sign = -1; sign <= 1; sign += 2) {
+      const ix = (x + dx * sign * gap + half) / cell
+      const iz = (z + dz * sign * gap + half) / cell
+      const k = Math.round(iz) * n + Math.round(ix)
+      if (taken[k] || held?.[k] || roadDist[k] < ROAD_FLAT_HALF || heights[k] < 1) return false
+      for (let t = Math.ceil(5 / cell); t * cell <= 30; t++) {
+        const i = Math.round(iz + dz * t * sign) * n + Math.round(ix + dx * t * sign)
+        if (taken[i] === 1 || heights[i] < 1) return false
+        if (sign < 0 && t * cell <= 11 && (taken[i] || held?.[i] || roadDist[i] < ROAD_FLAT_HALF)) return false
+        // The two outer tracks must also pass the approach test. The
+        // centre alone admits many bends with lava under one wheel.
+        for (let w = -6; w <= 6; w += 12) {
+          const j = Math.round(iz + dz * t * sign - dx * w / cell) * n + Math.round(ix + dx * t * sign + dz * w / cell)
+          if (taken[j] === 1 || heights[j] < 1) return false
+        }
+      }
+    }
+    // Estimate the climb before testing the individual deck cells.
+    const cx = x - (gap + 6) * dx, cz = z - (gap + 6) * dz
+    const toe = sample.heightAt(x - (gap + 17) * dx, z - (gap + 17) * dz)
+    if (toe < 2.68 || toe > 110.68 || Math.abs(sample.heightAt(cx, cz) - toe - 4) > 16) return false
+    if (Math.abs(toe - sample.heightAt(x - (gap + 2) * dx, z - (gap + 2) * dz) + 4) > 17) return false
+    // Round down the shortest trial clearances (33.6, 138.9, 227 m)
+    // to screen for sills and other decks. Only fit reserves a lane,
+    // using the actual slope, gap and gravity after shaping the bank.
+    const strip = {
+      x: x - gap * dx, z: z - gap * dz, dirX: dx, dirZ: dz,
+      width: 10, run: 32, fullEnd: 135, end: 225,
+    }
+    for (const p of result) {
+      if (touchesLaunch(p.corridor!, cx, cz, length2D(9, 6), size)) return false
+      const d = p.length * .5
+      if (touchesLaunch(strip, p.x - p.dirX * d, p.z - p.dirZ * d, length2D(p.width * .5 + 4, d), size)) return false
+    }
+    for (const p of clusters) if (touchesLaunch(strip, p.x, p.z, p.radius, size)) return false
+    for (const p of sills) if (touchesLaunch(strip, p.x, p.z, p.radius, size)) return false
+    return true
+  }
+  if (missing.length) {
+    for (const s of result) protect(s)
+    returning = true
+    needDryExit = true
+    for (const s of missing) {
+      const c = s.corridor!
+      const mx = s.x + s.dirX * c.gap * .5, mz = s.z + s.dirZ * c.gap * .5
+      // Follow the same river around bends. A nearby branch of the lava
+      // network may lead to an entirely different bank.
+      let nearest = Infinity, river = lava.rivers[0], centre = 0
+      for (const r of lava.rivers) for (let i = 0; i < r.points.length; i++) {
+        const p = r.points[i], distance = (p.x - mx) ** 2 + (p.z - mz) ** 2
+        if (distance < nearest) { nearest = distance; river = r; centre = i }
+      }
+      const points = river.points
+      // Bound the expensive trials by count, never by elapsed time.
+      // Leave room for a different heading when one bank keeps failing.
+      let remaining = 96
+      search: for (let step = 1; step <= 12; step++) for (const side of [-1, 1]) {
+        const i = centre + side * step
+        if (i < 3 || i >= points.length - 3) continue
+        const p = points[i], left = points[i - 3], right = points[i + 3]
+        const offset = Math.abs((p.x - mx) * s.dirZ - (p.z - mz) * s.dirX)
+        if (offset < c.width / 2 + 9 || offset > 76 || left.y - right.y > 6) continue
+        const u = right.z - left.z, v = left.x - right.x
+        const length = length2D(u, v)
+        if (length < 1) continue
+        const sign = u * s.dirX + v * s.dirZ > 0 ? -1 : 1
+        for (const turn of [0, .15, -.15, .3, -.3, .45, -.45]) {
+          const norm = 1 / Math.sqrt(1 + turn * turn)
+          const dx = -(s.dirX + s.dirZ * turn) * norm, dz = -(s.dirZ - s.dirX * turn) * norm
+          if (sign * (dx * u + dz * v) < .6 * length) continue
+          // Try the tightest gaps near the water first. Only grade
+          // a candidate after both ends and the wheel tracks are clear.
+          let budget = 8
+          heading: for (const shift of [2, 4, 0, -2, -4]) for (const across of [2, 0, -2]) for (const gap of [17, 19.5, 21, 27, 30]) {
+            const x = Math.round(p.x + (shift - gap) * dx + across * dz) + gap * dx
+            const z = Math.round(p.z + (shift - gap) * dz - across * dx) + gap * dz
+            if (!openBank(x, z, dx, dz, gap)) continue
+            if (--budget < 0) break heading
+            if (--remaining < 0) break search
+            if (!cap(x, z, dx, dz, gap, 14, true, 1) &&
+              !cap(x, z, dx, dz, gap, 10, true, 1)) continue
+            protect(result[result.length - 1])
+            break search
+          }
+        }
+      }
+    }
+  }
   const bed: number[] = []
   for (const [k, h] of forest) if (heights[k] !== h) bed.push(k, h)
   data.firePlantingBed = { ledges, cells: new Float32Array(bed) }

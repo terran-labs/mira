@@ -11,10 +11,10 @@ import { createTerrainColliders } from '../../src/world/terrain/collider'
 import { fireBaseGround, fireSites } from '../../src/world/terrain/fireFlora/layout'
 import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
 import { generateTerrain } from '../../src/world/terrain/generate'
-import { inLaunch, launchCorridor, type LaunchCorridor } from '../../src/world/terrain/launchCorridor'
+import { inLaunch, launchCorridor, touchesLaunch, type LaunchCorridor } from '../../src/world/terrain/launchCorridor'
 import { plantBankStones } from '../../src/world/terrain/LavaBankRocks'
 import { shelfColliderDesc, shelfProfile } from '../../src/world/terrain/obsidianBlades/shelf'
-import { sillSites } from '../../src/world/terrain/obsidianBlades/obstacles'
+import { obsidianObstacles, sillSites } from '../../src/world/terrain/obsidianBlades/obstacles'
 import { obsidianSites } from '../../src/world/terrain/obsidianFlora/grove'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -39,7 +39,7 @@ it('gives a longer gap more run, including across the tile seam', () => {
 
 // A standing start with both the terrain and every shelf collider in place.
 // Throttle and steering are the only inputs after the initial pose.
-function drive(ground: HeightSampler, c: LaunchCorridor, heavy = false) {
+function drive(ground: HeightSampler, c: LaunchCorridor, heavy = false, rollout = 0) {
   const d = ground.data, h = harness(undefined, false)
   try {
     const y = (x: number, z: number) => ground.heightAt(x, z)
@@ -82,7 +82,7 @@ function drive(ground: HeightSampler, c: LaunchCorridor, heavy = false) {
       }
       if (contact && flew) first = Math.min(first, along)
       landed = contact && along > c.gap ? landed + 1 : 0
-      if (flew && landed >= 8) return first >= wetEdge + 2
+      if (flew && landed >= 8 && along >= first + rollout) return first >= wetEdge + 2
       const a = -2 * (q.x * q.z + q.w * q.y), b = 2 * (q.x * q.x + q.y * q.y) - 1
       const error = Math.atan2(v + side * .045 * u, u - side * .045 * v) - Math.atan2(b, a)
       input.state.x = contact ? Math.max(-1, Math.min(1, Math.atan2(Math.sin(error), Math.cos(error)) * 2.5)) : 0
@@ -138,6 +138,17 @@ it.each([255104, 982014, 151831, 397952, 3, 7])('leaves the jump clear and drive
   if (seed === 255104) {
     routes.sort((a, b) => near(a) - near(b))
     expect(near(routes[0])).toBeLessThan(55)
+    // At this fork the trees used to block the return. Clearing them
+    // must still leave a jump from that bank, with room to stop.
+    const out = routes[0]
+    const back = crossings.find(s => Math.hypot(s.x + 190, s.z + 33) < 80 &&
+      s.dirX * out.dirX + s.dirZ * out.dirZ < -.65)
+    if (!back?.corridor) throw new Error('No return jump at the river fork')
+    // Neither landing may run into the other deck.
+    const [forwardPlate, returnPlate] = obsidianObstacles([], [crossings.find(s => s.corridor === out)!, back])
+    expect(touchesLaunch(out, returnPlate.x, returnPlate.z, returnPlate.radius, d.size)).toBe(false)
+    expect(touchesLaunch(back.corridor, forwardPlate.x, forwardPlate.z, forwardPlate.radius, d.size)).toBe(false)
+    expect(drive(ground, back.corridor, false, 30)).toBe(true)
   }
   expect(drive(ground, routes[0])).toBe(true)
   expect(routes.some(c => drive(ground, c, true))).toBe(true)
