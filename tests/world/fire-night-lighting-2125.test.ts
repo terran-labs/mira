@@ -21,6 +21,7 @@ import type { Game } from '../../src/core/Game'
 import { BIOME_LOOKS, gradeFor, shadowToeNow } from '../../src/fx/post/looks'
 import { postShadowToe, postToneMap } from '../../src/fx/post/params'
 import { OMEGA_COLOURS } from '../../src/vehicles/omega/omegaBody'
+import { fireVehicleEnvLift, showroomLights } from '../../src/vehicles/skins/showroomLights'
 import {
   addNightReadability,
   vehicleDuskReadability,
@@ -204,6 +205,11 @@ describe('Fire / Volcanic dusk & night vehicle-to-terrain lighting balance (#212
       // Dusk (sunY = 0.24, exact owner shot): Fire terrain stays dark & grounded (below midday,
       // keeping hill-shadow contrast) while Omega paint, upper rim, and wheels stay clearly readable
       // even under full hill shadow and #1842-style reduced ground bounce.
+      expect(fireVehicleEnvLift(0, 0)).toBe(1)
+      expect(fireVehicleEnvLift(1, 0)).toBeGreaterThan(3.5)
+      expect(fireVehicleEnvLift(1, 1)).toBeLessThan(fireVehicleEnvLift(1, 0))
+      expect(Number(showroomLights.envLift.value)).toBeGreaterThan(3.5)
+
       const duskTerrLit = dusk.terrainDisplay(0.025, false)
       const duskTerrShaded = dusk.terrainDisplay(0.025, true)
       expect(duskTerrLit).toBeLessThan(noonLit)
@@ -280,7 +286,7 @@ describe('Fire / Volcanic dusk & night vehicle-to-terrain lighting balance (#212
       alpine.end()
     }
 
-    // Every non-Fire planet has zero vehicleDuskFill at golden hour (sunY = 0.24).
+    // Every non-Fire planet has zero vehicleDuskFill at golden hour (sunY = 0.24) and neutral envLift = 1.
     for (const planet of PLANETS) {
       if (planet.id === 'volcanic') continue
       const worldId = planet.id as WorldId
@@ -288,10 +294,12 @@ describe('Fire / Volcanic dusk & night vehicle-to-terrain lighting balance (#212
       const env = makeEnv(worldId, 42)
       try {
         expect(env.sample(0.24).vehicleDuskFill, `${planet.id} golden hour`).toBe(0)
+        expect(Number(showroomLights.envLift.value), `${planet.id} envLift`).toBe(1)
       } finally {
         env.end()
       }
     }
+    expect(Number(showroomLights.envLift.value)).toBe(1)
   })
 
   it('compiles updated fireGroundLighting and addNightReadability shaders cleanly across WGSL and GLSL', () => {
