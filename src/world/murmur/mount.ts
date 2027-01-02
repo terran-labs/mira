@@ -1,4 +1,5 @@
 /** Rift's Murmur (#1744). The vehicle drawing treadmill stays in the lab. */
+import { GreetingReply } from '../creatures/greeting'
 import * as THREE from 'three/webgpu'
 import { attribute, float, uniform, vec3 } from 'three/tsl'
 import { worldLavaAltitude } from '../../../shared/params'
@@ -71,6 +72,7 @@ export function mountMurmur(game: Game, hooks: MurmurGameHooks): System {
 function marsFlock(game: Game, hooks: MurmurGameHooks, world: TerrainData): System {
   const home = habitat(world, hooks.heightAt, worldLavaAltitude.value)
   const flight = new Flight(home, MURMUR_CAPACITY, waterTime(), hooks.heightAt, worldLavaAltitude.value)
+  const reply = new GreetingReply('murmur')
   const g = birdGeometry()
   g.instanceCount = 0
   const buffers = flight.controls.map((array, i) => {
@@ -152,6 +154,8 @@ function marsFlock(game: Game, hooks: MurmurGameHooks, world: TerrainData): Syst
       featherLight(light.value, hooks.light)
       if (game.isPaused) return
       const time = waterTime()
+      reply.sample(time, home, world.size, flight.subject >= 0)
+      if (reply.began) flight.greet()
       const changed = flight.advance(dt, time, visitor, drawing, murmurDrawingLength.value)
       if (changed >= 0) buffers[changed].needsUpdate = true
       weights.value.fromArray(flight.weights)

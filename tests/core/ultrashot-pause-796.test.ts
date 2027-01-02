@@ -254,9 +254,12 @@ describe('Ultra Shot ground survival and pause wildlife freeze (#796)', () => {
     expect(nodeFrame.deltaTime).toBe(0.016)
 
     // Resume resets nodeFrame.lastTime so the next live render does not inject paused wall time.
-    nodeFrame.lastTime = performance.now() - 8000
+    const beforeResume = performance.now()
+    nodeFrame.lastTime = beforeResume - 8000
     fakeGame.resume()
-    expect(performance.now() - nodeFrame.lastTime).toBeLessThan(200)
+    const afterResume = performance.now()
+    expect(nodeFrame.lastTime).toBeGreaterThanOrEqual(beforeResume)
+    expect(nodeFrame.lastTime).toBeLessThanOrEqual(afterResume)
   })
 
   it('freezes SpaceCrabs and WhaleSharks completely when paused or stepped with zero dt', () => {

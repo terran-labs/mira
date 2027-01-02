@@ -123,7 +123,7 @@ describe('Shared track pod mounting across Cyber and Omega', () => {
     const skin = new CyberSkin(CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.tracks)
     skin.attachGlbAssets(cyberBase, trackPod, cyberTracksDelta)
     const cyberWheels = skin.object.getObjectByName('cyber-wheels')!
-    const cyberPods = cyberWheels.children.filter(c => c.name !== 'cyber-linkages')
+    const cyberPods = CYBER_WHEELS.map((_, i) => skin.trackPod(i)!.root)
     expect(cyberPods).toHaveLength(4)
     expect(cyberWheels.getObjectByName('cyber-linkages')).toBeDefined()
     skin.setWheel(0, new THREE.Vector3(-0.955, 0, -1.924), 0, -2.0) // left (-X), forward roll (spin < 0)
@@ -138,6 +138,12 @@ describe('Shared track pod mounting across Cyber and Omega', () => {
     expect(rightBeltC.userData.trackScroll).toBeGreaterThan(0)
     expect(leftBeltC.userData.trackScroll).toBeCloseTo(-rightBeltC.userData.trackScroll, 6)
 
+    const batch = cyberWheels.getObjectByName('cyber-track-pod:Track_Belt') as THREE.InstancedMesh
+    expect(batch.count).toBe(cyberPods.length)
+    expect(batch.geometry.getAttribute('trackScroll').getX(0)).toBeCloseTo(wrapTrackScroll(leftBeltC.userData.trackScroll), 5)
+    const pose = new THREE.Matrix4()
+    batch.getMatrixAt(1, pose)
+    pose.elements.forEach((v, i) => expect(v).toBeCloseTo(rightBeltC.matrixWorld.elements[i], 5))
     const cBox = new THREE.Box3().setFromObject(rightBeltC)
     expect(cBox.max.z - cBox.min.z).toBeCloseTo(TRACK_POD_TARGET_LENGTH, 2)
     expect(cBox.min.y).toBeCloseTo(-CYBER_SHAPE.wheelRadius, 2)

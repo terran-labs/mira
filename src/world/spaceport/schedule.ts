@@ -3,13 +3,80 @@ import { CATCH, portPose, STAND } from './flight'
 /** Seconds on the synchronized room clock. Watch two exchanges the towers.
  * A ship stays for five minutes. The approach starts above the draw range. */
 export const PERIOD = 1200
+/** Seconds after catch when a standing Starship begins Raptor ignition and lifts off. */
+export const IGNITION_AGE = 294
+export const LAUNCH_AGE = 300
+/** Default T-minus countdown (seconds) cued on solo/opener `/spaceport` jump links (#2154). */
+export const SPACEPORT_JUMP_COUNTDOWN_S = 13
 const catches = [0, 180, 390, 600, 780, 990] as const
 const mod = (t: number) => ((t % PERIOD) + PERIOD) % PERIOD
 export type Tower = 0 | 1
 
+let localCueOffset = 0
+
+/** Active local launch-countdown offset (seconds) set by `/spaceport` for solo/opener visits; 0 when synced to the room clock. */
+export function spaceportClockOffset(): number {
+  return localCueOffset
+}
+
+export function setSpaceportClockOffset(offsetSeconds: number): void {
+  localCueOffset = Number.isFinite(offsetSeconds) ? mod(offsetSeconds) : 0
+}
+
+export function clearSpaceportClockOffset(): void {
+  localCueOffset = 0
+}
+
 export function portTime(roomSeconds: number, seed: number) {
   // Reduce before applying the seed offset. Never scale the epoch by a changing rate.
   return mod(mod(roomSeconds) + (seed >>> 0) % PERIOD)
+}
+
+/** Synchronized room-clock port time plus any active solo `/spaceport` launch cue. */
+export function effectivePortTime(roomSeconds: number, seed: number) {
+  return portTime(roomSeconds + localCueOffset, seed)
+}
+
+/** Seconds until the next liftoff (`age === LAUNCH_AGE`) on `tower` from `clock`.
+ * Returns `0` while a ship is actively lifting off (`age` in `[300, 308)`). */
+export function timeToNextLaunch(clock: number, tower: Tower): number {
+  const c = mod(clock)
+  const age = sinceCatch(c, tower)
+  if (age >= LAUNCH_AGE && age < LAUNCH_AGE + 8) return 0
+  let best = PERIOD
+  for (let i = tower; i < catches.length; i += 2) {
+    const launchClock = mod(catches[i] + LAUNCH_AGE)
+    const wait = mod(launchClock - c)
+    if (wait < best) best = wait
+  }
+  return best
+}
+
+/** Pick whichever launch tower is closest to liftoff at `clock` (preferring an active/imminent liftoff). */
+export function nearestLaunchTower(clock: number): { tower: Tower; secondsToLaunch: number; age: number } {
+  const c = mod(clock)
+  const w0 = timeToNextLaunch(c, 0)
+  const w1 = timeToNextLaunch(c, 1)
+  const tower: Tower = w1 < w0 ? 1 : 0
+  return { tower, secondsToLaunch: tower === 0 ? w0 : w1, age: sinceCatch(c, tower) }
+}
+
+/**
+ * Compute a local clock offset in `[0, PERIOD)` so `tower` sits at `T-countdownSeconds` before
+ * liftoff (`age === LAUNCH_AGE - countdownSeconds`, default 13 s -> age 287).
+ * Never mutates the synchronized room clock; callers apply it only for solo/room-opener jumps.
+ */
+export function launchCueOffset(clock: number, tower: Tower, countdownSeconds = SPACEPORT_JUMP_COUNTDOWN_S): number {
+  const clamped = Math.max(1, Math.min(60, countdownSeconds))
+  const targetAge = LAUNCH_AGE - clamped
+  const c = mod(clock)
+  let best = PERIOD
+  for (let i = tower; i < catches.length; i += 2) {
+    const targetClock = mod(catches[i] + targetAge)
+    const delta = mod(targetClock - c)
+    if (delta < best) best = delta
+  }
+  return best === PERIOD ? 0 : best
 }
 
 export function sinceCatch(clock: number, tower: Tower) {

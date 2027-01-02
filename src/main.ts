@@ -154,6 +154,8 @@ import { phoneHome } from './world/ufo/phoneHome'
 import { consumeLocalReloadView, consumeUpdateReload, openUpdatesWhenReady } from './ui/updates/updateReload'
 import { airVolumeStats } from './world/weather/airVolume'
 import { resolveVanityAlias, stripVanityPath } from '../shared/vanityAliases'
+import { clearSpaceportClockOffset } from './world/spaceport/schedule'
+import { clearPendingSpaceportReveal } from './world/spaceport/jumpSpawn'
 
 /** People in this room besides this player. Set once the room is joined; build mode is for solo worlds (#542). */
 let roomHumans: () => number = () => 0
@@ -277,13 +279,13 @@ async function main(): Promise<void> {
     history.replaceState(history.state, '', url)
   }
   const { saved, source, freshAlpineSelection } = applyStartWorld(resumeQuery, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
-    navigator.webdriver ? () => 1 : randomSeed, destination.world, Boolean(publicWorldClaim(destination.room)))
+    navigator.webdriver ? () => 1 : randomSeed, destination.world, Boolean(publicWorldClaim(destination.room)), location.pathname)
   if (saved && recoveredRoom && destination.world?.seed === saved.seed) saved.room = recoveredRoom
   // Expand the invitation only in memory. A reload keeps the vehicle the driver switched to.
   const direct = !saved && linkStart.direct
   if (direct) {
     query.set('autoplay', '1')
-    query.set('vehicle', direct.vehicle)
+    if (!query.has('vehicle')) query.set('vehicle', direct.vehicle)
   }
   // ?arch=1 (#993): the arch is part of the first ground built, in a room this visit opens.
   const archLink = new ArchLink(flashSwitches.arch)
@@ -568,7 +570,8 @@ async function main(): Promise<void> {
     const requested = resolveInitialVehicleKind(query.get('vehicle') ?? linkVehicle, saved?.kind ?? choice.vehicleKind)
     // GLB-backed trucks start loading at construction. Keep the lobby procedural
     // even for saved preferences and explicit links. Join swaps under the cloud.
-    const requestedConfig = resolveVehicleConfig(requested, direct ? direct.config : choice.vehicleConfigs?.[requested] ?? 0)
+    const desiredConfig = direct && requested === direct.vehicle ? direct.config : choice.vehicleConfigs?.[requested] ?? 0
+    const requestedConfig = resolveVehicleConfig(requested, desiredConfig)
     if (needsVehicleModel(requested) || (linkStart.yetiVisit && !saved && yetiRide)) {
       deferredVehicle = { kind: requested, config: requestedConfig }
     }
@@ -636,7 +639,11 @@ async function main(): Promise<void> {
       // World arch (#993): a vehicle that drove through the arch keeps its modes and is put at the
       // far arch, held, by the crossing: no fresh vehicle, no pad, no cover and no arrival effect.
       const byArch = archTransit?.arriving === true
-      if (entered && !byArch) freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize })
+      if (entered && !byArch) {
+        clearPendingSpaceportReveal()
+        clearSpaceportClockOffset()
+        freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize })
+      }
       if (byArch) archTransit!.onGround()
       else {
         // One already let go is seated like any other when a room changes the ground under it.
@@ -688,6 +695,7 @@ async function main(): Promise<void> {
     const ddgiVehicles: DdgiVehicleProxy[] = []
     const ddgiHeadlights: DdgiHeadlightProxy[] = []
     const ddgiFwd = new Vector3()
+    const ddgiLens = new Vector3()
     const ddgiSunDir: [number, number, number] = [0, 1, 0]
     const ddgiSunCol: [number, number, number] = [1, 1, 1]
     const ddgiSkyTop: [number, number, number] = [0.3, 0.4, 0.6]
@@ -773,18 +781,20 @@ async function main(): Promise<void> {
       if (slot.current) {
         pushVehicleProxy(slot.current, camPos.x, camPos.z)
         // Active player headlights create warm indirect bounce at dusk/night, respecting brightness and transfer state (#1613).
-        if (night > 0.05 && headlightsEnabled.value && headlightBrightness.value > 0 && !slot.current.zorbed && slot.current.object.userData.transferring !== true) {
+        const beam = slot.current.kind === 'rey' ? slot.current.object.userData.headlightFade?.value ?? 0 : night
+        if (beam > 0.05 && headlightsEnabled.value && headlightBrightness.value > 0 && !slot.current.zorbed && slot.current.object.userData.transferring !== true) {
           const obj = slot.current.object
           ddgiFwd.set(0, 0, -1).applyQuaternion(obj.quaternion)
           // Most Mira vehicles face -Z or +Z in local space; align with forward heading from velocity/chassis.
           const hlScale = headlightBrightness.value * (slot.current.kind === 'rey' ? 0.6 : 4.0)
+          const lens = slot.current.headlightAnchor?.getWorldPosition(ddgiLens)
           const p = obj.position
           const fx = ddgiFwd.x, fy = Math.min(-0.08, ddgiFwd.y - 0.09), fz = ddgiFwd.z
           const invL = 1 / Math.max(1e-4, Math.hypot(fx, fy, fz))
           ddgiHeadlights.push({
-            x: p.x + fx * 1.9,
-            y: p.y + 0.85,
-            z: p.z + fz * 1.9,
+            x: lens?.x ?? p.x + fx * 1.9,
+            y: lens?.y ?? p.y + 0.85,
+            z: lens?.z ?? p.z + fz * 1.9,
             dx: fx * invL,
             dy: fy * invL,
             dz: fz * invL,
@@ -792,7 +802,7 @@ async function main(): Promise<void> {
             g: 0.92,
             b: 0.78,
             // Restrained warm indirect bounce from active headlights (calibrated for night auto-exposure).
-            intensity: 48 * night * hlScale,
+            intensity: 48 * beam * hlScale,
             range: 28,
             cosOuter: 0.72,
             cosInner: 0.92,
@@ -1315,6 +1325,8 @@ async function main(): Promise<void> {
   let preparedRoom: string | undefined
   shell.onLeaveWorld = () => {
     try { sessionStorage.removeItem(RESUME_KEY) } catch {}
+    clearPendingSpaceportReveal()
+    clearSpaceportClockOffset()
     ufoSession?.cancel()
     archTransit?.cancel()
   }
@@ -1351,9 +1363,11 @@ async function main(): Promise<void> {
     const arrival = slot.current.body.translation()
     terrain.prepareArrivalColliders?.(arrival.x, arrival.z)
     if (restored) {
+      clearPendingSpaceportReveal()
       shell.entryTint(saved?.colors)
       return
     }
+    if (first) terrain.reanchorSpaceportLaunch?.()
     sessionResume?.retire()
     if (portrait) camera.arrivalYaw = terrain.canyonPortraitYaw?.(arrival.x, arrival.z)
     void materialize.begin(slot.current, worldEntryMaterializeOptions())
