@@ -41,6 +41,7 @@ import { cliffShelterPass, findMultiLakeCliffShelter } from './caves/cliffShelte
 import { type MonumentPlacement, monumentPass } from './monumentLayout'
 import { type ArchPlacement, archPass } from './archLayout'
 import { type ArchitecturePlacement, architecturePass, connectRampRoadsPass } from './architectureLayout'
+import { gradeRaceway } from '../architecture/perilune'
 import { type SpaceBasePlacement, spaceBasesPass } from '../architecture/spaceBaseLayout'
 import { type SpringCavePlacement, springCavesPass } from './springCaveLayout'
 import { archipelagoCascadesPass } from './archipelagoCascades'
@@ -416,6 +417,7 @@ export interface TerrainData {
   architectures?: ArchitecturePlacement[]
   /** Seed-driven procedural sci-fi space bases & biosphere domes (#542). See architecture/spaceBaseLayout.ts. */
   spaceBases?: SpaceBasePlacement[]
+  raceway?: SpaceBasePlacement
   /** Surveyed #762 driving corridor and physical approach lake on the opt-in Alpine seed. */
   alpineAscent?: AlpineAscentRegion
   /**
@@ -2098,7 +2100,7 @@ function reseatTrees(data: TerrainData, before: Float32Array): void {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, alpineGeomorphPass, ridgeSmoothSnapshotPass, roadsPass, ridgeSmoothPostRoadSnapshotPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, connectRampRoadsPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass, ridgeSmoothPass, graniteShelvesPass, benchPatchesPass, fireFissuresPass]
+  return [shapePass, alpineGeomorphPass, ridgeSmoothSnapshotPass, roadsPass, ridgeSmoothPostRoadSnapshotPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, connectRampRoadsPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass, ridgeSmoothPass, graniteShelvesPass, benchPatchesPass, fireFissuresPass, { name: 'raceway', run: gradeRaceway }]
 }
 
 /**

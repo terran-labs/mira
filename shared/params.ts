@@ -308,6 +308,9 @@ export const worldGravity = defineParam({
   default: 9.81, min: 0.81, max: 18.81, step: 0.01,
 })
 
+// Shared periods in seconds. Keep them fixed across clients and quality levels.
+export const PERILUNE_PERIODS = { rotor: 8, bridge: 15 } as const
+
 export const MARS_GRAVITY = 3.72
 export const MARS_ATMOSPHERE = 0.32
 /** Flight density relative to Earth. The Moon keeps its clear sky at every setting. */

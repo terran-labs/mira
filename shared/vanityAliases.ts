@@ -356,6 +356,16 @@ export const VANITY_ALIASES: readonly VanityAliasEntry[] = [
 
   // Moon (moon)
   {
+    slug: 'lunar-raceway',
+    planet: 'moon',
+    title: 'Lunar Raceway',
+    description: 'Start in a Buggy at the ground entrance beside the Moon base.',
+    guestLine: 'Your Buggy is on the starting line.',
+    ctaLabel: 'Drive the Raceway',
+    ogTitle: 'Lunar Raceway on the Moon',
+    ogDescription: 'Race friends in either direction. Carve the high banks, clear the gaps and time your run past the rotating arm.',
+  },
+  {
     slug: 'moon',
     aliases: ['aliens', 'ufo'],
     planet: 'moon',
