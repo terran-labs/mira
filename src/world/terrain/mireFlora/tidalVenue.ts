@@ -11,7 +11,7 @@ import { faunaRange } from '../../../../shared/faunaParams'
 import { LodField, registerLodKind, lodFadeSeconds } from '../../lod/lodTransitions'
 import { lodFadeValue } from '../../lod/lodFadeNode'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
-import { worldPeople } from '../../people'
+import { ownPerson } from '../../people'
 import { headlightsEnabled } from '../../../vehicles/effects/headlights'
 import { attachments, bounce, wallLight, shoreFrame, type Contacts } from './tidalRock'
 import { clubCast, raveSkin } from './tidalCrowd'
@@ -203,7 +203,7 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
       const own = game.scene.userData.playerVehicleCache?.active
       const rey = own?.kind === 'rey'
       const near = player.lengthSq() < 16 * 16
-      const horn = near && !!worldPeople()[0]?.honked
+      const horn = near && !!ownPerson()?.honked
       if (dt > 0 && invitation.update(
         now,
         near,
