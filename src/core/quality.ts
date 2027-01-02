@@ -224,7 +224,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Mountain goats of the nearest band (issue 820): fewer goats at the lowest levels, never plainer ones.
   'fauna.goatsDrawn': [2, 3, 4, 4, 4, 4],
   // The Badlands' plants (#864, #2108, src/world/terrain/badlandsFlora/): most triangles drawn, and how far.
-  'flora.badlandsTriangles': [12000, 18000, 45000, 110000, 180000, 260000],
+  'flora.badlandsTriangles': [12000, 18000, 45000, 90000, 180000, 260000],
   'flora.badlandsReach': [0.5, 0.6, 0.8, 1.25, 1.6, 1.95],
   // Mire glowing flora far reach in metres and shared biome flora reach scale (#2108):
   // Low/Medium and all mobile levels remain unchanged; Desktop High/Cinematic/Ultra extend far tiers smoothly.

@@ -470,7 +470,8 @@ export const DESKTOP_MAX_COVER_REACH = COVER_LEVELS[COVER_LEVELS.length - 1].rea
 /** Block-aligned treadmill grid size needed to cover `reachScaleMax` on desktop (#2108). */
 export function desktopCoverGridN(baseN: number, reachScaleMax: number, block = BLOCK): number {
   if (!Number.isFinite(reachScaleMax) || !(reachScaleMax > 1) || !(baseN > 0)) return baseN
-  return Math.max(baseN, Math.ceil((baseN * reachScaleMax) / block) * block)
+  const step = block * 2
+  return Math.max(baseN, Math.ceil((baseN * reachScaleMax) / step) * step)
 }
 
 /**
@@ -1374,6 +1375,8 @@ class Layer {
     was?: Layer,
     /** Unexpanded shader base reach in metres (for reachScale > 1 on extended desktop grids, #2108). */
     private readonly baseReach: number = spec.n * spec.spacing * 0.5,
+    /** Unexpanded treadmill cell count per side (`baseN`), used for exact base-window parity at reach <= 1 (#2108). */
+    private readonly baseN: number = spec.n,
   ) {
     this.kind = cover ? 'grass' : spec.motes ? 'motes' : 'plants'
     const glacial = isFreshwaterWorld(sampler.data)
@@ -1593,6 +1596,9 @@ class Layer {
     }
     const remLowX = wrapIndex(lowX + this.slotOffX, n)
     const remLowZ = wrapIndex(lowZ + this.slotOffZ, n)
+    // Scale the minimum cell slice proportionally when desktop expands the treadmill grid so
+    // incremental replanting settles in the same frame budget (#2108).
+    const sliceCells = n > this.baseN ? Math.ceil(SLICE_CELLS * (n / this.baseN) * (n / this.baseN)) : SLICE_CELLS
     while (budgetLeft && this.fullLeft > 0) {
       const s = this.cursor
       this.cursor = s + 1 === count ? 0 : s + 1
@@ -1605,7 +1611,7 @@ class Layer {
       if (this.filled && this.cellX[s] === cx && this.cellZ[s] === cz) continue
       if (this.first && !this.first.has(cx * this.spec.spacing, cz * this.spec.spacing)) {
         // Left for the next lap. Passing one by takes a small part of the time planting it does.
-        if ((sinceClock += 1 / 64) < SLICE_CELLS) continue
+        if ((sinceClock += 1 / 64) < sliceCells) continue
         sinceClock = 0
         if (performance.now() >= deadline) break
         continue
@@ -1615,7 +1621,7 @@ class Layer {
       this.plantCell(s, cx, cz, amount, treeLine, sea, rivers)
       this.dirty = true
       if (this.filled && compactBudget) compactBudget.replantUsed = true
-      if (this.filled && ++sinceClock >= SLICE_CELLS) {
+      if (this.filled && ++sinceClock >= sliceCells) {
         sinceClock = 0
         if (performance.now() >= deadline) break
       }
@@ -1638,7 +1644,7 @@ class Layer {
         this.plantCell(s, cx, cz, amount, treeLine, sea, rivers)
         this.dirty = true
         if (compactBudget) compactBudget.replantUsed = true
-        if (++sinceClock >= SLICE_CELLS) {
+        if (++sinceClock >= sliceCells) {
           sinceClock = 0
           if (performance.now() >= deadline) break
         }
@@ -1855,6 +1861,15 @@ class Layer {
     const maxGridReach = this.spec.n * this.spec.spacing * 0.5
     const far = Math.min(maxGridReach, this.baseReach * 0.95 * reachScale.value) + this.margin
     const far2 = far * far
+    // When an expanded desktop treadmill steps down to reach <= 1, clip to the exact baseN window
+    // so the drawn plants match a fresh unexpanded layer cell-for-cell (#2108).
+    const clipBase = this.spec.n > this.baseN && reachScale.value <= 1
+    const baseHalf = this.baseN * 0.5
+    const bMinX = Math.floor(camX * this.invBlockSpacing) * BLOCK - baseHalf
+    const bMaxX = bMinX + this.baseN
+    const bMinZ = Math.floor(camZ * this.invBlockSpacing) * BLOCK - baseHalf
+    const bMaxZ = bMinZ + this.baseN
+    const cX = this.cellX, cZ = this.cellZ
     const sP = this.slotParam, sO = this.slotOrigin, sT = this.slotTint, sG = this.slotGround, sLod = this.slotLodMul
     const active = this.activeSlots
     // One compaction can move the eye 6.4 m. Avoid swapping hundreds
@@ -1876,6 +1891,7 @@ class Layer {
         for (let idx = 0; idx < activeCount; idx++) {
           const s = active[idx]
           if (skip?.has(s)) continue
+          if (clipBase && (cX[s] < bMinX || cX[s] >= bMaxX || cZ[s] < bMinZ || cZ[s] >= bMaxZ)) continue
           const s3 = s * 3
           const dx = sO[s3] - camX, dz = sO[s3 + 2] - camZ
           const d2 = dx * dx + dz * dz
@@ -1913,6 +1929,7 @@ class Layer {
         for (let idx = 0; idx < activeCount; idx++) {
           const s = active[idx]
           if (skip?.has(s)) continue
+          if (clipBase && (cX[s] < bMinX || cX[s] >= bMaxX || cZ[s] < bMinZ || cZ[s] >= bMaxZ)) continue
           const s3 = s * 3
           const dx = sO[s3] - camX, dz = sO[s3 + 2] - camZ
           if (dx * dx + dz * dz > far2) continue
@@ -1934,6 +1951,7 @@ class Layer {
     for (let idx = 0; idx < activeCount; idx++) {
       const s = active[idx]
       if (skip?.has(s)) continue
+      if (clipBase && (cX[s] < bMinX || cX[s] >= bMaxX || cZ[s] < bMinZ || cZ[s] >= bMaxZ)) continue
       const s3 = s * 3
       const dx = sO[s3] - camX, dz = sO[s3 + 2] - camZ
       const d2 = dx * dx + dz * dz
@@ -4080,6 +4098,7 @@ export class GroundCover implements System {
     const targetGridReach = desktopExtend ? Math.max(DESKTOP_MAX_COVER_REACH, this.budget.reach) : 1
     this.gridReach = targetGridReach
     const specBaseReach = new Map<LayerSpec, number>()
+    const specBaseN = new Map<LayerSpec, number>()
     const specs = (this.budget.density > 0 ? flora.layers(this.treeLine, glacial).filter((spec) => !spec.motes || nightLife > 0) : []).map((spec) => {
       if (spec.motes) return spec
       const captureN = effectiveGroundCoverGridN(spec.n, spec.spacing, BLOCK)
@@ -4087,6 +4106,7 @@ export class GroundCover implements System {
       const expandedN = Math.max(captureN, desktopN)
       const outSpec = expandedN === spec.n ? spec : { ...spec, n: expandedN }
       specBaseReach.set(outSpec, captureN * spec.spacing * 0.5)
+      specBaseN.set(outSpec, captureN)
       return outSpec
     })
     const tracks = roadsAreTracks(data.settings.look)
@@ -4814,7 +4834,8 @@ export class GroundCover implements System {
           spec.grow(ground, hash, plant)
         },
       }
-      const layer = new Layer(plantedSpec, this.sampler, cpuSeedOf(i), m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff, spec.motes || spec.growsOnRock ? undefined : spec.ownRockRule ? cliffAt : rockAt, () => this.clearedFeet, this.plantedTrails, goesOn ? was[i] : undefined, reach)
+      const baseN = specBaseN.get(spec) ?? spec.n
+      const layer = new Layer(plantedSpec, this.sampler, cpuSeedOf(i), m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff, spec.motes || spec.growsOnRock ? undefined : spec.ownRockRule ? cliffAt : rockAt, () => this.clearedFeet, this.plantedTrails, goesOn ? was[i] : undefined, reach, baseN)
       if (this.mouths.length) layer.setBurrows(this.mouths)
       // Lights are transparent: drawn after the ground and the plants, and sorted against the
       // water like every other transparent thing in the world. They fly over dry ground only.
