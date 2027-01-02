@@ -19,11 +19,11 @@ import { CAMERA_MODE_CHOICES, normalizeCameraMode } from '../../core/cameraModes
  * It is built from the parameter registry and knows no particular property: define one
  * anywhere and it appears. The data side is model.ts, which has no DOM and is tested alone.
  */
-import { GLASS_LIQUID, params, worldAtmosphere, worldGravity, type ParamValue } from '../../../shared/params'
+import { GLASS_LIQUID, params, worldAtmosphere, type ParamValue } from '../../../shared/params'
 import { isMergedWorld, recipeIdForLook } from '../../../shared/recipes'
 import { applyPreset, matchPreset, presetsFor } from '../../../shared/presets'
 import { canEditWorld, resetRefusal, resetWorld } from '../worldPermissions'
-import { buildTree, migrateOpenCards, CARD_ORDER, INVERTED_SWITCH_IDS, RETIRED_CARDS, describe, shownDef, shownValue, storedValue, switchDisplayState, exportDefs, exportSection, exportWorld, fraction, limits, parseWorld, pasteSummary, show, type GroupNode, type PropertyDef, type SectionNode } from './model'
+import { buildTree, migrateOpenCards, CARD_ORDER, INVERTED_SWITCH_IDS, RETIRED_CARDS, describe, shownDef, shownValue, storedValue, switchDisplayState, exportDefs, exportSection, exportWorld, fraction, heavyLeft, limits, parseWorld, pasteSummary, show, type GroupNode, type PropertyDef, type SectionNode } from './model'
 import './params'
 import { createDayPause, dayToPosition, fillDayLengthRow, showDay } from './dayLength'
 import { effectiveDayLength } from '../../world/sky/dayCycle'
@@ -39,7 +39,7 @@ import { bindStepRange } from './stepRange'
 import { cardsToClose, shareHeights, type FitCard } from './cardFit'
 import './me-card.css'
 import { restorePlayerName, savedPlayerName, savePlayerName } from '../playerName'
-import { worldPresets } from './gravity'
+import { formatAtmosphere, worldPresets } from './gravity'
 import { bindSearchState, rankedActions, searchText, settingsTerms, settingWords, PHONE_HOME_BUSY, type SearchAction } from '../searchVocabulary'
 import { phoneHome } from '../../world/ufo/phoneHome'
 /** The master volume's parameter, whose row carries the mute button (#747). */
@@ -1671,13 +1671,14 @@ export class Inspector {
       const input = document.createElement('input'); input.type = ranged ? 'range' : 'number'; input.setAttribute('aria-label', def.label)
       if (ranged) { input.min = String(Math.min(view.min!, view.max!)); input.max = String(Math.max(view.min!, view.max!)) }
       input.step = String(view.step ?? 'any')
+      if (heavyLeft(def.id)) input.dir = 'rtl'
       // The number beside the slider is a button: press it and it becomes a field to type into.
       const number = document.createElement('button'); number.type = 'button'; number.className = 'wi-num'
       // The day clock's row is synced every frame while the panels are open: keep its text node
       // and write the label only when it changes (liveText.ts says why).
       const display = (text: string) => { setLiveText(number, text); const label = `${def.label}: ${text}, edit`; if (number.getAttribute('aria-label') !== label) number.setAttribute('aria-label', label) }
       const percent = this.options.percent?.(def) ?? false
-      const shown = (value: ParamValue) => def.id === worldAtmosphere.def.id ? Number(value).toFixed(2)
+      const shown = (value: ParamValue) => def.id === worldAtmosphere.def.id ? formatAtmosphere(Number(value))
         : percent ? `${formatInt(Number(value) * 100)}%` : show(toShown(value), view)
       number.addEventListener('click', () => this.edit(def, number))
       number.addEventListener('keydown', event => { if (event.key === 'F2') { event.preventDefault(); this.edit(def, number) } })
@@ -1695,12 +1696,14 @@ export class Inspector {
       format = shown
       if (ranged) { track = input; notch = value => fraction(def, value) }
       sync = value => {
-        if (def.id === worldGravity.def.id || def.id === worldAtmosphere.def.id || document.activeElement !== input) input.value = String(toShown(value))
-        display(shown(value))
+        if (heavyLeft(def.id) || document.activeElement !== input) input.value = String(toShown(value))
+        const text = shown(value)
+        if (def.id === worldAtmosphere.def.id && input.getAttribute('aria-valuetext') !== text) input.setAttribute('aria-valuetext', text)
+        display(text)
       }
       if (percent) number.dataset.percent = ''
     }
-    if (def.id === worldGravity.def.id || def.id === worldAtmosphere.def.id) {
+    if (heavyLeft(def.id)) {
       const presets = worldPresets(def.id)
       row.append(presets.element)
       const syncSlider = sync
