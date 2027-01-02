@@ -1615,9 +1615,16 @@ export class ChaseCamera implements System {
     const isOrbit = !this.scopeHeld && normalizeCameraMode(camMode.value) === CAMERA_MODE.orbit
     if (dy > 0 && isOrbit && this.orbitTerrainClamped && Number.isFinite(this.realizedOrbitPitch) && this.shownPitch > this.realizedOrbitPitch + 0.02) {
       // Sync downward drag from the realized terrain-clamped orbit pitch so reversing out of an
-      // upward pitch responds on the very first pixel without dead-zone lag (#2104).
+      // upward pitch responds on the very first pixel without dead-zone lag (#2104). Keep
+      // `escapePitch` compensated for the shownPitch change so the physical boom never jumps.
+      const prevShown = this.shownPitch
       this.pitch = this.realizedOrbitPitch
       this.shownPitch = Math.min(this.shownPitch, this.realizedOrbitPitch)
+      if (this.shownPitch !== prevShown) {
+        this.escapePitch += prevShown - this.shownPitch
+        this.lastAheadPitch = this.shownPitch
+        this.lastRotPitch = NaN
+      }
     }
     this.yaw -= dx * sensitivity; this.pitch = clamp(this.pitch - dy * sensitivity, -Math.PI * 0.49, Math.PI * 0.49)
     if (dy !== 0) this.lastManualPitch = this.elapsed
@@ -2007,8 +2014,10 @@ export class ChaseCamera implements System {
     let lo = 0, hi = Math.max(0, this.shownPitch)
     const h0x = px + backX * baseMin, h0z = pz + backZ * baseMin
     if (py < ringHeight(this.terrain, h0x, h0z, ringRadius, subLava, unified ? py : undefined, allowUnderwater) + clearance) {
-      this.desired.set(h0x, py, h0z)
-      return { reach: baseMin, clamped: true }
+      const bankBlend = THREE.MathUtils.smoothstep(this.shownPitch, 0, 0.12)
+      const bankReach = THREE.MathUtils.lerp(len, baseMin, bankBlend)
+      this.desired.set(px + backX * bankReach, py, pz + backZ * bankReach)
+      return { reach: bankReach, clamped: true }
     }
     for (let b = 0; b < 10; b++) {
       const mid = (lo + hi) * 0.5
@@ -2332,8 +2341,14 @@ export class ChaseCamera implements System {
     if (!this.ensurePausedOrbitSeed()) return false
     const sensitivity = camSensitivity.value * Math.PI / 180 * 0.1
     if (dy > 0 && this.orbitTerrainClamped && Number.isFinite(this.realizedOrbitPitch) && this.shownPitch > this.realizedOrbitPitch + 0.02) {
+      const prevShown = this.shownPitch
       this.pitch = this.realizedOrbitPitch
       this.shownPitch = Math.min(this.shownPitch, this.realizedOrbitPitch)
+      if (this.shownPitch !== prevShown) {
+        this.escapePitch += prevShown - this.shownPitch
+        this.lastAheadPitch = this.shownPitch
+        this.lastRotPitch = NaN
+      }
     }
     this.yaw -= dx * sensitivity
     this.pitch = clamp(this.pitch - dy * sensitivity, -Math.PI * 0.49, Math.PI * 0.49)
@@ -2939,8 +2954,11 @@ export class ChaseCamera implements System {
     else if (reset || !Number.isFinite(this.offset)) this.offset = wantedOffset
     this.pivot.copy(target.position)
     let distance = this.offset + this.distance * (1 + (camSpeedDistance.value ? this.speed * camSpeedMultiplier.value : 0))
+    const aimPitchRef = this.orbitTerrainClamped && Number.isFinite(this.realizedOrbitPitch)
+      ? Math.min(this.shownPitch, this.realizedOrbitPitch)
+      : this.shownPitch
     const wantedAimClear = unified
-      ? unifiedAimClearance(vehicle, distance, camFov.value, this.shownPitch)
+      ? unifiedAimClearance(vehicle, distance, camFov.value, aimPitchRef)
       : vehicleAimClearance(vehicle)
     const needAimEase = !reset && Number.isFinite(this.aimClear) && this.aimClear !== wantedAimClear
     if (needAimEase) this.aimClear = THREE.MathUtils.lerp(this.aimClear, wantedAimClear, distEase)
