@@ -16,6 +16,13 @@ const { abs, ceil, floor, hypot, max, min, round } = Math
 const DX = [1, -1, 0, 0, 1, 1, -1, -1], DZ = [0, 0, 1, -1, 1, -1, 1, -1], BACK = [1, 0, 3, 2, 7, 6, 5, 4]
 const LONG = DX.map((dx, k) => CELL * hypot(dx, DZ[k]))
 
+/** As many places as the exact search looks at. */
+const LOOKS = 6000
+
+/** What a search writes down: how far each place is from its start, where it was come from, and in which search that was. */
+interface Notes { far: Float32Array; from: Int32Array; asked: Int32Array; asks: number }
+const notes = (places: number): Notes => ({ far: new Float32Array(places), from: new Int32Array(places), asked: new Int32Array(places), asks: 0 })
+
 export class WayBack {
   private readonly n: number
   private readonly half: number
@@ -24,17 +31,19 @@ export class WayBack {
   private readonly reached: Uint8Array
   /** The share of the ground within reach that it can get to, 0 to 1. */
   share = 0
-  // One search at a time: how far each place is from its start, where it was come from, and in which search that was.
-  private readonly far: Float32Array
-  private readonly from: Int32Array
-  private readonly asked: Int32Array
-  private asks = 0
+  private readonly quick: Notes
+  private exact?: Notes
+  /** Between which places there is no way, as it is asked for the same ones many times in a row. */
+  private readonly none = new Set<number>()
+  private readonly tries: number[] = []
+  /** Whether it gets to the last place `near` has found. */
+  private gets = false
   constructor(private readonly world: TrailWorld, private readonly home: Spot, reach: number) {
     this.half = ceil(reach / CELL)
     this.n = 2 * this.half + 1
     const all = this.n * this.n
     this.steps = new Uint8Array(all); this.reached = new Uint8Array(all)
-    this.far = new Float32Array(all); this.from = new Int32Array(all); this.asked = new Int32Array(all)
+    this.quick = notes(all)
   }
 
   private x(i: number) { return this.home.x + (i % this.n - this.half) * CELL }
@@ -72,30 +81,62 @@ export class WayBack {
     this.share = list.length / all
   }
 
-  /** The nearest place with a way home. */
+  /** The nearest place with a way home that it gets to from there, or just the nearest one. */
   private near(p: Spot): number {
-    const { n, half, reached, home } = this, cx = round((p.x - home.x) / CELL) + half, cz = round((p.z - home.z) / CELL) + half
-    let best = -1, least = Infinity
-    for (let az = max(0, cz - 2); az <= min(n - 1, cz + 2); az++) for (let ax = max(0, cx - 2); ax <= min(n - 1, cx + 2); ax++) {
-      const i = az * n + ax
-      if (!reached[i]) continue
-      const d = hypot(this.x(i) - p.x, this.z(i) - p.z)
-      if (d < least) { least = d; best = i }
+    const { n, half, reached, home, tries } = this, cx = round((p.x - home.x) / CELL) + half, cz = round((p.z - home.z) / CELL) + half
+    let first = -1
+    tries.length = 0
+    for (let az = max(0, cz - 2); az <= min(n - 1, cz + 2); az++) for (let ax = max(0, cx - 2); ax <= min(n - 1, cx + 2); ax++) if (reached[az * n + ax]) tries.push(az * n + ax)
+    while (tries.length) {
+      let k = 0
+      for (let j = 1; j < tries.length; j++) if (this.off(p, tries[j]) < this.off(p, tries[k])) k = j
+      const i = tries[k]
+      tries[k] = tries[tries.length - 1]; tries.pop()
+      if (this.straight(p.x, p.z, this.x(i), this.z(i))) { this.gets = true; return i }
+      if (first < 0) first = i
     }
-    return best
+    this.gets = false
+    return first
   }
+  private off(p: Spot, i: number) { return hypot(this.x(i) - p.x, this.z(i) - p.z) }
 
   /** Whether it gets home from right there. */
   reaches(p: Spot): boolean {
-    const i = this.near(p)
-    return i >= 0 && this.straight(p.x, p.z, this.x(i), this.z(i))
+    return this.near(p) >= 0 && this.gets
   }
 
   /** Places to pass on the shortest way from one place to another, as few as will do. Undefined where there is none. */
   between(from: Spot, to: Spot): Spot[] | undefined {
     const a = this.near(from), b = this.near(to)
     if (a < 0 || b < 0) return
-    const { n, steps, far, from: came, asked } = this, ask = ++this.asks, bx = b % n, bz = floor(b / n)
+    // The shortest way into a narrow place may face the wrong way to go on from there. Then the longer ones count too.
+    const pair = a * this.n * this.n + b
+    if (this.none.has(pair)) return
+    const cells = this.search(a, b, false) ?? this.search(a, b, true)
+    if (!cells) {
+      if (this.none.size > 400) this.none.clear()
+      this.none.add(pair)
+      return
+    }
+    const places: Spot[] = []
+    let at = from
+    for (let k = 0; k < cells.length;) {
+      // The furthest of the next ones it gets to in a straight line.
+      let on = min(cells.length - 1, k + 11)
+      while (on > k && !this.straight(at.x, at.z, this.x(cells[on]), this.z(cells[on]))) on -= on - k > 3 ? 2 : 1
+      places.push(at = { x: this.x(cells[on]), z: this.z(cells[on]) })
+      k = on + 1
+    }
+    // The last one is beside where it goes.
+    places.pop()
+    return places
+  }
+
+  /** The places from `a` to `b`. `exact`: each counts once for every direction it is come to from, not once in all. */
+  private search(a: number, b: number, exact: boolean): number[] | undefined {
+    const { n, steps } = this, all = n * n, note = exact ? this.exact ??= notes(8 * all + 1) : this.quick
+    const { far, from: came, asked } = note, ask = ++note.asks, bx = b % n, bz = floor(b / n), start = exact ? 8 * all : a
+    const cell = (v: number) => exact ? v === start ? a : v >> 3 : v
     // The places still to look at, the most promising first. A place that got a shorter way since is in here twice.
     const heap: number[] = [], keys: number[] = []
     const push = (key: number, i: number) => {
@@ -120,37 +161,30 @@ export class WayBack {
       return top
     }
     const left = (i: number) => { const dx = abs(i % n - bx), dz = abs(floor(i / n) - bz); return CELL * (max(dx, dz) + (Math.SQRT2 - 1) * min(dx, dz)) }
-    asked[a] = ask; far[a] = 0; came[a] = a
-    push(left(a), a)
-    for (;;) {
-      if (!heap.length) return
-      const key = keys[0], i = pop()
+    asked[start] = ask; far[start] = 0; came[start] = start
+    push(left(a), start)
+    let v = start
+    for (let looked = 0; ; looked++) {
+      // All of it would be a pause one can see on a phone, and a way that is there is found long before.
+      if (!heap.length || (exact && looked > LOOKS)) return
+      const key = keys[0]
+      v = pop()
+      const i = cell(v)
       if (i === b) break
-      if (key > far[i] + left(i) + .01) continue
-      const inX = i % n - came[i] % n, inZ = floor(i / n) - floor(came[i] / n)
+      if (key > far[v] + left(i) + .01) continue
+      const before = cell(came[v]), inX = i % n - before % n, inZ = floor(i / n) - floor(before / n)
       for (let k = 0; k < 8; k++) {
         // No hairpins: a ball needs room to come about.
         if (!(steps[i] & 1 << k) || DX[k] * inX + DZ[k] * inZ < 0) continue
-        const j = i + DZ[k] * n + DX[k], d = far[i] + LONG[k]
-        if (asked[j] === ask && far[j] <= d + .001) continue
-        asked[j] = ask; far[j] = d; came[j] = i
-        push(d + left(j), j)
+        const j = i + DZ[k] * n + DX[k], w = exact ? 8 * j + k : j, d = far[v] + LONG[k]
+        if (asked[w] === ask && far[w] <= d + .001) continue
+        asked[w] = ask; far[w] = d; came[w] = v
+        push(d + left(j), w)
       }
     }
-    const cells = [b], places: Spot[] = []
-    for (let i = b; i !== a;) cells.push(i = came[i])
-    cells.reverse()
-    let at = from
-    for (let k = 0; k < cells.length;) {
-      // The furthest of the next ones it gets to in a straight line.
-      let on = min(cells.length - 1, k + 11)
-      while (on > k && !this.straight(at.x, at.z, this.x(cells[on]), this.z(cells[on]))) on -= on - k > 3 ? 2 : 1
-      places.push(at = { x: this.x(cells[on]), z: this.z(cells[on]) })
-      k = on + 1
-    }
-    // The last one is beside where it goes.
-    places.pop()
-    return places
+    const cells = [b]
+    while (v !== start) cells.push(cell(v = came[v]))
+    return cells.reverse()
   }
 
   /** Whether a ball can roll straight from one place to another, looked at as closely as it rolls. */

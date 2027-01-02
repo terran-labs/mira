@@ -491,7 +491,7 @@ function outbound(aresPlan: AresPlan, world: ScoutWorld, e: CreatureEvent, prior
   if (e.cue === COMPANY.goodbye) {
     if (from.speed > 0) {
       const path = course.way({ x: cos(from.yaw), z: -sin(from.yaw) }, [ahead(from, cos(from.yaw), -sin(from.yaw), stops(from.speed))], SCOUT.steep, 0)
-      if (!path || !course.roll(path, 0, from.speed)) return
+      if (!stopOn(world, course, path, 0, from) && !brakeOn(world, course, was, from)) return
     } else if (from.tuck > 0) return
     course.stand(yawOf(rey.x - course.at.x, rey.z - course.at.z), SCOUT.farewell, COMPANY.goodbye)
     return { course, leave: course.clock }
@@ -513,7 +513,7 @@ function outbound(aresPlan: AresPlan, world: ScoutWorld, e: CreatureEvent, prior
     // Faster than it rolls beside somebody who walks it does not curve back to them: it runs out past them, opens and looks.
     const there = from.speed > SCOUT.fastest + .1 ? along > least : abs((to.x - from.x) * way.z - (to.z - from.z) * way.x) > .5 || d > least + .5
     const path = there ? course.way(way, [to, ahead(to, hx, hz, stops(from.speed))], SCOUT.steep, 0, swings(from.speed)) : trail(world, from, way, [ahead(from, way.x, way.z, stops(from.speed))], SCOUT.steep, 0, swings(from.speed))
-    if (!path || !course.roll(path, there ? path.passes[0] ?? 0 : 0, from.speed)) return
+    if (!stopOn(world, course, path, there ? path?.passes[0] ?? 0 : 0, from) && !brakeOn(world, course, was, from)) return
   } else if (e.cue !== COMPANY.greet && e.cue !== COMPANY.rest && d > (e.cue === COMPANY.guide ? 2 : 5)) {
     if (from.tuck > 0) return
     if (!course.go(to, SCOUT.steep)) return
@@ -521,6 +521,23 @@ function outbound(aresPlan: AresPlan, world: ScoutWorld, e: CreatureEvent, prior
   const leave = course.clock + SCOUT.hold
   course.stand(yawOf(rey.x - course.at.x, rey.z - course.at.z), SCOUT.hold, e.cue!)
   return { course, leave, pace }
+}
+/** It rolls out on this way, if there is a way home from where it stops. */
+function stopOn(world: ScoutWorld, course: Course, path: Trail | undefined, metres: number, from: ScoutState): boolean {
+  const { at, clock, parts } = course, before = parts.length
+  if (!path || !course.roll(path, metres, from.speed)) return false
+  if (!world.back || world.back.reaches(course.at)) return true
+  parts.length = before; course.at = at; course.clock = clock
+  return false
+}
+/** Where a stone lies in every other way to stop, it brakes along the one it is on: that is known to be free. */
+function brakeOn(world: ScoutWorld, course: Course, was: Part | undefined, from: ScoutState): boolean {
+  if (was?.kind !== 'roll') return false
+  const { path, run, start, go } = was, gone = runMetres(run, course.clock - start - go), least = brakes(from.speed), { s } = path
+  const rest: Trail = { x: [from.x], z: [from.z], s: [0], cut: path.cut, passes: [] }
+  for (let i = 0; i < s.length; i++) if (s[i] > gone + .05) { rest.x.push(path.x[i]); rest.z.push(path.z[i]); rest.s.push(s[i] - gone) }
+  for (let metres = least; metres <= max(least, run.metres - gone); metres += ROUND) if (stopOn(world, course, rest, metres, from)) return true
+  return false
 }
 interface Outbound { course: Course; leave: number; pace?: number }
 /** The metres it takes to stop, harder from a sprint. */
@@ -874,8 +891,8 @@ export class ScoutCompany {
   private *plan(start: number, rey: { id: number; vx: number; vz: number; turn: number }, pos: Spot, parked: readonly Parked[], driving: readonly Parked[], at: Spot, cue: number, heading: number, prior?: ScoutLeg, stops = false): Generator<void, void> {
     const { aresPlan, world } = this, t = start - LEAD
     const from = prior ? sampleLeg(aresPlan, prior, start, world, this.body) : this.here
-    // Somebody who came closer than that by themselves is only not rolled at.
-    const room = min(stops || (cue === COMPANY.run && this.refused > 1) ? SCOUT.touch : SCOUT.room - .1, pathGap(from, pos, rey.vx * LEAD, rey.vz * LEAD) - .05)
+    // Somebody who came closer than that by themselves is only not rolled at, until it is out of their way.
+    const wide = stops || (cue === COMPANY.run && this.refused > 1) ? SCOUT.touch : SCOUT.room - .1, room = min(wide, pathGap(from, pos, rey.vx * LEAD, rey.vz * LEAD) - .05)
     // Further out on the side it is on, so that its way never leads closer past Rey.
     const off = (from.x - at.x) * cos(heading) - (from.z - at.z) * sin(heading), side = off < 0 ? -1 : 1
     // Somebody who picks their way between the rocks is not overtaken: it stays in their track until they walk on.
@@ -914,7 +931,7 @@ export class ScoutCompany {
       yield
       if (!leg || ((best || haste) && !overDune(leg) && (best || leg.hastes))) continue
       tries++
-      const until = this.stillGood(leg.parts) ? yield* this.free(leg, rey, pos, room, start, parked, driving) : start
+      const until = this.stillGood(leg.parts) ? yield* this.free(leg, rey, pos, room, wide, start, parked, driving) : start
       // In somebody's way before it even leaves: that is the same whenever it does. Later, it may leave at another time.
       if (until < first.leave && !this.kin) return
       // Somebody of its own is there just then. They are off again in a few seconds.
@@ -978,20 +995,30 @@ export class ScoutCompany {
   }
 
   /** It keeps off Rey, where they will both be, off every vehicle that stands, and off the other tumblers at home. Returns until when. */
-  private *free(leg: ScoutLeg, { vx, vz, turn }: { vx: number; vz: number; turn: number }, pos: Spot, room: number, start: number, parked: readonly Parked[], driving: readonly Parked[]): Generator<void, number> {
+  private *free(leg: ScoutLeg, { vx, vz, turn }: { vx: number; vz: number; turn: number }, pos: Spot, tight: number, wide: number, start: number, parked: readonly Parked[], driving: readonly Parked[]): Generator<void, number> {
     const { aresPlan, world, body: s, other } = this, { site } = aresPlan, stands = hypot(vx, vz) < .45
     let met = Infinity
     this.kin = false
     samplePart(aresPlan, leg.parts[0], start, world, s)
     // Somebody who runs is somewhere else before it can do anything about it. It has its lane, and asks again at once.
-    const runs = hypot(vx, vz) > SCOUT.running, passes = !stands && !runs && (s.x - pos.x) * vx + (s.z - pos.z) * vz < 0
+    const runs = hypot(vx, vz) > SCOUT.running
+    // Whether it comes up from behind them, at once or after they went by.
+    let passes = false
+    // Somebody who bends their way can have it right before or behind them. It gets out of there first: until then it only
+    // keeps off where they will be if they go on, and then there is room again whatever they do.
+    const inTrack = !stands && !runs && pathGap(s, { x: pos.x - vx, z: pos.z - vz }, vx * (LEAD + 2.5), vz * (LEAD + 2.5)) < wide
     for (let t = start + .1, n = 1; t < leg.event.end - JOIN; t += .12, n++) {
       if (n % 60 === 0) yield
       samplePart(aresPlan, leg.parts[partAt(leg.parts, t)], t, world, s)
       const ahead = t - start + LEAD
       // A walk is only guessed a moment ahead. They may go a little slower or faster than now, stop at any step, which the
       // scout can only answer a second later, or go on round the bend they are in.
-      if (ahead < (stands ? 20 : runs ? ANSWER + .6 : 4)) {
+      const room = t - start < CLEARS ? tight : wide
+      if (!stands && !runs && (s.x - pos.x - vx * ahead) * vx + (s.z - pos.z - vz * ahead) * vz < 0) passes = true
+      if ((inTrack && t - start < CLEARS) || (runs && ahead >= ANSWER + .6 && ahead < CROSS)) {
+        guess.x = pos.x + vx * .9 * ahead; guess.z = pos.z + vz * .9 * ahead
+        if (pathGap(s, guess, vx * .14 * ahead, vz * .14 * ahead) < (runs ? SCOUT.touch : room)) return t
+      } else if (ahead < (stands ? 20 : runs ? ANSWER + .6 : 4)) {
         const since = stands ? 0 : max(0, ahead - ANSWER), x = stands ? 0 : vx, z = stands ? 0 : vz, a = (this.sway > RESTLESS ? .4 : .85) * since, b = 1.15 * ahead
         guess.x = pos.x + x * a; guess.z = pos.z + z * a
         if (pathGap(s, guess, x * (b - a), z * (b - a)) < room) return t
@@ -1030,6 +1057,10 @@ const goesAlong = (cue?: number) => cue === COMPANY.follow || cue === COMPANY.ru
 const BEHIND = Infinity, ASIDES = [0, 1.5, BEHIND, 3, 5, -6.5], AFTER = [BEHIND, 0, 1.5, 3, 5, -6.5], WIDE = [3, 4.5, BEHIND, 6, 1.5, 0, -6.5], LANES = [0, 1.5, 3, 5, -7, 7]
 /** How far somebody may veer while it overtakes them, radians. */
 const VEERS = [-.4, -.2, .2, .4]
+/** So far ahead its way may not cross that of somebody who simply runs on, seconds. */
+const CROSS = 5
+/** How long it takes to get out of somebody's track, seconds. */
+const CLEARS = 1.2
 /** From this much turning within the last second or two, radians, nobody can tell where somebody goes next. */
 const RESTLESS = .9
 
