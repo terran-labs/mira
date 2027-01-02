@@ -3,8 +3,8 @@
 //   MIRA_URL=http://127.0.0.1:5213/ node tests/ui/phone-panels.mjs
 // Replaces phone-polish.mjs, which checked a toast against the old top-right Panels tab.
 // - Show panels stands over the thumb grid, never under a toast, and clear of the grid.
-// - Show panels opens the list; a header opens that card alone; its header goes back to the
-//   list; Close panels (or, on a phone, the open panel's X) goes back to driving. A player can always get back to driving.
+// - Show panels opens the list; a header opens that card alone; its X or header goes back to the
+//   open list of all cards (#2160); Close controls returns to driving. A player can always get back to driving.
 // - A toast never sits under the open panels.
 // - Opening and closing never resizes the game canvas.
 // - Every touch screen: no rotated edge tab; Close panels at the foot of the open stack, visible
@@ -12,10 +12,14 @@
 //   the rows, the open panel, the search field, the buttons above and Close panels.
 import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
 import { devices } from 'playwright-core'
+import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
 import { launchCoreBrowser } from '../../tools/lib/core-browser.mjs'
 import assert from 'node:assert/strict'
 
 const base = process.env.MIRA_URL ?? 'http://127.0.0.1:5213/'
+const capture = process.env.MIRA_PHONE_PANELS_CAPTURE_DIR
+if (capture) await mkdir(capture, { recursive: true })
 const overlaps = (a, b) => !!a && !!b && a.x < b.x + b.width - 1 && a.x + a.width > b.x + 1 && a.y < b.y + b.height - 1 && a.y + a.height > b.y + 1
 const browser = await launchCoreBrowser()
 /**
@@ -79,7 +83,10 @@ try {
     if (toastShows) assert.ok(!overlaps(await toast.boundingBox(), await panels.boundingBox()), `${name}: a toast never sits under the panels`)
 
     const head = page.locator('.world-inspector .wi-card .wi-head').first()
-    await head.tap(); await page.waitForTimeout(400)
+    const totalCards = await page.locator('.world-inspector .wi-cards > .wi-card').count()
+    assert.ok(totalCards >= 4, `${name}: card list has multiple cards (${totalCards})`)
+    if (capture) await page.screenshot({ path: join(capture, `${name}-01-list.png`) })
+    await head.tap(); await arrived(page)
     const openRadius = await page.locator('.world-inspector .wi-card.is-open').first().evaluate(el => parseFloat(getComputedStyle(el).borderTopLeftRadius))
     assert.equal(openRadius, shape.radii[0], `${name}: an open panel has the same corners as the rows`)
     // One panel at a time on every touch screen, tablets too (owner, 30 November 2026, iPad mini).
@@ -87,20 +94,37 @@ try {
       assert.equal(await page.locator('.world-inspector.is-single').count(), 1, `${name}: a header opens one panel`)
       assert.equal(await page.locator('.world-inspector .wi-cards > .wi-card:visible').count(), 1, `${name}: the open panel is alone`)
     }
+    if (capture) await page.screenshot({ path: join(capture, `${name}-02-card-open.png`) })
     {
-      // One panel on a touch screen: its own X is the way back to driving, and Close panels steps aside.
-      assert.ok(!(await page.locator('.panels-close').isVisible()), `${name}: Close panels hides while one panel is open`)
+      // Closing an open card via its X returns directly to the open card list without collapsing Controls (#2160).
+      assert.ok(!(await page.locator('.panels-close').isVisible()), `${name}: Close controls hides while one panel is open`)
       const x = page.locator('.world-inspector .wi-card.is-open > .wi-card-close'), xBox = await x.boundingBox(), cardBox = await page.locator('.world-inspector .wi-card.is-open').boundingBox()
       assert.ok(xBox.width >= 48 && xBox.height >= 48, `${name}: the panel's X is a 48 px target ${JSON.stringify(xBox)}`)
       assert.ok(xBox.x + xBox.width > cardBox.x + cardBox.width - 16 && xBox.y < cardBox.y + 16, `${name}: the X stands in the panel's upper right`)
       await x.tap()
-      await panels.waitFor({ state: 'hidden' })
-      assert.ok(await show.isVisible(), `${name}: the panel's X returns to driving with Show panels back`)
-      await show.tap(); await panels.waitFor({ state: 'visible' }); await arrived(page)
-      await head.tap(); await page.waitForTimeout(400)
+      await page.waitForFunction(() => document.querySelectorAll('.world-inspector.is-single').length === 0, null, { timeout: 10000 })
+      await arrived(page)
+      assert.ok(await panels.isVisible(), `${name}: closing a card via X keeps the right-rail list open`)
+      assert.equal(await page.locator('.world-inspector .wi-card.is-open').count(), 0, `${name}: X closes the open card`)
+      assert.equal(await page.locator('.world-inspector .wi-cards > .wi-card:visible').count(), totalCards, `${name}: all right-rail cards are immediately visible after X`)
+      assert.ok(await page.locator('.panels-close').isVisible(), `${name}: Close controls returns with the card list`)
+      if (capture) await page.screenshot({ path: join(capture, `${name}-03-after-close-list.png`) })
+
+      // Open a second card directly from the returned list and close it via its X too.
+      const secondHead = page.locator('.world-inspector .wi-card .wi-head').nth(1)
+      await secondHead.tap(); await arrived(page)
+      assert.equal(await page.locator('.world-inspector.is-single').count(), 1, `${name}: second card opens from returned list`)
+      await page.locator('.world-inspector .wi-card.is-open > .wi-card-close').tap()
+      await page.waitForFunction(() => document.querySelectorAll('.world-inspector.is-single').length === 0, null, { timeout: 10000 })
+      await arrived(page)
+      assert.ok(await panels.isVisible(), `${name}: closing second card keeps the card list open`)
+      assert.equal(await page.locator('.world-inspector .wi-cards > .wi-card:visible').count(), totalCards, `${name}: all cards visible again after closing second card`)
+
+      await head.tap(); await arrived(page)
     }
-    await head.tap(); await page.waitForTimeout(400)
+    await head.tap(); await arrived(page)
     assert.equal(await page.locator('.world-inspector .wi-card.is-open').count(), 0, `${name}: the panel's header closes it again`)
+    assert.ok(await panels.isVisible(), `${name}: closing via header also keeps the card list open`)
 
     await page.locator('.panels-close').tap()
     await panels.waitFor({ state: 'hidden' })

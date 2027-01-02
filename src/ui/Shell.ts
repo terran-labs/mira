@@ -810,7 +810,6 @@ export class Shell implements System {
       // (inspector/motion.css). Which cards are open survives a reload.
       oneOpen: () => this.touch.layout || this.mqCompact.matches,
       // Single-panel view applies to touch screens and compact desktop windows; phone motion/close X stay touch-only.
-      closePanels: () => this.returnToDriving(),
       singlePanel: () => this.touch.layout || this.mqCompact.matches,
       phonePanels: () => this.touch.layout,
       cursorCaptured: () => document.pointerLockElement === this.game.canvas,

@@ -105,9 +105,9 @@ for (const mode of modes) {
     assert.ok(tip.x >= 0 && tip.y >= 0 && tip.x + tip.width <= page.viewportSize().width && tip.y + tip.height <= page.viewportSize().height)
     if (!touch) assert.ok(tip.x + tip.width < control.x, 'description floats left of control')
     await page.screenshot({ path: `tests/ui/artifacts/exploration/${mode}-tooltip.png` })
-    // A phone shows one panel at a time: its title goes back to the list (its X would close the panels).
-    const back = page.locator('aside.world-inspector.is-single .wi-card.is-open > .wi-head h3')
-    if (await back.isVisible()) await back.tap()
+    // A touch screen shows one panel at a time: its X or title goes back to the list (#2160).
+    const back = page.locator('aside.world-inspector.is-single .wi-card.is-open > .wi-card-close')
+    if (await back.isVisible()) { await back.tap(); await page.locator('aside.world-inspector .panels-close').waitFor({ state: 'visible' }) }
     await page.locator('[data-section=players] > .wi-head').click()
     assert.equal(await page.locator('.rail-diagnostics input').isChecked(), false)
     await page.locator('.rail-diagnostics input').check()
@@ -146,10 +146,13 @@ for (const mode of modes) {
       await page.locator('aside.world-inspector').waitFor({ state: 'visible' })
     }
     if (touch) {
-      // Touch closes with the stack's own Close panels, or on a phone with one panel open, that
-      // panel's X: the Panels control fades out while the panels show.
-      const single = await page.locator('aside.world-inspector.is-single').count()
-      await page.locator(single ? 'aside.world-inspector .wi-card.is-open > .wi-card-close' : 'aside.world-inspector .panels-close').tap(); await page.locator('aside.world-inspector').waitFor({ state: 'hidden' })
+      // Touch closes an open card back to the card list via its X (#2160), and closes the rail with Close controls.
+      const cardClose = page.locator('aside.world-inspector .wi-card.is-open > .wi-card-close').first()
+      if (await cardClose.isVisible()) {
+        await cardClose.tap()
+        await page.locator('aside.world-inspector .panels-close').waitFor({ state: 'visible' })
+      }
+      await page.locator('aside.world-inspector .panels-close').tap(); await page.locator('aside.world-inspector').waitFor({ state: 'hidden' })
       assert.equal(await page.locator('aside.world-inspector').isHidden(), true, 'returning to driving hides the panels')
       await page.locator('.inspector-toggle').tap()
       await page.locator('aside.world-inspector').waitFor({ state: 'visible' })
