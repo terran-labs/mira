@@ -1,6 +1,7 @@
 import { PerspectiveCamera, Scene } from 'three/webgpu'
 import { beforeAll, expect, it } from 'vitest'
 import { worldLavaAltitude } from '../../shared/params'
+import { roomSeconds } from '../../src/core/clock'
 import { drain } from '../../src/core/sliced'
 import { meetReply, meetThrough, type MeetGround } from '../../src/world/creatures/meet'
 import { MONK_SEALS } from '../../src/world/creatures/monkSeals'
@@ -10,7 +11,9 @@ import { loop, sealAt } from '../../src/world/creatures/monkSeals/round'
 import { greeter } from '../../src/world/creatures/monkSeals/visit'
 import { planTropicSea } from '../../src/world/creatures/seaFauna/world'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
+import { setWorldVehicles, type WorldPerson } from '../../src/world/people'
 import { applyPlanet } from '../../src/world/planets'
+import { setDayClock } from '../../src/world/sky/dayCycle'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -32,6 +35,40 @@ beforeAll(() => {
   other = drain(beachSteps(world,sea,turtles))!
   expect([other.x,other.z]).toEqual([b.x,b.z])
   height = (x,z) => sampler.heightAt(x,z)
+})
+
+it('shows both drivers the same seal beds for a whole round when each lists their own car first (#2056)', () => {
+  const west = {id:12,...point(b,-2.15,0),y:b.sea+1,hull:1.55}
+  const east = {id:3,...point(b,2.15,1.35),y:b.sea+1,hull:1.55}
+  function round(cars:readonly WorldPerson[]) {
+    let clock = 1_800_000_000
+    setDayClock(()=>clock)
+    setWorldVehicles(()=>cars)
+    const palette = seaSkin(false)
+    const seals = drain(MONK_SEALS.create(world,{plan:()=>reef,palette}))
+    try {
+      const top = world.game.scene.getObjectByName('Tropic monk seals')!
+      const poses:ReturnType<typeof sealAt>[] = top.userData.fauna.poses
+      const beds:number[][][] = []
+      for (let t=0;t<=loop;t+=.5) {
+        clock = 1_800_000_000+t
+        seals.update(t)
+        beds.push(poses.slice(0,3).map(p=>[p.x,p.y,p.z,p.yaw]))
+      }
+      return beds
+    } finally {
+      seals.dispose()
+      palette.dispose()
+    }
+  }
+  try {
+    const first = round(Object.freeze([west,east]))
+    expect(first[0]).toHaveLength(3)
+    expect(round(Object.freeze([east,west]))).toEqual(first)
+  } finally {
+    setWorldVehicles(()=>[])
+    setDayClock(roomSeconds)
+  }
 })
 
 it('opens the public beach visit within reach of the curious seal on both screens', () => {
