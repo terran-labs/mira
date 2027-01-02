@@ -25,7 +25,7 @@ const FRIENDS = new Map([
   ['arctic-foxes', { name: 'Arctic Foxes', hint: FRIEND_HINT }],
   ['alpine-red-tailed-hawk', { name: 'Red-tailed Hawk', hint: FRIEND_HINT }],
   // The one by the beach. The pod at sea is listed beside it as "Spinner dolphins".
-  ['bay-dolphin', { name: 'Spinner Dolphin', hint: FRIEND_HINT }],
+  ['bay-dolphin', { name: 'Bay Dolphin', hint: FRIEND_HINT }],
 ])
 
 export interface WorldFind {

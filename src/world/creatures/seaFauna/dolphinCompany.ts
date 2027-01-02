@@ -325,7 +325,7 @@ function clearWay({ at }: DolphinLeg, clear: SwimObstacleCheck): boolean {
 
 export class DolphinCompany {
   /** What the prompt calls it, after "Wave to". */
-  readonly friends = 'the spinner dolphin'
+  readonly friends = 'the bay dolphin'
   /** Rey could be greeted or answered now: the controls show it (iceFauna/activeCompany.ts). */
   inviting = false
   private leg?: DolphinLeg

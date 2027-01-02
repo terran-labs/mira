@@ -455,7 +455,7 @@ export function* lagoon(stage: SeaStage, initial: TropicSeaPlan): Generator<Slic
       }
       if (friendRound()) {
         const p = friendNow()
-        report(wrapCoord(p.x, size), p.y, wrapCoord(p.z, size), DOLPHIN_LENGTH / 2, 4, 'bay-dolphin', 'a spinner dolphin', true, DOLPHIN_COMPANY.near)
+        report(wrapCoord(p.x, size), p.y, wrapCoord(p.z, size), DOLPHIN_LENGTH / 2, 4, 'bay-dolphin', 'a bay dolphin', true, DOLPHIN_COMPANY.near)
       }
       for (let i = 0; i < plan.turtles.length; i++) {
         const p = location(i, true)
