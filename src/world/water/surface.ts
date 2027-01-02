@@ -1859,7 +1859,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
       If(glacialGravel.greaterThan(0.5), () => { outFoam.assign(outFoam.clamp(0, 1).mul(foamKeep)) })
     }
     // Collisions with the shore have their own source. The calm lake's offshore
-    // whitecap reduction would apply a second attenuation to even a hull wake.
+    // whitecap reduction would also dim breakers at the waterline.
     if (foamInGraph && localFoam) {
       const lace = () => waterNoise3DFn(vec3(p.x.mul(4.2), p.z.mul(4.2), time.mul(.62)))
       const streak = (!leanOn || calm) ? undefined : () => waterNoise3DFn(windFoamStreakCoord(p.xz, vec2(seaWindDir.x, seaWindDir.y), seaSeedOffset, seaDrift.mul(0.4)))
