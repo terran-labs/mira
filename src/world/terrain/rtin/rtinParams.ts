@@ -24,6 +24,25 @@ export const rtinFinest = defineParam({
   id: 'terrain.rtinFinest', label: 'Far terrain: finest level kept (m)', group: 'Terrain', scope: 'client',
   default: 1, min: 1, max: 8, step: 1,
 })
+/**
+ * Silhouette-curvature and slope-gradient weighting for RTIN screen-space error (#1840):
+ * 1 tightens sky-silhouette ridges and steep walls while relaxing flat valley interiors;
+ * 0 restores the uniform pixel budget across all chunks.
+ */
+export const rtinSilhouetteWeight = defineParam({
+  id: 'terrain.rtinSilhouetteWeight', label: 'Far terrain: silhouette & slope weighting', group: 'Terrain', scope: 'client',
+  default: 1, min: 0, max: 1.5, step: 0.05,
+})
+/** Minimum screen-space error multiplier on sky-silhouette ridges (~0.5 px effective error at 1.0 px budget, #1840). */
+export const rtinSilhouetteFloor = defineParam({
+  id: 'terrain.rtinSilhouetteFloor', label: 'Far terrain: silhouette error factor', group: 'Terrain', scope: 'client',
+  default: 0.5, min: 0.25, max: 1, step: 0.05,
+})
+/** Maximum screen-space error multiplier on flat valley interiors so total triangles stay bounded (#1840). */
+export const rtinValleyRelax = defineParam({
+  id: 'terrain.rtinValleyRelax', label: 'Far terrain: flat valley error factor', group: 'Terrain', scope: 'client',
+  default: 2.0, min: 1, max: 3.5, step: 0.1,
+})
 
 /**
  * Whether far chunks are built and drawn this frame (RtinTerrain sets it). The clipmap stops its

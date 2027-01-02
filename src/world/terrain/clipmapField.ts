@@ -1062,12 +1062,17 @@ export class ClipmapField {
         const insideZ = initial.y.sub(this.farBox.y).min(this.farBox.w.sub(initial.y))
         const inside = insideX.min(insideZ).toVar()
         const collar = float(16)
+        // Steep RTIN faces carry >= 2x tighter weighted error and <= 8 m finest legs (#1840), so
+        // they need a shallower collar sink than flat ground to keep steep transitions crack-free.
+        const flatShare = smoothstep(float(0.60), float(0.86), insetFrame.y).toVar()
+        const collarSink = mix(this.farCollar.mul(0.55).max(0.45), this.farCollar, flatShare).toVar()
+        const edgeSink = mix(float(0.06), float(0.12), flatShare).toVar()
         If(inside.greaterThan(collar), () => {
-          out.assign(mix(this.farCollar, float(500), smoothstep(collar, collar.add(8), inside)))
+          out.assign(mix(collarSink, float(500), smoothstep(collar, collar.add(8), inside)))
         }).ElseIf(inside.greaterThan(0), () => {
-          out.assign(mix(float(0.12), this.farCollar, smoothstep(float(0), float(12), inside)))
+          out.assign(mix(edgeSink, collarSink, smoothstep(float(0), float(14), inside)))
         }).Else(() => {
-          out.assign(float(0.12).mul(float(1).sub(smoothstep(float(0), float(8), inside.negate()))))
+          out.assign(edgeSink.mul(float(1).sub(smoothstep(float(0), float(6), inside.negate()))))
         })
       })
       return out

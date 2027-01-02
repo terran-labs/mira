@@ -27,7 +27,7 @@ import type { HeightSampler } from '../sampler'
 import { insetHoleCellsSteps } from '../terrainInsets'
 import type { TerrainWorkerLike } from '../terrainWorkerClient'
 import { type RtinBuild, type RtinChunk, buildRtinChunks, chunkCellsFor, levelsDownTo, maxFinestCellsFor, skirtDepth } from './rtinMesh'
-import { rtinDrawn, rtinFinest, rtinOn, rtinPixels } from './rtinParams'
+import { rtinDrawn, rtinFinest, rtinOn, rtinPixels, rtinSilhouetteFloor, rtinSilhouetteWeight, rtinValleyRelax } from './rtinParams'
 import { requestRtin } from './rtinWorkerClient'
 
 /** terrain.rtinFinest as a level bound. */
@@ -49,6 +49,73 @@ const COARSEN_HYSTERESIS = 0.72
 export function imageRange(x0: number, span: number, size: number, eye: number): [number, number] {
   const half = size / 2
   return [Math.ceil((eye - half - span - x0) / size + 1e-9), Math.floor((eye + half - x0) / size)]
+}
+
+const smooth01 = (t: number): number => {
+  const c = t <= 0 ? 0 : t >= 1 ? 1 : t
+  return c * c * (3 - 2 * c)
+}
+
+export interface ChunkSilhouetteInput {
+  /** Chunk steep-wall score in [0, 1]. */
+  slopeScore: number
+  /** Chunk convex ridge/peak curvature score in [0, 1]. */
+  silhouetteScore: number
+  yMin: number
+  yMax: number
+  camY: number
+  /** Horizontal distance from camera to chunk bounds (m). */
+  horizDist: number
+  /** Planet curvature drop at the chunk (m, >= 0). */
+  curveDrop: number
+}
+
+export interface SilhouetteWeightConfig {
+  weight: number
+  silhouetteFloor: number
+  valleyRelax: number
+}
+
+/**
+ * Per-chunk multiplier on the RTIN screen-space pixel error budget (#1840).
+ *
+ * Tightens sky-silhouette ridges toward `silhouetteFloor` (~0.5x -> ~0.5 px at 1.0 px budget) and
+ * steep cliff walls (~0.65x), while relaxing flat low-curvature valley interiors toward
+ * `valleyRelax` (~2.0x) so total triangle counts stay bounded without inflating frame cost.
+ */
+export function chunkBudgetScale(input: ChunkSilhouetteInput, cfg: SilhouetteWeightConfig): number {
+  const rawW = cfg.weight
+  if (!Number.isFinite(rawW) || rawW <= 0) return 1
+  if (!Number.isFinite(input.slopeScore) || !Number.isFinite(input.silhouetteScore)
+    || !Number.isFinite(input.yMin) || !Number.isFinite(input.yMax)
+    || !Number.isFinite(input.camY) || !Number.isFinite(input.horizDist) || !Number.isFinite(input.curveDrop)) {
+    return 1
+  }
+  const weight = rawW > 1.5 ? 1.5 : rawW
+  const floor = Math.max(0.25, Math.min(1, Number.isFinite(cfg.silhouetteFloor) ? cfg.silhouetteFloor : 0.5))
+  const relax = Math.max(1, Math.min(3.5, Number.isFinite(cfg.valleyRelax) ? cfg.valleyRelax : 2.0))
+  const slope = input.slopeScore <= 0 ? 0 : input.slopeScore >= 1 ? 1 : input.slopeScore
+  const curv = input.silhouetteScore <= 0 ? 0 : input.silhouetteScore >= 1 ? 1 : input.silhouetteScore
+
+  const relief = Math.max(0, input.yMax - input.yMin)
+  const reliefW = smooth01((relief - 12) / (55 - 12))
+  const apparentCrest = input.yMax - Math.max(0, input.curveDrop) - input.camY
+  const elevSin = apparentCrest / Math.max(100, input.horizDist)
+  const elevW = smooth01((elevSin + 0.14) / 0.16)
+  const skyFactor = reliefW * elevW
+
+  const feature = Math.min(1, Math.max(curv, slope * 0.82) + 0.25 * curv * slope)
+  const skySilhouette = Math.min(1, (0.65 * curv + 0.35 * slope) * skyFactor)
+
+  const wallTarget = 1 - (1 - floor) * 0.70
+  const relaxT = smooth01((0.40 - feature) / 0.40)
+  const tightT = smooth01((feature - 0.32) / 0.68)
+  let targetScale = 1 + (relax - 1) * relaxT - (1 - wallTarget) * tightT
+  if (targetScale > floor) {
+    targetScale -= (targetScale - floor) * Math.min(1, skySilhouette * 1.15)
+  }
+  const scale = 1 + (targetScale - 1) * weight
+  return scale < 0.25 ? 0.25 : scale > 3.5 ? 3.5 : scale
 }
 
 export interface RtinStats {
@@ -356,6 +423,11 @@ export class RtinTerrain implements System {
     // Metres of error per metre of distance that make one pixel.
     const perPixel = 2 * Math.tan((this.camera.fov * Math.PI) / 360) / Math.max(1, this.viewHeight())
     const budget = rtinPixels.value * perPixel
+    const weightCfg: SilhouetteWeightConfig = {
+      weight: Number(rtinSilhouetteWeight.value) || 0,
+      silhouetteFloor: Number(rtinSilhouetteFloor.value) || 0.5,
+      valleyRelax: Number(rtinValleyRelax.value) || 2.0,
+    }
     // The renderer cannot cull these: on a round world the curve walk turns frustum culling off
     // (curve.ts walkCurve), as the limb drop moves vertices off their flat bounds. So cull here, as
     // trees.ts does: first reject chunks completely over the curved planet's horizon, then test each
@@ -388,10 +460,13 @@ export class RtinTerrain implements System {
         if (seen && hs.invR > 0 && overHorizon(ix + halfChunk, iz + halfChunk, chunkRadius, c.yMax)) {
           seen = false
         }
-        if (seen && !orbital) {
+        let drop = 0
+        if (seen) {
           const fx = Math.max(Math.abs(ix - hs.x), Math.abs(ix + chunkSpan - hs.x))
           const fz = Math.max(Math.abs(iz - hs.z), Math.abs(iz + chunkSpan - hs.z))
-          const drop = inv2R > 0 ? Math.min(hs.R, (fx * fx + fz * fz) * inv2R) : 0
+          drop = inv2R > 0 ? Math.min(hs.R, (fx * fx + fz * fz) * inv2R) : 0
+        }
+        if (seen && !orbital) {
           const pad = 12
           this.box.min.set(ix - pad, c.yMin - FAR_SINK - drop - pad, iz - pad)
           this.box.max.set(ix + chunkSpan + pad, c.yMax + pad, iz + chunkSpan + pad)
@@ -399,18 +474,32 @@ export class RtinTerrain implements System {
         }
         if (seen) {
           // Any chunk overlapping the clipmap's outer border + 16 m collar MUST draw its finest
-          // level (MAX_FINEST_CELLS = 4 -> <= 16 m triangles) so clipmapField.ts's deferred 60 m
-          // sink never pulls an exterior straddling triangle.
+          // level (MAX_FINEST_CELLS = 4 -> <= 16 m triangles) so clipmapField.ts's deferred collar
+          // sink never pulls an exterior straddling triangle. Steep cliff chunks keep a wider
+          // finest-level transition margin (8 cells) so steep faces do not pop at the handoff (#1840).
+          const steepMargin = collarMargin + (c.slopeScore >= 0.45 ? cell * 8 : 0)
           const touchesClip = ringHalfSpan > 0 &&
-            ix < clipMaxX + collarMargin && ix + chunkSpan > clipMinX - collarMargin &&
-            iz < clipMaxZ + collarMargin && iz + chunkSpan > clipMinZ - collarMargin
+            ix < clipMaxX + steepMargin && ix + chunkSpan > clipMinX - steepMargin &&
+            iz < clipMaxZ + steepMargin && iz + chunkSpan > clipMinZ - steepMargin
           if (touchesClip) {
             pick = c.levels.length - 1
           } else {
             const dx = Math.max(ix - cam.x, 0, cam.x - ix - chunkSpan)
             const dz = Math.max(iz - cam.z, 0, cam.z - iz - chunkSpan)
             const dy = Math.max(c.yMin - cam.y, 0, cam.y - c.yMax)
-            const allowed = budget * Math.hypot(dx, dy, dz)
+            const horizDist = Math.hypot(dx, dz)
+            const cx = ix + halfChunk - hs.x, cz = iz + halfChunk - hs.z
+            const centerDrop = inv2R > 0 ? Math.min(hs.R, (cx * cx + cz * cz) * inv2R) : 0
+            const scale = chunkBudgetScale({
+              slopeScore: c.slopeScore,
+              silhouetteScore: c.silhouetteScore,
+              yMin: c.yMin,
+              yMax: c.yMax,
+              camY: cam.y,
+              horizDist,
+              curveDrop: centerDrop,
+            }, weightCfg)
+            const allowed = budget * scale * Math.hypot(horizDist, dy)
             // The coarsest level within the budget, else the finest held.
             pick = c.levels.length - 1
             for (let k = 0; k < c.levels.length; k++) if (c.levels[k].bound <= allowed) { pick = k; break }

@@ -64,6 +64,10 @@ export interface RtinChunk {
   z0: number
   yMin: number
   yMax: number
+  /** Chunk steep-wall score in [0, 1] from slope gradients (0 flat valley, 1 steep cliff/wall, #1840). */
+  slopeScore: number
+  /** Chunk silhouette curvature score in [0, 1] from convex ridge/peak crests (0 flat, 1 sharp skyline, #1840). */
+  silhouetteScore: number
   levels: RtinLevel[]
 }
 
@@ -115,7 +119,9 @@ export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution'
   const weights = new Float32Array(size * size)
   const errors = new Float32Array(size * size)
   const index = new Int32Array(size * size)
-  const inv2Cell = 1 / (2 * cell)
+  const invCell = 1 / cell
+  const inv2Cell = 0.5 * invCell
+  const gridScale = (cells / CHUNK_CELLS) * (cells / CHUNK_CELLS)
   const smooth01 = (t: number) => {
     const c = t <= 0 ? 0 : t >= 1 ? 1 : t
     return c * c * (3 - 2 * c)
@@ -126,6 +132,8 @@ export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution'
     for (let ci = 0; ci < per; ci++) {
       const gi0 = ci * cells, gj0 = cj * cells
       let yMin = Infinity, yMax = -Infinity
+      let maxSlopeW = 0, sumSlopeW = 0
+      let maxCrestW = 0, sumCrestW = 0
       for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
         const gi = gi0 + x, gj = gj0 + y
         const v = at(gi, gj)
@@ -133,15 +141,27 @@ export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution'
         local[k] = v
         if (v < yMin) yMin = v
         if (v > yMax) yMax = v
-        // Phase 2 (#1352): silhouette and ridge error weighting (~2x-2.5x finer on steep ridges
-        // and convex mountain peak skylines, 1.0x on flat valleys so triangle budgets stay tight).
+        // Silhouette curvature and slope-gradient weighting (#1352, #1840): scale-invariant across
+        // 2 m and 4 m grids, combining 1-cell and 2-cell positive ridge curvature so distant peak
+        // skylines and steep walls refine tightly (~2.0x to 3.35x) while flat valleys stay at 1.0x.
         const hL = at(gi - 1, gj), hR = at(gi + 1, gj), hD = at(gi, gj - 1), hU = at(gi, gj + 1)
         const grad = Math.hypot((hR - hL) * inv2Cell, (hU - hD) * inv2Cell)
-        const convex = Math.max(0, v - 0.25 * (hL + hR + hD + hU))
-        const slopeW = smooth01((grad - 0.38) / (1.15 - 0.38))
-        const crestW = smooth01((convex - 0.12) / (0.90 - 0.12))
-        weights[k] = 1 + 0.90 * slopeW + 0.60 * crestW
+        const convex1 = Math.max(0, v - 0.25 * (hL + hR + hD + hU)) * invCell
+        const convex2 = Math.max(0, v - 0.25 * (at(gi - 2, gj) + at(gi + 2, gj) + at(gi, gj - 2) + at(gi, gj + 2))) * inv2Cell
+        const convex = convex1 > convex2 ? convex1 : convex2
+        const slopeW = smooth01((grad - 0.35) / (1.05 - 0.35))
+        const crestW = smooth01((convex - 0.025) / (0.20 - 0.025))
+        const silhouetteW = crestW * (0.35 + 0.65 * slopeW)
+        weights[k] = 1 + 1.05 * slopeW + 0.95 * crestW + 0.35 * silhouetteW
+        if (slopeW > maxSlopeW) maxSlopeW = slopeW
+        sumSlopeW += slopeW
+        if (crestW > maxCrestW) maxCrestW = crestW
+        sumCrestW += crestW
       }
+      // Area-gated chunk scores reject single-cell spikes in flat valleys while preserving real
+      // cliffs and skyline ridges across both 4 m (64-cell) and 2 m (128-cell) chunk grids.
+      const slopeScore = maxSlopeW * smooth01(sumSlopeW / (16 * gridScale))
+      const silhouetteScore = maxCrestW * smooth01(sumCrestW / (10 * gridScale))
       // Summed hole cells over the chunk: holeSum at node (x, y) counts the cells left of and above it.
       chunkHoles = false
       if (holes) {
@@ -168,9 +188,16 @@ export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution'
         const mx = (ax + bx) >> 1, my = (ay + by) >> 1
         const cx = mx + my - ay, cy = my + ax - mx
         const mid = my * size + mx
+        const leg = Math.abs(ax - cx) + Math.abs(ay - cy)
         // A triangle over a hole cell is refined to the grid's own cells, whatever the bound.
-        const e = chunkHoles && holesIn(Math.min(ax, bx, cx), Math.min(ay, by, cy), Math.max(ax, bx, cx), Math.max(ay, by, cy))
+        let e = chunkHoles && holesIn(Math.min(ax, bx, cx), Math.min(ay, by, cy), Math.max(ax, bx, cx), Math.max(ay, by, cy))
           ? Infinity : triangleError(data, gi0, gj0, local, weights, size, ax, ay, bx, by, cx, cy)
+        // Steep faces (>= ~36 deg) split below 16 m spans at the 1 m finest bound so the near-clipmap
+        // to far-RTIN transition holds <= 8 m triangles across steep walls (#1840) without inflating
+        // coarser 2 m / 4 m / 8 m levels or breaking Martini's conforming hierarchy (0 T-junctions).
+        if (leg >= finestMaxLeg && e < 1.01) {
+          if (weights[mid] >= 1.55 || weights[ay * size + ax] >= 1.75 || weights[by * size + bx] >= 1.75) e = 1.01
+        }
         if (e > errors[mid]) errors[mid] = e
         // Only triangles with i < numPropagateTri have splittable children whose midpoints land on
         // integer grid nodes; propagating from them keeps Martini's hierarchy monotonic (0 T-junctions).
@@ -178,7 +205,7 @@ export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution'
         const lc = ((ay + cy) >> 1) * size + ((ax + cx) >> 1), rc = ((by + cy) >> 1) * size + ((bx + cx) >> 1)
         errors[mid] = Math.max(errors[mid], errors[lc], errors[rc])
       }
-      const chunk: RtinChunk = { ci, cj, x0: -half + gi0 * cell, z0: -half + gj0 * cell, yMin, yMax, levels: [] }
+      const chunk: RtinChunk = { ci, cj, x0: -half + gi0 * cell, z0: -half + gj0 * cell, yMin, yMax, slopeScore, silhouetteScore, levels: [] }
       for (let li = 0; li < levels.length; li++) {
         const bound = levels[li]
         const maxLeg = li === levels.length - 1 ? finestMaxLeg : 0
