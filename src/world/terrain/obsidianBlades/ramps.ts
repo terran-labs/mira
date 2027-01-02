@@ -1,3 +1,4 @@
+import { worldGravity } from '../../../../shared/params'
 import { fireRegionAt } from '../fireRegions'
 import type { TerrainData } from '../generate'
 import { fractures } from '../fireCrust'
@@ -84,7 +85,8 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
     // At the lip the derivative of shelfProfile's contact skin,
     // (.27 * a - .035) * (1 - a), is -(.27 - .035) per unit of a.
     const grade = (2 * (top - toe) - (.27 - .035)) / length - tangent
-    const c = launchCorridor(s, span, grade, data.settings.gravity ?? 9.81, d =>
+    // The slider changes the flight. Everyone drives on the same banks.
+    const c = launchCorridor(s, span, grade, worldGravity.def.default, d =>
       d === 0 || (facingLip && d === span) ? top : ground(d))
     if (!c) return false
     const touches = (p: { x: number; z: number; radius: number }) => touchesLaunch(c, p.x, p.z, p.radius, size)

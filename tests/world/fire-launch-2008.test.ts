@@ -21,13 +21,11 @@ import { harness } from '../vehicles2/harness'
 
 beforeAll(initPhysics)
 
-it('gives a longer gap and a stronger gravity more run, including across the tile seam', () => {
+it('gives a longer gap more run, including across the tile seam', () => {
   const lip = { x: -502, z: 0, dirX: 1, dirZ: 0, width: 22 }
   const short = launchCorridor(lip, 28, .7, 8, () => 0)!
   const long = launchCorridor(lip, 52, .7, 8, () => 0)!
-  const heavy = launchCorridor(lip, 52, .7, 14, () => 0)!
   expect(long.run).toBeGreaterThan(short.run)
-  expect(heavy.run).toBeGreaterThan(long.run)
   const w = { size: 1024, fireShelves: [{ corridor: long }] }
   expect(inLaunch(w, lip.x - long.run + w.size + .1, 17.5)).toBe(true)
   expect(inLaunch(w, lip.x, 17.5)).toBe(false)
@@ -41,7 +39,7 @@ it('gives a longer gap and a stronger gravity more run, including across the til
 // A standing start with both the terrain and every shelf collider in place.
 // Throttle and steering are the only inputs after the initial pose.
 function drive(ground: HeightSampler, c: LaunchCorridor, heavy = false) {
-  const d = ground.data, h = harness(d.settings.gravity, false)
+  const d = ground.data, h = harness(undefined, false)
   try {
     const y = (x: number, z: number) => ground.heightAt(x, z)
     createTerrainColliders(h.world, d, c.x, c.z)

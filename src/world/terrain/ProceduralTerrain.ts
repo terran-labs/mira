@@ -10,7 +10,7 @@ import { shaderF16Enabled } from '../../core/shaderF16'
 import { type TerrainSnowQuery, evalTerrainSnowCover, glacialHeldCover } from './snowCover'
 import { publishLandHulls, type PartingVehicle } from './landParting'
 import * as THREE from 'three/webgpu'
-import { params, surfaceSeaIceFriction, worldGravity, worldLavaAltitude, worldSeed } from '../../../shared/params'
+import { params, surfaceSeaIceFriction, worldLavaAltitude, worldSeed } from '../../../shared/params'
 import { onSeaSettled, seaLevel, seaLevelSpeed, seaSettled, snapSeaLevel } from '../seaLevel'
 import { nearestImage, wrapCoord, wrapDelta, wrapDistance } from '../../../shared/wrap'
 import { meetPlain, meetReply, meetSteps, type MeetGround, type MeetReply, type Whereabouts } from '../creatures/meet'
@@ -1683,8 +1683,6 @@ export class ProceduralTerrain implements Terrain {
       // off in a built world rebuilds the world like any other terrain setting; without this the
       // arch rose with the forest still standing in its doorway (first drives, 24 December 2026).
       if (!TERRAIN_PARAM_IDS.has(id) && id !== worldArch.def.id) return
-      // Only the Fire launch survey reshapes the ground for a change in gravity.
-      if (id === worldGravity.def.id && !this.data.fireShelves) return
       if (id === worldSeed.def.id) this.seed = worldSeed.value
       this.queueRebuild()
     }

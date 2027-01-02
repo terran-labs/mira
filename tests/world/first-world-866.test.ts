@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { params, worldSeed } from '../../shared/params'
+import { params, worldGravity, worldSeed } from '../../shared/params'
 import type { Game, System } from '../../src/core/Game'
 import { startupTiming } from '../../src/core/diagnostics'
 import { freshLanding } from '../../src/core/entryWorld'
@@ -15,7 +15,7 @@ import { terrainKey, type BootGround } from '../../src/world/terrain/bootTerrain
 import { CaveGlowWorms } from '../../src/world/terrain/caves/glowWorms/CaveGlowWorms'
 import { FirstWorld } from '../../src/world/terrain/firstWorld'
 import { sealSeam } from '../../src/world/terrain/sampler'
-import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { currentTerrainSettings, TERRAIN_PARAM_IDS } from '../../src/world/terrain/settings'
 import { LONG_SWEEPS, sweepName } from '../longSweeps'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -197,6 +197,17 @@ describe('an entry before the first world is ready', () => {
     expect(asked).toEqual(['volcanic'])
     latest().answer()
     await world
+  })
+
+  it('keeps the same terrain request and terrain IDs when gravity changes', async () => {
+    const first = open('alpine'), worker = latest(), ids = new Set(TERRAIN_PARAM_IDS)
+    params.set(worldGravity.def.id, 3.72)
+    const world = first.build({} as Game, builder().steps)
+    latest().answer()
+    expect((await world).worker).toBe(worker)
+    expect(worker.posted).toHaveLength(1)
+    expect(TERRAIN_PARAM_IDS).toEqual(ids)
+    expect(TERRAIN_PARAM_IDS.has(worldGravity.def.id)).toBe(false)
   })
 
   it('a world setting changed in the lobby is in the world that opens', async () => {

@@ -2,7 +2,7 @@
  * Terrain parameters. Shared by the room (scope 'world') and applied on slider release
  * (`deferred`) because regenerating the mesh and collider is a visible hitch.
  */
-import { defineParam, type Param, worldGravity, worldSeed } from '../../../shared/params'
+import { defineParam, type Param, worldSeed } from '../../../shared/params'
 import {
   alpineAscent, alpineGeomorph, alpineGranite, alpineShelves, alpineIceLine, alpineRelief, alpineRevisionParam, alpineRiverBanks, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle, marsButtes,
   riverSeating, terrainCaves, terrainGridStep, terrainRidgeSmooth, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
@@ -187,8 +187,6 @@ export const LOOK_ALPINE = 2
 
 /** Everything generation depends on besides the seed. Plain data so tests need no registry. */
 export interface TerrainSettings {
-  /** Ballistic flight and the run needed to clear a gap. */
-  gravity?: number
   planetRouteStyles: number
   massifStyle: number
   /** 1: Alpine mountain flanks develop granite faces, joints and benches. */
@@ -276,7 +274,6 @@ export interface TerrainSettings {
 }
 
 export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
-  gravity: worldGravity,
   planetRouteStyles,
   massifStyle,
   alpineGranite,
@@ -410,7 +407,6 @@ export function recommendedGridStep(input: GridStepTierInput = {}): 2 | 4 {
 
 export function defaultTerrainSettings(): TerrainSettings {
   return {
-    gravity: worldGravity.def.default,
     planetRouteStyles: planetRouteStyles.def.default,
     massifStyle: massifStyle.def.default,
     alpineGranite: alpineGranite.def.default,
@@ -463,7 +459,6 @@ export function defaultTerrainSettings(): TerrainSettings {
 
 export function currentTerrainSettings(): TerrainSettings {
   return {
-    gravity: worldGravity.value,
     planetRouteStyles: planetRouteStyles.value,
     massifStyle: massifStyle.value,
     alpineGranite: alpineGranite.value,
