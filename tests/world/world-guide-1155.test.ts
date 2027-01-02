@@ -29,6 +29,16 @@ const find = (over: Partial<WorldFind>): WorldFind => ({ id: 'a', name: 'Cave', 
 const flat = (over: Partial<FindTerrain> = {}): FindTerrain => ({ size: SIZE, heightAt: () => 5, ...over })
 
 describe('what Search finds', () => {
+  it('finds the pair once under Friends and excludes other wildlife', () => {
+    const from = {x:0, y:0, z:0}
+    const finds = creatureFinds([visit => {
+      visit(5,0,0,.45,3,'arctic-foxes','an arctic fox',true,10)
+      visit(6,0,0,.45,3,'arctic-foxes','an arctic fox',true,10)
+      visit(4,0,0,1,3,'seals','a seal',true,10)
+    }], from, 2048)
+    expect(searchFinds(finds,'friends',from,2048).map(f => f.live)).toEqual(['arctic-foxes'])
+  })
+
   it.each(lobbyOrbitPlanets())('finds the main settlement on $label by its common names', ({ id }) => {
     const site: TerrainLandmark = { x: 700, z: 20, kind: id === 'desert' ? 'sanctuary' : 'base' }
     if (id === 'ares') site.baseKind = 'spoketown'
