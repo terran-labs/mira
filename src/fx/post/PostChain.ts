@@ -125,7 +125,9 @@ import {
 } from './looks'
 import { skyMarsRealism } from '../../../shared/previewParams'
 import { RideHullOverlayPass, buildRideOverlayLayerNode, compositeRideOverlayLayer } from './rideHullOverlay'
+import { VehicleSsrPass, buildVehicleSsrLayerNode } from './vehicleSsr'
 import { rideOverlayState } from '../../vehicles/effects/rideOverlayState'
+import { vehicleSsrActive } from '../../vehicles/skins/vehicleReflections'
 import * as P from './params'
 
 type N = any // TSL node
@@ -634,6 +636,7 @@ export class PostChain {
   private readonly sharedSceneContextCache = new Map<string, { ctx: N; contactTex: N | null }>()
   private readonly sharedMergedContextCache = new Map<string, N>()
   private readonly rideOverlay = new RideHullOverlayPass()
+  private readonly vehicleSsr = new VehicleSsrPass()
   private readonly liveSpec: GraphSpec = {
     glassOnly: false, key: '', tier: 'off', glowOn: false, glowMarks: false, sunProbeOn: false, shaftsOn: false, shaftRework: false, flareOn: false, flareRework: false,
     aoOn: false, aoStub: false, aoGtvbao: false, aoScale: 0.5, focusScale: 0.5, focusOn: false, light: null, contactStubLight: null, toneMap: THREE.ACESFilmicToneMapping, toeOn: false,
@@ -2099,6 +2102,7 @@ export class PostChain {
 
   private clearGraphs(): void {
     this.rideOverlay.releaseTarget()
+    this.vehicleSsr.releaseTarget()
     this.glass?.release()
     this.setGraphEffectsActive(false)
     this.cloudHandover.reset()
@@ -2137,6 +2141,7 @@ export class PostChain {
     this.lensInLava = false
     this.release()
     this.rideOverlay.dispose()
+    this.vehicleSsr.dispose()
     this.scope = null
     this.reportActive(false)
     // The sky's cheap rays follow this chain's settings; without it they stop.
@@ -3817,6 +3822,69 @@ export class PostChain {
         return out
       }
       hdrStages.push((inHdr, ctx) => applySunEffects(inHdr, ctx))
+    }
+
+    // Variant 3 WebGPU Vehicle Screen-Space Reflections (#2105): isolated 2-target vehicle G-buffer +
+    // raymarch RTT producing an energy-conserving HDR reflection delta over Variant 2's local probe.
+    // Inactive (0.00 ms GPU, 0 full-res VRAM, 0 builds in view) in Modes 0, 1, and 2, and omitted on WebGL 2.
+    if (this.isWebGPU(renderer)) {
+      const reversedDepthSsr = Boolean((renderer as unknown as { reversedDepthBuffer?: boolean }).reversedDepthBuffer)
+      const ssrU = this.vehicleSsr.uniforms
+      const ssrSceneColor = texture(scenePass.getTexture('output'))
+      const ssrSceneDepth = texture(scenePass.getTexture('depth'))
+      const vehicleSsrLayer = rtt(
+        buildVehicleSsrLayerNode(ssrU, ssrSceneColor, ssrSceneDepth, reversedDepthSsr),
+        null,
+        null,
+        { type: THREE.HalfFloatType, depthBuffer: false },
+      )
+      vehicleSsrLayer.name = 'Vehicle screen-space reflections'
+      const setupSsrLayer = vehicleSsrLayer.setup.bind(vehicleSsrLayer)
+      vehicleSsrLayer.setup = builder => {
+        color.build(builder)
+        depth.build(builder)
+        return setupSsrLayer(builder)
+      }
+      const updateSsrLayer = vehicleSsrLayer.updateBefore.bind(vehicleSsrLayer)
+      vehicleSsrLayer.updateBefore = frame => {
+        const liveSsr = !this.covered && !this.warmPreset && vehicleSsrActive()
+        if (liveSsr) {
+          if (vehicleSsrLayer.width !== null || vehicleSsrLayer.height !== null) {
+            vehicleSsrLayer.width = null
+            vehicleSsrLayer.height = null
+            vehicleSsrLayer.textureNeedsUpdate = true
+          }
+          const drewGbuf = this.vehicleSsr.renderGbuffer(renderer, scene, camera, this.focusSubject?.() ?? null)
+          if (drewGbuf) return updateSsrLayer(frame)
+          return undefined
+        }
+        ssrU.active.value = 0
+        if (this.covered || this.warmPreset) {
+          this.vehicleSsr.syncDummy(renderer)
+          if (vehicleSsrActive()) {
+            this.vehicleSsr.warmGbuffer(renderer, scene, camera, this.focusSubject?.() ?? null)
+          }
+          if (vehicleSsrLayer.width !== 1 || vehicleSsrLayer.height !== 1) {
+            vehicleSsrLayer.width = 1
+            vehicleSsrLayer.height = 1
+          }
+          if (vehicleSsrLayer.renderTarget && (vehicleSsrLayer.renderTarget.width !== 1 || vehicleSsrLayer.renderTarget.height !== 1)) {
+            vehicleSsrLayer.renderTarget.setSize(1, 1)
+          }
+          vehicleSsrLayer.textureNeedsUpdate = true
+          return updateSsrLayer(frame)
+        }
+        return undefined
+      }
+      disposables.push(vehicleSsrLayer)
+      hdrStages.push((inHdr, ctx) => Fn(() => {
+        const out = vec3(inHdr).toVar()
+        If(ssrU.active.greaterThan(0.5), () => {
+          const delta = vehicleSsrLayer.sample(ctx.p).level(float(0)).rgb
+          out.assign(max(vec3(0), out.add(delta)))
+        })
+        return out
+      })())
     }
 
     // Keep hull depth, water and atmospheric textures in the Ride pass. The final HDR

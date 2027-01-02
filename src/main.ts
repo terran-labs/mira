@@ -68,6 +68,7 @@ import { diagnosticReport, gpuResourceLine } from './core/diagnosticReport'
 import { refractionState } from './world/water/refraction'
 import { applyCaptureLimits, CAPTURE_4K_PRESET, captureLimitsState, restoreCaptureLimits } from './core/captureLimits'
 import { setCutoutSubject } from './world/water/vehicleCutout'
+import { setVehicleProbeSubject } from './vehicles/skins/vehicleReflections'
 import { depthEffectsState } from './core/midPassCopy'
 import { Game } from './core/Game'
 import { createNoticeAction } from './core/noticeAction'
@@ -585,6 +586,7 @@ async function main(): Promise<void> {
     slot = new PlayerSlot(player)
     // The murk focus keeps the watched vehicle's glass and effects sharp (PostChain.focusSubject).
     post.focusSubject = () => slot.current.object
+    setVehicleProbeSubject(() => slot.current)
     if (!flashSwitches.ownEdges0) post.playerVehicle = () => slot.current
     shell.hornVehicle = () => slot.current
     if (linkStart.asks) shell.firstLook.stands = () => linkHold?.held === true

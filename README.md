@@ -143,6 +143,12 @@ effect at once or after a reload). This table is written from the switch list in
 | `?riftView=0` | `0` | Keep the opening camera directly behind the vehicle on Rift in phone portrait mode. | after a reload |
 | `?seaIceGlint=0` | `0` | Use a flat surface for sea ice highlights on computers, as on phones. | after a reload |
 | `?fireBlackbody=0` | `0` | Revert lava melt, flames, Yeti campfires and embers to legacy RGB fire ramps and unscaled sparks. | at once |
+| `?vehicleReflections=0` | `0` | Vehicle reflections: Keep the baseline vehicle shading and sky environment reflections for this visit. | at once |
+| `?vehicleReflections=1` | `1` | Vehicle reflections: Enable procedural 30X brushed stainless steel on Cyber and the enriched horizon-silhouette band in the sky reflection map for all vehicles. | at once |
+| `?vehicleReflections=2` | `2` | Vehicle reflections: Enable Variant 1 plus the time-sliced 128x128 local CubeCamera reflection probe (1 face per frame) across all showroom vehicles. | at once |
+| `?vehicleReflections=3` | `3` | Vehicle reflections: Enable Variant 2 plus WebGPU screen-space reflections on glossy and metallic vehicle panels falling back to the local reflection probe. | at once |
+| `?vehicleProbe=0` | `0` | Local vehicle reflection probe: Disable the local vehicle reflection probe even when vehicleReflections is 2 or 3. | at once |
+| `?vehicleProbe=1` | `1` | Local vehicle reflection probe: Force the local vehicle reflection probe on when vehicleReflections is 2 or 3. | at once |
 | `?tapPipes=1` | `1` | World shaders built at the tap: Keep each planet's shader requests on this device and hand them to the browser at the next tap on it, so they are built during the flight down. The first entry to a planet still builds them after it. | after a reload |
 | `?tapPipes=0` | `0` | World shaders built at the tap: Never keep or hand over shader requests: every entry builds its shaders after the flight down. | after a reload |
 | `?ddgi=0` | `0` | Outdoor GI (DDGI): Disable 2-cascade toroidal DDGI outdoor global illumination at every level (zero DDGI shader code compiled). | after a reload |

@@ -41,6 +41,12 @@ export type SwitchKey = 'blank' | 'shadows0' | 'shadows1' | 'shading0' | 'postBa
   | 'cameraCaves0'
   | 'ownEdges0'
   | 'meniscus0'
+  | 'vehicleReflections0'
+  | 'vehicleReflections1'
+  | 'vehicleReflections2'
+  | 'vehicleReflections3'
+  | 'vehicleProbe0'
+  | 'vehicleProbe1'
 
 /** How the rows group the switches; a group is a sub-heading. */
 export type SwitchGroup = 'Graphics' | 'Sun shadows' | 'Renderer' | 'Interface' | 'Governor' | 'Recorder'
@@ -124,6 +130,12 @@ export const FIELD_SWITCHES: readonly FieldSwitch[] = [
   { key: 'riftView0', name: 'riftView', value: '0', values: '`0`', label: 'Rift camera straight ahead', note: 'Keep the opening camera directly behind the vehicle on Rift in phone portrait mode.', live: false, group: 'Graphics', row: true },
   { key: 'seaIceGlint0', name: 'seaIceGlint', value: '0', values: '`0`', label: 'Level ice highlights', note: 'Use a flat surface for sea ice highlights on computers, as on phones.', live: false, group: 'Graphics', row: true },
   { key: 'fireBlackbody0', name: 'fireBlackbody', value: '0', values: '`0`', label: 'Legacy fire ramps (blackbody off)', note: 'Revert lava melt, flames, Yeti campfires and embers to legacy RGB fire ramps and unscaled sparks.', live: true, group: 'Graphics', row: true },
+  { key: 'vehicleReflections0', name: 'vehicleReflections', value: '0', values: '`0`', label: 'Baseline', note: 'Keep the baseline vehicle shading and sky environment reflections for this visit.', live: true, group: 'Graphics', row: true, choice: 'Vehicle reflections' },
+  { key: 'vehicleReflections1', name: 'vehicleReflections', value: '1', values: '`1`', label: 'Brushed + horizon', note: 'Enable procedural 30X brushed stainless steel on Cyber and the enriched horizon-silhouette band in the sky reflection map for all vehicles.', live: true, group: 'Graphics', row: true, choice: 'Vehicle reflections' },
+  { key: 'vehicleReflections2', name: 'vehicleReflections', value: '2', values: '`2`', label: 'Local probe', note: 'Enable Variant 1 plus the time-sliced 128x128 local CubeCamera reflection probe (1 face per frame) across all showroom vehicles.', live: true, group: 'Graphics', row: true, choice: 'Vehicle reflections' },
+  { key: 'vehicleReflections3', name: 'vehicleReflections', value: '3', values: '`3`', label: 'Probe + SSR', note: 'Enable Variant 2 plus WebGPU screen-space reflections on glossy and metallic vehicle panels falling back to the local reflection probe.', live: true, group: 'Graphics', row: true, choice: 'Vehicle reflections' },
+  { key: 'vehicleProbe0', name: 'vehicleProbe', value: '0', values: '`0`', label: 'Off', note: 'Disable the local vehicle reflection probe even when vehicleReflections is 2 or 3.', live: true, group: 'Graphics', row: true, choice: 'Local vehicle reflection probe' },
+  { key: 'vehicleProbe1', name: 'vehicleProbe', value: '1', values: '`1`', label: 'On', note: 'Force the local vehicle reflection probe on when vehicleReflections is 2 or 3.', live: true, group: 'Graphics', row: true, choice: 'Local vehicle reflection probe' },
   { key: 'tapPipes1', name: 'tapPipes', value: '1', values: '`1`', label: 'On', note: 'Keep each planet\'s shader requests on this device and hand them to the browser at the next tap on it, so they are built during the flight down. The first entry to a planet still builds them after it.', live: false, group: 'Renderer', row: true, choice: 'World shaders built at the tap' },
   { key: 'tapPipes0', name: 'tapPipes', value: '0', values: '`0`', label: 'Off', note: 'Never keep or hand over shader requests: every entry builds its shaders after the flight down.', live: false, group: 'Renderer', row: true, choice: 'World shaders built at the tap' },
   { key: 'ddgi0', name: 'ddgi', value: '0', values: '`0`', label: 'Off', note: 'Disable 2-cascade toroidal DDGI outdoor global illumination at every level (zero DDGI shader code compiled).', live: false, group: 'Graphics', row: true, choice: 'Outdoor GI (DDGI)' },
@@ -198,6 +210,10 @@ export function isOn(key: SwitchKey, s: FlashSwitches = flashSwitches): boolean 
     case 'gridStep2': return s.gridStep === 2
     case 'gridStep4': return s.gridStep === 4
     case 'fireBlackbody0': return s.fireBlackbody === 0
+    case 'vehicleReflections0': return s.vehicleReflections === 0
+    case 'vehicleReflections1': return s.vehicleReflections === 1
+    case 'vehicleReflections2': return s.vehicleReflections === 2
+    case 'vehicleReflections3': return s.vehicleReflections === 3
     default: return s[key]
   }
 }
@@ -284,6 +300,13 @@ export function setFieldSwitch(key: SwitchKey, on: boolean): void {
       s.fireBlackbody = on ? 0 : null
       break
     }
+    case 'vehicleReflections0': case 'vehicleReflections1': case 'vehicleReflections2': case 'vehicleReflections3': {
+      const mode = Number(key.slice('vehicleReflections'.length)) as 0 | 1 | 2 | 3
+      s.vehicleReflections = on ? mode : s.vehicleReflections === mode ? null : s.vehicleReflections
+      break
+    }
+    case 'vehicleProbe0': s.vehicleProbe0 = on; if (on) s.vehicleProbe1 = false; break
+    case 'vehicleProbe1': s.vehicleProbe1 = on; if (on) s.vehicleProbe0 = false; break
     default: s[key] = on
   }
   if (key === 'uiFlat') { flatForPostOff = false; hooks.setFlatGlass?.(on) }

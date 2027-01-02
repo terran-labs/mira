@@ -120,6 +120,11 @@ export interface FlashSwitches {
   seaIceGlint0: boolean
   /** ?fireBlackbody=0..3: force legacy fire ramps (0) or pin a CIE 1931 Planck blackbody variant (1..3); null follows lava.fireBlackbody (#1577). */
   fireBlackbody: 0 | 1 | 2 | 3 | null
+  /** ?vehicleReflections=0..3: pin vehicle reflection prototype mode (0 baseline, 1 brushed+horizon, 2 local probe, 3 probe+SSR, #2105). */
+  vehicleReflections: 0 | 1 | 2 | 3 | null
+  /** ?vehicleProbe=0 / ?vehicleProbe=1: disable or force the local CubeCamera vehicle reflection probe (#2105). */
+  vehicleProbe0: boolean
+  vehicleProbe1: boolean
   /** Keep pipeline requests and hand them over at the tap (1), or not (0), whatever the setting says (#904, Game.ts). */
   tapPipes: 0 | 1 | null
   /** ?ddgi=0 / ?ddgi=1: disable or force 2-cascade toroidal DDGI outdoor GI (#1339). */
@@ -171,6 +176,7 @@ export function readFlashSwitches(search: string, pathname = ''): FlashSwitches 
   const shadowMap = q.get('shadowMap')
   const gridStep = q.get('gridStep')
   const fb = q.get('fireBlackbody')
+  const vr = q.get('vehicleReflections')
   const vanityMeet = !q.get('meet') && !['room', 'seed', 'world', 'forge'].some(key => q.has(key))
     ? resolveVanityAlias(pathname)?.meet
     : undefined
@@ -217,6 +223,9 @@ export function readFlashSwitches(search: string, pathname = ''): FlashSwitches 
     riftView0: on(q, 'riftView', '0'),
     seaIceGlint0: on(q, 'seaIceGlint', '0'),
     fireBlackbody: fb === '0' ? 0 : fb === '1' ? 1 : fb === '2' ? 2 : fb === '3' ? 3 : null,
+    vehicleReflections: vr === '0' ? 0 : vr === '1' ? 1 : vr === '2' ? 2 : vr === '3' ? 3 : null,
+    vehicleProbe0: on(q, 'vehicleProbe', '0'),
+    vehicleProbe1: on(q, 'vehicleProbe', '1'),
     tapPipes: on(q, 'tapPipes') ? 1 : on(q, 'tapPipes', '0') ? 0 : null,
     ddgi0: on(q, 'ddgi', '0'),
     ddgi1: on(q, 'ddgi', '1'),
@@ -249,6 +258,9 @@ export function pinnedParams(s: FlashSwitches): Record<string, ParamValue> {
   else if (s.causticMap1) out['water.causticMap'] = 1
   if (s.wakeCaustics0) out['water.wakeCaustics'] = 0
   else if (s.wakeCaustics1) out['water.wakeCaustics'] = 1
+  if (s.vehicleReflections !== null) out['gfx.vehicleReflections'] = s.vehicleReflections
+  if (s.vehicleProbe0) out['gfx.vehicleProbe'] = 0
+  else if (s.vehicleProbe1) out['gfx.vehicleProbe'] = 1
   if (s.lowRest) Object.assign(out, LOW_REST)
   return out
 }
@@ -297,6 +309,9 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.riftView0) out.push('riftView=0')
   if (s.seaIceGlint0) out.push('seaIceGlint=0')
   if (s.fireBlackbody !== null) out.push('fireBlackbody=' + s.fireBlackbody)
+  if (s.vehicleReflections !== null) out.push('vehicleReflections=' + s.vehicleReflections)
+  if (s.vehicleProbe0) out.push('vehicleProbe=0')
+  if (s.vehicleProbe1) out.push('vehicleProbe=1')
   if (s.tapPipes !== null) out.push('tapPipes=' + s.tapPipes)
   if (s.ddgi0) out.push('ddgi=0')
   if (s.ddgi1) out.push('ddgi=1')
@@ -357,7 +372,7 @@ export interface Pin { value: ParamValue; by: string }
 export function pins(s: FlashSwitches = flashSwitches): Record<string, Pin> {
   const held: Record<string, Pin> = {}
   if (shadowsGated) held['gfx.shadowQuality'] = { value: 0, by: 'device gate: sun shadows not yet proven on this device' }
-  const by = (id: string) => id === 'gfx.shadowQuality' ? 'shadows=0' : id === 'gfx.vehicleShading' ? 'shading=0' : id === 'gfx.ddgi' ? (s.ddgi0 ? 'ddgi=0' : 'ddgi=1') : id === 'water.causticMap' ? (s.causticMap0 ? 'causticMap=0' : 'causticMap=1') : id === 'water.wakeCaustics' ? (s.wakeCaustics0 ? 'wakeCaustics=0' : 'wakeCaustics=1') : 'lowrest=1'
+  const by = (id: string) => id === 'gfx.shadowQuality' ? 'shadows=0' : id === 'gfx.vehicleShading' ? 'shading=0' : id === 'gfx.ddgi' ? (s.ddgi0 ? 'ddgi=0' : 'ddgi=1') : id === 'water.causticMap' ? (s.causticMap0 ? 'causticMap=0' : 'causticMap=1') : id === 'water.wakeCaustics' ? (s.wakeCaustics0 ? 'wakeCaustics=0' : 'wakeCaustics=1') : id === 'gfx.vehicleReflections' ? `vehicleReflections=${s.vehicleReflections}` : id === 'gfx.vehicleProbe' ? (s.vehicleProbe0 ? 'vehicleProbe=0' : 'vehicleProbe=1') : 'lowrest=1'
   for (const [id, value] of Object.entries(s === flashSwitches ? flashPins : pinnedParams(s))) held[id] = { value, by: 'link switch ?' + by(id) }
   return held
 }

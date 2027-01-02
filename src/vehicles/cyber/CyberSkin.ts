@@ -396,6 +396,8 @@ export class CyberSkin implements BuggySkin {
     this.wheelRadius = shape.wheelRadius
     // Cyber renders as clean brushed stainless steel and satin cladding with zero buggy hex scales.
     for (const m of this.sources) m.userData.noScales = true
+    // Tag Cyber's 30X exoskeleton panels for procedural brushed stainless steel TSL (#2105).
+    this.steel.userData.brushedSteel = true
     this.track.userData.trackWidth = TRACK_POD_HALF_WIDTH * 2
     this.object.name = config === CYBER_CONFIG.leviathan ? 'cyber-leviathan' : 'cyber'
     this.wheelsGroup.name = 'cyber-wheels'

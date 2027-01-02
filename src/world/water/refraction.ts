@@ -7,6 +7,7 @@ import {
 import { defineParam } from '../../../shared/params'
 import { levelNumber, qualityLevel } from '../../core/quality'
 import { copyDevice, GatedViewportDepthTexture, GatedViewportTexture, midPassCopyAllowed, type CopyDevice } from '../../core/midPassCopy'
+import { isRenderingVehicleProbe } from '../../vehicles/skins/vehicleReflections'
 import { cameraInWaterNode } from './daylight'
 import { mediumHere, undersideVisibility } from './drawnSurface'
 import { waterUnderDistortion } from './params'
@@ -108,6 +109,7 @@ export function refractionState(renderer: GateRenderer | null | undefined, d: Co
 
 /** Whether this render call refracts: refraction is on and the call draws into a render target. */
 export function refractionOn(renderer: GateRenderer, d: CopyDevice = copyDevice()): boolean {
+  if (isRenderingVehicleProbe()) return false
   return refractionState(renderer, d) === 'on' && renderer.getRenderTarget() !== null
 }
 

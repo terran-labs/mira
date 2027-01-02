@@ -52,6 +52,10 @@ import { PALETTE_SLOTS, paletteSum, paletteWeights } from './palette'
 import { showroomLights } from './showroomLights'
 import { wearShadowFade } from '../shadowFade'
 import { DynamicMeshBatch } from './dynamicBatch'
+import {
+  applyBrushedSteel30X, effectiveVehicleEnvironment,
+  vehicleProbe, vehicleProbeActiveU, vehicleReflectionModeU, vehicleReflections,
+} from './vehicleReflections'
 import { sampleDdgiNode } from '../../fx/gi/ddgiNodes'
 import { ddgiCompiledEnabled } from '../../fx/gi/ddgiParams'
 
@@ -1147,7 +1151,7 @@ const safeNorm3 = Fn(([v]: [N]) => v.mul(inverseSqrt(max(dot(v, v), float(1e-8))
 function scaleCellOf(s: Standard, role: SurfaceRole): number {
   return s.userData.noScales === true ? 0 : LOOK[role].cell
 }
-interface SurfaceMeta { role: SurfaceRole; own: boolean; isPhys: boolean; look: Look; cell: number; invCell: number; flake: number; satin: boolean }
+interface SurfaceMeta { role: SurfaceRole; own: boolean; isPhys: boolean; look: Look; cell: number; invCell: number; flake: number; satin: boolean; brushed: boolean }
 const surfaceMetaCache = new WeakMap<readonly Standard[], SurfaceMeta[]>()
 function surfaceMetaFor(list: readonly Standard[], meshName: string): SurfaceMeta[] {
   let meta = surfaceMetaCache.get(list)
@@ -1162,6 +1166,7 @@ function surfaceMetaFor(list: readonly Standard[], meshName: string): SurfaceMet
       role, own, isPhys, look, cell, invCell: cell > 0 ? 1 / cell : 0,
       flake: role === 'paint' || role === 'accent' ? 1 : 0,
       satin: role === 'paint' && s.userData.satinPaint === true,
+      brushed: s.userData.brushedSteel === true,
     }
   })
   surfaceMetaCache.set(list, meta)
@@ -1226,7 +1231,7 @@ function canUseTyrePalette(sources: readonly Standard[], roles: readonly Surface
  * with one in daylight, so its sky share must follow the draw, not the pooled material. */
 export const showroomSkyVisibility = perObjectFloat(1, paint => paint.look?.skyVisibility)
 
-function shadeEnvironment(material: T.MeshStandardNodeMaterial, slotMetalMask?: N): void {
+function shadeEnvironment(material: T.MeshStandardNodeMaterial, slotMetalMask?: N, slotBrushedMask?: N): void {
   const baseSetupEnv = material.setupEnvironment.bind(material)
   material.setupEnvironment = (builder: N) => {
     const envLighting = baseSetupEnv(builder)
@@ -1238,9 +1243,19 @@ function shadeEnvironment(material: T.MeshStandardNodeMaterial, slotMetalMask?: 
       const sky = vec3(0).toVar()
       b.context.irradiance = sky
       try { baseSetup(b) } finally { b.context.irradiance = ambient }
-      const envGain = slotMetalMask
-        ? float(1).add(slotMetalMask.mul(+(METALLIC_ENV_GAIN - 1).toFixed(4))).mul(showroomSkyVisibility)
-        : showroomSkyVisibility
+      const reflOn = smoothstep(float(0.5), float(1.0), vehicleReflectionModeU)
+      // When local reflection probe is active (Modes 2/3), real terrain shadows darken the lower
+      // hemisphere compared to SkyEnvironmentMap's bright floor; lift showroom specular gently (+22%)
+      // so dark automotive glass, clearcoat, and chrome show rich crisp world reflections (#2105).
+      const probeLift = float(1).add(vehicleProbeActiveU.mul(0.22))
+      // Cyber 30X raw stainless steel gets realistic high Fresnel mirror gain when reflection modes are on.
+      const brushedLift = slotBrushedMask
+        ? float(1).add(slotBrushedMask.mul(reflOn).mul(0.95))
+        : float(1)
+      const metalLift = slotMetalMask
+        ? float(1).add(slotMetalMask.mul(+(METALLIC_ENV_GAIN - 1).toFixed(4)))
+        : float(1)
+      const envGain = metalLift.mul(brushedLift).mul(probeLift).mul(showroomSkyVisibility)
       b.context.radiance.mulAssign(envGain)
       ambient.addAssign(sky.mul(envGain))
       const cc = b.context.lightingModel?.clearcoatRadiance
@@ -1316,7 +1331,8 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   // run still moved a near-mirror's highlights by the last bits the GPU's compiler chose.
   const flaky = tier === 3 && roles.some(role => role === 'paint' || role === 'accent')
   const hasMetallic = tier >= 2 && sources.some((s, i) => isMetallicPaint(s, roles[i]))
-  const posFw: N | null = (hasScale || flaky || hasMetallic) ? fwidth(positionLocal) : null
+  const hasBrushed = useMergedPalette || sources.some(s => s.userData.brushedSteel === true)
+  const posFw: N | null = (hasScale || flaky || hasMetallic || hasBrushed) ? fwidth(positionLocal) : null
   const posFwSq: N | null = posFw ? dot(posFw, posFw).toVar() : null
   let color: N = vec3(0), emission: N = vec3(0), hasEmission = false, baseRoughness: N = float(0), roughnessAdd: N | null = null, metalness: N = float(0)
   let coat: N = float(0), coatRoughness: N = float(0), height: N = float(0), flake: N = float(0), flip: N = float(0)
@@ -1327,6 +1343,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   const heights = new Map<string, N>(), scales = new Map<string, ScaleField>()
   let roughness: N
   let paletteMetalMask: N | null = null
+  let brushedMask: N | null = null
   if (useMergedPalette) {
     // Fixed 16-slot mat4 palette: every merged vehicle body/strut/shock mesh (and eligible single-surface
     // opaque parts via zero surfaceId) shares one shader and WebGPU pipeline per (tier, physical, flaky).
@@ -1368,7 +1385,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
           cte[o + 1] = metal ? METALLIC_COAT_ROUGHNESS : (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoatRoughness : LACQUER_ROUGHNESS)
           cte[o + 2] = satin ? 0 : md.flake; cte[o + 3] = metal ? 1 : 0
         }
-        sce[o] = md.cell; sce[o + 1] = md.invCell; sce[o + 2] = md.cell > 0 ? lk.relief : 0; sce[o + 3] = 0
+        sce[o] = md.cell; sce[o + 1] = md.invCell; sce[o + 2] = md.cell > 0 ? lk.relief : 0; sce[o + 3] = md.brushed ? 1 : 0
       }
       for (let i = count; i < MERGED_PALETTE_SLOTS; i++) {
         const m = i >> 2, o = (i & 3) << 2
@@ -1408,8 +1425,9 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     }
     const scU = scMats.map((mat, m) => uniform(mat).onObjectUpdate(m === 0 ? ({ object, renderId }) => { fill(object, renderId); return mat } : () => mat))
     const sc: N = paletteSum(scU, w)
-    // Slot layout: cell, 1 / cell, relief, unused (it held the scale lean until #503).
+    // Slot layout: cell, 1 / cell, relief, brushedSteel flag (#2105).
     const field = scaleField(sc.x, sc.y, sc.z, posFwSq!, null)
+    brushedMask = sc.w
     height = field.height
     lit = field.lit
     roughness = cr.w.add(field.rough)
@@ -1443,7 +1461,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
         const ei = s.emissiveIntensity
         eme[o] = s.emissive.r * ei; eme[o + 1] = s.emissive.g * ei; eme[o + 2] = s.emissive.b * ei
         eme[o + 3] = md.own ? s.metalness : lk.metalness
-        sce[o] = md.cell; sce[o + 1] = md.invCell; sce[o + 2] = md.cell > 0 ? lk.relief : 0; sce[o + 3] = 0
+        sce[o] = md.cell; sce[o + 1] = md.invCell; sce[o + 2] = md.cell > 0 ? lk.relief : 0; sce[o + 3] = md.brushed ? 1 : 0
       }
       for (let i = count; i < TYRE_PALETTE_SLOTS; i++) {
         const o = i << 2
@@ -1603,8 +1621,11 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   } else {
     roughness = roughnessAdd ? baseRoughness.add(roughnessAdd) : baseRoughness
   }
+  if (!useMergedPalette && sources.some(s => s.userData.brushedSteel === true)) {
+    brushedMask = sources.reduce<N | null>((acc, s, i) => s.userData.brushedSteel === true ? (acc ? acc.add(masks[i]) : masks[i]) : acc, null)
   }
-  shadeEnvironment(material, paletteMetalMask)
+  }
+  shadeEnvironment(material, paletteMetalMask, brushedMask ?? undefined)
   // Multi-layer metallic (paint.metallicClearcoat): from the clear coat tier up, the masked paint
   // surfaces trade the etched lacquer's single response for a broad metallic base lobe under a
   // mirror-sharp coat, and deepen toward grazing angles. Any player colour: the flop squares it,
@@ -1648,6 +1669,20 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   const baseNormal: N = eitherSideOpaque(material) ? eitherSideNormal : normalView
   const bumped: N = heights.size ? bumpNormal(height, baseNormal).toVar() : normalView
   let normal: N = bumped
+  let brushedSheen: N | null = null
+  if (brushedMask && posFwSq) {
+    // Procedural 30X cold-rolled brushed stainless steel TSL for Cyber (#2105), gated cleanly by
+    // brushedMask (0 on all non-Cyber slots) and vehicleReflectionModeU >= 1 (0 in baseline mode 0).
+    const brushed = applyBrushedSteel30X(
+      color, roughness, metalness, normal, posFwSq, brushedMask,
+      showroomLights.sunDir, showroomLights.sunColor, showroomLights.skyRimColor, showroomSkyVisibility,
+    )
+    color = brushed.color
+    roughness = brushed.roughness
+    metalness = brushed.metalness
+    normal = brushed.normalView
+    brushedSheen = brushed.anisoSheen
+  }
   if (flaky) {
     // Metal flakes: each 2.5 mm lattice cell tilts the base layer a little (up to about 4
     // degrees at the slider's default), so single cells catch the sun and the sky as the vehicle
@@ -1800,6 +1835,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   material.colorNode = color
   const baseEmissive = stator ? emission.add(stator.glow) : authoredEmission ?? emission
   let finalEmissive = metallicSparkle ? baseEmissive.add(metallicSparkle) : baseEmissive
+  if (brushedSheen) finalEmissive = finalEmissive.add(brushedSheen)
   // 2-cascade toroidal DDGI diffuse bounce & undercarriage occlusion (#1339).
   // Compile-time no-op when gfx.ddgi is off (Mobile Medium/Low/Minimal, ?ddgi=0) or on WebGL 2.
   if (usesDdgi(first, roles)) {
@@ -1810,7 +1846,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   material.emissiveNode = finalEmissive
   material.roughnessNode = clamp(roughness, .04, 1)
   material.metalnessNode = metalness
-  if (heights.size || flaky) material.normalNode = normal
+  if (heights.size || flaky || brushedMask) material.normalNode = normal
   if (material instanceof T.MeshPhysicalNodeMaterial) {
     // The lacquer levels the etch: its surface follows the relief by only `paint.coatTexture`,
     // so the sun and sky make one long, smooth reflection over the whole panel. At 0.2 (the
@@ -2386,7 +2422,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
       const cache = new Map<T.Material, T.Material>(), instancedCache = new Map<T.Material, T.Material>(), paletteCache = new Map<T.Material, T.Material>()
       // A set holds each shared material once, however many of its meshes wear it (see drop).
       const taken = new Set<T.Material>()
-      const sky = tier > 0 ? sceneOf()?.environment ?? null : null
+      const sky = tier > 0 ? effectiveVehicleEnvironment(sceneOf()) : null
       try {
       for (const e of entries) {
         const instanced = scrolls(e.mesh, e.source)
@@ -2574,15 +2610,16 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     for (const m of new Set(set?.values() ?? [])) { built.delete(m); if (!releaseShared(m)) m.dispose() }
   }
   const bindSky = (tier: 1 | 2 | 3, scene: T.Scene | null): void => {
-    // Reflect the scene's own sky map at paint strength. It appears a moment after start,
-    // and a standalone viewer may have none. A set is given the map when it is built (`use`),
-    // so this recompiles only when the map itself is a different texture.
+    // Reflect the local vehicle probe (Modes 2/3) or the scene's sky map at paint strength.
+    // A set is given the map when it is built (`use`), so this recompiles only when the map itself
+    // is a different texture.
+    const targetEnv = effectiveVehicleEnvironment(scene)
     for (const m of tiers[tier]!.values()) {
       const std = m as Standard
       // A parked model can still borrow a material used in the scene. Keep its sky binding
       // until an attached model refreshes it.
-      if (scene && std.envMap !== scene.environment) {
-        std.envMap = scene.environment
+      if (scene && std.envMap !== targetEnv) {
+        std.envMap = targetEnv
         std.needsUpdate = true
       }
       // The live sky map is captured for a subdued scene fill (0.15); paint reflects it at its own strength.
@@ -2724,7 +2761,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     use(tier)
     if (tier === 0) faceForward(remote && far)
     const scene = sceneOf()
-    const env = scene ? scene.environment : null
+    const env = effectiveVehicleEnvironment(scene)
     const gloss = paintGloss.value
     const canopyOn = paintCanopy.value
     // Skip per-frame bindLook/bindSky loops & RegExp roleOf scans when tier, envMap, gloss & canopy are unchanged.
@@ -2752,7 +2789,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
       endWarm('cancelled'); releaseKept(); warmedTier = -1; warmedLevel = -1
       for (let tier = 1; tier < tiers.length; tier++) { drop(tiers[tier]); tiers[tier] = undefined }
       refresh()
-    } else if (id === vehicleShading.def.id || id === paintGloss.def.id) refresh()
+    } else if (id === vehicleShading.def.id || id === paintGloss.def.id || id === vehicleReflections.def.id || id === vehicleProbe.def.id) refresh()
   })
   const releaseWaterHalves = (): void => {
     const halves: T.Object3D[] = []

@@ -8,6 +8,7 @@ import type { AlienSkyMesh } from './AlienSkyMesh'
 import { evenClouds, paintedCloudsHidden } from './evenClouds'
 import { foldGround } from './skyGroundFold'
 import { SkyComputePmrem, isWebGpuComputeCapable } from './skyComputePmrem'
+import { effectiveVehicleReflectionMode } from '../../vehicles/skins/vehicleReflections'
 
 /** Lower-hemisphere terrain ground bounce gain folded into SkyEnvironmentMap IBL (#549 Option B, calibrated for #659). */
 export const IBL_GROUND_BOUNCE_GAIN = 1.15
@@ -120,6 +121,7 @@ function skyFilter(
   groundBounceGain: ReturnType<typeof uniform<'float'>>,
   groundBounceReplace: ReturnType<typeof uniform<'float'>>,
   groundDip: ReturnType<typeof uniform<'float'>>,
+  horizonBand: ReturnType<typeof uniform<'float'>>,
 ) {
   const radiance = cubeTexture(source)
   const material = new THREE.NodeMaterial()
@@ -139,7 +141,7 @@ function skyFilter(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const sampleEnv = (dir: any, lod: any) => {
       const skyCol = radiance.sample(dir).level(lod).rgb
-      return foldGround(skyCol, dir.y, groundBounce, groundBounceGain, groundBounceReplace, groundDip)
+      return foldGround(skyCol, dir, groundBounce, groundBounceGain, groundBounceReplace, groundDip, horizonBand)
     }
     If(sharp.greaterThan(0), () => {
       color.assign(sampleEnv(n, float(0)))
@@ -183,12 +185,14 @@ export class SkyEnvironmentMap {
   private readonly groundBounceGain = uniform(0)
   private readonly groundBounceReplace = uniform(0)
   private readonly groundDip = uniform(0)
+  private readonly horizonBand = uniform(effectiveVehicleReflectionMode() >= 1 ? 1 : 0)
   private readonly filter: THREE.Mesh<THREE.BoxGeometry, THREE.NodeMaterial> | null = null
   private readonly computePmrem: SkyComputePmrem | null = null
   private readonly capturedSun = new THREE.Vector3()
   private readonly capturedBounce = new THREE.Vector3()
   private capturedBounceGain = 0
   private capturedBounceReplace = 0
+  private capturedHorizonBand = 0
   private capturedEven = false
   private capturedStorm = 0
   private capturedDip = 0
@@ -240,12 +244,13 @@ export class SkyEnvironmentMap {
         groundBounceGain: this.groundBounceGain,
         groundBounceReplace: this.groundBounceReplace,
         groundDip: this.groundDip,
+        horizonBand: this.horizonBand,
       })
       this.stats.mode = 'compute'
     } else {
       this.filter = new THREE.Mesh(
         new THREE.BoxGeometry(5, 5, 5),
-        skyFilter(this.source.texture, this.taps, this.sharp, this.share, this.invWeight, this.groundBounce, this.groundBounceGain, this.groundBounceReplace, this.groundDip),
+        skyFilter(this.source.texture, this.taps, this.sharp, this.share, this.invWeight, this.groundBounce, this.groundBounceGain, this.groundBounceReplace, this.groundDip, this.horizonBand),
       )
     }
     scene.userData.skyEnvironment = this.stats
@@ -342,6 +347,9 @@ export class SkyEnvironmentMap {
 
   update(dt: number, quality: number, immediate = false) {
     if (this.disposed) return
+    const wantHorizon = effectiveVehicleReflectionMode() >= 1 ? 1 : 0
+    this.horizonBand.value = wantHorizon
+    if (this.ready && wantHorizon !== this.capturedHorizonBand) this.dirty = true
     const even = paintedCloudsHidden(this.sky)
     if (this.ready && even !== this.capturedEven) {
       // The volume clouds came or went: a still sun would keep the other sky in the reflections. The clouds
@@ -407,6 +415,7 @@ export class SkyEnvironmentMap {
         this.capturedBounce.copy(this.groundBounce.value as THREE.Vector3)
         this.capturedBounceGain = this.groundBounceGain.value as number
         this.capturedBounceReplace = this.groundBounceReplace.value as number
+        this.capturedHorizonBand = this.horizonBand.value as number
         this.elapsed = 0
         this.dirty = false
         this.nextLod = 0

@@ -29,6 +29,7 @@ import type { TerrainData } from './terrain/generate'
 import { PLANT_SHADOW_LAYER } from './terrain/plantShadows'
 import { usesGlacialDaylight } from './terrain/worldTraits'
 import { IBL_GROUND_BOUNCE_GAIN, SkyEnvironmentMap } from './sky/SkyEnvironmentMap'
+import { VehicleReflectionProbe } from './sky/VehicleReflectionProbe'
 import { AlienSkyMesh } from './sky/AlienSkyMesh'
 import { lendPlanetMaps } from './sky/skyPlanetAtlas'
 import { registerNormalsOnlyPrePassSkip } from '../core/prePassSkip'
@@ -644,6 +645,7 @@ export function createEnvironment(
   scene.add(sky)
   const unskipSkyPrePass = registerNormalsOnlyPrePassSkip(scene, sky)
   const reflections = new SkyEnvironmentMap(scene, game.renderer, sky)
+  const vehicleProbe = new VehicleReflectionProbe(scene, game.renderer, sky, game.camera)
 
   // Whether the land's shadow is in the light graph (issue 357). Keep it in the graph from
   // startup whenever land shadows are enabled by default (#680, default 1 on beta and production):
@@ -1013,6 +1015,7 @@ export function createEnvironment(
     sky.discoverViewLut(game.renderer)
     weatherMap.discover(game.renderer)
     reflections.discover()
+    vehicleProbe.discover()
   }
   const prepareWorldDraw = () => {
     castForPreparation()
@@ -1074,6 +1077,7 @@ export function createEnvironment(
     const elapsed = reflectionElapsed
     reflectionElapsed = 0
     reflections.update(elapsed, P.shadowQuality.value, snapReflections)
+    vehicleProbe.update(snapReflections)
     snapReflections = false
   }
 
@@ -1182,7 +1186,7 @@ export function createEnvironment(
     if (id === weatherShared.def.id) switchSharedWeather()
     if (id === weatherSystemSpeed.def.id) switchSystemSpeed()
     if (WEATHER_PICTURE_READERS.includes(id)) ensureWeatherResolution()
-    if (/^(sky|sun|weather)\./.test(id) || id === 'world.atmosphere') reflections.invalidate()
+    if (/^(sky|sun|weather)\./.test(id) || id === 'world.atmosphere' || id === 'gfx.vehicleReflections') reflections.invalidate()
     if (id === P.shadowQuality.def.id) buildLight(value as number)
     else if (id === captureShadowFar.def.id) {
       if (csm) {
@@ -2811,6 +2815,7 @@ export function createEnvironment(
       weatherNow.dispose()
       weatherMap.dispose()
       reflections.dispose()
+      vehicleProbe.dispose()
       if (groundFar !== undefined) setFar(groundFar)
       deferTextureDispose(sky.orbitMap)
       iceLight.value.set(0, 1, 0, 0)
