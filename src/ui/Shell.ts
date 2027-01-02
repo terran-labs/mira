@@ -196,7 +196,7 @@ import { drawShotWatermark } from './shotWatermark'
 import { ReportSheet, chatOnPage } from './report/ReportSheet'
 import { REPORT_ICON } from './report/sheetHtml'
 import { Lessons, type TipInput, type TipLine } from './help/lessons'
-import { welcomeOnEntry } from './help/spatialGuide'
+import { HELP_ICON, welcomeOnEntry } from './help/spatialGuide'
 import { keyFor } from './help/bindings'
 import { keycap } from './keycap'
 import { nearestImage, wrapDelta } from '../../shared/wrap'
@@ -349,7 +349,6 @@ const build = typeof __MIRA_BUILD__ === 'string' && __MIRA_BUILD__ ? __MIRA_BUIL
  */
 export const PAUSE_ICON = 'M9.2 6.8v10.4M14.8 6.8v10.4'
 export const PLAY_ICON = 'M9 6.4v11.2l8.6-5.6Z'
-const HELP_ICON = 'M8 8.5C8.25 4 16 3.9 16 8.3C16 11.6 12 11 12 14.3M12 18.2v.2'
 /**
  * Exit world: a slingshot off the planet (the owner chose it, 25 November 2026). The tail
  * leaves the planet's left side, swings round it in one curve that turns one way only, and
@@ -3005,9 +3004,8 @@ export class Shell implements System {
     this.sayApart()
     this.element.querySelector<HTMLElement>('.hud-navigation')!.hidden = false
     this.touchPanels = false; this.syncPanels()
-    if (this.welcomePending) {
+    if (this.welcomePending && welcomeOnEntry(() => this.openSearch(this.element, 'welcome'))) {
       this.welcomePending = false
-      welcomeOnEntry(() => this.openSearch(this.element, 'welcome'))
     }
   }
   get lobbyGlassContextLost() { return this.galaxy?.glassContextLost === true }

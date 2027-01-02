@@ -152,7 +152,7 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
 .guide-cards {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 24px;
+  gap: 14px 24px;
   align-self: center;
   width: min(100%, 920px);
   text-shadow: none;
@@ -185,16 +185,60 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
 .guide-cards section > div + div { border-top: 1px solid #ffffff18; }
 .guide-cards strong { color: #fff; font-weight: 500; text-align: right; }
 .guide-cards kbd.keycap { font-size: 13px; }
+.guide-cards section.guide-reopen {
+  grid-column: 1 / -1;
+  padding: 10px 26px;
+}
+.guide-reopen-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.guide-help-button {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border: 1px solid var(--s3-line, rgb(232 232 232 / .42));
+  border-radius: 8px;
+  background: rgb(255 255 255 / .07);
+  box-shadow: 0 0 8px rgb(255 255 255 / .08), inset 0 0 6px rgb(255 255 255 / .05);
+  color: #fff;
+}
+.guide-help-icon {
+  width: 17px;
+  height: 17px;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.guide-help-icon path {
+  filter: drop-shadow(0 0 1px rgb(0 0 0 / .8)) drop-shadow(0 0 2.5px rgb(255 255 255 / .9));
+}
 
 @media (max-width: 860px), (max-height: 580px) {
   .guide-cards { gap: 12px; }
   .guide-cards section { padding: 14px 16px 9px; }
+  .guide-cards section.guide-reopen { padding: 8px 16px; }
   .guide-cards section > div { font-size: 13px; min-height: 35px; }
   #lobby-spotlight .spotlight-guide h3 { font-size: 16px; }
   #lobby-spotlight .guide-cards h3 { margin-bottom: 5px; }
 }
 @media (max-width: 700px) {
   .guide-keyboard + .guide-cards { grid-template-columns: 1fr; max-width: 440px; }
+  .guide-cards section.guide-reopen > div {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 6px;
+    min-height: 0;
+  }
+  .guide-cards section.guide-reopen strong { text-align: left; }
   .guide-actions > span { flex-direction: column; gap: 6px; font-size: 14px; }
   .guide-half strong { font-size: 16px; }
   .guide-half { font-size: 14px; }
@@ -206,6 +250,7 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
 /* Keep the two sides together on phones. Stack each gesture under its action. */
 @media (min-width: 360px) and (max-width: 639px) {
   .guide-touch + .guide-cards section { padding: 14px 10px 8px; }
+  .guide-touch + .guide-cards section.guide-reopen { padding: 10px 12px; }
   #lobby-spotlight .guide-touch + .guide-cards h3 { gap: 5px; font-size: clamp(12px, 3.4vw, 16px); }
   .guide-touch + .guide-cards h3 svg { width: 16px; height: 16px; }
   .guide-touch + .guide-cards section > div {
@@ -216,7 +261,13 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
     min-height: 56px;
     font-size: clamp(12px, 3.2vw, 14px);
   }
+  .guide-touch + .guide-cards section.guide-reopen > div {
+    min-height: 0;
+    gap: 6px;
+  }
   .guide-touch + .guide-cards strong { text-align: left; }
+  .guide-help-button { width: 23px; height: 23px; border-radius: 7px; }
+  .guide-help-icon { width: 15px; height: 15px; }
 }
 @media (max-width: 359px) {
   .guide-cards { grid-template-columns: 1fr; }
@@ -236,6 +287,8 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
 @media (max-height: 500px) and (orientation: landscape) {
   .guide-keyboard + .guide-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 780px; }
   .guide-cards section { padding: 8px 12px; }
+  .guide-cards section.guide-reopen { padding: 6px 12px; }
+  .guide-cards section.guide-reopen > div { flex-direction: row; align-items: center; }
   .guide-cards section > div { min-height: 26px; font-size: 12px; }
   .guide-half { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; }
   .guide-half strong, .guide-half, .guide-actions > span { font-size: 13px; }
