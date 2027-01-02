@@ -1,4 +1,5 @@
 import { If, atan, cameraViewMatrix, dot, float, floor, fract, max, mix, positionView, renderGroup, sin, smoothstep, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import type { Node } from 'three/webgpu'
 import { midPassCopyNode } from '../../core/midPassCopy'
 import { softParticlesActiveNode, type ParticleLightingNodes } from '../../fx/softDepth'
 import { snowWakeDensity } from '../../../shared/params'
@@ -30,8 +31,8 @@ export function snowShape(v: N, slowed: N, t: N, seed: N, spray: N): N {
 
 // A scalar noise potential and its analytic 2D curl. The four corner hashes
 // serve both the large eddies and their perpendicular flow, without extra taps.
-function eddy(q: N): N {
-  const i: N = floor(q).toVar(), f: N = fract(q).toVar()
+function eddy(q: Node<'vec2'>): Node<'vec3'> {
+  const i = floor(q).toVar(), f = fract(q).toVar()
   const u = f.mul(f).mul(float(3).sub(f.mul(2))).toVar()
   const du = f.mul(f.oneMinus()).mul(6).toVar()
   const x = i.xxxx.add(vec4(0, 1, 0, 1)), y = i.yyyy.add(vec4(0, 0, 1, 1))
