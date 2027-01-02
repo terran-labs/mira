@@ -6,6 +6,7 @@ import { WorldFinder, type FinderSource } from '../../src/ui/finder/WorldFinder'
 import { CATEGORY_ART } from '../../src/ui/finder/worldFinderArt'
 import { LobbySpotlight } from '../../src/ui/galaxy/LobbySpotlight'
 import { command } from '../../src/ui/searchVocabulary'
+import { bannedWords } from '../../tools/lib/public-words.mjs'
 
 class FakeClassList {
   private readonly set = new Set<string>()
@@ -460,6 +461,10 @@ describe('In this world stylized card, SVG silhouettes, touch scroll, and Search
     expect(searchFinds(places, 'gathering', { x: 1010, z: 0 }, 2048).map(f => f.name))
       .toEqual(['Town Plaza', 'Spaceport', 'Chime Choir', 'Yeti Campfire'])
     expect(places.find(f => f.name === 'Yeti Campfire')).toMatchObject({ group: 'gathering', y: -25 })
+    for (const place of places) {
+      expect(bannedWords(`${place.name} ${place.kind}`), place.name).toEqual([])
+      expect(place.kind.toLowerCase(), place.name).not.toContain('colony')
+    }
   })
 
   it('renders In this world below Help & Controls inside Search Mira in play and omits Frame rate cap from Quick settings', () => {
