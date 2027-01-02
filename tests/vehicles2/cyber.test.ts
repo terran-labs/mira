@@ -546,7 +546,16 @@ describe('Cyber cold-gas thrusters (Space, 9-DOF)', () => {
     const skin = new CyberSkin(CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.standard)
     const idle = { pitch: 0, roll: 0, yaw: 0, belly: 0, boost: 0, retro: 0 }
     const push = skin.coveredExtraMeshes[0].userData.thrusterPush as THREE.Vector4
-    const firing = (name: string) => skin.object.children.filter(o => o.name === name && o.visible)
+    const gas = skin.coveredExtraMeshes[2].geometry as THREE.InstancedBufferGeometry
+    const points = gas.getAttribute('gasBall')
+    const corners = () => {
+      const result = new Set<string>()
+      for (let i = 0; i < gas.instanceCount; i++) {
+        const x = points.getX(i), z = points.getZ(i)
+        result.add(Math.sign(x) + ',' + Math.sign(z))
+      }
+      return result
+    }
     for (const sign of [-1, 1]) {
       skin.setThrusters({ ...idle, pitch: sign }, 0.1)
       expect(Math.sign(push.x - push.z)).toBe(sign)
@@ -554,16 +563,15 @@ describe('Cyber cold-gas thrusters (Space, 9-DOF)', () => {
       skin.setThrusters({ ...idle, roll: sign }, 0.1)
       expect(Math.sign(push.y - push.x)).toBe(sign)
       expect(Math.sign(push.w - push.z)).toBe(sign)
+      skin.setThrusters(null, 0)
       skin.setThrusters({ ...idle, yaw: sign }, 0.1)
-      const pair = firing('cyber-yaw')
-      expect(pair).toHaveLength(2)
-      for (const jet of pair) expect(Math.sign(-jet.position.x * jet.position.z)).toBe(sign)
+      expect(corners()).toEqual(new Set([`1,${-sign}`, `-1,${sign}`]))
     }
-    skin.setThrusters({ ...idle, retro: 1 }, 0.1)
-    expect(firing('cyber-yaw')).toHaveLength(0)
-    expect(firing('cyber-retro')).toHaveLength(2)
     skin.setThrusters(null, 0)
-    expect(firing('cyber-retro')).toHaveLength(0)
+    skin.setThrusters({ ...idle, retro: 1 }, 0.1)
+    expect(corners()).toEqual(new Set(['1,-1', '-1,-1']))
+    skin.setThrusters(null, 0)
+    expect(gas.instanceCount).toBe(0)
     skin.dispose()
   })
 
@@ -571,21 +579,27 @@ describe('Cyber cold-gas thrusters (Space, 9-DOF)', () => {
     const std = truck(CYBER_CONFIG.standard)
     expect(COLD_GAS.shown?.(std.v)).toBe(true)
     const skin = new CyberSkin(CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.standard)
-    expect(skin.coveredExtraMeshes.length).toBe(2)
-    const [near, far] = skin.coveredExtraMeshes
+    const [near, far, gas] = skin.coveredExtraMeshes
     expect(far.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
     expect(near.renderOrder).toBeGreaterThan(WATER_RENDER_ORDER)
     let warmedStrength = 0
     expect(near.visible).toBe(false)
     skin.drawCoveredParts(() => {
       expect(near.visible).toBe(true)
+      expect(gas.visible).toBe(true)
       warmedStrength = (near.userData.plume as THREE.Vector4).w
     })
     expect(near.visible).toBe(false)
-    skin.setThrusters({ boost: 1, pitch: 0, roll: 0, yaw: 0, belly: 0, retro: 0 }, 1 / 60)
-    expect(near.visible).toBe(true)
-    skin.setThrusters(null, 1 / 60)
+    expect(gas.visible).toBe(false)
+    skin.setThrusters({ boost: 1, pitch: 0, roll: 0, yaw: 0, belly: 0, retro: 0 }, .1)
     expect(near.visible).toBe(false)
+    expect(gas.visible).toBe(true)
+    skin.setThrusters(null, 1 / 60)
+    expect((near.userData.plume as THREE.Vector4).y).toBeGreaterThan(0)
+    expect(gas.visible).toBe(true)
+    for (let i = 0; i < 60; i++) skin.setThrusters(null, 1 / 60)
+    expect(gas.visible).toBe(false)
+    expect((near.userData.plume as THREE.Vector4).y).toBe(0)
     expect(warmedStrength).toBeGreaterThan(0)
     expect((near.userData.plume as THREE.Vector4).w).toBe(0)
     skin.dispose()
