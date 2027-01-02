@@ -9,7 +9,7 @@
  *  - Solid Rapier `GROUP_TERRAIN` plinth colliders & toroidal wrap `fixedUpdate`
  */
 import { beforeAll, describe, expect, it } from 'vitest'
-import * as THREE from 'three/webgpu'
+import type * as THREE from 'three/webgpu'
 import { createWorld, GROUP_TERRAIN, initPhysics, RAPIER } from '../../src/core/physics'
 import { lodKinds } from '../../src/world/lod/lodTransitions'
 import { trackedAcrossWater, unsortedTransparent, waterSortOf } from '../../src/world/water/acrossSurface'

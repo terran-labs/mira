@@ -190,8 +190,8 @@ function arcologyLodMask() {
 }
 
 /** Smooth alpha cross-fade factor (0..1) from `userData.lodFade` for transparent glass batches. */
-function arcologyGlassFade() {
-  const fade = uniform(1).onObjectUpdate(({ object }) => {
+function arcologyGlassFade(): N {
+  const fade: N = uniform(1).onObjectUpdate(({ object }) => {
     const v = object?.userData?.lodFade
     return typeof v === 'number' && Number.isFinite(v) ? v : 1
   })
