@@ -13,11 +13,17 @@ export interface LaunchCorridor extends Launch {
   gap: number
   speed: number
   run: number
+  /** Ground to grade for the minimum crossing, measured from the lip. */
+  apron: number
+  /** Full width through the last unboosted landing and its rollout. */
+  fullEnd: number
+  /** A narrower strip for a thruster-assisted crossing. */
   end: number
 }
 
 /** tan(5°). Steering room grows towards the standing start only. */
-export function launchHalfWidth(c: Launch, along: number) {
+export function launchHalfWidth(c: LaunchCorridor, along: number) {
+  if (along > c.fullEnd) return 6
   return c.width * .5 + 6 + Math.max(0, -along) * .087489
 }
 
@@ -65,13 +71,24 @@ export function launchCorridor(lip: Launch, gap: number, grade: number, gravity:
   if (!run) return
   // At a given speed the lowest reachable landing height sets an
   // upper bound on range, even if suspension travel changes the angle.
-  const level = squared / gravity
-  let range = Math.max(span, level)
-  for (let d = gap; d <= range; d += 2) {
-    const drop = Math.max(0, top - heightAt(d))
-    range = Math.max(range, Math.sqrt(level * (level + 2 * drop)))
-    if (range > 400) return
+  function flight(speedSquared: number, step: number) {
+    const level = speedSquared / gravity
+    let range = Math.max(span, level)
+    for (let d = gap; d <= range && range <= 400; d += step) {
+      const drop = Math.max(0, top - heightAt(d))
+      range = Math.max(range, Math.sqrt(level * (level + 2 * drop)))
+    }
+    return range
   }
+  const apron = flight(squared, 2) + 25
+  if (apron > 425) return
+  // Upper envelopes of v² = 2as from standing starts on 24 Fire worlds.
+  // Leviathan with launch control reached 36.43 m/s, boosted Cyber 51.75.
+  // Only reserve scenery beyond the apron. Never grade a second river.
+  const stock = Math.max(squared, Math.min(37 * 37, 26.5 * run))
+  const thrust = Math.max(stock, Math.min(52 * 52, 52 * run))
+  const fullEnd = Math.max(apron + 5, flight(stock, 8) + 30)
+  const end = Math.max(fullEnd, flight(thrust, 8) + 30)
   const { x, z, dirX, dirZ, width } = lip
-  return { x, z, dirX, dirZ, width, gap, run, speed: Math.sqrt(squared), end: range + 25 }
+  return { x, z, dirX, dirZ, width, gap, run, speed: Math.sqrt(squared), apron, fullEnd, end }
 }

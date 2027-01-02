@@ -1,4 +1,4 @@
-import { wrapCoord } from '../../../../shared/wrap'
+import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { adoptChimePlan, chimePlan, clearOfPlates, singerClearings } from '../../chime/sites'
 import { clipRiverAboveLevel, waterRiverLines } from '../../water/falls'
@@ -8,11 +8,11 @@ import { SEA_LEVEL, type TerrainData } from '../generate'
 import { lavaSurfaceAt } from '../lava'
 import { bankAt, bankMarginNow, clearOfBanks, type BankSources } from '../lavaBanks'
 import { keepPlants, laidOnceSteps, madeGround, roundStands, standing } from '../madeGround'
-import { rng, subSeed } from '../noise'
+import { length2D, rng, subSeed } from '../noise'
 import { ROAD_FLAT_HALF } from '../roadConstants'
-import { inLaunch } from '../launchCorridor'
+import { inLaunch, launchHalfWidth, touchesLaunch } from '../launchCorridor'
 import { glassWave } from '../obsidianBlades/direction'
-import { reserveLaunch, SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
+import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { HeightSampler } from '../sampler'
 import { permitsRoot } from '../surface'
 import { materializationPointOf } from '../spawn'
@@ -263,7 +263,7 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   // Keep the original short setback on each side of the lip for this first pass.
   for (const s of bed?.ledges ?? data.fireShelves ?? []) {
     const dx = s.dirX, dz = s.dirZ, step = s.length / 2
-    const r = Math.hypot(s.width / 2 + 6, step / 2)
+    const r = length2D(s.width / 2 + 6, step / 2)
     for (let i = 0; i < 3; i++) {
       const d = (i + 0.5) * step
       reserve({ x: s.x - d * dx, z: s.z - d * dz }, r)
@@ -540,8 +540,12 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   sampler = live
   const launches = data.fireShelves ?? []
   const displaced: FireSite[] = []
+  // The tree fern and cycad have rigid timber cores. Rosettes bend
+  // without a trunk and can stay on the landing.
+  const blocks = (p: FireSite, x: number, z: number) =>
+    p.kind !== 'rosette' && inLaunch(data, x, z, fireFootprint(p).reach)
   const outside = bed || launches.length ? wild.filter(p => {
-    if (!inLaunch(data, p.x, p.z, fireFootprint(p).reach)) {
+    if (!blocks(p, p.x, p.z)) {
       // Grading a neighbouring sample can change slope or soil at an unchanged height.
       const y = rooted(p.x, p.z, tallPlant(p.kind), wide(p))
       if (y !== null) {
@@ -553,7 +557,6 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     return false
   }) : wild
   if (options.unfiltered) return outside
-  for (const s of launches) if (s.corridor) reserveLaunch(occupied, s.corridor)
 
   const space = new PlantSpace(size)
   reserveMushrooms(space, options.grottos ?? [], data.seed)
@@ -561,7 +564,7 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   const slide: Slide<FireSite> = {
     accepted: stems.accepted,
     moved(site, x, z) {
-      if (stems.overlaps(site, x, z) || inLaunch(data, x, z, fireFootprint(site).reach)) return null
+      if (stems.overlaps(site, x, z) || blocks(site, x, z)) return null
       const y = rooted(x, z, tallPlant(site.kind), fireRadius(site.kind, site.scale))
       if (y === null || nearCavern(actual, x, z, 8 + fireRadius(site.kind, site.scale))) return null
       const next = { ...site, x, y, z }
@@ -570,21 +573,36 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     },
   }
   const seated = yield* seatSteps(outside, landKinds.fire, p => p.kind, firePlantStack, space, slide)
-  // Keep species, height and heading. Search neighbouring soil first,
-  // after giving every undisturbed stem its original space.
+  // Try the two verges first, then spiral out to nearby soil. Keep each
+  // tree's size and heading and give undisturbed plants first choice.
   for (const site of displaced) {
     yield
-    for (let i = 1; i <= 80; i++) {
-      const angle = site.yaw + i * 2.39996323, reach = 12 * Math.sqrt(i)
-      const next = slide.moved(site, wrapCoord(site.x + glassWave(angle + Math.PI / 2) * reach, size),
-        wrapCoord(site.z + glassWave(angle) * reach, size))
-      if (!next) continue
+    const radius = fireFootprint(site).reach
+    const c = launches.find(s => s.corridor && touchesLaunch(s.corridor, site.x, site.z, radius, size))?.corridor
+    const settle = (x: number, z: number) => {
+      const next = slide.moved(site, wrapCoord(x, size), wrapCoord(z, size))
+      if (!next) return false
       const stack = firePlantStack(next)
-      if (!space.mayStand(stack)) continue
+      if (!space.mayStand(stack)) return false
       space.stand(stack)
       stems.accepted(next)
       seated.push(next)
-      break
+      return true
+    }
+    let placed = false
+    if (c) {
+      const u = wrapDelta(c.x, site.x, size), v = wrapDelta(c.z, site.z, size)
+      const along = u * c.dirX + v * c.dirZ, side = u * c.dirZ - v * c.dirX < 0 ? -1 : 1
+      for (let i = 0; i < 24 && !placed; i++) {
+        const d = along + (i % 4 < 2 ? 1 : -1) * Math.floor((i + 2) / 4) * 4
+        const w = side * (i % 2 ? -1 : 1) * (launchHalfWidth(c, d - radius) + radius + 1 + i % 3 * 3)
+        placed = settle(c.x + d * c.dirX + w * c.dirZ, c.z + d * c.dirZ - w * c.dirX)
+      }
+    }
+    for (let i = 1; i <= 160 && !placed; i++) {
+      if (i % 40 === 0) yield
+      const angle = site.yaw + i * 2.39996323, reach = 16 * Math.sqrt(i)
+      placed = settle(site.x + glassWave(angle + Math.PI / 2) * reach, site.z + glassWave(angle) * reach)
     }
   }
   return seated

@@ -32,6 +32,10 @@ it('gives a longer gap and a stronger gravity more run, including across the til
   expect(inLaunch(w, lip.x - long.run + w.size + .1, 17.5)).toBe(true)
   expect(inLaunch(w, lip.x, 17.5)).toBe(false)
   expect(inLaunch(w, lip.x + long.end + 2, 0, 2.1)).toBe(true)
+  expect(inLaunch(w, lip.x + long.fullEnd - 1, 12)).toBe(true)
+  expect(inLaunch(w, lip.x + long.fullEnd + 1, 12)).toBe(false)
+  expect(inLaunch(w, lip.x + long.fullEnd + 1, 12, 2)).toBe(true)
+  expect(inLaunch(w, lip.x + long.end - 1, 5)).toBe(true)
 })
 
 // A standing start with both the terrain and every shelf collider in place.
@@ -100,8 +104,8 @@ it.each([255104, 982014, 151831, 397952, 3, 7])('leaves the jump clear and drive
   const ground = new HeightSampler(d), base = fireBaseGround(ground)
   const obstacles = [
     ...(d.bladeClusters ?? []), ...sillSites(d.lava.rivers), ...chimeObstacles(d, 'route'),
-    ...fireSites(ground, base.liquid, base.banks).map(fireFootprint).map(p => ({ ...p, radius: p.reach })),
-    ...obsidianSites(ground, [], base),
+    ...fireSites(ground, base.liquid, base.banks).map(fireFootprint).filter(p => p.trunkRadius > 0).map(p => ({ ...p, radius: p.reach })),
+    ...obsidianSites(ground, [], base).filter(p => p.trunkRadius > 0),
     ...plantBankStones(base.banks, { world: d, size: d.size, heightAt: ground.heightAt.bind(ground),
       roadDistanceAt: () => Infinity }, seed).map(p => ({ ...p, radius: Math.max(p.sx, p.sz) })),
   ]
