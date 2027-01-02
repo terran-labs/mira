@@ -75,7 +75,7 @@ const THEMES = {
   },
   archipelago: {
     // Glass Cavern's three-note question, answered in a lilting rhythm instead of a close echo.
-    title: 'Tidal Lanterns', restBpm: 65, cruiseBpm: 94, rest: 'notes',
+    title: 'Tidal Lanterns', restBpm: 65, cruiseBpm: 94,
     harmony: [[0, 5, 3, 4], [0, 3, 1, 4]],
     phrases: [
       [[0, 0, 5], [5, 4, 4], [10, 1, 6], [19, 5, 5], [26, 3, 5]],

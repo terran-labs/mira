@@ -48,8 +48,9 @@ loudness and spectrum summary.
 
 A world at rest may let its plucked notes lead (`rest: 'notes'` in `WorldThemes.ts`, #1973): the held
 layers drop back until the vehicle is under way or a release wants them. The owner chose it on 1 January
-2027 for Fire and Alpine, and for any world that passes the same blind listening test. Desert,
-Archipelago, Ice, Moon and Ares did. Badlands and Swamp keep their held chord: there the choice was slight.
+2027 for Fire and Alpine, and for any world that passes the same blind listening test. Desert, Ice, Moon
+and Ares did. Badlands and Swamp keep their held chord because the choice there was slight, and Archipelago
+because it sounds empty without the chord on a phone speaker.
 
 ## The arc
 
