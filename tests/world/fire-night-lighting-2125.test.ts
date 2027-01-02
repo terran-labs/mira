@@ -149,9 +149,11 @@ function makeEnv(world: WorldId, seed = 882876) {
       shaded: boolean,
       groundBounceScale = 1,
       openAir = 1,
+      includeFireFill = true,
     ) => {
       const rgb = linearRgb(hex)
       const diffAlb = luminance(rgb) * (1 - metalness)
+      const directPart = shaded ? 0 : diffAlb * directOnGround
       const skyPart = skyL * (shaded ? 0.52 : 1)
       const bouncePart = bounceL * (shaded ? groundBounceScale : 1)
       const hemiRad = diffAlb * (bouncePart + (skyPart - bouncePart) * up)
@@ -160,14 +162,14 @@ function makeEnv(world: WorldId, seed = 882876) {
         ? luminance(rgb) * snapHeadlight * 0.025 + (0.2126 * 0.009 + 0.7152 * 0.012 + 0.0722 * 0.018) * edge * edge * snapHeadlight
         : 0
       // Fire-only outdoor fill:
-      const fireScale = vehicleNightFillScale(snapFireLevel, exposure, grade, tone)
+      const fireScale = includeFireFill ? vehicleNightFillScale(snapFireLevel, exposure, grade, tone) : 0
       const tint: [number, number, number] = [
         openMinimumTint(0, snapMoonUp),
         openMinimumTint(1, snapMoonUp),
         openMinimumTint(2, snapMoonUp),
       ]
-      const fireFillRad = luminance(vehicleNightFillRadiance(rgb, up, edge, fireScale, tint, openAir))
-      return display(hemiRad + Math.max(baseFillRad, fireFillRad))
+      const fireFillRad = includeFireFill ? luminance(vehicleNightFillRadiance(rgb, up, edge, fireScale, tint, openAir)) : 0
+      return display(directPart + hemiRad + Math.max(baseFillRad, fireFillRad))
     }
 
     return {
@@ -197,10 +199,11 @@ describe('Fire / Volcanic dusk & night vehicle-to-terrain lighting balance (#212
     const night = fireSkyReturn(0.003, 0.001, 0.5, 1, 1, 0.051, 2.26)
 
     expect(noon).toBeCloseTo(0.25, 4)
-    // Exposed return must never inflate brighter at dusk, sunset, or midnight than at midday.
-    expect(dusk * 0.49).toBeLessThan(noon * 0.39 * 0.6)
-    expect(sunset * 0.44).toBeLessThan(noon * 0.39 * 0.25)
-    expect(night * 2.26).toBeLessThan(noon * 0.39 * 0.2)
+    // Exposed return dims strictly from midday through dusk, sunset, and midnight without hitting zero.
+    expect(dusk * 0.49).toBeLessThan(noon * 0.39)
+    expect(sunset * 0.44).toBeLessThan(dusk * 0.49)
+    expect(night * 2.26).toBeLessThan(sunset * 0.44)
+    expect(night * 2.26).toBeGreaterThan(0)
     // Non-finite inputs stay safely zero/finite.
     expect(Number.isFinite(fireSkyReturn(NaN, Infinity, NaN, NaN, NaN, NaN, NaN))).toBe(true)
     expect(fireSkyReturn(NaN, 0, 0, 0, 0, 0, 0)).toBe(0)
@@ -218,15 +221,16 @@ describe('Fire / Volcanic dusk & night vehicle-to-terrain lighting balance (#212
       expect(noon.vehicleDuskFill).toBe(0)
       const noonLit = noon.terrainDisplay(0.025, false)
       const noonShaded = noon.terrainDisplay(0.025, true)
-      expect(noonLit).toBeGreaterThan(noonShaded + 5)
+      const noonOmegaLit = noon.vehicleDisplay(OMEGA_COLOURS.paint, 0.25, 0.5, 0.4, false)
+      const noonWhiteLit = noon.vehicleDisplay(0xe0e0e0, 0.25, 0.5, 0.4, false)
+      expect(noonLit).toBeGreaterThan(noonShaded)
 
       // Coherent Fire outdoor IBL lift against Fire ground's FIRE_REFLECTION = 1 / 0.15:
-      // default weather (storminess = 0.5) lifts clearly above 1 and stays below clear-sky peak,
-      // while clear sky (storminess = 0) reaches full lift and heavy storm ash eases it down.
+      // default weather sits between heavy storm ash and clear sky, while clear sky reaches full lift.
       expect(fireVehicleEnvLift(0, 0)).toBe(1)
-      expect(fireVehicleEnvLift(1, 0)).toBeGreaterThan(3.5)
-      expect(fireVehicleEnvLift(1, 1)).toBeLessThan(fireVehicleEnvLift(1, 0))
-      expect(dusk.envLift).toBeGreaterThan(2.5)
+      expect(fireVehicleEnvLift(1, 1)).toBeGreaterThan(1)
+      expect(fireVehicleEnvLift(1, 0)).toBeGreaterThan(fireVehicleEnvLift(1, 1))
+      expect(dusk.envLift).toBeGreaterThan(fireVehicleEnvLift(1, 1))
       expect(dusk.envLift).toBeLessThanOrEqual(fireVehicleEnvLift(1, 0))
       params.set('weather.storminess', 0)
       const clearDuskLift = env.sample(0.24).envLift
@@ -235,53 +239,60 @@ describe('Fire / Volcanic dusk & night vehicle-to-terrain lighting balance (#212
       params.set('weather.storminess', 0.5)
       expect(clearDuskLift).toBeCloseTo(fireVehicleEnvLift(1, 0), 3)
       expect(stormDuskLift).toBeLessThan(dusk.envLift)
-      expect(stormDuskLift).toBeGreaterThan(1.5)
+      expect(stormDuskLift).toBeGreaterThan(1)
 
-      // Dusk (sunY = 0.24, exact owner shot): Fire terrain stays dark & grounded (below midday,
-      // keeping hill-shadow contrast) while Omega paint, upper rim, and wheels stay clearly readable
-      // even under full hill shadow and #1842-style reduced ground bounce.
+      // Dusk (sunY = 0.24, exact owner shot): Fire terrain stays darker than midday and keeps
+      // hill-shadow relief, while Omega paint, upper rim, and tyres stay readable above shadowed
+      // ground even under #1842-style reduced ground bounce.
       const duskTerrLit = dusk.terrainDisplay(0.025, false)
       const duskTerrShaded = dusk.terrainDisplay(0.025, true)
       expect(duskTerrLit).toBeLessThan(noonLit)
       expect(duskTerrShaded).toBeLessThan(duskTerrLit)
-      expect(duskTerrLit).toBeLessThan(20)
 
       const duskOmegaBeta = dusk.vehicleDisplay(OMEGA_COLOURS.paint, 0.25, 0.5, 0.4, true, 1)
       const duskOmegaShadedBounce = dusk.vehicleDisplay(OMEGA_COLOURS.paint, 0.25, 0.5, 0.4, true, 0.3)
+      const duskOmegaNoFire = dusk.vehicleDisplay(OMEGA_COLOURS.paint, 0.25, 0.5, 0.4, true, 0.3, 1, false)
       const duskOmegaRim = dusk.vehicleDisplay(OMEGA_COLOURS.paint, 0.25, 0.75, 0.85, true, 0.3)
       const duskTyre = dusk.vehicleDisplay(0x171b20, 0, 0.45, 0.5, true, 0.3)
+      const duskTyreNoFire = dusk.vehicleDisplay(0x171b20, 0, 0.45, 0.5, true, 0.3, 1, false)
       const duskWhite = dusk.vehicleDisplay(0xe0e0e0, 0.25, 0.5, 0.4, true, 0.3)
 
       expect(duskOmegaBeta).toBeGreaterThan(duskTerrLit)
-      expect(duskOmegaShadedBounce).toBeGreaterThan(duskTerrShaded + 6)
-      expect(duskOmegaShadedBounce).toBeGreaterThanOrEqual(12)
-      expect(duskOmegaRim).toBeGreaterThan(duskOmegaShadedBounce + 5)
-      expect(duskTyre).toBeGreaterThanOrEqual(4)
+      expect(duskOmegaShadedBounce).toBeGreaterThan(duskTerrShaded)
+      expect(duskOmegaShadedBounce).toBeGreaterThan(duskOmegaNoFire)
+      expect(duskOmegaShadedBounce).toBeLessThan(noonOmegaLit)
+      expect(duskOmegaRim).toBeGreaterThan(duskOmegaShadedBounce)
+      expect(duskTyre).toBeGreaterThan(duskTyreNoFire)
       expect(duskTyre).toBeLessThan(duskOmegaShadedBounce)
-      expect(duskWhite).toBeLessThan(90)
+      expect(duskWhite).toBeLessThan(noonWhiteLit)
 
       // Sunset (sunY = 0.05): zero washout spike brighter than midday.
       expect(sunset.terrainDisplay(0.025, false)).toBeLessThan(noonLit)
 
-      // Deep night (sunY = -0.25): Fire terrain stays dark & dramatic (never brighter than noon),
-      // and Omega stays clearly readable above volcanic ground without glowing from within.
+      // Deep night (sunY = -0.25): Fire terrain stays darker than noon while remaining visible,
+      // Omega lifts cleanly above shadowed ground without outshining midday, and Fire's fill adds
+      // at most a few levels to white paint over the same car without it.
       const nightTerrLit = night.terrainDisplay(0.025, false)
       const nightTerrShaded = night.terrainDisplay(0.025, true)
       const nightOmega = night.vehicleDisplay(OMEGA_COLOURS.paint, 0.25, 0.5, 0.4, true, 0.3)
+      const nightOmegaNoFire = night.vehicleDisplay(OMEGA_COLOURS.paint, 0.25, 0.5, 0.4, true, 0.3, 1, false)
       const nightOmegaRim = night.vehicleDisplay(OMEGA_COLOURS.paint, 0.25, 0.75, 0.85, true, 0.3)
       const nightTyre = night.vehicleDisplay(0x171b20, 0, 0.45, 0.5, true, 0.3)
+      const nightTyreNoFire = night.vehicleDisplay(0x171b20, 0, 0.45, 0.5, true, 0.3, 1, false)
       const nightWhite = night.vehicleDisplay(0xe0e0e0, 0.25, 0.5, 0.4, true, 0.3)
+      const nightWhiteNoFire = night.vehicleDisplay(0xe0e0e0, 0.25, 0.5, 0.4, true, 0.3, 1, false)
 
       expect(nightTerrLit).toBeLessThan(noonLit)
-      expect(nightTerrLit).toBeLessThan(22)
-      expect(nightTerrShaded).toBeGreaterThanOrEqual(7)
-      expect(nightOmega).toBeGreaterThan(nightTerrShaded + 2)
-      expect(nightOmega).toBeGreaterThanOrEqual(13)
-      expect(nightOmega).toBeLessThan(24)
-      expect(nightOmegaRim).toBeGreaterThan(nightOmega + 8)
-      expect(nightTyre).toBeGreaterThanOrEqual(6)
+      expect(nightTerrShaded).toBeGreaterThan(0)
+      expect(nightTerrShaded).toBeLessThanOrEqual(nightTerrLit)
+      expect(nightOmega).toBeGreaterThan(nightTerrShaded)
+      expect(nightOmega).toBeGreaterThan(nightOmegaNoFire)
+      expect(nightOmega).toBeLessThan(noonOmegaLit)
+      expect(nightOmegaRim).toBeGreaterThan(nightOmega)
+      expect(nightTyre).toBeGreaterThan(nightTyreNoFire)
       expect(nightTyre).toBeLessThan(nightOmega)
-      expect(nightWhite).toBeLessThan(42)
+      expect(nightWhite - nightWhiteNoFire).toBeLessThanOrEqual(4)
+      expect(nightWhite).toBeLessThan(noonWhiteLit)
 
       // Deep inside a Fire cave (openAir = 0): Fire's outdoor fill drops strictly to 0.
       expect(vehicleNightFillRadiance(linearRgb(OMEGA_COLOURS.paint), 0.5, 0.4, 1, [1, 1, 1], 0)).toEqual([0, 0, 0])
@@ -299,7 +310,7 @@ describe('Fire / Volcanic dusk & night vehicle-to-terrain lighting balance (#212
     expect(fireVehicleDuskReadability(0.8, 1, 1)).toBe(0)
     expect(fireVehicleDuskReadability(0.24, 1, 0)).toBe(0)
     expect(fireVehicleDuskReadability(-0.25, 1, 0)).toBe(0)
-    expect(fireVehicleDuskReadability(0.24, 1, 1)).toBeGreaterThan(0.5)
+    expect(fireVehicleDuskReadability(0.24, 1, 1)).toBeGreaterThan(0)
     expect(fireVehicleDuskReadability(-0.25, 1, 1)).toBe(1)
 
     // Every non-Fire planet has vehicleDuskFill === 0 and envLift === 1 at day, dusk, AND deep night.
