@@ -26,6 +26,8 @@
  */
 import * as THREE from 'three/webgpu'
 import { parkourFor } from './parkour'
+import { ReySwim, WATERLINE } from './swim'
+import { registerDiver } from '../buoyancy'
 import { wildlifeWave } from '../../world/creatureSounds'
 import { worldGravity } from '../../../shared/params'
 import { wrapDelta } from '../../../shared/wrap'
@@ -152,6 +154,8 @@ const REY_ROLL_IN: MaglevRollTorqueInput = {
   turnRoll: 0, turnEnabled: 1, strafeRight: 0, lateralGripForce: 0, strafeForce: 0,
   bankRad: 0, rollRate: 0, rollInertia: REY_INERTIA_Z, authority: 1, gravityScale: 1, driveScale: 1, feel: 0,
 }
+registerDiver('rey', () => true)
+
 const REY_RIGHTING_K = 34
 const REY_RIGHTING_D = 9.5
 const REY_YAW_GAIN = 10
@@ -184,6 +188,10 @@ export class Rey extends Vehicle {
     const w = this.bodyWriter
     return w && w.body === this.body ? w : (this.bodyWriter = new BodyWriter(this.body, this.game.world, this.state))
   }
+  private readonly swim = new ReySwim()
+  get swimming(): boolean { return this.swim.active }
+  get diving(): boolean { return this.swim.diving }
+  private swimAxis = 0
   private readonly waterWheels: WaterWheel[] = createWaterWheels(2)
   private readonly detachDetail: () => void
   private liveDetail = false
@@ -420,7 +428,7 @@ export class Rey extends Vehicle {
     return this.boardActive ? 'cushion' : null
   }
 
-  protected override get wheelPlanKey(): number { return this.boardActive ? 1 : 0 }
+  protected override get wheelPlanKey(): number { return this.boardActive ? 1 : this.swimming ? 2 : 0 }
   override getWaterWheels(): readonly WaterWheel[] {
     return this.waterWheels
   }
@@ -732,6 +740,8 @@ export class Rey extends Vehicle {
       this.grab.reset()
       this.resetGrind()
       resetAirGyroState(this.boardArming)
+      this.swim.reset()
+      this.liquidState.ownsWaterForces = false
       this.resetRideFeel()
       if (this.zorbed) {
         this.boardActive = false
@@ -912,6 +922,10 @@ export class Rey extends Vehicle {
     const forwardVel = v.x * fx + v.z * fz
     const lateralVel = v.x * rx + v.z * rz
     const inDeepLiquid = Number.isFinite(liquidY) && liquidY > p.y - 0.55
+    const water = !this.boardActive && isLiquid && this.terrain.liquidKindAt?.(p.x, p.z) !== 'lava'
+    this.swimAxis = this.input.brakes && !this.game.input.brakesLocked ? 1 : this.input.z
+    this.swim.sample(water ? liquidY - p.y : -Infinity, liquidY - surfaceY, this.swimAxis)
+    this.liquidState.ownsWaterForces = water
 
     // --- 2. The hoverboard held overhead as a glider (#1753) ---
     const airAltitude = Math.max(0, footY - Math.max(surfaceY, Number.isFinite(liquidY) ? liquidY : -Infinity))
@@ -1062,7 +1076,15 @@ export class Rey extends Vehicle {
     this.bankRad *= Math.exp(-10 * dt)
     this.pitchRad *= Math.exp(-10 * dt)
 
-    if (inDeepLiquid) {
+    if (this.swim.active) {
+      const p = this.stepPos
+      this.writer.addForce(this.swim.stroke(m, g, v, liquidY - p.y,
+        fx * moveFwd + rx * strafe, fz * moveFwd + rz * strafe, this.swimAxis,
+        this.terrain.liquidVerticalSpeedAt?.(p.x, p.z) ?? 0))
+      return
+    }
+
+    if (inDeepLiquid && !this.liquidState.ownsWaterForces) {
       // Natural buoyancy & swimming/wading out of deep water or thick lava (strictly physics forces, no-reset compliant!).
       const p = this.body.translation()
       // Equilibrium sits slightly below the liquid surface (chest-deep) so Rey floats naturally without launching out.
@@ -1079,6 +1101,11 @@ export class Rey extends Vehicle {
       return
     }
 
+    if (this.liquidState.ownsWaterForces) {
+      const wade = 1 - .4 * THREE.MathUtils.smoothstep(liquidY - this.stepPos.y + REY_REST_HEIGHT, 0, 1)
+      moveFwd *= wade
+      strafe *= wade
+    }
     const walkGain = 9.5
     if (this.standHold && this.groundedNow) {
       // Balance gravity throughout Rapier's substeps. A single uphill impulse
@@ -1809,6 +1836,17 @@ export class Rey extends Vehicle {
       this.waterWheels[0].radius = 0.28; this.waterWheels[0].width = 0.52; this.waterWheels[0].rimSpeed = horizSpeed * 1.35
       this.waterWheels[1].x = REY_BOARD_PAD_X; this.waterWheels[1].y = contactY; this.waterWheels[1].z = REY_BOARD_PAD_Z
       this.waterWheels[1].radius = 0.30; this.waterWheels[1].width = 0.56; this.waterWheels[1].rimSpeed = horizSpeed * 1.55
+    } else if (this.swimming) {
+      // Replace boot contacts with the two paddles. At depth they leave the wave band.
+      for (let i = 0; i < 2; i++) {
+        const hand = this.waterWheels[i]
+        hand.x = i ? .38 : -.38
+        hand.y = WATERLINE
+        hand.z = -.28
+        hand.radius = .14
+        hand.width = .12
+        hand.rimSpeed = horizSpeed * 1.35
+      }
     } else {
       this.waterWheels[0].x = -0.14; this.waterWheels[0].y = -0.74; this.waterWheels[0].z = 0
       this.waterWheels[0].radius = 0.18; this.waterWheels[0].width = 0.18; this.waterWheels[0].rimSpeed = horizSpeed
@@ -1864,7 +1902,10 @@ export class Rey extends Vehicle {
       return
     }
     const near = this.hoverboard.detail === 0
-    const curious = near && (this.isLocal || this.waving) && !this.zorbed && this.towTimer <= 0 && !this.wingsOpen
+    const depth = !showBoard && !this.zorbed && this.terrain.liquidKindAt?.(x, z) !== 'lava'
+      ? (this.terrain.liquidHeightAt?.(x, z, y) ?? -Infinity) - y : -Infinity
+    const swimming = !showBoard && !this.zorbed && (this.isLocal ? this.swimming : depth > .1)
+    const curious = near && !swimming && (this.isLocal || this.waving) && !this.zorbed && this.towTimer <= 0 && !this.wingsOpen
     const attentionLook = curious ? this.attention.update(dt, this, activeVehicles, this.terrain.wrapSize ?? 0, this.resetMotion) : undefined
     if (attentionLook?.greet && this.isLocal && horizSpd < 2) this.greetings++
     const sc = this.social.control
@@ -1919,7 +1960,9 @@ export class Rey extends Vehicle {
       physicalBank: true,
       // Remote silhouettes do not need collision queries for each boot.
       terrain: near ? this.footProbe : undefined,
-      swimming: near && !showBoard && (this.terrain.liquidHeightAt?.(x, z, y) ?? -Infinity) > y - 0.55,
+      swimming,
+      waterDepth: depth,
+      diving: this.isLocal ? this.diving : depth > .5,
       reset: this.resetMotion,
       overlay: this.poseOverlay,
     } satisfies ReyPoseInput
@@ -1967,6 +2010,7 @@ export class Rey extends Vehicle {
     resetAirGyroState(this.boardArming)
     this.resetRideFeel()
     this.gliderPose.reset()
+    this.swim.reset()
     this.resetMotion = true
     this.towTimer = 0
   }
@@ -1984,6 +2028,7 @@ export class Rey extends Vehicle {
     resetAirGyroState(this.boardArming)
     this.resetRideFeel()
     this.gliderPose.reset()
+    this.swim.reset()
     this.cleanLandings = this.sketchyLandings = 0
     this.resetMotion = true
     this.boardActive = false
