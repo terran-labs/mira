@@ -80,7 +80,7 @@ export function portCollision(world: RAPIER.World, site: PortSite, staged = fals
       const railW = railMaxX - railMinX
       if (railW > 0.4) {
         const railMidX = (railMinX + railMaxX) * 0.5
-        place(p, D.cuboid(railW * 0.5, 0.35, 0.12), railMidX, CAA_DECK_Y + 0.35, VESTIBULE_MAX_Z - 0.07, true)
+        place(p, D.cuboid(railW * 0.5, 0.58, 0.14), railMidX, CAA_DECK_Y + 0.58, VESTIBULE_MAX_Z - 0.07, true)
       }
     }
   }

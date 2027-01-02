@@ -179,8 +179,8 @@ function elevatorShaft(m: Metalwork, detail: Detail, inboardSign: number, skirtY
     const railW = railMaxX - railMinX
     if (railW > .4) {
       const railMidX = (railMinX + railMaxX) * .5
-      m.box('warm', [railMidX, CAA_DECK_Y + .52, VESTIBULE_MAX_Z - .1], [railW, .14, .14])
-      m.box('frame', [railMidX, CAA_DECK_Y + .25, VESTIBULE_MAX_Z - .07], [railW, .65, .22])
+      m.box('warm', [railMidX, CAA_DECK_Y + .98, VESTIBULE_MAX_Z - .1], [railW, .14, .14])
+      m.box('frame', [railMidX, CAA_DECK_Y + .55, VESTIBULE_MAX_Z - .07], [railW, 1.1, .24])
     }
   }
   // Ground elevator pit concrete pad buried to footY (top offset at y = -0.025 m to prevent Z-fighting with blast apron at y = 0).
