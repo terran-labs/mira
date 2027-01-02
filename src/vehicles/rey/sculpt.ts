@@ -30,6 +30,7 @@ export interface ReySculpt {
   /** `grip` closes the left hand, `gripRight` the right. Leave the second out to close both alike. */
   update(boardBlend?: number, blink?: number, gaze?: number, grip?: number, elevation?: number, gripRight?: number): void
   setCollarLight(strength: number): void
+  setFlashlight(strength: number): void
   /** Sets visibility of both the body and any separately mounted head. */
   setVisible(visible: boolean): void
   setColors(body: string, skinHex: string, trim?: string): void
@@ -405,6 +406,9 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   let disposed = false
   return {
     object, update, setColors, setCollarLight,
+    setFlashlight(strength) {
+      palette.core.emissive.copy(palette.core.color).multiplyScalar(strength)
+    },
     setVisible(visible) {
       object.visible = visible
       if (headMesh) headMesh.visible = visible
