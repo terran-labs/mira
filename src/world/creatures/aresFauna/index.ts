@@ -48,9 +48,9 @@ import { followRoll, newTumblerState, tumblerPose, type TumblerState } from './p
 import { newScoutState, SCOUT, ScoutCompany, worthATrip, type Parked, type ScoutWorld } from './scoutCompany'
 import { activeCompany, showCompany } from '../iceFauna/activeCompany'
 import { madeWorld } from '../../terrain/madeGround'
-import { pieceGap } from '../../terrain/scatter'
+import { pieceGap, type KeepOut } from '../../terrain/scatter'
 
-/** The biggest thing somebody can build that the scout just rolls round, metres from its middle. */
+/** The biggest thing somebody can build that the scout just rolls round, metres from its middle. Before a bigger one it waits. */
 const ROUNDS = 7
 /** How far from a pad, a road's edge, a base and a monolith the animals' ground must lie, metres. */
 export const ARES_KEEP = { pad: 34, road: 9, base: 8, monolith: 6 } as const
@@ -155,6 +155,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   if (!found) return { update() {}, dispose() {}, displaced, round: () => undefined, triangles: { tumbler: [0, 0, 0] } }
   const plan = found, site = plan.site
 
+  const sizeOf = (k: KeepOut) => Math.hypot(wrapCoord(k.x2 - k.x, wrapSize), wrapCoord(k.z2 - k.z, wrapSize)) / 2 + k.r
   // The scout can leave all this with Rey (#2050), over the world as it was made: on roads and pads too, but round every
   // stone, base and monolith. What players have built since is asked by the one who proposes the way.
   const made = madeWorld(sampler), solid = ctx.asMade?.bare ?? (data.made && ctx.asMade?.clear) ?? ctx.unbuilt?.bare ?? ctx.bare ?? ctx.unbuilt?.clear ?? ctx.clear
@@ -168,6 +169,8 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     liquid: ctx.asMade?.stillWater ?? ctx.stillWater ?? ctx.liquidHeightAt,
     clear: (x, z, radius) => stands.every(b => dist2W(x, z, b.x, b.z) >= (b.radius + radius) ** 2) && (solid?.(x, z, radius) ?? true),
     unbuilt: (x, z, radius) => piecesStanding().pieces.every(piece => pieceGap(piece, x, z, wrapSize) >= piece.r + radius),
+    built: () => piecesStanding().pieces,
+    hall: (x, z, radius) => piecesStanding().pieces.some(piece => sizeOf(piece) > ROUNDS && pieceGap(piece, x, z, wrapSize) < piece.r + radius),
   }
   yield
   const travels = yield* worthATrip(plan, scoutWorld), company = new ScoutCompany(plan, scoutWorld, travels)
@@ -297,7 +300,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   const seen = new Map<number, Driver & { speed: number; seen: number; steady: number; braking: number }>()
   const parked = parking(site, wrapSize, land)
   let parks: Park[] = []
-  const moving: WorldPerson[] = [], others: WorldPerson[] = []
+  const moving: WorldPerson[] = []
   const standing: Parked[] = [], spare: Parked[] = []
   const self: WorldPerson = { id: 0, x: 0, y: 0, z: 0 }
   const alone = [self]
@@ -421,7 +424,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     // A free camera may attract a glance. It has no hull or dust to follow.
     const vehicles = worldVehicles()
     if (!frozen) {
-      moving.length = others.length = standing.length = 0
+      moving.length = standing.length = 0
       for (const person of vehicles) {
         if (!Number.isFinite(person.x + person.z)) continue
         const x = nearestImage(person.x, site.x, wrapSize), z = nearestImage(person.z, site.z, wrapSize)
@@ -440,26 +443,24 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
         // A parked car is an obstacle for the route, never a body for a shield to move.
         if (was.speed > .45) {
           moving.push(person)
-          // Rey on foot is its company. It keeps off by itself, and its field never pushes them.
-          if (!person.onFoot) others.push(person)
-        } else if (!person.onFoot) {
-          const car = spare[standing.length] ??= { x: 0, z: 0, radius: 0 }
-          car.x = person.x; car.z = person.z; car.radius = vehicleReach(person)
+        } else {
+          const car = spare[standing.length] ??= { x: 0, z: 0, radius: 0, id: -1 }
+          car.x = person.x; car.z = person.z; car.radius = vehicleReach(person); car.id = person.id
           standing.push(car)
         }
       }
       parks = parked(shown, vehicles, tumblers, seen)
       // Beside the scout, on whichever side of the world's edge that is.
       for (const car of standing) { const at = out ? abroad : site; car.x = nearestImage(car.x, at.x, wrapSize); car.z = nearestImage(car.z, at.z, wrapSize) }
-      // What somebody has built since it rolls round like a car, for everybody alike. Only a hall is too big for that: the one
-      // who asks plans past it.
+      // What somebody has built since it rolls round like a car, for everybody alike. Before a
+      // hall it waits, when nobody asks for a way past it.
       const at = out ? abroad : site
       for (const k of piecesStanding().pieces) {
-        const hx = wrapCoord(k.x2 - k.x, wrapSize) / 2, hz = wrapCoord(k.z2 - k.z, wrapSize) / 2, radius = Math.hypot(hx, hz) + k.r
+        const hx = wrapCoord(k.x2 - k.x, wrapSize) / 2, hz = wrapCoord(k.z2 - k.z, wrapSize) / 2, radius = sizeOf(k)
         const x = nearestImage(k.x + hx, at.x, wrapSize), z = nearestImage(k.z + hz, at.z, wrapSize)
         if (radius > ROUNDS || (x - at.x) ** 2 + (z - at.z) ** 2 > 100 ** 2) continue
-        const piece = spare[standing.length] ??= { x: 0, z: 0, radius: 0 }
-        piece.x = x; piece.z = z; piece.radius = radius
+        const piece = spare[standing.length] ??= { x: 0, z: 0, radius: 0, id: -1 }
+        piece.x = x; piece.z = z; piece.radius = radius; piece.id = -1
         standing.push(piece)
       }
       company.update(shown, dt, vehicles[0], standing)
@@ -488,7 +489,8 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
         const together = !i && company.sample(shown, abroad, standing)
         if (together) Object.assign(state, abroad)
         else tumblerPose(plan, i, shown, land, state, gazing ? gaze : undefined, parks)
-        if (!snapped) followRoll(state, root.position, root.rotation.y, together ? NO_PARKS : parks, dt, land, together ? 1.3 * SCOUT.fastest : undefined)
+        // Home from before a hall, or on again when that is gone: it does not roll through whatever lies between.
+        if (!snapped && (i || dist2W(root.position.x, root.position.z, state.x, state.z) < 15 ** 2)) followRoll(state, root.position, root.rotation.y, together ? NO_PARKS : parks, dt, land, together ? 1.3 * SCOUT.fastest : undefined)
       }
       const distance = dist2W(eye.x, eye.z, state.x, state.z) + (eye.y - state.y) ** 2
       root.visible = distance < (range * reach) ** 2
@@ -498,7 +500,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
       root.position.set(state.x, state.y, state.z)
       root.rotation.set(0, state.yaw, state.slope, 'YZX')
       if (!root.visible) { hideShield(animal); animal.eased = false; continue }
-      if (!frozen) syncShield(animal, state, dt, simTime, i ? moving : others, mobile || distance > 40 * 40)
+      if (!frozen) syncShield(animal, state, dt, simTime, moving, mobile || distance > 40 * 40)
       // The body's own numbers are exact; only the glance and the peek are eased, so a look
       // that begins or ends never snaps.
       drawn.lounge = state.lounge

@@ -100,7 +100,7 @@ function theRoom(rey: { x: number; z: number; vx: number; vz: number }, size: nu
 
 /** Whether each trip lasted until its own goodbye. */
 const trips: boolean[] = []
-let houses = 0
+let houses = 0, halls = 0
 
 /** A way of about this many metres with one turn in it, as straight as the stones allow. */
 function outing(world: ScoutWorld, from: { x: number; z: number }, first: number, then: number) {
@@ -148,10 +148,11 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
     room.hear.push(receiveCreatureEvent)
     let friend: InstanceType<typeof far.ScoutCompany> | undefined
 
-    const table: string[] = [], most = { step: 0, yaw: 0, stand: 0, look: 0, slip: 0, apart: 0, ms: 0 }, cues = new Set<number>()
+    const table: string[] = [], most = { step: 0, yaw: 0, stand: 0, look: 0, slip: 0, apart: 0, ms: 0, past: Infinity, round: 0 }, cues = new Set<number>()
     let least = Infinity, surprised = Infinity, going: number | undefined, veered = -Infinity, standing = Infinity, walked = 0, was: { x: number; z: number; y: number; yaw: number; stand: number; lookYaw: number; lookPitch: number; roll: number; away: boolean } | undefined
     let apart = 0, parted = false, phase = 0, since = t, goodbye = 0, dune = false, back = false, met = 0
-    const t0 = t
+    const t0 = t, aside = newScoutState()
+    let past: { x: number; z: number } | undefined
     for (let n = 0; n < 60 * 280 && !back; n++) {
       t += FRAME
       const x = rey.x, z = rey.z
@@ -190,6 +191,14 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
       }
       if (last?.cue === COMPANY.goodbye && !goodbye) goodbye = t
       if (goodbye && Math.hypot(pose.x - duneLegs(plan)!.down.ax, pose.z - duneLegs(plan)!.down.az) < .1) dune = true
+      // The same roll with a car that somebody has parked half way down since.
+      if (goodbye && away) {
+        const { down } = duneLegs(plan)!, car = { x: (down.ax + down.bx) / 2, z: (down.az + down.bz) / 2, radius: 1.2 }
+        mine.sample(t, aside, [car])
+        most.past = Math.min(most.past, Math.hypot(aside.x - car.x, aside.z - car.z) - car.radius)
+        if (past) most.round = Math.max(most.round, Math.hypot(aside.x - past.x, aside.z - past.z))
+        past = { x: aside.x, z: aside.z }
+      }
       back = phase >= 5 && !away
 
       // The friend comes in the middle of the second stretch, and hears the rest as it is said.
@@ -249,6 +258,8 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
       usual.step = Math.max(usual.step, Math.hypot(a.x - b.x, a.z - b.z)); usual.yaw = Math.max(usual.yaw, short(a.yaw, b.yaw))
       usual.stand = Math.max(usual.stand, Math.abs(a.stand - b.stand)); usual.look = Math.max(usual.look, Math.abs(a.lookYaw - b.lookYaw), Math.abs(a.lookPitch - b.lookPitch))
     }
+    console.log('DUNE', seed, most.past.toFixed(2), 'm from a car on it, step', most.round.toFixed(3))
+    if (dune) expect(most.past, 'room round a car on its dune').toBeGreaterThan(TUMBLER_RADIUS)
     console.log('SCOUT', seed, JSON.stringify({ parted, met, walked, least, surprised, standing, most, usual, dune, cues: [...cues], legs: room.chain.length, phase, home: back }) + '\n' + table.join('\n'))
     expect(back, 'home again').toBe(true)
     trips.push(!parted)
@@ -310,7 +321,8 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
     expect(home, 'home again').toBe(true)
   }, 60_000)
 
-  it('goes home by itself, the same way for everybody, when the one it went with is gone', async () => {
+  it.each(['free', 'closed by a hall'])('goes home by itself, the same way for everybody, when the one it went with is gone and the way is %s', async how => {
+    const closes = how !== 'free'
     if (!plan || !offered) return
     vi.resetModules()
     const far = await import('../../src/world/creatures/aresFauna/scoutCompany'), farEvents = await import('../../src/world/creatures/events')
@@ -318,7 +330,10 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
     const pose = newScoutState(), { x, z } = tumblerPose(plan, 0, t, ground, newTumblerState())
     const from = [0, 1, 2, 3, 4, 5, 6, 7].map(k => ({ x: x + 3 * Math.cos(k * .785), z: z + 3 * Math.sin(k * .785) })).find(p => clear(p.x, p.z, .8))!
     const way = outing(world, from, 120, 20)!, walk = walker(world, from.x, from.z), { rey } = walk
-    const room = theRoom(rey, data.size, () => t), company = new ScoutCompany(plan, world, true)
+    const room = theRoom(rey, data.size, () => t)
+    let hall: { x: number; z: number; radius: number } | undefined, waited = 0
+    const built: ScoutWorld = { ...world, built: () => hall, hall: (x, z, radius) => !!hall && Math.hypot(x - hall.x, z - hall.z) < hall.radius + radius }
+    const company = new ScoutCompany(plan, built, true)
     setCreatureRoom({ active: () => true, companions: () => true, speaksFor: id => id === 1, send: e => room.send(e) })
     room.hear.push(receiveCreatureEvent)
     let late: InstanceType<typeof far.ScoutCompany> | undefined, since = 0
@@ -337,19 +352,33 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
       if (left && !late && t > since + 1) {
         farEvents.setCreatureRoom({ active: () => true, companions: () => true, speaksFor: () => false, send() {} })
         farEvents.resetCreatureEvents(room.chain)
-        late = new far.ScoutCompany(plan, world, true)
+        late = new far.ScoutCompany(plan, built, true)
       }
       if (late) {
         late.update(t, FRAME, undefined)
         if (late.sample(t, theirs) !== away) throw Error('only one of two sees it away')
         if (away) for (const key of ['x', 'y', 'z', 'yaw', 'roll', 'curl', 'stand'] as const) if (Math.abs(theirs[key] - pose[key]) > 1e-6) throw Error(`who came later sees another ${key}`)
       }
+      if (closes && !hall && away && t > since + 2 && left) {
+        // Across the way home it is on, which nobody plans anew.
+        const { leg } = company as unknown as { leg: ScoutLeg }, roll = leg.parts.findLast(part => part.kind === 'roll' && part.end > t)
+        if (roll?.kind === 'roll') {
+          const k = roll.path.s.findIndex((s, k) => s > roll.run.metres / 4 && s < roll.run.metres - 12 && Math.hypot(roll.path.x[k] - pose.x, roll.path.z[k] - pose.z) > 20)
+          if (k >= 0 && leg.leave < t + 4) { hall = { x: roll.path.x[k], z: roll.path.z[k], radius: 9 }; halls++ }
+        }
+      }
+      if (hall && away) {
+        if (Math.hypot(pose.x - hall.x, pose.z - hall.z) < hall.radius + TUMBLER_RADIUS) throw Error('rolls through the hall')
+        if (pose.speed < .05 && pose.stand > .9) waited += FRAME
+      }
       if (left && !clear(pose.x, pose.z, .3)) throw Error('in a stone on the way home')
-      if (last && Math.hypot(pose.x - last.x, pose.z - last.z) > 1.05 * SCOUT.fastest * FRAME) throw Error(`jumped on the way home at ${t - START}`)
+      if (last && (away || !hall) && Math.hypot(pose.x - last.x, pose.z - last.z) > 1.05 * SCOUT.fastest * FRAME) throw Error(`jumped on the way home at ${t - START}`)
       last = { x: pose.x, z: pose.z }
       farthest = Math.max(farthest, Math.hypot(pose.x - x, pose.z - z))
       if (left && !away) break
     }
+    if (hall) expect(waited, 'waits before the hall').toBeGreaterThan(2)
+    console.log('HALL', seed, how, hall ? waited.toFixed(1) : 'none')
     expect(farthest).toBeGreaterThan(60)
     expect(left).toBe(true)
     expect(late, 'somebody came later').toBeDefined()
@@ -361,6 +390,7 @@ it('stays with Rey to the end on most worlds', () => {
   expect(trips.filter(Boolean).length).toBeGreaterThan(.7 * trips.length)
   expect(trips.length).toBeGreaterThan(0)
   expect(houses, 'a house in its way somewhere').toBeGreaterThan(0)
+  expect(halls, 'a hall across its way home somewhere').toBeGreaterThan(0)
 })
 
 it('is one scout for the picture, the map, Search and the link, near its ground or not, and the others play on', () => {
@@ -408,7 +438,18 @@ it('is one scout for the picture, the map, Search and the link, near its ground 
       }
     }
     expect(farthest).toBeGreaterThan(60)
-    expect(pushed, 'nothing pushes Rey').toBe(0)
+    expect(pushed, 'coming along pushes nobody').toBe(0)
+    // Who walks into it all the same meets the soft shield every tumbler has, and it stays where it is.
+    walk.stop()
+    for (let n = 0; n < 60 * 4; n++) frame()
+    for (let n = 0; n < 60 * 5 && !pushed; n++) {
+      const at = roots[0].position, far = Math.hypot(at.x - rey.x, at.z - rey.z) || 1
+      rey.vx = 2 * (at.x - rey.x) / far; rey.vz = 2 * (at.z - rey.z) / far
+      rey.x += rey.vx * FRAME; rey.z += rey.vz * FRAME; rey.y = ground(rey.x, rey.z) + .9
+      clock.now += FRAME; seconds += FRAME
+      fauna.update(seconds)
+    }
+    expect(pushed, 'its shield holds Rey off').toBeGreaterThan(0)
     game.isPaused = true
     const held = roots[0].position.clone()
     for (let n = 0; n < 30; n++) { seconds += FRAME; fauna.update(seconds) }
