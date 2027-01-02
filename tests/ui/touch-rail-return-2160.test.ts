@@ -282,7 +282,7 @@ class FakeElement {
       } else {
         const ancestorSel = tokens[idx]!
         let found: FakeElement | null = null
-        for (let cur = node.parentElement; cur; cur = cur.parentElement) {
+        for (let cur: FakeElement | null = node.parentElement; cur; cur = cur.parentElement) {
           if (ancestorSel === ':scope' ? cur === scope : cur.matchesSimple(ancestorSel)) {
             found = cur
             break
