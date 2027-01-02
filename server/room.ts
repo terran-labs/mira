@@ -4408,6 +4408,7 @@ export class Room {
     logEvent('world_reset', { room: this.tag, reason, by: from })
     this.cancelRace('World reset')
     const prevValues = new Map(this.values)
+    const prevDayKey = this.publicDayKey
     // Somebody else's settings are not theirs to put back: the host's, and whoever started the world's (who may build, #542).
     const kept = reason === 'host' ? [...(from !== this.host ? HOST_ONLY_PARAMS : []), ...(from !== this.builderId() ? BUILDER_PARAMS : [])] : []
     const keepHostParams = kept.flatMap((id) => {
@@ -4434,9 +4435,11 @@ export class Room {
     }
     if (this.rotatingPublic) {
       // A host reset or an idle reset while players are still connected never replaces their planet.
-      // An empty room resets onto today's UTC daily planet (same planet within the day, new planet after midnight UTC, #2063).
+      // Preserve `publicDayKey` alongside the planet seeds so midnight rollover still triggers once empty (#2063).
+      // An empty room resets onto today's UTC daily planet (same planet within the day, new planet after midnight UTC).
       if (reason === 'host' || this.players.size > 0) {
         for (const id of ['world.seed', 'world.nameSeed']) this.storeParam(id, prevValues.get(id))
+        this.publicDayKey = prevDayKey
       } else if (terrain) {
         const now = this.now()
         const daily = dailyPublicPlanet(this.publicPlanet!.id, now)
