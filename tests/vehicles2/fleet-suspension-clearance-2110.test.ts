@@ -282,7 +282,9 @@ describe('Fleet-wide underbody & skid-plate full-articulation clearance audit (#
           { name: 'max-travel droop', hubY: -0.50, tyreScale: 1.0 },
           { name: 'oversized tyre droop', hubY: -0.35, tyreScale: 1.6 },
         ] as const
-        const steerAngles = [0, (45 * Math.PI) / 180, -(45 * Math.PI) / 180] as const
+        // Full driving lock is +/-26.57 deg (atan2(1/3, 2/3)); test up to +/-30 deg for tyre clearance
+        // and +/-45 deg for skid-plate & mount-overshoot bounds.
+        const steerAngles = [0, (30 * Math.PI) / 180, -(30 * Math.PI) / 180, (45 * Math.PI) / 180, -(45 * Math.PI) / 180] as const
 
         for (const pose of poses) {
           skin.setTyreScale(pose.tyreScale, 1 + (pose.tyreScale - 1) * 0.5)
@@ -290,7 +292,7 @@ describe('Fleet-wide underbody & skid-plate full-articulation clearance audit (#
           for (const steer of steerAngles) {
             for (let i = 0; i < 4; i++) {
               const hub = new THREE.Vector3(i % 2 ? hx : -hx, pose.hubY, i < 2 ? -1.3 : 1.3)
-              const wSteer = i < 2 ? steer : -steer * 0.3
+              const wSteer = i < 2 ? steer : -steer
               skin.setWheel(i, hub, wSteer, 0.4, true)
               struts.getMatrixAt(i, mStrut)
               shocks.getMatrixAt(i, mShock)
@@ -331,9 +333,11 @@ describe('Fleet-wide underbody & skid-plate full-articulation clearance audit (#
                 }
               }
 
-              // 4. Steered tire rubber clearance (r in [0.344, 0.52], halfWidth 0.245 at scale 1.0):
-              //    no arm vertex may penetrate the steered rubber carcass outside the open hub rim.
-              if (pose.tyreScale === 1.0 && Math.abs(wSteer) > 0.01) {
+              // 4. Steered tyre rubber & chrome rim clearance (exact BUGGY_TYRE_PROFILE + inner rim):
+              //    chrome inner rim occupies |wx| <= 0.20, r in [0.345, 0.40];
+              //    rubber tyre occupies |wx| <= 0.245, r in [rMin(|wx|), 0.52].
+              //    Verify zero strut vertices penetrate the tyre/rim across full +/-30 deg driving lock.
+              if (pose.tyreScale === 1.0 && Math.abs(wSteer) > 0.01 && Math.abs(wSteer) <= (30.5 * Math.PI) / 180) {
                 const cos = Math.cos(-wSteer), sin = Math.sin(-wSteer)
                 for (const piece of strutPieces) {
                   const pos = piece.geometry.getAttribute('position')
@@ -342,12 +346,14 @@ describe('Fleet-wide underbody & skid-plate full-articulation clearance audit (#
                     const wx = v.x * cos + v.z * sin
                     const wz = -v.x * sin + v.z * cos
                     const wy = v.y
-                    if (Math.abs(wx) < 0.242) {
-                      const r = Math.hypot(wy, wz)
+                    const ax = Math.abs(wx)
+                    const r = Math.hypot(wy, wz)
+                    if (ax <= 0.245 && r <= 0.52 && r >= 0.345) {
+                      const rMin = ax <= 0.20 ? 0.345 : 0.40 + ((ax - 0.20) / 0.045) * 0.04
                       expect(
-                        r,
-                        `Buggy corner ${i} ${pose.name} steer ${wSteer.toFixed(2)} strut enters steered tyre rubber (r=${r.toFixed(3)})`,
-                      ).toBeLessThan(0.344)
+                        r < rMin,
+                        `Buggy corner ${i} ${pose.name} steer ${wSteer.toFixed(2)} strut enters steered tyre/rim (wx=${wx.toFixed(3)}, r=${r.toFixed(3)} >= ${rMin.toFixed(3)})`,
+                      ).toBe(true)
                     }
                   }
                 }

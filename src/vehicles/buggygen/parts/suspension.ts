@@ -14,14 +14,14 @@ export const STRUT = {
   /** Span of the arm from hub to body mount (the original Axle mesh's length). */
   span: .83,
   /** Arm sections: [span, chord, thickness] from the hub out; tapered to clear the skid plate and steered tyre (#2110). */
-  arm: [[.02, .22, .11], [.3, .26, .11], [.6, .34, .11]] as [number, number, number][],
-  rootChord: .4, rootThick: .115,
+  arm: [[.02, .18, .105], [.3, .19, .105], [.6, .24, .11]] as [number, number, number][],
+  rootChord: .32, rootThick: .115,
   /** Centered on the hub-to-mount axis so the lower face never droops into the skid plate (#2110). */
   drop: 0,
   /** Raised rib along the top: start and end of span, chord at each, height. */
   rib: { from: .12, to: .7, chord0: .05, chord1: .07, thick: .13, drop: -.005 },
   /** Chrome boss round the hub: span from and to, chord, thickness. */
-  boss: { from: -.04, to: .06, chord: .28, thick: .155 },
+  boss: { from: -.04, to: .06, chord: .24, thick: .15 },
   /** Shock foot: the cross pin the shock hangs from, in the working frame. */
   foot: [0, .07, .2] as V3, pinHalf: .11, pinRadius: .038,
 }
