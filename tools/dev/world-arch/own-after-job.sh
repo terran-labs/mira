@@ -15,7 +15,7 @@
 #   faces-phone   phone comparison only, including the front with shimmer off
 #   approach 12 seconds driving toward the ring with one picture and with two
 #   sky     no planet a plain disc as a cover lifts: Medium to High in play, and first entries, desktop and phone
-#   into    still crossings into Tropic and Alpine, held, in this build and in OWN_WAS: how long each held and its longest frame
+#   into    still crossings into Tropic, Alpine and Fire, held, in this build and in OWN_WAS: how long each held and its longest frame
 #   drives  four still crossings, held and let go, with their long frames named and the planets without a map counted
 #   pair    the Moon's sky as the picture gives way to it, night, dusk and day, desktop and phone, and a low sun in the ring: 1200 s at most
 #   ground-fire-desktop, ground-fire-phone, ground-ice-desktop, ground-ice-phone   the land as the picture gives way to it, by day, low sun and night, with its mean colours
@@ -91,7 +91,7 @@ for group in $groups; do
       run 600 sky volcanic phone
       ;;
     drives) for to in volcanic archipelago; do for how in held on; do run 600 drive $to $how; done; done ;;
-    into) for to in archipelago alpine; do run 660 drive $to held; run 900 drive $to held desktop "$was"; done ;;
+    into) for to in archipelago alpine volcanic; do run 660 drive $to held; run 900 drive $to held desktop "$was"; done ;;
     # The desktop's has the low sun as well, and is the one to finish.
     pair) run 660 pair desktop; run 540 pair phone ;;
     ground-fire-*) run 900 ground volcanic "${group#ground-fire-}" ;;
