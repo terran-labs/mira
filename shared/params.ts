@@ -302,10 +302,10 @@ export const params = {
 // Core world parameters. Feature modules define their own next to the code that reads them.
 // ---------------------------------------------------------------------------------------
 
-/** Positive number, metres per second squared, pulling down. Original range 0.81 to 18.81. */
+/** Positive acceleration in m/s², up to Jupiter's gravity. */
 export const worldGravity = defineParam({
   id: 'world.gravity', label: 'Gravity (m/s²)', group: 'World', scope: 'world',
-  default: 9.81, min: 0.81, max: 18.81, step: 0.01,
+  default: 9.81, min: 0.81, max: 24.79, step: 0.01,
 })
 
 // Shared periods in seconds. Keep them fixed across clients and quality levels.

@@ -288,7 +288,12 @@ export function limits(def: PropertyDef): string {
   if (def.deferred) parts.push('applies when you let go')
   return parts.join(' · ')
 }
-/** Where a value sits between its limits, 0 to 1, for the guard bar. Null without limits. */
+/** Native range direction keeps typed, saved and synced numbers in physical units. */
+export function heavyLeft(id: string): boolean {
+  return id === 'world.gravity' || id === 'world.atmosphere'
+}
+
+/** Physical position from the left for both the default notch and the guard bar. */
 export function fraction(def: PropertyDef, value: number | boolean): number | null {
   if (typeof value !== 'number' || !Number.isFinite(value) || def.min === undefined || def.max === undefined || def.max === def.min) return null
   const v = def.display ? shownValue(def, value) : value
@@ -296,7 +301,7 @@ export function fraction(def: PropertyDef, value: number | boolean): number | nu
   const b = def.display ? shownValue(def, def.max) : def.max
   if (!Number.isFinite(v) || !Number.isFinite(a) || !Number.isFinite(b) || a === b) return null
   const lo = Math.min(a, b), hi = Math.max(a, b)
-  return Math.min(1, Math.max(0, (v - lo) / (hi - lo)))
+  return Math.min(1, Math.max(0, heavyLeft(def.id) ? (hi - v) / (hi - lo) : (v - lo) / (hi - lo)))
 }
 
 // ---------------------------------------------------------------------------------------
