@@ -2,7 +2,7 @@ import { COLLAR } from './suitColors'
 import { heldDigit } from './launcher'
 import { carveSockets, type ReyEyes } from './eyes'
 import * as T from 'three/webgpu'
-import { frontOf, frontPatch, inlay, loft, oval, piping, plate, plateDepth, splitPlate, type Point, type Section } from './sculptGeometry'
+import { frontOf, frontPatch, inlay, loft, oval, piping, plate, plateDepth, type Point, type Section } from './sculptGeometry'
 
 export type SculptLevel = 0 | 1 | 2
 export type Surface = 'ceramic' | 'enamel' | 'suit' | 'shell' | 'metal' | 'tread' | 'gold' | 'amber'
@@ -37,8 +37,8 @@ const skull: readonly Section[] = [
 function armor(add: AddForm, outline: [number, number][], surface: (x: number, y: number) => number,
   lift: number, color: Surface = 'ceramic', edge: Surface = 'metal',
   stripe?: { color: Surface; width: number; path: [number, number][] }) {
-  const face = plate(outline, surface, lift, .94)
-  add(edge, splitPlate(face))
+  const { face, edge: trim } = plate(outline, surface, lift, .94)
+  add(edge, trim)
   // Sample before packing moves the face from limb space to the bind pose.
   if (stripe) add(stripe.color, inlay(stripe.path, stripe.width,
     (x, y) => (plateDepth(face, x, y) ?? surface(x, y) - lift) - .0015))
@@ -110,8 +110,8 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
   // Keep faces in torso space until every light has sampled its triangles.
   const faces: T.BufferGeometry[] = []
   const panel = (points: [number, number][], lift: number, bevel = .96) => {
-    const face = plate(points, seat, lift, bevel)
-    add('gold', splitPlate(face))
+    const { face, edge } = plate(points, seat, lift, bevel)
+    add('gold', edge)
     faces.push(face)
     return face
   }
@@ -132,7 +132,7 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
   hex('core', [[.038, .038, .009], [0, 0, .006]])
 
   // The collar step continues through the central keystone into the lens.
-  panel([[-.092, .446], [.092, .446], [.075, .413], [.036, .402],
+  panel([[-.092, .446], [0, .446], [.092, .446], [.075, .413], [.036, .402],
     [0, .422], [-.036, .402], [-.075, .413]], .007)
   const collarFront = (x: number, y: number) => frontOf(collar, x, y) - .002
   trace('gold', [[-.099, .487], [-.089, .486], [-.074, .485], [-.052, .484], [-.040, .474],
@@ -172,8 +172,8 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
     }
   }
   // The first flex plate slots between the turned lower breastplate edges.
-  const bridge = panel([[-.128, .208], [-.026, .256], [.026, .256], [.128, .208],
-    [.108, .188], [0, .176], [-.108, .188]], .008)
+  const bridge = panel([[-.128, .208], [-.078, .231], [-.026, .256], [.026, .256], [.078, .231], [.128, .208],
+    [.108, .188], [.054, .182], [0, .176], [-.054, .182], [-.108, .188]], .009)
   for (const side of [-1, 1]) {
     trace('cyan', [[side * .079, .217], [side * .072, .22], [side * .064, .222]], .005, inset(bridge))
   }
@@ -181,9 +181,9 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
   if (level === 1) return
   for (let i = 1; i < 3; i++) {
     const y = .244 - i * .073, w = .126 - .010 * i
-    armor(add, [[-w, y + .001], [0, y + .019], [w, y + .001], [.88 * w, y - .039],
+    armor(add, [[-w, y + .001], [-.54 * w, y + .011], [0, y + .019], [.54 * w, y + .011], [w, y + .001], [.88 * w, y - .039],
       [.52 * w, y - .054], [0, y - .065], [-.52 * w, y - .054], [-.88 * w, y - .039]],
-    seat, .007)
+    seat, .008)
   }
 }
 
@@ -244,8 +244,8 @@ function shadeSkin(add: AddForm, profile: readonly Section[], near: boolean): vo
     const y = position.getY(i)
     // Full bounce just above the collar, a softer reflected band and
     // natural skin at the jaw. Keep the warmest tint under the chin.
-    if (y < .032) return 'jaw'
-    if (y < .078 || (y < .14 && front > .35)) return 'jawBlend'
+    if (y < .01) return 'jaw'
+    if (y < .047 + .024 * front) return 'jawBlend'
     return 'skin'
   })
 }
@@ -351,8 +351,10 @@ export function limbForms(add: AddForm, level: SculptLevel, limb: 'thigh' | 'shi
   }
   // Cut the pressure layer at the ends of each rigid guard. Share the
   // exact boundary loops so the lining cannot pierce a curved shell.
-  const front = (x: number, y: number) => frontOf(source, x, y)
+  let profile = source
+  const front = (x: number, y: number) => frontOf(profile, x, y) + .003
   const shroud = (lower: readonly Section[], shell: Section[], upper: readonly Section[], material: Surface = 'shell') => {
+    profile = [...lower, ...shell, ...upper]
     const count = limb === 'shin' ? sides : 10
     const base = loft([...lower, shell[0]], count)
     if (limb === 'shin') cuffNormals(base, count, 0)
@@ -384,15 +386,16 @@ export function limbForms(add: AddForm, level: SculptLevel, limb: 'thigh' | 'shi
     shroud([source[0]], [[-.232, .035, .034], [-.22, .036, .034], [-.193, .04, .039],
       [-.073, .057, .055, -.004], [-.048, .052, .05, -.003], [-.041, .048, .048]], source.slice(4))
   }
-  const [top, bottom, width] = limb === 'thigh' ? [-.083, -.313, .074]
+  const [top, bottom, width] = limb === 'thigh' ? [-.083, -.313, .071]
     : limb === 'upperArm' ? [-.079, -.222, .044] : [-.043, -.208, .042]
   const h = top - bottom
-  armor(add, [[-width * .63, top], [width * .63, top], [width, top - h * .21],
+  armor(add, [[-width * .63, top], [0, top], [width * .63, top], [width, top - h * .21],
     [width * .87, top - h * .65], [width * .52, bottom + h * .08], [0, bottom],
     [-width * .52, bottom + h * .08], [-width * .87, top - h * .65], [-width, top - h * .21]],
   front, .009, 'ceramic', 'metal', {
     color: limb === 'forearm' ? 'cyan' : 'gold', width: .005,
-    path: [[-.56 * width, top - .22 * h], [0, top - .30 * h], [.56 * width, top - .22 * h]],
+    path: [[-.56 * width, top - .22 * h], [-.28 * width, top - .26 * h], [0, top - .30 * h],
+      [.28 * width, top - .26 * h], [.56 * width, top - .22 * h]],
   })
 }
 
