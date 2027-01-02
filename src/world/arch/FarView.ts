@@ -52,7 +52,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Discard, Fn, If, abs, acos, asin, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, clamp, color, cos, cross, dFdx, dFdy, dot, exp, exp2,
+  Discard, Fn, If, Loop, abs, acos, asin, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, clamp, color, cos, cross, dFdx, dFdy, dot, exp, exp2,
   float, floor, fract, fwidth, getViewPosition, interleavedGradientNoise, ivec2, length, max, min, mix, modelViewProjection, modelWorldMatrix, mrt, mx_noise_float, normalize, output, positionGeometry, pow, property, reflect, screenCoordinate, screenUV, select, sign, sin,
   smoothstep, sqrt, step, texture, texture3D, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
@@ -2643,21 +2643,23 @@ export class FarView {
           const was: N = second.sub(first).toVar(), now: N = third.sub(second).toVar()
           const still = abs(was).lessThan(1e-3), ratio = clamp(now.div(select(still, float(1), was)), -3, 0.85)
           const place = held(select(met.and(still.not()), second.add(now.div(float(1).sub(ratio))), third))
-          const at: N = place.toVar(), shown: N = vec4(0, 0, 0, 0).toVar(), lies: N = float(0).toVar(), meets: N = float(0).toVar(), other = this.uSpare
+          const at: N = place.toVar(), shown: N = vec4(0, 0, 0, 0).toVar(), lies: N = place.toVar(), meets: N = float(0).toVar(), other = this.uSpare
           // The steps can end on land that stands well off the line, where the line has passed over a fold. What is
           // painted there counts only if the painter sees it within about half a degree of the line. If not, it is the
           // best guess yet of where the line meets the ground: look again from there, twice at most.
-          const arrive = (): void => {
-            const sees: N = seen(at), uv: N = uvOf(sees, layer, rows).toVar()
-            shown.assign(vec4(0, 0, 0, 0))
-            If(other.lessThan(1), () => { shown.addAssign(texture(light, uv, float(0)).mul(float(1).sub(other))) })
-            If(other.greaterThan(0), () => { shown.addAssign(texture(spare, uv, float(0)).mul(other)) })
-            lies.assign(stands(vec2(shown.a, texture(places, uv, float(0)).r), at))
-            const apart: N = abs(seen(lies).sub(sees)).toVar()
-            meets.assign(step(max(apart.x, apart.y), 0.01))
-          }
-          arrive()
-          for (let again = 0; again < 2; again++) If(meets.lessThan(0.5), () => { at.assign(lies); arrive() })
+          // One loop, so that a phone reads these lines once at its first entry and not three times.
+          Loop(3, () => {
+            If(meets.lessThan(0.5), () => {
+              at.assign(lies)
+              const sees: N = seen(at), uv: N = uvOf(sees, layer, rows).toVar()
+              shown.assign(vec4(0, 0, 0, 0))
+              If(other.lessThan(1), () => { shown.addAssign(texture(light, uv, float(0)).mul(float(1).sub(other))) })
+              If(other.greaterThan(0), () => { shown.addAssign(texture(spare, uv, float(0)).mul(other)) })
+              lies.assign(stands(vec2(shown.a, texture(places, uv, float(0)).r), at))
+              const apart: N = abs(seen(lies).sub(sees)).toVar()
+              meets.assign(step(max(apart.x, apart.y), 0.01))
+            })
+          })
           shown.mulAssign(meets)
           if (nearness) nearness.addAssign(flat.div(at).mul(shown.a).mul(float(1).sub(got.a)))
           got.addAssign(shown.mul(float(1).sub(got.a)))
