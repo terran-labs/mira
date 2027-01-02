@@ -118,6 +118,8 @@ describe('cloud relief (#954)', () => {
   it('draws billowed clouds with see-through edges at Cinematic and Ultra on computers, and plain ones everywhere else', () => {
     for (const profile of ['desktop', 'mobile'] as const) for (const level of [0, 1, 2, 3, 4, 5] as const) {
       const row = presetFor(level, profile), steps = Number(row['post.cloudSteps']), shape = cloudShapeStep(row['post.cloudShape']), at = `${profile} level ${level}`
+      // The plain cloud's soft rim is a computer's, and one value there: an automatic step down reads it live.
+      expect([row['post.cloudThinEdge'], row['post.cloudThinAir']], at).toEqual(profile === 'desktop' ? [params.get('post.cloudThinEdge')!.def.default, params.get('post.cloudThinAir')!.def.default] : [0, 0])
       expect(shape > 0, at).toBe(profile === 'desktop' && level >= 4)
       if (!shape) continue
       // Fewer steps only make the plain outline thicker.
@@ -153,6 +155,11 @@ describe('cloud relief (#954)', () => {
       expect(errors(soft), name).toEqual(plain)
       expect(soft.fragment, name).not.toBe(crisp.fragment)
       expect(shaderReads(soft.fragment), name).toBe(shaderReads(crisp.fragment))
+      // The same for the plain cloud's own edge (#1053).
+      const flat = marchSource(Builder, f16), vapour = marchSource(Builder, f16, { softEdge: true })
+      expect(errors(vapour), name).toEqual(plain)
+      expect(vapour.fragment, name).not.toBe(flat.fragment)
+      expect(shaderReads(vapour.fragment), name).toBe(shaderReads(flat.fragment))
     }
   })
 })
