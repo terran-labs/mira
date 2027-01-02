@@ -9,8 +9,8 @@ import type { WorldFaunaContext } from '../worldFauna'
 const MONK_SEALS_WRAPPED: CastFamily = {
   id: MONK_SEALS.id,
   matches: MONK_SEALS.matches,
-  create: (ctx: WorldFaunaContext, neighbour?: CastMember) =>
-    MONK_SEALS.create(ctx, neighbour as SeaFamilyHandle<TropicSeaPlan> | undefined),
+  create: ((ctx: WorldFaunaContext, neighbour?: CastMember) =>
+    MONK_SEALS.create(ctx, neighbour as SeaFamilyHandle<TropicSeaPlan> | undefined)) as CastFamily['create'],
 }
 
 export const FAMILIES: Readonly<Record<string, CastFamily>> = {

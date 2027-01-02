@@ -17,13 +17,15 @@
 import { wrapDelta } from '../../../shared/wrap'
 import { drain, finished, type SliceStep } from '../../core/sliced'
 import { acquireZorbShieldShared, releaseZorbShieldShared } from '../../vehicles/zorb'
-import { alpineRevision } from '../terrain/alpineVersion'
+import { alpineRevision } from '../terrain/settings'
 import { forestOccupancy } from '../terrain/forest'
 import type { TerrainData } from '../terrain/generate'
 import { NotingSampler, pieceTouches, sameValue, type GroundTiles } from '../terrain/groundTiles'
 import { keepInView } from '../terrain/madeGround'
-import { LOOK_DESERT, LOOK_GLACIAL } from '../terrain/settings'
 import { hasAlpineFaunaHabitat, hasGlacialBasin } from '../terrain/worldTraits'
+
+const LOOK_DESERT = 1
+const LOOK_GLACIAL = 4
 import { CANON_CAST_FEATURES, isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import type { createAlpineBig } from './alpineBig'
 import { Arrival } from './arrival'
@@ -81,12 +83,14 @@ export interface CastFamily {
   readonly id: string
   matches(data: Pick<TerrainData, 'settings'>): boolean
   /** A family that takes long is made in pieces (#866). Closed early, it takes back what it had made. */
-  create(ctx: WorldFaunaContext, neighbour?: CastMember): CastMember | Generator<SliceStep, CastMember>
+  create(ctx: WorldFaunaContext): CastMember | Generator<SliceStep, CastMember>
   /** The long part of its planning, for a family made again in view: run first, with the context `create` is given next (ahead.ts). */
   ahead?(ctx: WorldFaunaContext): Generator<SliceStep, void>
   /** For a family that can live in sight of the start (arrival.ts): the length or height of its largest animal, metres. */
   readonly arrival?: number
 }
+
+type CastCreateWithNeighbour = (ctx: WorldFaunaContext, neighbour?: unknown) => CastMember | Generator<SliceStep, CastMember>
 
 type BundleKey = 'alpineValley' | 'alpineRest' | 'glacial' | 'volcanic' | 'drylands' | 'mire' | 'tropic' | 'ares'
 type BundleModule = { readonly FAMILIES: Readonly<Record<string, CastFamily>> }
@@ -150,11 +154,11 @@ function lazyFamily(
       const real = resolvedFamilies.get(id)
       return real ? real.matches(data) : matches(data)
     },
-    create(ctx, neighbour) {
+    create: ((ctx: WorldFaunaContext, neighbour?: unknown) => {
       const real = resolvedFamilies.get(id)
       if (!real) throw new Error(`[cast] ${id} created before biome bundle '${bundle}' finished loading`)
-      return real.create(ctx, neighbour)
-    },
+      return (real.create as CastCreateWithNeighbour)(ctx, neighbour)
+    }) as CastFamily['create'],
     ...(options?.arrival !== undefined ? { arrival: options.arrival } : {}),
     ...(options?.hasAhead ? {
       *ahead(ctx: WorldFaunaContext): Generator<SliceStep, void> {
@@ -468,10 +472,11 @@ function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Kee
   const habitatOf = (family: CastFamily) =>
     besideTheValley(world, family, alpine, elk, mountedById.get('monk-seals')?.member as MonkFamily | undefined)
   const made = (family: CastFamily, habitat: WorldFaunaContext) => {
+    const createWithNeighbour = family.create as CastCreateWithNeighbour
     // The tortoises chose their bank first. The glass flock must not land on their walk.
-    if (family.id === 'fire-glass-birds') return family.create(habitat, mountedById.get('volcanic-cast')?.member)
-    if (family.id === 'manatees') return family.create(habitat, mountedById.get('waft')?.member)
-    if (family.id === 'monk-seals') return family.create(habitat, mountedById.get('tropic-sea')?.member)
+    if (family.id === 'fire-glass-birds') return createWithNeighbour(habitat, mountedById.get('volcanic-cast')?.member)
+    if (family.id === 'manatees') return createWithNeighbour(habitat, mountedById.get('waft')?.member)
+    if (family.id === 'monk-seals') return createWithNeighbour(habitat, mountedById.get('tropic-sea')?.member)
     return family.create(habitat)
   }
   const turn = (family: CastFamily) => family.id === 'glacial-residents' ? 1e9 : family.arrival ?? 0

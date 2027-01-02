@@ -17,7 +17,7 @@ const WAFT: CastFamily = {
 const MANATEES: CastFamily = {
   id: 'manatees',
   matches: MIRE_CAST.matches,
-  create: (ctx: WorldFaunaContext, neighbour?: CastMember) => manateeSteps(ctx, neighbour as Gardeners | undefined),
+  create: ((ctx: WorldFaunaContext, neighbour?: CastMember) => manateeSteps(ctx, neighbour as Gardeners | undefined)) as CastFamily['create'],
 }
 
 const MIRE_WATER_LIFE: CastFamily = {

@@ -7,7 +7,7 @@ import type { WorldFaunaContext } from '../worldFauna'
 const FIRE_GLASS_WRAPPED: CastFamily = {
   id: FIRE_GLASS_BIRDS.id,
   matches: FIRE_GLASS_BIRDS.matches,
-  create: (ctx: WorldFaunaContext, neighbour?: CastMember) => FIRE_GLASS_BIRDS.create(ctx, neighbour),
+  create: ((ctx: WorldFaunaContext, neighbour?: CastMember) => FIRE_GLASS_BIRDS.create(ctx, neighbour)) as CastFamily['create'],
 }
 
 export const FAMILIES: Readonly<Record<string, CastFamily>> = {

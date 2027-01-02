@@ -406,6 +406,7 @@ export interface PostChainHost {
     readonly postBudget?: number
     getQualityState?(): { readonly level: QualityLevel; readonly auto?: boolean; readonly pinned?: boolean }
     setPostActive?(on: boolean): void
+    preparePostChange?(label: string, apply: () => void): void
   }
 }
 export interface SunSource {
@@ -1582,11 +1583,11 @@ export class PostChain {
     let giOn = effects && vPostGI > 0
     if (giOn && !getGiNodes()) {
       giOn = false
-      if (!preset) void ensureGiNodes().then(() => { if (!this.disposed) this.host.quality.preparePostChange('Updating indirect light', () => {}) }).catch(() => {})
+      if (!preset) void ensureGiNodes().then(() => { if (!this.disposed) this.host.quality.preparePostChange?.('Updating indirect light', () => {}) }).catch(() => {})
     }
     if (aoOn && !giOn && !aoGtvbao && !getAoNode()) {
       aoOn = false
-      if (!preset) void ensureAoNode().then(() => { if (!this.disposed) this.host.quality.preparePostChange('Updating ambient occlusion', () => {}) }).catch(() => {})
+      if (!preset) void ensureAoNode().then(() => { if (!this.disposed) this.host.quality.preparePostChange?.('Updating ambient occlusion', () => {}) }).catch(() => {})
     }
     const clouds = this.sun.clouds
     // The governor shedding every effect (tier 'base' on a level whose own tier draws effects) used to
