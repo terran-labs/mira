@@ -123,3 +123,19 @@ export function directMeet(query: URLSearchParams, pathname?: string): DirectMee
   }
   return undefined
 }
+
+/**
+ * Expand a direct-entry invitation (such as `/spaceport`) into `query` in memory, returning
+ * whether the incoming URL already carried an explicit `?vehicle=` parameter BEFORE expansion.
+ */
+export function expandDirectMeetQuery(
+  query: URLSearchParams,
+  direct: DirectMeetDestination | false | undefined,
+): boolean {
+  const explicitVehicleQuery = query.has('vehicle')
+  if (direct) {
+    query.set('autoplay', '1')
+    if (!explicitVehicleQuery) query.set('vehicle', direct.vehicle)
+  }
+  return explicitVehicleQuery
+}

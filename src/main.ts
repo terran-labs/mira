@@ -58,6 +58,7 @@ import { botCount, botsKeepCount } from './bots/params'
 import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
 import { linkCameraHold, type LinkCameraHold } from './core/linkCamera'
 import { readLinkStart, settleGeckoView, settleVisitLight } from './world/linkStart'
+import { expandDirectMeetQuery } from './world/meetLinks'
 import { LandingHour } from './world/landingHour'
 import { canEditWorld, hostControls } from './ui/worldPermissions'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
@@ -97,7 +98,7 @@ import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from './core/roomAddress'
 import { botIdentity, generateName } from './ui/data/names'
 import { attachGameShell, createLobby } from './ui/Shell'
 import { bootLoading } from './ui/LoadingScreen'
-import { readVehicleChoice, tintFor } from './ui/VehicleChoice'
+import { readVehicleChoice, resolveInitialVehicleConfig, saveVehicleChoice, tintFor, withSavedVehicleConfig } from './ui/VehicleChoice'
 import { type VehicleKind, VEHICLE_KINDS, canonicalVehicleKind, createVehicle } from './vehicles'
 import { buggyTemplateSteps } from './vehicles/skins/MiraBuggySkin'
 import { canLeaveAirPocket } from './vehicles/buoyancy'
@@ -283,10 +284,7 @@ async function main(): Promise<void> {
   if (saved && recoveredRoom && destination.world?.seed === saved.seed) saved.room = recoveredRoom
   // Expand the invitation only in memory. A reload keeps the vehicle the driver switched to.
   const direct = !saved && linkStart.direct
-  if (direct) {
-    query.set('autoplay', '1')
-    if (!query.has('vehicle')) query.set('vehicle', direct.vehicle)
-  }
+  const explicitVehicleQuery = expandDirectMeetQuery(query, direct)
   // ?arch=1 (#993): the arch is part of the first ground built, in a room this visit opens.
   const archLink = new ArchLink(flashSwitches.arch)
   archLink.start(query, currentPlanet().id, Boolean(saved))
@@ -570,8 +568,18 @@ async function main(): Promise<void> {
     const requested = resolveInitialVehicleKind(query.get('vehicle') ?? linkVehicle, saved?.kind ?? choice.vehicleKind)
     // GLB-backed trucks start loading at construction. Keep the lobby procedural
     // even for saved preferences and explicit links. Join swaps under the cloud.
-    const desiredConfig = direct && requested === direct.vehicle ? direct.config : choice.vehicleConfigs?.[requested] ?? 0
+    const { config: desiredConfig, fromDirectLink } = resolveInitialVehicleConfig({
+      requested,
+      direct: direct || undefined,
+      saved,
+      choice,
+      explicitVehicleQuery,
+    })
     const requestedConfig = resolveVehicleConfig(requested, desiredConfig)
+    if (fromDirectLink && requestedConfig > 0) {
+      saveVehicleChoice(withSavedVehicleConfig(choice, requested, requestedConfig))
+      shell.syncSavedVehicleConfig(requested, requestedConfig)
+    }
     if (needsVehicleModel(requested) || (linkStart.yetiVisit && !saved && yetiRide)) {
       deferredVehicle = { kind: requested, config: requestedConfig }
     }

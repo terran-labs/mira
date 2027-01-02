@@ -27,7 +27,7 @@ export interface ResumeSnapshot {
   /** `?world=` code in the page URL when saved, which may predate host edits (#973). */
   entryWorld?: string | null
   world: Record<string, ParamValue>
-  kind: VehicleKind; colors: { body: string; accent: string; trim?: string; skin?: string }
+  kind: VehicleKind; config?: number; colors: { body: string; accent: string; trim?: string; skin?: string }
   p: number[]; q: number[]; v: number[]; w: number[]
   /** Where on a drifting ice slab the vehicle rested (#1019): by the time it is back, `p` may be open water. */
   ice?: IcePlace
@@ -51,6 +51,7 @@ export function parseResume(raw: string | null, room?: string, seed?: number, no
     if (typeof s.room !== 'string' || canonicalRoom(s.room) !== s.room || (room !== undefined && canonicalRoom(room) !== s.room && !(isDefaultRoom(room) && isDefaultRoom(s.room)))) return null
     if (!Number.isInteger(s.seed) || s.seed < 1 || s.seed > 999999 || (seed !== undefined && s.seed !== seed)) return null
     if (!['buggy', 'buggy-syn3h', 'buggy-classic', 'jet', 'hovercraft', 'tank', 'cyber', 'omega', 'rey'].includes(s.kind)) return null
+    if (s.config !== undefined && (!Number.isInteger(s.config) || s.config < 0 || s.config > 100)) delete s.config
     if (!s.colors || !color(s.colors.body) || !color(s.colors.accent)) return null
     // The trim (issue 529) is optional: a snapshot from before it, or a malformed one, keeps gloss black.
     if (s.colors.trim !== undefined && !color(s.colors.trim)) delete s.colors.trim
@@ -348,7 +349,9 @@ export class ResumeSession implements System {
       version: 1, savedAt: Date.now(), room: this.currentRoom(), seed: worldSeed.value,
       entrySeed, entryWorld,
       wasHost: this.hostSeat, world: { ...this.world, 'world.nameSeed': worldNameSeed.value },
-      kind: o.player.kind, colors: o.player.colors, p: state.p, q: state.q, v: state.v, w: state.w, ice: o.terrain.icePlace?.(o.player) ?? undefined,
+      kind: o.player.kind,
+      ...(typeof o.player.config === 'number' && Number.isInteger(o.player.config) && o.player.config >= 0 ? { config: o.player.config } : {}),
+      colors: o.player.colors, p: state.p, q: state.q, v: state.v, w: state.w, ice: o.terrain.icePlace?.(o.player) ?? undefined,
       wingsOpen: o.player.wingsOpen, special: o.game.input.state.special, zorbed: Boolean(o.player.zorbed),
       cameraMode: normalizeCameraMode(Number(o.cameraMode?.() ?? (this.cameraModeParam ?? params.get('camera.mode'))?.value ?? 0)), timeOfDay: currentHour(),
     }

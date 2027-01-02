@@ -6506,6 +6506,14 @@ export class Shell implements System {
       this.toast(roofOpen ? 'Roof open' : 'Roof closed', { key: 'roof', durationMs: 2200 })
     }
   }
+  /** Mirror a startup direct-link config persistence into Shell's cached choice without changing `vehicleKind`. */
+  syncSavedVehicleConfig(kind: VehicleKind, config: number): void {
+    const clean = resolveVehicleConfig(kind, config)
+    const nextConfigs = { ...(this.choice.vehicleConfigs ?? {}) }
+    if (clean > 0) nextConfigs[kind] = clean
+    else delete nextConfigs[kind]
+    this.choice.vehicleConfigs = Object.keys(nextConfigs).length ? nextConfigs : undefined
+  }
   setVehicleKind(kind: VehicleKind, config = 0): void {
     this.pilotingHints.reset()
     this.helpStateCache.init = false

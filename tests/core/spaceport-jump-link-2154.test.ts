@@ -1,20 +1,23 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { worldSeed } from '../../shared/params'
+import { params, worldSeed } from '../../shared/params'
 import { resolveVanityAlias, stripVanityPath } from '../../shared/vanityAliases'
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import worker, { forgetOwnVersion, hasUnsafePath } from '../../server/worker'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { joinRoom } from '../../src/core/publicWorlds'
+import { parseResume, prepareResume, ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
 import { applyStartWorld } from '../../src/core/startWorld'
 import { roomWsUrl } from '../../src/net'
 import { mayHold } from '../../src/ui/TapToBegin'
+import { resolveInitialVehicleConfig, type VehicleChoice, withSavedVehicleConfig } from '../../src/ui/VehicleChoice'
 import { resolveVehicleConfig } from '../../src/vehicles/configs'
 import { cyberBuildFor } from '../../src/vehicles/cyber/Cyber'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { readLinkStart } from '../../src/world/linkStart'
-import { directMeet, SPACEPORT_MEET } from '../../src/world/meetLinks'
+import { directMeet, expandDirectMeetQuery, SPACEPORT_MEET } from '../../src/world/meetLinks'
 import { currentPlanet } from '../../src/world/planets'
 import { portCollision } from '../../src/world/spaceport/collision'
+import { accessArmDeploy, qdArmDeploy } from '../../src/world/spaceport/elevator'
 import { STAND } from '../../src/world/spaceport/flight'
 import {
   clearPendingSpaceportReveal,
@@ -40,15 +43,22 @@ import {
   clearSpaceportClockOffset,
   effectivePortTime,
   flightAt,
+  hopperAt,
   IGNITION_AGE,
+  isQuietSyncClock,
   LAUNCH_AGE,
+  LAUNCH_CLEAR_AFTER_S,
   launchCueOffset,
   nearestLaunchTower,
+  parkedHeight,
+  parkedPad,
   PERIOD,
   portTime,
   SPACEPORT_JUMP_COUNTDOWN_S,
   spaceportClockOffset,
+  spaceportResyncSchedule,
   timeToNextLaunch,
+  type Tower,
 } from '../../src/world/spaceport/schedule'
 
 const SAMPLE_INDEX_HTML = `<!doctype html>
@@ -428,5 +438,256 @@ describe('/spaceport launch timing & safe viewing-apron spawn (#2154)', () => {
     expect(s.distanceToMount).toBeLessThanOrEqual(SPACEPORT_VIEW_MAX_DIST)
     expect(isClearOfSpaceportCauseway(s.position.x, s.position.z, site, plan.town)).toBe(true)
     expect(Math.hypot(s.position.x, s.position.z - 68.5)).toBeGreaterThanOrEqual(SPACEPORT_CAUSEWAY_CLEAR)
+  })
+})
+
+describe('/spaceport shared room clock resync after initial launch (#2163)', () => {
+  it('completes the opener launch cleanly, hands off with zero visible pop, and stays synced to dayNow() forever', () => {
+    const plan = { port: { x: 0, y: 12, z: 0 }, solar: { x: 0, z: -200 }, townPad: { x: 30, y: 12, z: 420 } }
+    const seeds = [1, 7, 102488, 494299] as const
+
+    for (const seed of seeds) {
+      const ground = { size: 2048, seed, heightAt: () => 12, liquidHeightAt: () => -50, clear: () => true }
+      const { site } = spaceportSiteFromPlan(plan, ground)
+
+      for (let step = 0; step < PERIOD; step += 97) {
+        clearPendingSpaceportReveal()
+        clearSpaceportClockOffset()
+
+        const baseNow = 1_800_000_000 + step
+        const solo = cueSpaceportJump(seed, baseNow, true)
+        const revealNow = baseNow + 14
+        const reanchored = reanchorSpaceportJump(seed, revealNow)
+        expect(reanchored?.tower).toBe(solo.tower)
+        expect(reanchored?.secondsToLaunch).toBeCloseTo(SPACEPORT_JUMP_COUNTDOWN_S, 4)
+
+        const offset = spaceportClockOffset()
+        if (offset === 0) {
+          expect(spaceportResyncSchedule()).toBeNull()
+          expect(effectivePortTime(revealNow + 50, seed)).toBe(portTime(revealNow + 50, seed))
+          continue
+        }
+
+        const schedule = spaceportResyncSchedule()
+        expect(schedule).not.toBeNull()
+        const { holdAt, holdClock, syncAt } = schedule!
+        expect(holdAt).toBeGreaterThanOrEqual(revealNow + SPACEPORT_JUMP_COUNTDOWN_S + LAUNCH_CLEAR_AFTER_S)
+        expect(syncAt).toBeGreaterThanOrEqual(holdAt)
+        expect(syncAt - holdAt).toBeLessThanOrEqual(210)
+        expect(isQuietSyncClock(holdClock)).toBe(true)
+
+        // Initial launch plays smoothly at 1x through ignition, liftoff, and departure.
+        const atIgnition = flightAt(effectivePortTime(revealNow + (SPACEPORT_JUMP_COUNTDOWN_S - 3), seed), solo.tower)
+        expect(atIgnition.thrust).toBeGreaterThan(0.1)
+        const atLiftoff = flightAt(effectivePortTime(revealNow + SPACEPORT_JUMP_COUNTDOWN_S + 4, seed), solo.tower)
+        expect(atLiftoff.age).toBeGreaterThan(LAUNCH_AGE)
+        expect(atLiftoff.y).toBeGreaterThan(STAND + 10)
+        expect(spaceportClockOffset()).toBe(offset)
+
+        // Right before handoff (during quiet hold) and at the exact handoff instant, every tower,
+        // arm, CAA, QD, collider, and shuttle hopper pose is identical (zero visible pop).
+        const beforeHandoff = effectivePortTime(syncAt - 0.016, seed)
+        const atHandoff = effectivePortTime(syncAt, seed)
+        expect(isQuietSyncClock(beforeHandoff)).toBe(true)
+        expect(isQuietSyncClock(atHandoff)).toBe(true)
+
+        for (const t of [0, 1] as readonly Tower[]) {
+          const fBefore = flightAt(beforeHandoff, t, site)
+          const fAfter = flightAt(atHandoff, t, site)
+          expect(fBefore.present).toBe(true)
+          expect(fAfter.present).toBe(true)
+          expect(fBefore.rest).toBe('standing')
+          expect(fAfter.rest).toBe('standing')
+          expect(fBefore.y).toBe(STAND)
+          expect(fAfter.y).toBe(STAND)
+          expect(fBefore.phase).toBe(fAfter.phase)
+          expect(fBefore.thrust).toBe(0)
+          expect(fAfter.thrust).toBe(0)
+          expect(accessArmDeploy(beforeHandoff, t)).toBe(1)
+          expect(accessArmDeploy(atHandoff, t)).toBe(1)
+          expect(qdArmDeploy(beforeHandoff, t)).toBe(1)
+          expect(qdArmDeploy(atHandoff, t)).toBe(1)
+          expect(parkedHeight(beforeHandoff, t)).toBe(STAND)
+          expect(parkedHeight(atHandoff, t)).toBe(STAND)
+        }
+        expect(parkedPad(beforeHandoff, site)).toBe(site.town)
+        expect(parkedPad(atHandoff, site)).toBe(site.town)
+        expect(hopperAt(beforeHandoff, site)).toEqual(hopperAt(atHandoff, site))
+
+        // After handoff, local offset stays 0 and every subsequent cycle matches friends on dayNow().
+        expect(spaceportClockOffset()).toBe(0)
+        expect(spaceportResyncSchedule()).toBeNull()
+        for (const later of [syncAt + 1, syncAt + 45, syncAt + 300, syncAt + PERIOD]) {
+          expect(effectivePortTime(later, seed)).toBe(portTime(later, seed))
+        }
+      }
+    }
+  })
+
+  it('also resyncs cleanly when time jumps past the sync window (e.g., backgrounded tab)', () => {
+    const seed = 102488
+    const now = 1_800_000_250
+    cueSpaceportJump(seed, now, true)
+    const schedule = spaceportResyncSchedule()
+    expect(schedule).not.toBeNull()
+
+    // Jump straight past syncAt without stepping through intermediate frames.
+    const farFuture = schedule!.syncAt + 180
+    expect(effectivePortTime(farFuture, seed)).toBe(portTime(farFuture, seed))
+    expect(spaceportClockOffset()).toBe(0)
+    expect(spaceportResyncSchedule()).toBeNull()
+  })
+})
+
+describe('/spaceport Cyber Behemoth config persistence across reload', () => {
+  const baseChoice = (): VehicleChoice => ({
+    vehicleKind: 'buggy-syn3h',
+    bodyColor: '#1768b4',
+    accentColor: '#49e6ff',
+    vehicleConfigs: { omega: 1 },
+  })
+
+  it('persists Cyber Behemoth (config 1) across reload after /spaceport normalizes to /', () => {
+    vi.stubGlobal('window', new EventTarget())
+    vi.stubGlobal('document', new EventTarget())
+    const seed = 451470
+    params.set('world.seed', seed)
+
+    // 1. Fresh arrival via /spaceport expands query in memory (setting autoplay=1 & vehicle=cyber)
+    // while capturing explicitVehicleQuery BEFORE expansion so Cyber Behemoth (config 1) is applied
+    // and persisted without clobbering vehicleKind or other vehicle configs.
+    const startChoice = baseChoice()
+    const freshQuery = new URLSearchParams()
+    const freshVanity = resolveVanityAlias('/spaceport')
+    const freshLink = readLinkStart(freshQuery, undefined, false, undefined, freshVanity)
+    const freshDirect = freshLink.direct
+    const explicitVehicleQuery = expandDirectMeetQuery(freshQuery, freshDirect)
+    expect(explicitVehicleQuery).toBe(false)
+    expect(freshQuery.get('autoplay')).toBe('1')
+    expect(freshQuery.get('vehicle')).toBe('cyber')
+    const fresh = resolveInitialVehicleConfig({
+      requested: freshQuery.get('vehicle') as 'cyber',
+      direct: freshDirect,
+      saved: null,
+      choice: startChoice,
+      explicitVehicleQuery,
+    })
+    expect(fresh).toEqual({ config: CYBER_CONFIG.knobby, fromDirectLink: true })
+    const persistedChoice = withSavedVehicleConfig(startChoice, 'cyber', fresh.config)
+    expect(persistedChoice.vehicleKind).toBe('buggy-syn3h')
+    expect(persistedChoice.vehicleConfigs).toEqual({ omega: 1, cyber: CYBER_CONFIG.knobby })
+
+    // Explicit ?vehicle=cyber in the incoming URL stays explicit even through expandDirectMeetQuery.
+    const explicitQuery = new URLSearchParams('vehicle=cyber')
+    expect(expandDirectMeetQuery(explicitQuery, SPACEPORT_MEET)).toBe(true)
+    expect(explicitQuery.get('autoplay')).toBe('1')
+    expect(explicitQuery.get('vehicle')).toBe('cyber')
+
+    // 2. ResumeSession saves the active vehicle's config (1) into sessionStorage.
+    const store = new Map<string, string>()
+    const storage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, value) },
+    }
+    const player = {
+      kind: 'cyber' as const,
+      config: CYBER_CONFIG.knobby,
+      colors: { body: '#c8cdd2', accent: '#ff521b' },
+      wingsOpen: false,
+      zorbed: false,
+      getState: () => ({ p: [10, 14, 67], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0] }),
+    }
+    const session = new ResumeSession({
+      game: { input: { state: { special: false } } } as any,
+      terrain: { ready: true, size: 2048, heightAt: () => 12 } as any,
+      player: player as any,
+      room: 'public-ares',
+      saved: null,
+      storage,
+      entrySearch: '',
+    })
+    session.retire()
+    session.save()
+    session.dispose()
+
+    // 3. After URL normalizes to /, reloading restores saved.config === 1 (Behemoth) even with direct === undefined.
+    const resumed = prepareResume(new URLSearchParams(), storage)
+    expect(resumed).not.toBeNull()
+    expect(resumed!.kind).toBe('cyber')
+    expect(resumed!.config).toBe(CYBER_CONFIG.knobby)
+
+    const onReload = resolveInitialVehicleConfig({
+      requested: 'cyber',
+      direct: undefined,
+      saved: resumed,
+      choice: persistedChoice,
+      explicitVehicleQuery: false,
+    })
+    expect(onReload).toEqual({ config: CYBER_CONFIG.knobby, fromDirectLink: false })
+
+    // Even if a legacy resume snapshot lacked `config`, persisted choice.vehicleConfigs.cyber still keeps Behemoth.
+    const legacySaved: ResumeSnapshot = { ...resumed! }
+    delete legacySaved.config
+    expect(resolveInitialVehicleConfig({
+      requested: 'cyber',
+      direct: undefined,
+      saved: legacySaved,
+      choice: persistedChoice,
+      explicitVehicleQuery: false,
+    })).toEqual({ config: CYBER_CONFIG.knobby, fromDirectLink: false })
+  })
+
+  it('never overrides an explicit reload/saved-pose restore, user config switch, or explicit ?vehicle= query', () => {
+    const withBehemoth = withSavedVehicleConfig(baseChoice(), 'cyber', CYBER_CONFIG.knobby)
+
+    // User switched to Cyber Standard (config 0) in play -> reload keeps config 0 (does not force Behemoth back).
+    expect(resolveInitialVehicleConfig({
+      requested: 'cyber',
+      direct: undefined,
+      saved: { kind: 'cyber', config: CYBER_CONFIG.standard },
+      choice: withBehemoth,
+      explicitVehicleQuery: false,
+    })).toEqual({ config: CYBER_CONFIG.standard, fromDirectLink: false })
+
+    // User switched to Cyber Leviathan (config 3) -> reload keeps config 3.
+    expect(resolveInitialVehicleConfig({
+      requested: 'cyber',
+      direct: undefined,
+      saved: { kind: 'cyber', config: CYBER_CONFIG.leviathan },
+      choice: withBehemoth,
+      explicitVehicleQuery: false,
+    })).toEqual({ config: CYBER_CONFIG.leviathan, fromDirectLink: false })
+
+    // Existing saved session in Standard (config 0) reloading /spaceport -> keeps saved config 0 and does not rewrite storage.
+    expect(resolveInitialVehicleConfig({
+      requested: 'cyber',
+      direct: SPACEPORT_MEET,
+      saved: { kind: 'cyber', config: CYBER_CONFIG.standard },
+      choice: baseChoice(),
+      explicitVehicleQuery: false,
+    })).toEqual({ config: CYBER_CONFIG.standard, fromDirectLink: false })
+
+    // Explicit ?vehicle=cyber query -> uses saved choice instead of overwriting via direct link.
+    expect(resolveInitialVehicleConfig({
+      requested: 'cyber',
+      direct: SPACEPORT_MEET,
+      saved: null,
+      choice: baseChoice(),
+      explicitVehicleQuery: true,
+    })).toEqual({ config: CYBER_CONFIG.standard, fromDirectLink: false })
+
+    // parseResume accepts valid integer config and safely drops malformed optional config values.
+    const validSnap: ResumeSnapshot = {
+      version: 1, savedAt: Date.now(), room: 'public-ares', seed: 1, wasHost: true,
+      world: {}, kind: 'cyber', config: CYBER_CONFIG.knobby,
+      colors: { body: '#123456', accent: '#abcdef' },
+      p: [10, 12, 20], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0],
+      wingsOpen: false, special: false, cameraMode: 0, timeOfDay: 10,
+    }
+    expect(parseResume(JSON.stringify(validSnap))?.config).toBe(CYBER_CONFIG.knobby)
+    expect(parseResume(JSON.stringify({ ...validSnap, config: 0 }))?.config).toBe(0)
+    for (const bad of [-1, 1.5, 999, 'bad']) {
+      expect(parseResume(JSON.stringify({ ...validSnap, config: bad }))?.config).toBeUndefined()
+    }
   })
 })
