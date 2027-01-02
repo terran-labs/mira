@@ -4,7 +4,7 @@
  * Modes & Capabilities:
  *   1. On Foot (`!boardActive`): Camera-relative walk and run, turn toward travel, jump
  *      (`Shift` or `R`), slopes, realistic articulated gait with swishing 5-segment tail & flowing
- *      tunic, and natural swimming/wading out of deep water or lava (no-reset compliant).
+ *      tunic, and swimming and wading in water. The board catches him over exposed lava.
  *   2. Energy Hoverboard (`Space` toggle): Snowboard-style glowing energy force field with a
  *      single unbroken travelling maglev wave underneath. Pure glide physics on land (no engine),
  *      carving edge grip & turn banking, ollie pops (`Shift`/`R`), mid-air spins & flips, and
@@ -61,7 +61,7 @@ import {
   spendOllie, stepOllie, stepPump, stepPush, timeToImpact, type CarveOut, type LandingGrade, type OllieOut,
 } from './boardPhysics'
 import {
-  GLIDER_FLARE_HEIGHT, GLIDER_SWING, GliderPose, gliderAero, newGliderAeroOut, newGliderDeployState,
+  GLIDER_FLARE_HEIGHT, GLIDER_MIN_CLEARANCE, GLIDER_SWING, GliderPose, gliderAero, newGliderAeroOut, newGliderDeployState,
   ridgeLift, stepGliderDeploy, type GliderAeroInput, type GliderDeployInput,
 } from './boardGlider'
 import {
@@ -664,6 +664,42 @@ export class Rey extends Vehicle {
     return out
   }
 
+  /** Allow the wing time to swing down before the pads reach the surface.
+   * The ground ray excludes bridges and roofs above a pool. */
+  private lavaBelow(p: RAPIER.Vector, v: RAPIER.Vector, dt: number): number {
+    const reach = REY_REST_HEIGHT + GLIDER_MIN_CLEARANCE + Math.max(0, -v.y) * GLIDER_SWING
+    // Look one step ahead at a bank so the first step across it is protected.
+    for (let i = 0; i < 2; i++) {
+      const x = p.x + i * dt * v.x, z = p.z + i * dt * v.z
+      const kind = this.terrain.liquidKindAt?.(x, z)
+      if (kind === 'water') break
+      if (kind === 'lava') {
+        const surface = this.terrain.liquidHeightAt?.(x, z, p.y) ?? -Infinity
+        if (p.y - surface <= reach && this.sampleGround(x, p.y, z, reach + 1, false).isLiquid) return surface
+      }
+      if (!v.x && !v.z) break
+    }
+    return -Infinity
+  }
+
+  protected override canEnterZorb(dt: number): boolean {
+    return !Number.isFinite(this.lavaBelow(this.state.translation(), this.state.linvel(), dt))
+  }
+
+  /** Limit closing speed in proportion to the gap left under the boots.
+   * Count the pad impulses already applied. A saved pose below the surface
+   * rises under bounded thrust, regardless of how deep the pool is. */
+  private catchLava(dt: number, gravity: number, clearance: number, surfaceVy: number): void {
+    const reserve = reyHoverHeight.value * 0.5
+    const minVy = surfaceVy + Math.min(3, (reserve - clearance) / GLIDER_SWING)
+    const dv = minVy + gravity * dt - this.state.linvel().y
+    if (dv > 0) {
+      this.tmpImpulse.x = this.tmpImpulse.z = 0
+      this.tmpImpulse.y = REY_MASS * dv
+      this.writer.applyImpulse(this.tmpImpulse)
+    }
+  }
+
   protected override applyForces(dt: number): void {
     const kinematic = this.stepPreReady ? this.stepKinematic : this.body.isKinematic()
     // Consume even a blocked press. Neither the gesture nor the wire bit
@@ -723,13 +759,18 @@ export class Rey extends Vehicle {
     if (this.gliderRecent > 0) this.gliderRecent = Math.max(0, this.gliderRecent - dt)
     if (this.wobble > 0) this.wobble = Math.max(0, this.wobble - dt / 0.7)
 
-    // Manual toggle (`Space` -> input.special) OR temporary auto-deploy for maglev cliff landings.
-    // A board held overhead carries nothing: its pads and the rail guide wait until it comes down.
-    const wantBoard = this.input.special || this.autoBoardTimer > 0
-    this.boardActive = wantBoard && !this.gliderOpen
+    const lavaY = this.lavaBelow(p, v, dt)
+    const lava = Number.isFinite(lavaY)
+    if (lava) {
+      // Keep the actual toggle in sync for the HUD, peers and the first press ashore.
+      this.input.special = true
+      if (this.isLocal) this.game.input.state.special = true
+      this.gliderOpen = false
+    }
+    // A board held overhead carries nothing until it comes down.
+    this.boardActive = (this.input.special || this.autoBoardTimer > 0) && !this.gliderOpen
     // The open wing reads as `wingsOpen`: wind pushes it, thermals lift it and the audio cues it.
     this.wingsOpen = this.gliderOpen && this.glideBlend > 0.2
-
     const gnd = this.sampleGround(p.x, p.y, p.z)
     let surfaceY = gnd.surfaceY
     const deck = this.glowDeck
@@ -854,7 +895,7 @@ export class Rey extends Vehicle {
     // --- 2. The hoverboard held overhead as a glider (#1753) ---
     const airAltitude = Math.max(0, footY - Math.max(surfaceY, Number.isFinite(liquidY) ? liquidY : -Infinity))
     const ask = this.gliderQuery
-    ask.eligible = !this.groundedNow && !this.railGrinding && this.towTimer <= 0 && !inDeepLiquid
+    ask.eligible = !lava && !this.groundedNow && !this.railGrinding && this.towTimer <= 0 && !inDeepLiquid
       && this.tmpUp.y > 0.35 && reyGlideLift.value > 0 && this.rig.object.parent === this.object
     ask.altitude = airAltitude
     ask.vy = v.y
@@ -922,6 +963,7 @@ export class Rey extends Vehicle {
 
     // --- 5. Velocity-Scaled Dune Personal Energy Shield (Walls & Speeding Vehicles) ---
     this.stepDuneShield(dt, m, p, this.body.linvel())
+    if (lava) this.catchLava(dt, g, footY - lavaY, surfaceVy)
 
     // --- 6. Update generic water-wheel contract (`getWaterWheels`) for wakes/spray/audio ---
     const horizSpeed = Math.hypot(v.x, v.z)
@@ -993,7 +1035,7 @@ export class Rey extends Vehicle {
     this.pitchRad *= Math.exp(-10 * dt)
 
     if (inDeepLiquid) {
-      // Natural buoyancy & swimming/wading out of deep water or thick lava (strictly physics forces, no-reset compliant!).
+      // Natural buoyancy and swimming in deep water.
       const p = this.body.translation()
       // Equilibrium sits slightly below the liquid surface (chest-deep) so Rey floats naturally without launching out.
       const subDepth = Math.max(0, Math.min(2.5, (liquidY - 0.35) - (p.y - 0.55)))
