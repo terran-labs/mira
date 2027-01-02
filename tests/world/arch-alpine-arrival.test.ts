@@ -7,7 +7,8 @@ import * as THREE from 'three/webgpu'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Game, System } from '../../src/core/Game'
 import type { SliceStep } from '../../src/core/sliced'
-import { comesOutAt } from '../../src/world/comingOut'
+import { faunaRange } from '../../shared/faunaParams'
+import { EXIT_ROOM, comesOutAt } from '../../src/world/comingOut'
 import { createWorldFauna, faunaFrameOf, worldFaunaSteps, type WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { mountainGoatSteps } from '../../src/world/creatures/worldFauna/goats'
 import { ALPINE_SKY_FAMILY, createAlpineSky } from '../../src/world/creatures/skyFauna/alpineSky'
@@ -120,6 +121,15 @@ describe('a crossing into Alpine', () => {
       expect(goats.seams.size).toBe(1)
       expect(trails.triangles()).toBe(drawn)
     } finally { trails.dispose(); goats.dispose() }
+
+    // Just out of sight of it is near enough: a driver let go early is there before the next job would be done.
+    const beside = pieces(mountainGoatSteps(ctx)).made, { homes, sight } = beside.bands()
+    try {
+      const out = Math.min(220 * faunaRange.value, sight[0]) + homes[0].radius + EXIT_ROOM / 2
+      comesOutAt(stand(homes[0].x + out, homes[0].z))
+      pieces(beside.seamSteps(homes[0].x + out, homes[0].z))
+      expect(beside.seams.size).toBeGreaterThan(0)
+    } finally { beside.dispose() }
   }, 120_000)
 
   it('leaves nothing behind when it is broken off', () => {

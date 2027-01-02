@@ -18,7 +18,7 @@ import { drain, LateJob, orTakenBack, type SliceStep } from '../../../core/slice
 import { CREATURE_SOUND_HOOVES, emitCreatureSound } from '../../creatureSounds'
 import { markStaticCurveTree } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
-import { comingOut } from '../../comingOut'
+import { EXIT_ROOM, comingOut } from '../../comingOut'
 import { worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
 import { freezeMatrix } from '../../staticMatrix'
@@ -234,9 +234,17 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
     if (background || standalone) return
     // Each viewpoint can see one band. The final vehicle and the warm-up
     // camera can be on different shelves after a resume or a meet link.
+    // Out of a ring it is every band in sight from there, or from where a driver let go early may have got to.
     const covered = new Set<CreatureGroup>()
     const range = (mobile ? 130 : 220) * faunaRange.value
+    const exit = comingOut()
     function include(px: number, pz: number) {
+      if (exit) {
+        for (const [g, home] of bands.homes.entries()) {
+          if (apart(px, pz, home.x, home.z) < Math.min(range, bands.sight[g]) + home.radius + EXIT_ROOM) covered.add(bands.plan.groups[g])
+        }
+        return
+      }
       let closest = -1, best = Infinity
       for (const [g, home] of bands.homes.entries()) {
         const d = apart(px, pz, home.x, home.z)
@@ -246,7 +254,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
     }
     include(x, z)
     const eye = camera.position
-    if (!comingOut()) {
+    if (!exit) {
       if (eye.x || eye.y || eye.z) include(eye.x, eye.z)
       for (const { p } of game.pendingResumes?.() ?? []) include(p[0], p[2])
     }
