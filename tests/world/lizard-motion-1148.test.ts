@@ -114,7 +114,10 @@ it('holds the same knots going up to bed and down to the deck',()=>{
   const joints=[rig.jaw,...paws,rig.tailTip]
   const at=new T.Vector3(), last=joints.map(()=>new T.Vector3())
   const p=newPose()
-  let miss=0, biggest=0, worst='', slipped=''
+  const turns=paws.map(paw=>paw.parent!)
+  const previous=turns.map(()=>new T.Quaternion()), worldTurns=turns.map(()=>new T.Quaternion())
+  const rot=new T.Quaternion()
+  let miss=0, biggest=0, worst='', slipped='', fastest=0, turn=''
   try {
     for(const {id,coat} of plan.pack) for(const morning of [true,false]) {
       const bed=plan.rock.beds[id], {cord}=bed
@@ -125,7 +128,9 @@ it('holds the same knots going up to bed and down to the deck',()=>{
         return {...plan.sun(t),[morning ? 'up' : 'left']:clock}
       }
       const s={...plan,sun}
-      for(let frame=-1;frame<=361;frame++) {
+      const walking=[0,0,0,0], climbing=[0,0,0,0]
+      const start=morning ? -1 : -240
+      for(let frame=start;frame<=(morning ? 600 : 361);frame++) {
         const t=first+frame*dt
         const match=play(s,t), m=match.moves[id]
         stand(p,home,m,t+id*.029,()=>0,()=>-Infinity,undefined,s.rock,coat.size)
@@ -133,6 +138,20 @@ it('holds the same knots going up to bed and down to the deck',()=>{
         root.rotation.y=-m.heading
         rig.pose(p)
         root.updateMatrixWorld(true)
+        // Compare each bend and each swing in space with that same
+        // animal walking between its basking spot and the cords.
+        const peaks=frame<=0 && !morning || frame>360 && morning ? walking : climbing
+        for(const [j,b] of turns.entries()) {
+          const k=j<2 ? 0 : 2
+          b.getWorldQuaternion(rot)
+          if (frame>start) {
+            peaks[k]=Math.max(peaks[k],previous[j].angleTo(b.quaternion))
+            peaks[k+1]=Math.max(peaks[k+1],worldTurns[j].angleTo(rot))
+          }
+          previous[j].copy(b.quaternion)
+          worldTurns[j].copy(rot)
+        }
+        if(frame< -1 || frame>361) continue
         for(const [j,b] of joints.entries()) {
           at.setFromMatrixPosition(b.matrixWorld)
           const delta=at.distanceTo(last[j])
@@ -162,6 +181,12 @@ it('holds the same knots going up to bed and down to the deck',()=>{
         }
       }
       for(const knots of held) expect(knots.size).toBeGreaterThan(2)
+      for(const [j,rate] of climbing.entries()) {
+        if(rate/walking[j]>fastest) {
+          fastest=rate/walking[j]
+          turn=[id,morning,j<2 ? 'elbow' : 'knee',j%2 ? 'world' : 'local',rate,walking[j]].join('/')
+        }
+      }
     }
   } finally {
     root.scale.setScalar(1)
@@ -171,6 +196,7 @@ it('holds the same knots going up to bed and down to the deck',()=>{
   console.info('Climbing at 60 Hz, largest step and grip error in mm',biggest*1000,worst,miss*1000,slipped)
   expect(miss,slipped).toBeLessThan(.001)
   expect(biggest,worst).toBeLessThan(.025)
+  expect(fastest,turn).toBeLessThanOrEqual(1)
 })
 
 it('folds the splayed feet into bed without pulling them in at the first bend',()=>{

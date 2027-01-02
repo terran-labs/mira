@@ -2,9 +2,18 @@ import { angleDiff, clamp, ease, sit } from './motion'
 import type { SlabPlan } from './slabPlan'
 
 type Bed=SlabPlan['beds'][number]
-const lead=.31
+const lead=.25
 // The uncurled throat needs a little room above the rising weave.
-export const landing=.027
+export const landing=.031
+
+// Ease on and off each hold with a level speed between. A short step
+// needs the same peak speed as a long one, especially at the rim.
+function travel(t:number,ramp:number) {
+  const x=clamp(t)
+  const near=Math.min(x,1-x)
+  const d=(near<ramp ? near*near/(2*ramp) : near-ramp*.5)/(1-ramp)
+  return x<.5 ? d : 1-d
+}
 
 export function footOfClimb({cord:{foot,heading}}:Bed) {
   return sit(foot.u-lead*Math.cos(heading),foot.v-lead*Math.sin(heading),heading)
@@ -20,10 +29,8 @@ export function climb(bed:Bed,age:number,size:number,load:number) {
   const end=length+across, interval=length/count
   // Accelerate only at the ends. A smoothstep over the whole climb
   // rushes the elbows through the grips in the middle.
-  const elapsed=age<.75 ? age*age/1.5 : age>5.25 ? 5.25-(6-age)**2/1.5 : age-.375
-  const d=(end+lead)*elapsed/5.25-lead
+  const d=(end+lead)*travel(age/6,.10)-lead
   const active=ease(age/.48)*ease((6-age)/.56)
-  const turn=angleDiff(bed.heading-heading)
   const sign=Math.sign(bed.v)
   // The outer cord reaches the lip sooner. Lead with that hand so
   // the shoulder is already over the binding on the longer side.
@@ -36,31 +43,31 @@ export function climb(bed:Bed,age:number,size:number,load:number) {
     return weight*(.76+.16*wave(true)+.08*wave(false))
   }
   const leftPull=pressure(-1), rightPull=pressure(1)
-  function path(distance:number,side:number) {
+  function path(distance:number) {
     const t=clamp(distance/length)
     const left=cord.strand(-1,t), right=cord.strand(1,t)
-    const mix=(1+side)*.5
-    const u=left.u+(right.u-left.u)*mix, v=left.v+(right.v-left.v)*mix
-    const h=left.h+(right.h-left.h)*mix-(left.drop+(right.drop-left.drop)*mix)*load-left.give*(leftPull+(rightPull-leftPull)*mix)
+    const u=(left.u+right.u)*.5, v=(left.v+right.v)*.5
+    const h=(left.h+right.h-(left.drop+right.drop)*load-left.give*(leftPull+rightPull))*.5
     if (distance<0) return {u:u+distance*Math.cos(heading),v:v+distance*Math.sin(heading),
-      h:h-.009*ease(-distance/.09),yaw:heading,slope:0}
+      h:h-.009*ease(-distance/.09)}
     if (distance>length) {
-      const f=clamp((distance-length)/across), tail=Math.max(0,distance-end)
-      const yaw=heading+turn*ease(f)
-      return {u:u+(bed.u-sign*.078*side-u)*f,v:v+(bed.v-v)*f+sign*tail,
-        h:h+(bed.h+landing-bed.sag*load-h)*ease(f),yaw,slope:0}
+      const f=clamp((distance-length)/across)
+      return {u:u+(bed.u-u)*f,v:v+(bed.v-v)*f+sign*Math.max(0,distance-end),
+        h:h+(bed.h+landing-bed.sag*load-h)*ease(f)}
     }
-    return {u,v,h,yaw:heading,slope:pitch}
+    return {u,v,h}
   }
 
   // Keep the haunch and shoulder a belly's depth above their respective
   // surfaces. The shoulder crests the rim before the hind legs do.
   function spine(s:number) {
-    const a=path(s,0)
-    const angle=pitch*ease((s+.09)/.18)*ease((length+.08-s)/.16)
-    const r=.067*size+.009*weight, back=r*Math.sin(angle)
-    return {u:a.u-back*Math.cos(a.yaw),v:a.v-back*Math.sin(a.yaw),
-      h:Math.max(foot.h-.009+r,a.h+r*Math.cos(angle))}
+    const a=path(s)
+    const angle=pitch*ease((s+.12)/.24)*ease((length+.12-s)/.24)
+    const r=.067*size+.012*weight, back=r*Math.sin(angle)
+    // The spine cuts the corner as the forelegs cross the high edge.
+    const arch=.032*ease((s-length+.21)/.19)*ease((length+.22-s)/.22)
+    return {u:a.u-back*Math.cos(heading),v:a.v-back*Math.sin(heading),
+      h:Math.max(foot.h-.009+r,a.h+r*Math.cos(angle)+arch)}
   }
   const haunch=spine(d), shoulder=spine(d+.16*size)
   const du=shoulder.u-haunch.u,dv=shoulder.v-haunch.v
@@ -77,18 +84,24 @@ export function climb(bed:Bed,age:number,size:number,load:number) {
     // Diagonal pairs trade the load. For half a step the toe is on a
     // specific binding. Only the unloaded pair crosses between knots.
     const step=stride(side,fore)
-    const i=Math.floor(step), f=ease((step-i-.25)*2)
-    const at=(j:number)=>path(j===count ? length : j*interval,side)
-    const a=at(i),b=at(i+1)
-    const slope=a.slope+(b.slope-a.slope)*f
-    const yaw=a.yaw+(b.yaw-a.yaw)*f
-    const height=(j:number)=>j>=0 && j<=count ? .0125 : j>count ? .008 : 0
-    const knot=f===0 ? i : f===1 ? i+1 : -1
-    const pad=height(i)+(height(i+1)-height(i))*f+.012*Math.sin(Math.PI*f)
-    const x=a.u+(b.u-a.u)*f-move.u-pad*Math.sin(slope)*Math.cos(yaw)
-    const z=a.v+(b.v-a.v)*f-move.v-pad*Math.sin(slope)*Math.sin(yaw)
-    return {x:(c*x+s*z)/cm,z:(c*z-s*x)/cm,y:(a.h+(b.h-a.h)*f+pad*Math.cos(slope)-move.h!)/cm,
-      knot:knot>count ? -1 : knot,slope,yaw:angleDiff(bearing-yaw)}
+    const i=Math.floor(step), f=travel((step-i-.25)*2,.12)
+    const pull=side<0 ? leftPull : rightPull
+    const a=cord.strand(side,clamp(i/count)),b=cord.strand(side,clamp((i+1)/count))
+    const pad=.0125+.008*Math.sin(Math.PI*f)
+    const x=a.u+(b.u-a.u)*f-move.u-pad*Math.sin(pitch)*Math.cos(heading)
+    const z=a.v+(b.v-a.v)*f-move.v-pad*Math.sin(pitch)*Math.sin(heading)
+    const h=a.h+(b.h-a.h)*f-(a.drop+(b.drop-a.drop)*f)*load-(a.give+(b.give-a.give)*f)*pull
+    // Release the cord before turning into the sling. There are no
+    // extra knots on the mattress or in the rock below the ties.
+    const reach=ease(step+.25)*ease(count+.25-step)
+    const knot=reach<1 ? -1 : f===0 ? i : f===1 ? i+1 : -1
+    const along=fore ? .16 : -.05
+    const stepX=(along*Math.cos(angle)+.067*Math.sin(angle))*size
+    const stepY=(along*Math.sin(angle)+.067*(1-Math.cos(angle)))*size
+    const stepZ=side*.078*size
+    return {x:(stepX+(c*x+s*z-stepX)*reach)/cm,z:(stepZ+(c*z-s*x-stepZ)*reach)/cm,
+      y:(stepY+(h+pad*Math.cos(pitch)-move.h!-stepY)*reach)/cm,
+      knot,slope:angle+(pitch-angle)*reach,yaw:angleDiff(bearing-heading)*reach}
   }
   // Follow the incline back to the deck, a link at a time. The tip is
   // still at the bottom when the shoulders have already turned uphill.
