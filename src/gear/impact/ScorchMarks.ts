@@ -34,7 +34,7 @@ interface MarkOptions {
   scene?: T.Scene
   dark?: { value: number }
   name?: string
-  burrows?: { lamp: T.Vector3; sun: T.Vector3; capacity: number }
+  burrows?: { lamp: T.Vector3; sun: T.Vector3; tint: T.Vector3; capacity: number }
 }
 
 // Gear and burrows share a pipeline. Keep both pools on the same graph
@@ -146,6 +146,7 @@ export class ScorchMarks {
     const heatV: N = heat.toVar()
     const lamp = burrow && uniform(options.burrows?.lamp ?? new T.Vector3())
     const sun = burrow && uniform(options.burrows?.sun ?? new T.Vector3())
+    const tint = burrow && uniform(options.burrows?.tint ?? new T.Vector3())
     // On sand the grain channel carries the strength of the overhead light.
     const grain = burrow && lamp && sun
       ? burrow.select(smoothstep(.35, .9, sun.y).mul(float(1).sub(lamp.z)), closeGrain)
@@ -262,13 +263,14 @@ export class ScorchMarks {
             out.assign(vec4(col, op))
           })
         }
-        if (burrow && vHole) {
+        if (burrow && vHole && tint) {
           If(burrow, () => {
-            const opacity = burrowShade(vHole.xy, vHole.zw, vScorch.w).mul(vScorch.y).min(.985).toVar()
-            // Bright sand clips before the shaded wall does. Attenuate the
-            // reflected light a second time in the deep, sunlit recess.
-            const shade = opacity.add(opacity.mul(float(1).sub(opacity)).mul(vScorch.z)).min(.985)
-            out.assign(vec4(0, 0, 0, shade.mul(waterHalfWeight(positionWorld, half))))
+            const opacity = burrowShade(vHole.xy, vHole.zw, vScorch.w).mul(vScorch.y).min(.85).toVar()
+            // Under bright overhead sun, tone mapping compresses sand highlights; add a gentle
+            // extra recess weight without ever crushing the mouth to void black.
+            const shade = opacity.add(opacity.mul(float(1).sub(opacity)).mul(vScorch.z).mul(.55)).min(.85).toVar()
+            const alpha = shade.mul(waterHalfWeight(positionWorld, half)).toVar()
+            out.assign(vec4(tint.mul(alpha), alpha))
           }).ElseIf(hotOrDark, scorch)
         } else If(hotOrDark, scorch)
         return out
