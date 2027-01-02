@@ -12,8 +12,56 @@ const throat = color(0xfff5e9), gold = color(0xffbf46)
 const at = (p: T.Vector3, r: number) => [p.x,p.y,p.z,r]
 const between = (a: T.Vector3, b: T.Vector3, t: number) => V().lerpVectors(a,b,t)
 
+// The Fan's thigh lies almost horizontal in the bind pose. The usual
+// height cuts put the top of one ring on the torso and its underside on
+// the shin. As the knee rises, carry both sides round with the thigh.
+function thighSkin(back: Hold, l: Leg) {
+  const { arm, shin, pivot, knee, foot } = l
+  const trunk = arm.parent!
+  const hip = joint(trunk,arm.name+' skin')
+  hip.position.copy(arm.position)
+  const fold = joint(shin,shin.name+' fold')
+  const upper = arm.quaternion.clone().invert(), lower = shin.quaternion.clone()
+  const axis = foot.clone().sub(pivot)
+  axis.y += l.ankle
+  axis.normalize()
+  const skin = limbSkin(back,l,.095)
+  const hold: Hold = {
+    root:back.root, bones:[...skin.bones,hip,fold],
+    weigh(p,amount,shares) {
+      skin.weigh(p,amount,shares)
+      const top = shares.get(trunk)
+      if (top) {
+        shares.delete(trunk)
+        shares.set(hip,top)
+      }
+      const bottom = shares.get(shin)
+      if (!bottom) return
+      // Taper the correction across the knee. Where two spine bones
+      // already share the vertex, keep the nearer side in the last slot.
+      const t = smooth(knee.dot(axis)-p.dot(axis),-.12,.12)
+      const part = shares.size<4 ? t : Math.round(t)
+      if (part===1) shares.delete(shin)
+      else shares.set(shin,bottom*(1-part))
+      if (part>0) shares.set(fold,bottom*part)
+    },
+  }
+  function bend() {
+    // The leg points down its local Y axis. Leave the standing skin alone.
+    const { x,z } = arm.quaternion
+    const lift = smooth(2*(x*x+z*z)-1,-.34,-.045)
+    hip.quaternion.identity()
+    fold.quaternion.identity()
+    if (!lift) return
+    hip.quaternion.copy(arm.quaternion).multiply(upper).slerp(still,1-.84*lift)
+    fold.quaternion.copy(shin.quaternion).invert().multiply(lower).slerp(still,1-lift)
+  }
+  return { hold, bend }
+}
+const still = new T.Quaternion()
+
 // Cross sections ease over the knee before the toe pad broadens.
-function walkingLeg(body: Sculpt, back: Hold, l: Leg, hole: Socket) {
+function walkingLeg(body: Sculpt, hold: Hold, l: Leg, hole: Socket) {
   const { pivot, knee, foot, paw } = l
   const ankle = foot.clone()
   ankle.y += l.ankle
@@ -21,12 +69,12 @@ function walkingLeg(body: Sculpt, back: Hold, l: Leg, hole: Socket) {
   const low = between(knee,ankle,.72)
   const pad = (y: number, x: number, length: number, width: number) =>
     [foot.x+x,y,foot.z,length,width]
-  body.over(limbSkin(back,l,.095)).limb(hole,[
+  body.over(hold).limb(hole,[
     at(mid,.115),at(between(knee,mid,.34),.108),at(knee,.098),
     at(between(knee,low,.29),.092),at(low,.074),at(ankle,.069),
     pad(.052,.021,.114,.084),pad(.021,.033,.111,.079),pad(.001,.043,.079,.059),
   ],p => mix(clay,apricot,smooth(p.y,.03,.52)),{rings:9,nearRings:12,grain:.57})
-  body.over(fixed(back.root,paw))
+  body.over(fixed(hold.root,paw))
   for (const s of sides) {
     body.oval([foot.x+.111,.032,foot.z+.039*s],[.066,.035,.041],apricot,0,6,'only')
   }
@@ -133,13 +181,11 @@ export function fanBody(ctx: Coat, root: T.Group, seed: number) {
     const hip = fore ? V(.021,0,.188*s) : V(-.092,0,.19*s)
     const foot = fore ? V(.414,0,.577*s) : V(-.662,0,.58*s)
     const l = leg(frame,fore ? ribs : hips,fore,s,hip,foot,spec.upper,spec.lower,spec.ankle)
-    return { ...l, hip, spec, plantBeat:NaN, print:{x:0,z:0,angle:0}, joints:{ upper:l.arm, lower:l.shin, foot:l.paw } }
-  }))
-  // Spread the knees out over the sand before binding the skin.
-  for (const l of legs) {
+    // Spread the knees out over the sand before binding the skin.
     l.plant(l.foot.x,0,l.foot.z,0,0,1/.36,-.24/.36)
     placeOf(l.shin,frame,l.knee)
-  }
+    return { ...l, ...thighSkin(back,l), hip, spec, plantBeat:NaN, print:{x:0,z:0,angle:0}, joints:{ upper:l.arm, lower:l.shin, foot:l.paw } }
+  }))
   const arms = sides.map(s => arm(frame,ribs,shell,s))
   const holes = legs.map(l => socket(l,l.pivot.x,.39,.249,.122,.113))
   const skin = new Sculpt(ctx,frame,'Ochre skin',false,back)
@@ -156,7 +202,7 @@ export function fanBody(ctx: Coat, root: T.Group, seed: number) {
     return mix(mix(clay,apricot,smooth(p.x,-.25,.84)),belly,smooth(-h,-.08,.48))
   },
   { rings:14,nearRings:22,farRings:7,fixedUp:[0,1,0],sockets:[...holes,...arms.map(a => a.hole)],grain:.6 })
-  for (const [i,l] of legs.entries()) walkingLeg(skin,back,l,holes[i])
+  for (const [i,l] of legs.entries()) walkingLeg(skin,l.hold,l,holes[i])
   for (const a of arms) a.sculpt(skin,back)
   const fans = new Sculpt(ctx,frame,'Gilded ears',false,fixed(frame,head))
   const ears = sides.map(s => {

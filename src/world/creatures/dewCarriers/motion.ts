@@ -116,5 +116,6 @@ export function poseFan(fan: Fan, ground: Ground, path: Journey, seconds: number
       l.arm.position.addScaledVector(up,Math.min(give,l.spec.upper*.5)/span)
     }
     solveLimb(l.joints,frame,l.spec,goal)
+    l.bend()
   }
 }
