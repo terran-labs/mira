@@ -27,7 +27,7 @@
 import type { TerrainData } from '../generate'
 import { wrapDelta } from '../../../../shared/wrap'
 import { CAVERN_REACH, FLOOR_LIFT, type CavernPlacement, type RockSample, springBed, floorAt, outsidePlanReach, planDistance, planReachBoxes, rockField, toLocal } from './cavernShape'
-import { deepFloorUnder, deepRoofAt } from './deep/deepPlan'
+import { deepFloorUnder, deepRoofAt, deepStaysUnder } from './deep/deepPlan'
 import { isSeaCavern } from './seaCaveLayout'
 import type { InsetCells } from './cavernVolume'
 
@@ -205,6 +205,8 @@ function cellChanged(
   const x0 = -half + ix * cell, z0 = -half + iz * cell
   const local = { s: 0, t: 0 }
   toLocal(c, x0 + cell / 2, z0 + cell / 2, local)
+  // A great cave runs under far more land than it opens. Where ten metres of rock stand over every room nearby, no relief of its roof comes through (#1999).
+  if (c.deep && deepStaysUnder(c.deep, local.s, local.t, 14 + cell, lo - 10)) return false
   if (planDistance(c, local.s, local.t) > 14) return false
   const lattice = latticeFor(cell)
   // Only a complete negative scan proves a shared edge solid. A cell

@@ -75,17 +75,17 @@ const smooth = (a: number, b: number, v: number): number => {
 
 /** Every so many corners a way carries a box round them, so a far place skips them at once. */
 const RUN = 8
-interface Run { way: DeepWay; from: number; to: number; s0: number; t0: number; s1: number; t1: number }
+interface Run { way: DeepWay; from: number; to: number; s0: number; t0: number; s1: number; t1: number; /** The highest roof in it. */ top: number }
 const runsOf = new WeakMap<DeepPlan, Run[]>()
 function runs(plan: DeepPlan): Run[] {
   let out = runsOf.get(plan)
   if (out) return out
   out = []
   for (const way of plan.ways) for (let from = 0; from + 1 < way.nodes.length; from += RUN) {
-    const to = Math.min(way.nodes.length - 1, from + RUN), run: Run = { way, from, to, s0: Infinity, t0: Infinity, s1: -Infinity, t1: -Infinity }
+    const to = Math.min(way.nodes.length - 1, from + RUN), run: Run = { way, from, to, s0: Infinity, t0: Infinity, s1: -Infinity, t1: -Infinity, top: -Infinity }
     for (let i = from; i <= to; i++) {
       const n = way.nodes[i], r = n.half + Math.max(way.left ?? 0, way.right ?? 0)
-      run.s0 = Math.min(run.s0, n.s - r); run.t0 = Math.min(run.t0, n.t - r); run.s1 = Math.max(run.s1, n.s + r); run.t1 = Math.max(run.t1, n.t + r)
+      run.s0 = Math.min(run.s0, n.s - r); run.t0 = Math.min(run.t0, n.t - r); run.s1 = Math.max(run.s1, n.s + r); run.t1 = Math.max(run.t1, n.t + r); run.top = Math.max(run.top, n.y + n.height)
     }
     out.push(run)
   }
@@ -289,6 +289,17 @@ export function nearLand(plan: DeepPlan, land: (s: number, t: number) => number)
   for (const w of plan.ways) if (w.kind === 'tube') for (const n of w.nodes) if (land(n.s, n.t) - n.y - n.height < THIN) out.push({ s: n.s, t: n.t, radius: n.half })
   for (const h of plan.halls) for (const v of h.vaults) if (land(v.s, v.t) - v.top < THIN) out.push({ s: v.s, t: v.t, radius: Math.max(v.long, v.wide) })
   return out
+}
+/**
+ * Whether all that a plan opens within `reach` metres of a place stays under the height `y`. Asked of boxes only, so it costs next
+ * to nothing: it says no where it cannot tell, and always near a shaft. What a fall comes out of reaches behind its hall.
+ */
+export function deepStaysUnder(plan: DeepPlan, s: number, t: number, reach: number, y: number): boolean {
+  for (const k of plan.shafts) if (Math.hypot(s - k.s, t - k.t) < k.radius + k.flare + reach) return false
+  for (const r of runs(plan)) if (r.way.kind === 'tube' && r.top > y && offBox(r, s, t) < reach) return false
+  for (const h of plan.halls) for (const v of h.vaults) if (v.top > y && Math.abs(s - v.s) < v.long + reach && Math.abs(t - v.t) < v.wide + reach) return false
+  for (const f of plan.falls) if (f.lip + 8 > y && Math.hypot(s - f.s, t - f.t) < f.width + 20 + reach) return false
+  return true
 }
 /** The two floors at a place, for a point of rock at height `y`: the one it lies nearest to, a ledge's top or the floor under it, and the lower of them. */
 export function deepFloors(plan: DeepPlan, s: number, t: number, y: number, out: { near: number; low: number }): void {
