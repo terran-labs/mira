@@ -424,11 +424,77 @@ describe('Rey (#459) velocity-scaled Dune personal shield & precipice glide + ma
   })
 })
 
+describe('Rey board materialization (#1848)', () => {
+  it('engages in the air immediately and completes both sweeps within 350 ms, even across a missed frame', () => {
+    const { h, rey, done } = spawnRey(12)
+    const board = rey.hoverboard
+    const { baton, arc } = board.emitter
+    try {
+      rey.isLocal = true
+      const charged = baton.ring.emissive.clone()
+      expect(baton.dock.parent).toBe(rey.rig.pelvis)
+      expect(baton.dock.position.x).toBeGreaterThan(0)
+      expect(board.object.visible).toBe(false)
+      rey.drawCoveredParts(() => {
+        expect(board.object.visible && arc.mesh.visible && baton.dock.visible).toBe(true)
+      })
+      expect(arc.mesh.visible || board.object.visible).toBe(false)
+      for (const active of [true, false]) {
+        h.game.input.state.special = active
+        h.step(rey)
+        expect(rey.isHoverboarding).toBe(active)
+        rey.update(.04, 1)
+        expect(board.deployed).toBeGreaterThan(0)
+        expect(board.deployed).toBeLessThan(1)
+        expect(board.object.visible).toBe(true)
+        rey.update(.31, 1)
+        expect(board.deployed).toBe(Number(active))
+        expect(board.object.visible).toBe(active)
+        expect(arc.mesh.visible).toBe(false)
+        if (active) expect(baton.ring.emissive.b).toBeLessThan(charged.b)
+        else expect(baton.ring.emissive).toEqual(charged)
+      }
+    } finally { done() }
+  })
+
+  it('retraces a partial sweep on rapid toggles and follows the posed belt in board space', () => {
+    const { rey, done } = spawnRey()
+    const board = rey.hoverboard
+    const { arc, baton } = board.emitter
+    try {
+      rey.input.special = true
+      rey.update(.09, 1)
+      const start = board.deployed
+      expect(arc.mesh.visible).toBe(true)
+      for (let i = 0; i < 12; i++) {
+        rey.input.special = !rey.input.special
+        rey.update(.016, 1)
+        expect(board.bundle.deploy.value).toBeCloseTo(board.deployed)
+        expect(arc.phase.value).toBeCloseTo(board.deployed)
+        if (rey.input.special) expect(board.deployed).toBeCloseTo(start)
+        else expect(board.deployed).toBeLessThan(start)
+        const origin = board.object.localToWorld(arc.port.value.clone())
+        expect(baton.dock.worldToLocal(origin).length()).toBeLessThan(.11)
+        expect(arc.mesh.matrixWorld.elements.every(Number.isFinite)).toBe(true)
+      }
+      for (const dt of [NaN, Infinity, -1, 0]) board.update(dt, false, Infinity, NaN, NaN)
+      expect(board.deployed).toBeCloseTo(start)
+      board.setDetail(1)
+      expect(arc.mesh.visible || baton.dock.visible).toBe(false)
+      board.setDetail(0)
+      expect(arc.mesh.visible && baton.dock.visible).toBe(true)
+      expect(board.deployed).toBeCloseTo(start)
+    } finally { done() }
+    expect(baton.dock.parent).toBeNull()
+    expect(arc.mesh.parent).toBeNull()
+  })
+})
+
 describe('Rey (#459) TSL shaders & WATER_RENDER_ORDER compliance', () => {
   it('splits shield and hoverboard glow on both shader backends and follows board detail', () => {
     const { rey, done } = spawnRey(2)
     const board = rey.hoverboard
-    const parts = [rey.shieldVisual.mesh, board.deckMesh, board.waveMesh]
+    const parts = [rey.shieldVisual.mesh, board.deckMesh, board.waveMesh, board.emitter.arc.mesh]
     const waterHalves = parts.map(mesh => mesh.children.find(child => child.userData.waterFarHalf) as THREE.Mesh)
     try {
       expect(rey.object.userData.ownLamps).toBe(true)
