@@ -265,6 +265,25 @@ describe('lobby-card-first readLinkStart & clean LobbyAddress handling (#1685)',
   })
 })
 
+describe('Lunar Raceway invitations (#1808)', () => {
+  it.each(['mira.cc','beta.mira.cc'])('opens Lunar Raceway in a Buggy and shares the %s card', async host => {
+    const url = new URL('https://'+host+'/lunar-raceway')
+    const alias = resolveVanityAlias(url.pathname)
+    const start = readLinkStart(url.searchParams, () => {}, false, undefined, alias)
+    expect(start.direct).toEqual({ planet:'moon', vehicle:'buggy', config:0 })
+    expect(start.asks).toBe(true)
+    for (const override of ['room=party','world=ice.1','planet=ice','forge=1','meet=yeti','seed=123']) {
+      expect(readLinkStart(new URLSearchParams(override), () => {}, false, undefined, alias).direct).toBeUndefined()
+    }
+    const reply = await worker.fetch(new Request(url,{headers:{'user-agent':'Discordbot/2.0'}}),makeWorkerEnv())
+    expect(reply.status).toBe(200)
+    const html = await reply.text()
+    expect(html).toContain('property="og:title" content="Lunar Raceway on the Moon | Mira"')
+    expect(html).toContain('property="og:description" content="'+alias!.ogDescription+'"')
+    expect(html).toContain('property="og:url" content="'+url.href+'"')
+  })
+})
+
 describe('Cloudflare Worker vanity routing & Open Graph metadata (#1685)', () => {
   it.each(['/yeti', '/Yeti', '/?meet=yeti', '/yeti?v=26.12.3105'])('offers the signature Behemoth on %s', path => {
     const url = new URL(path, 'https://mira.cc')

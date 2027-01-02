@@ -175,6 +175,7 @@ async function main(): Promise<void> {
   // Read once here; the start is asked for once, at the first arrival, when the room's clock is known.
   const vanityAlias = resolveVanityAlias(location.pathname)
   const linkStart = readLinkStart(query, undefined, reloaded, undefined, vanityAlias)
+  if (linkStart.direct?.planet === 'moon') query.set('planet', linkStart.direct.planet)
   let linkHold: LinkCameraHold | undefined, linkFollows: string | undefined
   const linkWorld = (others: readonly { x: number; y: number; z: number }[], again: boolean | 'lifting') => {
     const room = hostControls()
