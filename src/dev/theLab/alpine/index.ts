@@ -437,6 +437,16 @@ export function mountAlpine(panel: HTMLElement, signal: AbortSignal) {
   }
 
   async function start() {
+    if (!import.meta.env.DEV) {
+      status.textContent = 'The archived WebGL 2 field study runs in local dev only. Use Play Sierra Light below for the live WebGPU valley.'
+      status.hidden = false
+      caption.hidden = true
+      statSummary.textContent = 'Archived WebGL 2 study (local dev only).'
+      statsEmpty.textContent = 'Use Play Sierra Light below for the live WebGPU valley.'
+      statsEmpty.hidden = false
+      stats.hidden = true
+      return
+    }
     try {
       const { mountScene } = await import('./scene/index')
       if (signal.aborted) return

@@ -51,7 +51,7 @@ describe('player-visible wording', () => {
   })
 
   it('has no words of harm or weapons in status lines, events, notes or server messages', () => {
-    const bad = ['src/net/index.ts', 'src/net/NameTags.ts', 'server/room.ts']
+    const bad = ['src/net/index.ts', 'src/ui/nameplates/VehicleNameplates.ts', 'server/room.ts']
       .flatMap((file) => playerText(file).map((s) => ({ file, text: s })))
       .filter((s) => BANNED.test(s.text))
     expect(bad).toEqual([])

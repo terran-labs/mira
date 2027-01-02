@@ -205,6 +205,74 @@ function sharedTerrainWorker(): Plugin {
   }
 }
 
+// Emit conifer and BVH module workers inside the main build graph so they share
+// terrain-shared / three.core / ddgi-bvh instead of bundling isolated duplicate copies.
+function sharedModuleWorkers(): Plugin {
+  const prepEntry = resolve('src/world/terrain/conifers/coniferPrepWorker.ts')
+  const atlasEntry = resolve('src/world/terrain/conifers/coniferAtlasWorker.ts')
+  const bvhEntry = resolve('node_modules/three-mesh-bvh/src/workers/generateMeshBVH.worker.js')
+  const prepUrl = /new URL\(\s*['"][^'"]*\/coniferPrepWorker\.ts['"],\s*import\.meta\.url\s*\)/g
+  const atlasUrl = /new URL\(\s*['"][^'"]*\/coniferAtlasWorker\.ts['"],\s*import\.meta\.url\s*\)/g
+  const bvhWorkerUrl = /new URL\(\s*['"]\.\/generateMeshBVH\.worker\.js['"],\s*import\.meta\.url\s*\)/g
+  const bvhReuseImport = /import workerUrl from '\.\/generateMeshBVH\.worker\.js\?worker&url'\n?/g
+  let prepRef = '', atlasRef = '', bvhRef = ''
+  return {
+    name: 'mira-shared-module-workers',
+    apply: 'build',
+    enforce: 'pre',
+    buildStart() {
+      prepRef = this.emitFile({ type: 'chunk', id: prepEntry, name: 'coniferPrepWorker' })
+      atlasRef = this.emitFile({ type: 'chunk', id: atlasEntry, name: 'coniferAtlasWorker' })
+      bvhRef = this.emitFile({ type: 'chunk', id: bvhEntry, name: 'generateMeshBVHWorker' })
+    },
+    transform(code, id) {
+      const norm = id.replaceAll('\\', '/')
+      let next = code
+      if (norm.endsWith('.ts') && next.includes('coniferPrepWorker.ts')) {
+        next = next.replace(prepUrl, 'import.meta.ROLLUP_FILE_URL_' + prepRef)
+      }
+      if (norm.endsWith('.ts') && next.includes('coniferAtlasWorker.ts')) {
+        next = next.replace(atlasUrl, 'import.meta.ROLLUP_FILE_URL_' + atlasRef)
+      }
+      if (norm.endsWith('/three-mesh-bvh/src/workers/GenerateMeshBVHWorker.js')) {
+        next = next
+          .replace(bvhReuseImport, `const workerUrl = import.meta.ROLLUP_FILE_URL_${bvhRef}\n`)
+          .replace(bvhWorkerUrl, 'import.meta.ROLLUP_FILE_URL_' + bvhRef)
+      }
+      if (next !== code) return { code: next, map: null }
+    },
+    buildEnd(error) {
+      if (error) return
+      const visit = (id: string) => {
+        if (terrainModules.has(id)) return
+        terrainModules.add(id)
+        const info = this.getModuleInfo(id)
+        if (!info) return
+        for (const child of info.importedIds) visit(child)
+        for (const child of info.dynamicallyImportedIds) visit(child)
+      }
+      visit(prepEntry)
+      visit(atlasEntry)
+    },
+    generateBundle: {
+      order: 'post',
+      handler(_options, bundle) {
+        const checks: readonly [string, RegExp, string][] = [
+          ['coniferPrepWorker', /\/coniferPrepWorker-[^/]+\.js$/, prepRef],
+          ['coniferAtlasWorker', /\/coniferAtlasWorker-[^/]+\.js$/, atlasRef],
+          ['generateMeshBVHWorker', /\/generateMeshBVHWorker-[^/]+\.js$/, bvhRef],
+        ]
+        for (const [label, pattern, ref] of checks) {
+          const found = Object.keys(bundle).filter(name => pattern.test(name))
+          if (found.length !== 1 || found[0] !== this.getFileName(ref)) {
+            this.error(`Expected one shared ${label} chunk. Found: ${found.join(', ') || 'none'}`)
+          }
+        }
+      },
+    },
+  }
+}
+
 function frozenCreationDocuments(): Plugin {
   return {
     name: 'frozen-creation-documents',
@@ -284,7 +352,7 @@ export default defineConfig({
   // rapierWasmAsset: the physics engine's WebAssembly ships as its own hashed file, preloaded.
   // bootBytes: the startup set's byte total, written into index.html for the veil's progress bar.
   // Last: it measures the page as written, after every other plugin has changed it.
-  plugins: [glassNotices(), forgeEntry(), roomServer(), manualReload(), releaseFeed(), tweakpaneWithoutBitmap(), reuseBvhWorkers(), sharedTerrainWorker(), terrainBasisTranscoder(), rapierWasmAsset(), shareCardAsset(), archipelagoInviteAsset(), installIcons(), frozenCreationDocuments(), bootBytes()],
+  plugins: [glassNotices(), forgeEntry(), roomServer(), manualReload(), releaseFeed(), tweakpaneWithoutBitmap(), reuseBvhWorkers(), sharedTerrainWorker(), sharedModuleWorkers(), terrainBasisTranscoder(), rapierWasmAsset(), shareCardAsset(), archipelagoInviteAsset(), installIcons(), frozenCreationDocuments(), bootBytes()],
   server: {
     host: '127.0.0.1',
     port: 5173,
@@ -299,7 +367,8 @@ export default defineConfig({
   build: {
     // Module workers can import the arch and lab jobs, but cannot preload via document.
     modulePreload: {
-      resolveDependencies: (_url, deps, { hostId }) => hostId.includes('terrainWorker-') ? [] : deps,
+      resolveDependencies: (_url, deps, { hostId }) =>
+        /(?:terrainWorker|coniferPrepWorker|coniferAtlasWorker|generateMeshBVHWorker)-/.test(hostId) ? [] : deps,
     },
     target: 'es2022', sourcemap: true,
     // The loading bar counts files as they finish. Split libraries by size but keep

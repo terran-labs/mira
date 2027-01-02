@@ -800,12 +800,6 @@ function resonantChain(lanes: readonly OrbitLane[], eccentricities: readonly num
 
 /** A Trojan companion (issue 421): a small body on a planet's own orbit, 60 degrees ahead of it (lead 1, the point L4) or behind (lead -1, L5). */
 export interface TrojanPath { parent: number; lead: 1 | -1; radius: number; positionAt(time: number): Vec }
-/** How many outer planets carry companions, and the most companions there are (the lobby shader's array). */
-export const TROJAN_SHELLS = 2, TROJANS_MOST = 4
-/** A companion's angle from its planet along the orbit: the stable points are an equilateral triangle with the Sun. */
-export const TROJAN_ANGLE = Math.PI / 3
-/** A companion's radius as a share of its planet's, ahead and behind: small enough to stay where it is (the planet far outweighs it), and never a thing to tap. */
-export const TROJAN_SIZE = [0.26, 0.2] as const
 /**
  * Removed on 8 December 2026 (#467): the owner removed the unclickable L4/L5 Trojan companion
  * spheres while keeping the Laplace resonant planet orbits intact. Kept as an empty stub so

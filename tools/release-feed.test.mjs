@@ -269,3 +269,31 @@ test('weekly videos validate Monday keys, strict YouTube IDs, public copy and at
   writeFileSync(weeksFile, '2026-11-24\tM7lc1UVf-VE\n')
   assert.throws(() => buildFeeds(repo, 1, ''), /weeks\.tsv is not ready/)
 })
+
+test('historical promoted releases trim redundant hourly betas while preserving beta-only day anchors', t => {
+  const repo = fixture('Vehicles skip across water.')
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim()
+  const notes = join(repo, 'release-notes')
+  const head = git('rev-parse', 'HEAD')
+  const tree = git('rev-parse', 'HEAD^{tree}')
+  const bSameDay = git('commit-tree', tree, '-p', head, '-m', 'Same day beta')
+  const bBetaDay1 = git('commit-tree', tree, '-p', bSameDay, '-m', 'Beta day morning')
+  const bBetaDay2 = git('commit-tree', tree, '-p', bBetaDay1, '-m', 'Beta day evening')
+  const prod = git('commit-tree', tree, '-p', bBetaDay2, '-m', 'Next promoted release')
+  writeFileSync(join(notes, 'history.tsv'),
+    readFileSync(join(notes, 'history.tsv'), 'utf8') + `v26.11.2601\tm-c\t${prod}\t2026-11-26 12:00 PST\tproduction\n`)
+  writeFileSync(join(notes, 'releases', 'v26.11.2601.md'), '## Mira v26.11.2601\n\nPromoted release.\n')
+  writeFileSync(join(notes, 'betas.tsv'), [
+    ['v26.11.2403', bSameDay, '2026-11-24 14:00 PST'],
+    ['v26.11.2501', bBetaDay1, '2026-11-25 10:00 PST'],
+    ['v26.11.2502', bBetaDay2, '2026-11-25 18:00 PST'],
+  ].map(([v, h, d]) => [v, 'm', h, d].join('\t')).join('\n') + '\n')
+  mkdirSync(join(notes, 'days'))
+  writeFileSync(join(notes, 'days', '2026-11-25.md'), 'Quiet beta-only day.')
+  const feed = buildFeed(repo, 60, '')
+  const promoted = feed.releases.find(r => r.version === '26.11.2601')
+  assert.deepEqual(promoted.betas.map(b => b.version), ['26.11.2502'])
+  assert.equal('changes' in promoted.betas[0], false)
+  assert.equal(feed.days['2026-11-25'], 'Quiet beta-only day.')
+})

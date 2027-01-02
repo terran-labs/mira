@@ -368,17 +368,37 @@ export function buildFeeds(repo = REPO, limit = LIMIT, building = process.env.MI
   const ownHead = own ? recorded?.commit || gitHead(repo) : ''
   const graph = readGraph(repo, [...commits.values(), ...allBetas.map(b => b.commit), ownHead])
   // Betas never promoted, each under the next release after it (or under this build).
+  // Active unpromoted beta builds (`version === own`) keep every unpromoted beta and its commit
+  // list since the last production release. Historical promoted production releases drop redundant
+  // same-day hourly betas and historical beta commit lists, keeping only one compact day-anchor
+  // beta for historical beta-only days so curated daily summaries stay attached.
+  const promotedDays = new Set([...promoted].map(versionDay).filter(Boolean))
   const unpromoted = allBetas.filter(b => !promoted.has(b.version) && b.version !== own).sort((a, b) => compare(a.version, b.version))
+  const included = new Set()
   const entries = ordered.map((version, i) => {
+    included.add(version)
     const previous = ordered[i + 1] ?? null
     const commit = version === own ? ownHead : commits.get(version)
     const previousCommit = previous === own && own ? ownHead : commits.get(previous)
     const matchingBetas = unpromoted
       .filter(b => compare(b.version, version) < 0 && (!previous || compare(b.version, previous) > 0))
-    const betas = matchingBetas.map((b, j, list) => ({
-      version: b.version, date: b.date, ...words(b.version), url: `${BETA_NOTES}v${b.version}.md`,
-      changes: trainChanges(graph, j ? list[j - 1].commit : previousCommit, b.commit),
-    }))
+    for (const b of matchingBetas) included.add(b.version)
+    let betas
+    if (version === own) {
+      betas = matchingBetas.map((b, j, list) => ({
+        version: b.version, date: b.date, ...words(b.version), url: `${BETA_NOTES}v${b.version}.md`,
+        changes: trainChanges(graph, j ? list[j - 1].commit : previousCommit, b.commit),
+      }))
+    } else {
+      const latestByBetaOnlyDay = new Map()
+      for (const b of matchingBetas) {
+        const day = versionDay(b.version)
+        if (day && !promotedDays.has(day)) latestByBetaOnlyDay.set(day, b)
+      }
+      betas = [...latestByBetaOnlyDay.values()].map(b => ({
+        version: b.version, date: b.date, summary: words(b.version).summary, digest: '', url: `${BETA_NOTES}v${b.version}.md`,
+      }))
+    }
     const entry = {
       version, date: dates.get(version), ...words(version),
       url: `${GITHUB}v${version}`,
@@ -391,11 +411,6 @@ export function buildFeeds(repo = REPO, limit = LIMIT, building = process.env.MI
   const releases = entries.slice(0, limit), rest = entries.slice(limit)
   // A day's prose can mention every beta on that date. Check the whole feed before
   // splitting it: a nested beta in the archive still counts as visible history.
-  const included = new Set()
-  for (const release of entries) {
-    included.add(release.version)
-    for (const beta of release.betas ?? []) included.add(beta.version)
-  }
   const incompleteDays = new Set(unpromoted.filter(b => !included.has(b.version)).map(b => versionDay(b.version)))
   const allVideos = readWeeklyVideos(join(repo, 'release-notes'))
   const chunk = releases => {
