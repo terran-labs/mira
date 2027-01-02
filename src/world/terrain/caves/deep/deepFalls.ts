@@ -1,25 +1,20 @@
-/**
- * The water that falls in a great cave (#1999). It comes out of a low slot in the wall (`THROAT`, cut by deepRock.ts), runs over the
- * slot's bed and leaves its edge in a few strands, each with a speed of its own, so they part on the way down. One broad sheet of
- * forty metres stood in the hall like a cloth. The sheet and the mist at its foot are the rivers' own.
- */
+/** Water in the great cave (#1999). A single crest follows the uneven sill. The two
+ * sides spread towards deeper water as the current breaks into spray. */
 import * as THREE from 'three/webgpu'
+import { attribute, float, mix, smoothstep, time, uv, vec3 } from 'three/tsl'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { worldGravity } from '../../../../../shared/params'
 import { qualityLevel } from '../../../../core/quality'
+import { fastNoise3 } from '../../../../core/shaderF16'
 import { applyCurve } from '../../../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../../../water/acrossSurface'
-import { buildFallSheet, createFallMaterial } from '../../../water/falls'
+import { ballisticSheetHeight } from '../../../water/falls'
 import { type Fall, WaterfallMist } from '../../../water/mist'
-import { waterRiverMaxSpeed } from '../../../water/params'
 import { type CavernPlacement, toWorld } from '../cavernShape'
 import type { DeepFall, DeepPlan } from './deepPlan'
 import { THROAT, deepCavity } from './deepRock'
 
-/** A strand of a fall: where its middle lies across the fall and how wide it is, as shares of the fall's width, and how far short of the foot it comes down, metres. */
-const STRANDS: readonly (readonly [number, number, number])[] = [[-0.06, 0.62, 0], [0.37, 0.24, 1.3], [-0.43, 0.15, 0.7]]
-/** Steps of the water on the slot's bed, from its back to the edge, and how much of its width it has at the back, where the slot is narrower. */
-const BED_STEPS = 5, NARROWS = 0.6
+const ACROSS = 16, BED_STEPS = 5, AIR_STEPS = 32
 
 /** Where the slot's bed ends over the hall, metres behind the fall's foot, `a` metres along it. */
 export function edgeAt(plan: DeepPlan, seed: number, f: DeepFall, a: number): number {
@@ -27,49 +22,82 @@ export function edgeAt(plan: DeepPlan, seed: number, f: DeepFall, a: number): nu
   return THROAT.deep - 1
 }
 
-/** The strands of a fall in metres from the cave's middle, one after the other in one mesh, and the fall as the mist sees it. */
+/** Rows in flight time give the crest the most detail. The bed shares its last
+ * row with the drop, including the clock used to carry foam over the edge. */
 export function fallMesh(c: CavernPlacement, f: DeepFall): { geometry: THREE.BufferGeometry; fall: Fall } | null {
-  const at = { x: 0, z: 0 }, parts: THREE.BufferGeometry[] = []
-  const place = (a: number, b: number, y: number) => { toWorld(c, f.s + a * f.dirS + b * f.dirT, f.t + a * f.dirT - b * f.dirS, at); return { x: at.x - c.centreX, y, z: at.z - c.centreZ } }
-  const middle = edgeAt(c.deep!, c.seed, f, 0)
-  for (const [across, wide, short] of STRANDS) {
-    const a = across * f.width, width = wide * f.width, edge = edgeAt(c.deep!, c.seed, f, a), lip = place(a, edge, f.lip), foot = place(a, short, f.foot)
-    const sheet = buildFallSheet({ heightAt: () => f.foot - 1 }, lip, foot, width, worldGravity.value, waterRiverMaxSpeed.value, true)
-    if (!sheet) continue
-    parts.push(upstream(sheet, lip, place(NARROWS * a, THROAT.deep - 0.5, f.lip), THROAT.deep - 0.5 - edge))
-    sheet.dispose()
+  const drop = f.lip - f.foot, gravity = worldGravity.value
+  if (!c.deep || f.liquid !== 'water' || !(drop > 0 && gravity > 0 && f.width > 0)) return null
+  const duration = Math.sqrt(2 * drop / gravity), stride = ACROSS + 1
+  const count = stride * (BED_STEPS + AIR_STEPS + 1)
+  const positions = new Float32Array(3 * count), uvs = new Float32Array(2 * count), flight = new Float32Array(count)
+  const indices = new Uint16Array(6 * ACROSS * (BED_STEPS + AIR_STEPS))
+  const at = { x: 0, z: 0 }
+  let run = 0, index = 0
+  for (let i = 0; i <= ACROSS; i++) {
+    const u = i / ACROSS, side = 2 * u - 1, lip = side * f.width * 0.41
+    const edge = edgeAt(c.deep, c.seed, f, lip)
+    if (i === ACROSS / 2) run = edge
+    // The pool curves back towards the hall on both sides. Throw the wings
+    // further out so that the spray still falls inside its shore.
+    const push = f.width * (0.31 * side * side + 0.035 * Math.sin(13 * side))
+    const speed = (edge + push) / duration
+    for (let j = -BED_STEPS; j <= AIR_STEPS; j++) {
+      const v = (j + BED_STEPS) * stride + i
+      const back = Math.max(0, -j / BED_STEPS), t = Math.max(0, j / AIR_STEPS)
+      const upstream = (THROAT.deep - 0.5 - edge) * back
+      const a = lip * (1 - 0.34 * back + 0.69 * t * t)
+      const b = edge + upstream - (edge + push) * t
+      toWorld(c, f.s + a * f.dirS + b * f.dirT, f.t + a * f.dirT - b * f.dirS, at)
+      positions[3 * v] = at.x - c.centreX
+      positions[3 * v + 1] = ballisticSheetHeight(f.lip, gravity, t * duration) + 0.1 * back
+      positions[3 * v + 2] = at.z - c.centreZ
+      uvs[2 * v] = u
+      uvs[2 * v + 1] = t * duration - upstream / speed
+      flight[v] = t
+      if (i < ACROSS && j < AIR_STEPS) {
+        indices[index++] = v
+        indices[index++] = v + stride
+        indices[index++] = v + 1
+        indices[index++] = v + 1
+        indices[index++] = v + stride
+        indices[index++] = v + stride + 1
+      }
+    }
   }
-  if (!parts.length) return null
-  const geometry = mergeGeometries(parts)
-  for (const p of parts) p.dispose()
+  const geometry = new THREE.BufferGeometry()
   geometry.name = 'great-fall'
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geometry.setAttribute('flight', new THREE.BufferAttribute(flight, 1))
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1))
   geometry.computeVertexNormals()
-  const lip = place(0, middle, f.lip), foot = place(0, 0, f.foot), run = Math.max(0.01, Math.hypot(foot.x - lip.x, foot.z - lip.z))
-  return { geometry, fall: { x: foot.x + c.centreX, y: f.foot, z: foot.z + c.centreZ, height: f.lip - f.foot, width: f.width, run, dirX: (foot.x - lip.x) / run, dirZ: (foot.z - lip.z) / run } }
+  toWorld(c, f.s, f.t, at)
+  const dirX = -f.dirT * c.dirX - f.dirS * c.dirZ, dirZ = -f.dirT * c.dirZ + f.dirS * c.dirX
+  return { geometry, fall: { ...at, y: f.foot, height: drop, width: f.width, run, dirX, dirZ } }
 }
 
-/** The sheet with the water before it: a level strip from `from` to its edge. Its flow goes on through the edge without a seam. */
-function upstream(sheet: THREE.BufferGeometry, lip: THREE.Vector3Like, from: THREE.Vector3Like, length: number): THREE.BufferGeometry {
-  const P = sheet.getAttribute('position'), launch = sheet.getAttribute('fallBallistics').getX(0), more = BED_STEPS * 2, out = new THREE.BufferGeometry()
-  for (const name of ['position', 'flight', 'uv', 'fallBallistics']) {
-    const was = sheet.getAttribute(name), size = was.itemSize, all = new Float32Array((was.count + more) * size)
-    all.set(was.array as Float32Array, more * size)
-    for (let k = 0; k < BED_STEPS; k++) for (const side of [0, 1]) {
-      const v = 2 * k + side, back = 1 - k / BED_STEPS
-      for (let j = 0; j < size; j++) all[v * size + j] = was.getComponent(side, j)
-      if (name === 'position') {
-        all[v * size] += (from.x - lip.x + (NARROWS - 1) * (all[v * size] - lip.x)) * back
-        all[v * size + 2] += (from.z - lip.z + (NARROWS - 1) * (all[v * size + 2] - lip.z)) * back
-        all[v * size + 1] = P.getY(0) + 0.1 * back
-      }
-      if (name === 'uv') all[v * size + 1] = -length * back / launch
-    }
-    out.setAttribute(name, new THREE.BufferAttribute(all, size))
-  }
-  const index: number[] = []
-  for (let a = 0; a + 2 < P.count + more; a += 2) index.push(a, a + 2, a + 1, a + 1, a + 2, a + 3)
-  out.setIndex(index)
-  return out
+/** A river fades to zero where its upstream ribbon overlaps the fall. Here
+ * the bed and drop are one surface, so only the outer banks fade at the lip. */
+function caveWaterMaterial(): THREE.MeshStandardNodeMaterial {
+  const m = new THREE.MeshStandardNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true })
+  m.userData.leanFog = 'fx'
+  const t = attribute<'float'>('flight', 'float').toVarying('vFlight')
+  const air = smoothstep(0.05, 0.94, t).toVar()
+  const age = uv().y.sub(time)
+  const drift = fastNoise3(vec3(uv().x.mul(5), age.mul(2.4), time.mul(0.38))).toVar()
+  const u = uv().x.add(drift.mul(air).mul(0.09)).toVar()
+  const fold = fastNoise3(vec3(u.mul(14), age.mul(3.2), time.mul(0.58))).toVar()
+  const spray = fastNoise3(vec3(u.mul(43), age.mul(13), time.mul(1.25))).toVar()
+  const crest = float(1).sub(smoothstep(0.01, 0.35, uv().y.abs())).toVar()
+  const bubbles = fold.add(spray.mul(0.58)).add(drift.mul(0.38)).toVar()
+  const foam = smoothstep(-0.22, 0.67, bubbles.add(air.mul(0.32)).add(crest.mul(0.25))).toVar()
+  const bank = u.min(float(1).sub(u)).add(spray.mul(air).mul(0.065))
+  const rim = smoothstep(0.006, 0.125, bank).mul(smoothstep(0, 0.055, uv().x.min(float(1).sub(uv().x))))
+  const lace = smoothstep(-0.56, 0.2, bubbles.add(bank.mul(0.55)))
+  m.opacityNode = rim.mul(mix(float(0.88), lace, air)).mul(foam.mul(0.38).add(0.61))
+  m.colorNode = mix(vec3(0.11, 0.46, 0.55), vec3(0.63, 0.94, 0.97), foam)
+  m.roughnessNode = mix(float(0.32), float(0.81), foam)
+  return m
 }
 
 /** How far the falling water of a great cave is heard, metres: from the ledge of the first look, over a hundred metres away, it is a third of its full sound. `UNDER`: how deep under the land a listener hears all of it. */
@@ -96,7 +124,7 @@ const heard = { x: 0, z: 0 }
 
 /** The fall of a world's great cave. Its meshes and shaders are kept when the cave is built again. */
 export class DeepFalls {
-  private readonly sheet = new THREE.Mesh(new THREE.BufferGeometry(), createFallMaterial())
+  private readonly sheet = new THREE.Mesh(new THREE.BufferGeometry(), caveWaterMaterial())
   private readonly mist: WaterfallMist
   private shown = false
 

@@ -4,7 +4,7 @@ import * as THREE from 'three/webgpu'
 import { toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { DeepFalls, fallMesh, fallNearness } from '../../src/world/terrain/caves/deep/deepFalls'
 import { deepCavern } from '../../src/world/terrain/caves/deep/deepPlacement'
-import { raisePlan } from '../../src/world/terrain/caves/deep/deepPlan'
+import { poolDepth, raisePlan } from '../../src/world/terrain/caves/deep/deepPlan'
 import { deepCavity } from '../../src/world/terrain/caves/deep/deepRock'
 import { deepSystem } from '../../src/world/terrain/caves/deep/deepSystem'
 
@@ -12,18 +12,39 @@ it.each([1, 2, 77, 4711])('falls clear of the rock into the pool, in rock %s', s
   const c = deepCavern(raisePlan(deepSystem('water'), 52), { x: 300, z: -120, dirX: 0.6, dirZ: -0.8 }, seed, () => 64), plan = c.deep!
   const f = plan.falls[0], pool = plan.pools[0], made = fallMesh(c, f)!, P = made.geometry.getAttribute('position'), flight = made.geometry.getAttribute('flight'), at = { s: 0, t: 0 }
   const inRock: string[] = []
-  let strands = 0, back = 0
+  const clock = made.geometry.getAttribute('uv'), crest = new Map<number, number>(), landing: number[] = []
+  let back = 0
   for (let i = 0; i < P.count; i++) {
     const y = P.getY(i); toLocal(c, P.getX(i) + c.centreX, P.getZ(i) + c.centreZ, at)
     expect(Number.isFinite(at.s + at.t + y)).toBe(true)
     // The mesh of the rock has corners a metre apart: a hand's breadth is not seen.
     if (y > pool.surface + 1 && deepCavity(plan, c.seed, at.s, at.t, y) > 0.3) inRock.push(`${at.s.toFixed(1)}, ${at.t.toFixed(1)}, ${(y - f.foot).toFixed(1)}`)
-    if (flight.getX(i) === 1) { strands++; expect(Math.abs(y - pool.surface)).toBeLessThan(0.3) }
+    const across = (at.s - f.s) * f.dirS + (at.t - f.t) * f.dirT
+    if (clock.getY(i) === 0) { crest.set(i, across); expect(y).toBeCloseTo(f.lip) }
+    if (flight.getX(i) === 1) {
+      expect(y).toBeCloseTo(pool.surface)
+      expect(poolDepth(pool, at.s, at.t)).toBeGreaterThan(0)
+      landing.push(across)
+    }
     back = Math.max(back, (at.s - f.s) * f.dirT - (at.t - f.t) * f.dirS)
   }
   expect(inRock).toEqual([])
-  // Three strands of two edges each, and water to be seen well behind the edge it leaves.
-  expect(strands).toBe(6)
+  // Every edge of the crest joins a triangle on the bed to one on the drop.
+  const edges = new Map<string, number>(), index = made.geometry.getIndex()!.array
+  for (let i = 0; i < index.length; i += 3) {
+    const face = [index[i], index[i + 1], index[i + 2]]
+    const lip = face.filter(v => crest.has(v))
+    if (lip.length !== 2) continue
+    const key = lip.sort((a, b) => a - b).join(',')
+    const other = face.find(v => !crest.has(v))!
+    edges.set(key, (edges.get(key) ?? 0) | (clock.getY(other) < 0 ? 1 : 2))
+  }
+  expect(edges.size).toBe(crest.size - 1)
+  for (const sides of edges.values()) expect(sides).toBe(3)
+  expect(Math.max(...landing) - Math.min(...landing)).toBeGreaterThan(Math.max(...crest.values()) - Math.min(...crest.values()))
+  const foot = { x: 0, z: 0 }
+  toWorld(c, f.s, f.t, foot)
+  expect(made.fall).toMatchObject({ ...foot, y: f.foot, width: f.width })
   expect(back).toBeGreaterThan(13)
   made.geometry.dispose()
 })
