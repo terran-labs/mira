@@ -44,6 +44,7 @@ import { lodDitherKeep, lodFadeValue } from '../../lod/lodFadeNode'
 import { LodField, lodViewFactor, registerLodKind } from '../../lod/lodTransitions'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { applySpaceBaseNightFloor } from '../spaceBaseNightFloor'
+import type { UniformFloat } from '../biosphereFx'
 
 /** Shared options accepted by all Lane 4 Mars Metropolis living-system builders. */
 export interface MarsMetropolisLivingOptions {
@@ -644,8 +645,8 @@ function buildMaglevCarGeometry(lod: 0 | 1 | 2 | 3): THREE.BufferGeometry {
 
 /** Shared procedural TSL material for opaque maglev architecture & instanced maglev cars. */
 function createMaglevSolidMaterial(
-  uNight: ReturnType<typeof uniform<number>>,
-  uTime: ReturnType<typeof uniform<number>>,
+  uNight: UniformFloat,
+  uTime: UniformFloat,
   instanced: boolean,
 ): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({
@@ -683,7 +684,7 @@ function createMaglevSolidMaterial(
 
 /** Shared procedural TSL Fresnel translucent skylight glazing for Zaha Hadid transit stations. */
 function createMaglevGlassMaterial(
-  uNight: ReturnType<typeof uniform<number>>,
+  uNight: UniformFloat,
 ): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({
     transparent: true,

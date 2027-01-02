@@ -43,6 +43,7 @@ import { lodDitherKeep, lodFadeValue } from '../../lod/lodFadeNode'
 import { LodField, lodViewFactor, registerLodKind } from '../../lod/lodTransitions'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { applySpaceBaseNightFloor } from '../spaceBaseNightFloor'
+import type { UniformFloat } from '../biosphereFx'
 import type { MarsLivingSystemStats, MarsMetropolisLivingOptions } from './maglevLoop'
 
 export interface SupertreeSummary {
@@ -538,8 +539,8 @@ function buildHeliostatGeometry(lod: 0 | 1 | 2 | 3): THREE.BufferGeometry {
 
 /** Shared procedural TSL material for opaque Supertree trunks, ribs, and boulevard lamp stalks. */
 function createSupertreesSolidMaterial(
-  uNight: ReturnType<typeof uniform<number>>,
-  uTime: ReturnType<typeof uniform<number>>,
+  uNight: UniformFloat,
+  uTime: UniformFloat,
 ): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({
     side: THREE.FrontSide,
@@ -574,7 +575,7 @@ function createSupertreesSolidMaterial(
  * Zero textures, zero samplers, zero dFdx bump hacks — crisp photovoltaic Fresnel gold-blue sheen!
  */
 function createHeliostatMaterial(
-  uNight: ReturnType<typeof uniform<number>>,
+  uNight: UniformFloat,
 ): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({
     side: THREE.FrontSide,
@@ -619,8 +620,8 @@ function createHeliostatMaterial(
  * blooms warm-amber -> cool-cyan at dusk & night!
  */
 function createSolarCanopyMaterial(
-  uTime: ReturnType<typeof uniform<number>>,
-  uNight: ReturnType<typeof uniform<number>>,
+  uTime: UniformFloat,
+  uNight: UniformFloat,
 ): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({
     transparent: true,
@@ -753,7 +754,7 @@ export function buildSolarSupertrees(opts: MarsMetropolisLivingOptions = {}): So
     ? opts.approachAngles
     : [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5]
   const lampDistances = [84, 102, 120, 138, 156, 174, 192, 210]
-  const lateralOffset = 11.8
+  const lateralOffset = 12.6
   let lampIdx = 0
   for (const az of approachAngles) {
     const dirX = Math.cos(az), dirZ = Math.sin(az)

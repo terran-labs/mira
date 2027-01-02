@@ -47,6 +47,7 @@ import { lodDitherKeep, lodFadeValue } from '../../lod/lodFadeNode'
 import { LodField, lodViewFactor, registerLodKind } from '../../lod/lodTransitions'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { applySpaceBaseNightFloor } from '../spaceBaseNightFloor'
+import type { UniformFloat } from '../biosphereFx'
 import type { MarsLivingSystemStats, MarsMetropolisLivingOptions } from './maglevLoop'
 
 export interface CanalArcSummary {
@@ -837,7 +838,7 @@ function buildSinteredPodGeometry(lod: 0 | 1 | 2 | 3): THREE.BufferGeometry {
 
 /** Shared procedural TSL material for opaque canal embankments, agro-domes, and instanced sintered pods. */
 function createCanalsSolidMaterial(
-  uNight: ReturnType<typeof uniform<number>>,
+  uNight: UniformFloat,
   instanced: boolean,
 ): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({
@@ -875,7 +876,7 @@ function createCanalsSolidMaterial(
 
 /** Shared procedural TSL glass material for agro-domes & protective canal canopies. */
 function createAgroGlassMaterial(
-  uNight: ReturnType<typeof uniform<number>>,
+  uNight: UniformFloat,
 ): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({
     transparent: true,
@@ -910,8 +911,8 @@ function createAgroGlassMaterial(
  * analytic gentle flowing ripples, sky & warm amber city reflection sheen, shared fog, `applyCurve`).
  */
 function createCanalWaterMaterial(
-  uTime: ReturnType<typeof uniform<number>>,
-  uNight: ReturnType<typeof uniform<number>>,
+  uTime: UniformFloat,
+  uNight: UniformFloat,
 ): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({
     transparent: true,
@@ -973,11 +974,11 @@ export function buildCanalsAndAgroDomes(opts: MarsMetropolisLivingOptions = {}):
   const fovDeg = opts.fovDeg ?? (() => 80)
   const rng = makeRng(seed ^ 0x4ca11a1)
 
-  // 1. Discover road-clear curved water-reclamation canal arcs across green belt (`r = 84 m` & `r = 99 m`).
+  // 1. Discover road-clear curved water-reclamation canal arcs across green belt (`r = 86 m` & `r = 100 m`).
   const canalArcs: InternalCanalArc[] = []
   const ringConfigs: ReadonlyArray<{ radius: number; halfWidth: number; minSteps: number }> = [
-    { radius: 84, halfWidth: 5.0, minSteps: 6 },
-    { radius: 99, halfWidth: 3.6, minSteps: 7 },
+    { radius: 86, halfWidth: 4.6, minSteps: 6 },
+    { radius: 100, halfWidth: 3.4, minSteps: 7 },
   ]
   const sampleCount = 144
   for (const cfg of ringConfigs) {
@@ -1036,43 +1037,45 @@ export function buildCanalsAndAgroDomes(opts: MarsMetropolisLivingOptions = {}):
     const r = Math.hypot(lx, lz)
     const a = ((Math.atan2(lz, lx) % TWO_PI) + TWO_PI) % TWO_PI
     for (const arc of canalArcs) {
-      if (Math.abs(r - arc.radius) > arc.halfWidth + rad + 2.8) continue
+      if (Math.abs(r - arc.radius) > arc.halfWidth + rad + 1.4) continue
       if (a >= arc.startAngle - 0.08 && a <= arc.endAngle + 0.08) return true
     }
     return false
   }
 
-  // 2. Place 12 varied hydroponic agro-domes & MIT redwood arboretum domes (`r = 10..19 m`).
+  // 2. Place 12 varied hydroponic agro-domes & MIT redwood arboretum domes (`r = 10..19 m`),
+  // cleanly separated from both water canals (`r = 86, 100`) and the elevated maglev ring (`r = 122`).
   const agroDomes: InternalAgroDome[] = []
   const domeSpecs: ReadonlyArray<{ kind: 'geodesic' | 'barrel' | 'arboretum'; ringR: number; radius: number }> = [
-    { kind: 'arboretum', ringR: 112, radius: 17.5 },
-    { kind: 'arboretum', ringR: 114, radius: 16.5 },
-    { kind: 'arboretum', ringR: 110, radius: 15.5 },
-    { kind: 'geodesic', ringR: 72, radius: 12.2 },
-    { kind: 'geodesic', ringR: 74, radius: 11.4 },
-    { kind: 'geodesic', ringR: 73, radius: 13.0 },
-    { kind: 'geodesic', ringR: 130, radius: 13.6 },
-    { kind: 'geodesic', ringR: 132, radius: 12.0 },
-    { kind: 'barrel', ringR: 68, radius: 11.4 },
-    { kind: 'barrel', ringR: 134, radius: 12.4 },
-    { kind: 'barrel', ringR: 136, radius: 13.0 },
-    { kind: 'barrel', ringR: 133, radius: 11.2 },
+    { kind: 'arboretum', ringR: 146, radius: 17.2 },
+    { kind: 'arboretum', ringR: 148, radius: 16.4 },
+    { kind: 'arboretum', ringR: 145, radius: 15.6 },
+    { kind: 'geodesic', ringR: 67, radius: 11.0 },
+    { kind: 'geodesic', ringR: 68, radius: 10.6 },
+    { kind: 'geodesic', ringR: 67, radius: 11.2 },
+    { kind: 'geodesic', ringR: 141, radius: 13.0 },
+    { kind: 'geodesic', ringR: 142, radius: 12.2 },
+    { kind: 'barrel', ringR: 112, radius: 10.5 },
+    { kind: 'barrel', ringR: 112, radius: 10.8 },
+    { kind: 'barrel', ringR: 141, radius: 12.6 },
+    { kind: 'barrel', ringR: 140, radius: 11.6 },
   ]
   const angleOffsets = [0, 0.08, -0.08, 0.16, -0.16, 0.25, -0.25, 0.36, -0.36]
   for (let i = 0; i < domeSpecs.length; i++) {
     const spec = domeSpecs[i]
+    const radialClear = spec.kind === 'barrel' ? spec.radius * 0.64 : spec.radius
     const baseAngle = ((i * 2.399963 + 0.28) % TWO_PI) // golden-angle spread around the bowl
     let placed = false
     for (const dA of angleOffsets) {
-      for (const dR of [0, 6, -6, 12, -10]) {
+      for (const dR of [0, 4, -4, 9, -8]) {
         const a = ((baseAngle + dA) % TWO_PI + TWO_PI) % TWO_PI
-        const dist = Math.max(66, Math.min(144, spec.ringR + dR))
+        const dist = Math.max(64, Math.min(156, spec.ringR + dR))
         const lx = Math.cos(a) * dist
         const lz = Math.sin(a) * dist
         const wx = cx + lx
         const wz = cz + lz
         if (!isSiteClear(wx, wz, spec.radius + 2.4)) continue
-        if (overlapsCanal(lx, lz, spec.radius)) continue
+        if (overlapsCanal(lx, lz, radialClear)) continue
         let collidesSibling = false
         for (const prev of agroDomes) {
           if (Math.hypot(lx - prev.lx, lz - prev.lz) < spec.radius + prev.radius + 4.5) {
@@ -1112,10 +1115,10 @@ export function buildCanalsAndAgroDomes(opts: MarsMetropolisLivingOptions = {}):
     [1.02, 0.90, 0.81],
   ]
   const clusterRings: ReadonlyArray<{ r: number; count: number; minRad: number; maxRad: number }> = [
-    { r: 158, count: 16, minRad: 6.4, maxRad: 9.8 },
-    { r: 184, count: 20, minRad: 6.0, maxRad: 10.2 },
-    { r: 212, count: 22, minRad: 5.8, maxRad: 9.4 },
-    { r: 236, count: 20, minRad: 5.5, maxRad: 8.8 },
+    { r: 170, count: 16, minRad: 6.2, maxRad: 9.4 },
+    { r: 194, count: 20, minRad: 6.0, maxRad: 9.8 },
+    { r: 216, count: 22, minRad: 5.8, maxRad: 9.2 },
+    { r: 237, count: 20, minRad: 5.5, maxRad: 8.6 },
   ]
   for (let rIdx = 0; rIdx < clusterRings.length; rIdx++) {
     const ring = clusterRings[rIdx]
