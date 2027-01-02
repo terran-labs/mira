@@ -8,6 +8,7 @@ const head = 'CyberHeadLamp',
   rear = 'CyberTailLamp'
 
 const face = [-1, -0.67, 0, 0.67, 1]
+export const OFFROAD_HITCH_INSET = 0.09
 
 /** A low wedge bedded into the roof seam. The cap sweeps back at the
  * pillars. The white optics share the headlight draw and its dimmer. */
@@ -270,7 +271,7 @@ export function fascia(
     kit.box(trim, [0.007, 0.054, 0.088], [k * 0.103, noseAt(k * 0.103) - 0.097, 0.475], 0, [0, 0, 0], 0)
 
   // Tow hitch mouth at the actual cord origin after the 6x6 carry.
-  const hitch = six ? 0.12 / LEVIATHAN_CARRY.elements[10] : 0.09
+  const hitch = six ? 0.12 / LEVIATHAN_CARRY.elements[10] : OFFROAD_HITCH_INSET
   const z = six ? 0.71 / LEVIATHAN_CARRY.elements[5] : 0.62
   band(satin, 0, 0.202, z, 0.113, hitch + 0.006, 0.171)
   band(dark, 0, 0.142, z, 0.066, hitch, 0.023)

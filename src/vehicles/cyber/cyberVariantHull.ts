@@ -20,7 +20,7 @@ import {
 import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { TRACK_POD_HALF_WIDTH } from '../trackPod'
 import { fitCyberCabin } from './stockHardware'
-import { fascia } from './variantFascia'
+import { fascia, OFFROAD_HITCH_INSET } from './variantFascia'
 import { bajaBumper } from './bajaBumper'
 import { bajaArch, bajaOutline, bajaReturns, bajaSection } from './bajaFlank'
 import {
@@ -249,7 +249,13 @@ function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
     const a = path[0][0] - 0.025, b = path.at(-1)![0] + 0.025
     const top = Math.max(...path.map(p => p[1])) + 0.01
     const base = Math.min(...path.map(p => p[1])) - 0.01
-    kit.box(dark, [2 * tub, b - a, top - base], [0, (a + b) / 2, (top + base) / 2], 0, [0, 0, 0], 0)
+    // The long rear pods reach past the tow socket. Step the middle
+    // behind its sleeve while keeping both outer walls full length.
+    const xs = f.tracks && path === rear ? [-tub, -0.16, -0.11, 0.11, 0.16, tub] : [-tub, tub]
+    kit.rings(dark, xs.map((x): Point[] => {
+      const aft = Math.abs(x) <= 0.11 ? tail + OFFROAD_HITCH_INSET + 0.02 : a
+      return [[x, aft, base], [x, b, base], [x, b, top], [x, aft, top]]
+    }), 0)
   }
 }
 
