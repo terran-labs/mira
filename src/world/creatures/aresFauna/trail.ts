@@ -125,6 +125,59 @@ export function trail(world: TrailWorld, from: Spot, way: Spot | undefined, plac
   }
 }
 
+/**
+ * Straight from place to place, with every corner rounded on the inside. For a way that is known to be free: nothing
+ * steps aside here. Undefined where something is in the way all the same.
+ */
+export function laid(world: TrailWorld, places: readonly Spot[], steep: number): Trail | undefined {
+  const xs = [places[0].x], zs = [places[0].z]
+  let x = xs[0], z = zs[0]
+  const line = (tx: number, tz: number) => {
+    const d = hypot(tx - x, tz - z), n = Math.round(d / TRAIL_STEP)
+    for (let k = 1; k <= n; k++) { xs.push(x + (tx - x) * k / n); zs.push(z + (tz - z) * k / n) }
+    if (n) { x = tx; z = tz }
+  }
+  for (let i = 1; i < places.length; i++) {
+    const p = places[i], q = places[i + 1], from = places[i - 1]
+    if (!q) { line(p.x, p.z); break }
+    const a = hypot(p.x - from.x, p.z - from.z), b = hypot(q.x - p.x, q.z - p.z)
+    if (a < .01 || b < .01) continue
+    const ux = (p.x - from.x) / a, uz = (p.z - from.z) / a, vx = (q.x - p.x) / b, vz = (q.z - p.z) / b
+    const turn = Math.atan2(ux * vz - uz * vx, ux * vx + uz * vz), half = Math.tan(Math.abs(turn) / 2)
+    if (half < .02) { line(p.x, p.z); continue }
+    // Right back on itself is no bend for a ball.
+    if (half > 6) return
+    // As wide a bend as there is room for, and a tighter one where something stands inside it.
+    let bent = false
+    for (let radius = min(BEND, .48 * min(a, b) / half); radius >= .6 && !bent; radius *= .7) {
+      const cut = radius * half, sx = p.x - ux * cut, sz = p.z - uz * cut, side = turn < 0 ? -1 : 1
+      const n = max(2, Math.ceil(Math.abs(turn) * radius / TRAIL_STEP)), ax: number[] = [], az: number[] = []
+      let px = sx, pz = sz, py = world.ground(sx, sz)
+      bent = true
+      for (let k = 1; k <= n && bent; k++) {
+        const t = Math.abs(turn) * k / n, on = radius * Math.sin(t), off = radius * (1 - Math.cos(t)) * side
+        const nx = sx + ux * on - uz * off, nz = sz + uz * on + ux * off, h = world.ground(nx, nz)
+        bent = crosses(world, nx, nz, h, py, hypot(nx - px, nz - pz), steep)
+        ax.push(px = nx); az.push(pz = nz); py = h
+      }
+      if (!bent) continue
+      line(sx, sz)
+      xs.push(...ax); zs.push(...az)
+      x = px; z = pz
+    }
+    if (!bent) return
+  }
+  const s = [0]
+  let y = world.ground(xs[0], zs[0])
+  for (let i = 1; i < xs.length; i++) {
+    const step = hypot(xs[i] - xs[i - 1], zs[i] - zs[i - 1]), h = world.ground(xs[i], zs[i])
+    if (!crosses(world, xs[i], zs[i], h, y, step, steep)) return
+    s.push(s[i - 1] + hypot(step, h - y))
+    y = h
+  }
+  return xs.length > 1 ? { x: xs, z: zs, s, cut: false, passes: [s[s.length - 1]] } : undefined
+}
+
 export interface OnTrail extends Spot { dx: number; dz: number }
 
 /** Where `metres` along a trail is, and the unit way it goes there. Bends are smooth: the way turns between samples too. */

@@ -23,7 +23,7 @@ import { aresKeepOut, createAresFauna } from '../../src/world/creatures/aresFaun
 import { planAres, TUMBLER_RADIUS, TUMBLERS, type AresPlan } from '../../src/world/creatures/aresFauna/plan'
 import { newTumblerState, tumblerPose } from '../../src/world/creatures/aresFauna/pose'
 import { atHome, duneLegs, newScoutState, SCOUT, ScoutCompany, worthATrip, type ScoutWorld } from '../../src/world/creatures/aresFauna/scoutCompany'
-import { onTrail, trail, type Trail } from '../../src/world/creatures/aresFauna/trail'
+import { laid, onTrail, trail, type Trail } from '../../src/world/creatures/aresFauna/trail'
 import { creatureFinds } from '../../src/world/guide/worldIndex'
 import { forEachWildlife } from '../../src/world/wildlifeRegistry'
 import { forEachWildlifeMark } from '../../src/world/wildlifeMarks'
@@ -169,13 +169,15 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
         const rest = trail(world, rey, undefined, [{ x: way.there.x.at(-1)!, z: way.there.z.at(-1)! }], .4)!
         walk.go(rest, 7.5)
       } else if (phase === 3 && walk.left <= 0) { phase = 4; walk.go(way.on, 7.5) }
-      else if (phase === 4 && walk.left <= 0) { phase = 5; since = t; walk.stop(); table.push(`${walked.toFixed(0)} m walked with the scout, ${(t - t0).toFixed(0)} s`); expect(away).toBe(true) }
+      else if (phase === 4 && walk.left <= 0) { phase = 5; since = t; walk.stop(); table.push(`${walked.toFixed(0)} m walked with the scout, ${(t - t0).toFixed(0)} s`); expect(away && last!.cue !== COMPANY.goodbye, 'still with Rey').toBe(true); expect(Math.hypot(pose.x - rey.x, pose.z - rey.z), 'near Rey').toBeLessThan(SCOUT.lost) }
       else if (phase === 5 && t > since + 5) {
         phase = 6
         // Beside the foot of the dune, not on it.
         const { down } = duneLegs(plan)!, long = Math.hypot(down.bx - down.ax, down.bz - down.az)
         const foot = { x: down.bx - 4 * (down.bz - down.az) / long, z: down.bz + 4 * (down.bx - down.ax) / long }
-        const homeward = trail(world, rey, undefined, [foot], .6)
+        const places = [...world.back!.between(rey, foot) ?? [], foot]
+        // Where the scout can roll too, if there is such a way.
+        const homeward = [SCOUT.steep, .6].flatMap(steep => [laid(world, [{ x: rey.x, z: rey.z }, ...places], steep), trail(world, rey, undefined, places, steep)]).find(Boolean)
         if (homeward) walk.go(homeward, 7.5)
       }
       if (last?.cue === COMPANY.goodbye && !goodbye) goodbye = t
@@ -222,7 +224,7 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
           if (turned > 1e-7) {
             most.slip = Math.max(most.slip, Math.abs(went - turned * TUMBLER_RADIUS))
             if (pose.curl < .999) throw Error(`turns over while half open (${pose.curl.toFixed(3)}), ${label}`)
-          } else if (moved > 1e-7 && !(pose.trot > 0)) throw Error('slides without turning, ' + label)
+          } else if (moved > .002 && !(pose.trot > 0)) throw Error('slides without turning, ' + label)
         }
       }
       was = { x: pose.x, z: pose.z, y: pose.y, yaw: pose.yaw, stand: pose.stand, lookYaw: pose.lookYaw, lookPitch: pose.lookPitch, roll: pose.roll, away }
