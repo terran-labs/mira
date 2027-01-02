@@ -247,7 +247,10 @@ export function meadowPassage(group: CreatureGroup, ground: CreatureGround, size
       const first = members[0].legs[0]
       if (!cold && !stopped && changed && !away && !held && changed.stops !== group.stops &&
           phase >= first.start && phase < first.start + span(first)) {
-        reserve(t, phase, changed, cars[0])
+        // Each game asks through its own parked car and the room takes the first to ask. The first
+        // in the list can belong to a hidden tab, which asks for nothing (#2056).
+        const room = creatureRoom(), own = room ? cars.find(v => room.speaksFor(v.id)) : cars[0]
+        if (own) reserve(t, phase, changed, own)
       }
       // The refuge is a place to open a world. A herd already on the
       // trail must stop on its own prints, even with both ends blocked.

@@ -9,21 +9,30 @@ import type { Game } from '../../src/core/Game'
 import { drain } from '../../src/core/sliced'
 import { Choir } from '../../src/world/chime/choir'
 import type { ChimeSite } from '../../src/world/chime/sites'
+import { grovePassage } from '../../src/world/creatures/alpineBig/grovePassage'
+import { meadowPassage } from '../../src/world/creatures/alpineBig/passage'
 import { walkingLine } from '../../src/world/creatures/dewCarriers/walk'
+import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
+import { legOn, turnOnSpot, type CreatureGroup, type CreaturePath } from '../../src/world/creatures/plan'
+import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { MULE_DEER } from '../../src/world/creatures/worldFauna/species'
 import { ownPerson, setWorldPeople, setWorldVehicles, worldPeople, worldVehicles, type WorldPerson } from '../../src/world/people'
 import { socialSteps } from '../../src/world/terrain/mireFlora/geckoDance'
 import { geckoPalette, sculptGecko } from '../../src/world/terrain/mireFlora/geckoModel'
 import { neutral } from '../../src/world/terrain/mireFlora/geckoPoses'
 import type { Circle } from '../../src/world/terrain/mireFlora/geckoSites'
 import { createTidalVenue } from '../../src/world/terrain/mireFlora/tidalVenue'
+import type { CreatureEvent } from '../../shared/creatureEvents'
 import { BOT_ID_BASE } from '../../shared/protocol'
 
 // The bugs this file would catch (#2056): two friends who see one animal step aside in different
-// directions, because each game lists its own player first; and a horn answered for somebody else.
+// directions, because each game lists its own player first; a horn answered for somebody else; and a
+// herd that jumps because every game left the asking to a friend whose tab is hidden.
 
 afterEach(() => {
   setWorldPeople(() => []); setWorldVehicles(() => [])
+  setCreatureRoom(undefined); resetCreatureEvents()
   chimeStage.part = undefined
   muted.value = muted.def.default
 })
@@ -81,6 +90,63 @@ it('takes the dew carriers round two parked cars the same way on both screens', 
   const [a, b] = [walk(7), walk(2)]
   console.log('[dew carriers] furthest apart, m', Math.max(...a.map(([x, z], i) => Math.hypot(x - b[i][0], z - b[i][1]))))
   expect(b).toEqual(a)
+})
+
+/** Two animals that walk down a straight trail of 32 m on flat ground and back, side by side. */
+function pair(): CreatureGroup {
+  const species = { ...MULE_DEER, radius: 1.74, shore: undefined }, pace = 1.12
+  const line = (a: number, b: number, z: number): CreaturePath => {
+    const n = 401, along = (f: (i: number) => number) => Float64Array.from({ length: n }, (_, i) => f(i))
+    return { n, ds: 32 / (n - 1), length: 32, x: along(i => a + (b - a) * i / (n - 1)), z: along(() => z),
+      hx: along(() => Math.sign(b - a)), hz: along(() => 0), u: new Float64Array(n) }
+  }
+  const members = [0, 1].map(i => {
+    const spec = { species, scale: 1, lag: 0, side: 0 }, z = i * 5
+    const out = legOn(line(0, 32, z), species.walk, 1, pace, 1), back = legOn(line(32, 0, z), species.walk, 1, pace, 0)
+    out.start = 45 + i * 3.6; back.start = 108 - i * 3.6
+    for (const [leg, x, hx, at] of [[out, 0, 1, 0], [back, 32, -1, 1]] as const) {
+      const turn = leg.turn = turnOnSpot(spec, x, z, -hx, 0, hx, 0, at)
+      if (turn) turn.start = leg.start - turn.pre - turn.move - turn.post - .1
+    }
+    return { spec, legs: [out, back], x: 0, z, hx: -1, hz: 0, seed: i }
+  })
+  return { id: 1, members, cycle: 144, phase: 0,
+    stops: [{ x: 0, z: 0, activity: 'graze' }, { x: 32, z: 0, activity: 'drink' }] }
+}
+
+it('walks the elk on without a jump when a friend with a hidden tab stands near the trail you blocked', () => {
+  const group = pair(), ground = () => 0, hz = 30, sent: CreatureEvent[] = [], asked: number[] = []
+  const car = (id: number, x: number, z: number) => ({ id, x, y: .65, z, hull: 2.1, vx: 0, vz: 0 })
+  // The friend has the lower number and stands beside the trail. Only this game, for number 9, is running.
+  const friend = car(3, 4, 14), own = car(9, 15, 0)
+  setCreatureRoom({ active: () => true, speaksFor: id => id === own.id, send: e => { sent.push(e) } })
+  const herd = meadowPassage(group, ground, 1024), pose = newCreaturePose(MULE_DEER.legs.length)
+  const last: number[][] = []
+  let step = 0
+  for (let k = 40 * hz; k < group.cycle * hz; k++) {
+    const t = k / hz
+    for (const e of sent.splice(0)) { asked.push(e.who); herd.accept(e) }
+    setWorldVehicles(screen(own.id, t >= 50 && t < 60 ? [own, friend] : [friend]))
+    const route = herd.advance(t, t, worldVehicles()) ?? { groups: [group] }
+    for (const i of group.members.keys()) {
+      creaturePose(route, 0, i, t, ground, pose)
+      if (last[i]) step = Math.max(step, Math.hypot(pose.x - last[i][0], pose.z - last[i][1]))
+      last[i] = [pose.x, pose.z]
+    }
+  }
+  expect(asked).toEqual([9, 9])
+  // Twice what the faster of them walks in one frame. The jump was five metres.
+  expect(step).toBeLessThan(2 * group.members[0].legs[0].speed / hz)
+})
+
+it('has the bears ask through your car when a friend with a hidden tab blocks them as well', () => {
+  const asked: number[] = []
+  setCreatureRoom({ active: () => true, speaksFor: id => id === 9, send: e => { asked.push(e.who) } })
+  setWorldVehicles(screen(9, [9, 3].map(id => ({ id, x: 0, y: .65, z: id === 9 ? 1 : -1, hull: 2.1, vx: 0, vz: 0 }))))
+  const family = grovePassage(pair(), () => 0, 1024)
+  family.advance(20, [])
+  family.advance(20.1, worldVehicles())
+  expect(asked).toEqual([9])
 })
 
 // In both rooms the player who honks is not the one with the lowest number.
