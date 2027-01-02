@@ -356,7 +356,7 @@ async function main() {
   const freePort=()=>new Promise((resolve,reject)=>{const s=createServer();s.on('error',reject);s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p))})})
   const roomPort=await freePort(),port=await freePort(),origin=`http://127.0.0.1:${port}`
   process.env.MIRA_NO_ROOM_SERVER='1';process.env.VITE_SERVER_URL=`ws://127.0.0.1:${port}`
-  const room=spawn(process.execPath,['--import','tsx','server/dev.ts'],{env:{...process.env,PORT:String(roomPort)},stdio:['ignore','pipe','pipe']})
+  const room=spawn(process.execPath,['--import','tsx','server/dev.ts'],{env:{...process.env,PORT:String(roomPort),MIRA_DEV_MIRROR_PRESENCE:'0'},stdio:['ignore','pipe','pipe']})
   let roomLog='';room.stdout.on('data',x=>roomLog+=x);room.stderr.on('data',x=>roomLog+=x)
   let vite,browser,stopping=0
   for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {

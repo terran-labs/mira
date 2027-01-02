@@ -21,7 +21,7 @@ const freePort = () => new Promise((resolve, reject) => {
 const roomPort = await freePort(), port = await freePort()
 process.env.MIRA_NO_ROOM_SERVER = '1'
 process.env.VITE_SERVER_URL = `ws://127.0.0.1:${port}`
-const room = spawn(process.execPath, ['--import', 'tsx', 'server/dev.ts'], { env: { ...process.env, PORT: String(roomPort) }, stdio: ['ignore', 'pipe', 'pipe'] })
+const room = spawn(process.execPath, ['--import', 'tsx', 'server/dev.ts'], { env: { ...process.env, PORT: String(roomPort), MIRA_DEV_MIRROR_PRESENCE: '0' }, stdio: ['ignore', 'pipe', 'pipe'] })
 let roomLog = '', browser, vite, evidence, failure
 room.stdout.on('data', x => { roomLog += x }); room.stderr.on('data', x => { roomLog += x })
 const errors = [], events = []

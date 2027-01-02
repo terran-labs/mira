@@ -4,6 +4,7 @@
  *
  *   PORT=8787 npm run server
  *   MIRA_CHANNEL=beta npm run server  // use beta world defaults in local rooms
+ *   MIRA_DEV_MIRROR_PRESENCE=0 npm run server  // use only local player counts
  */
 import { CLOSE_BUSY, CLOSE_ROOM_UNAVAILABLE, MAX_ROOM_PLAYERS, PROTOCOL_VERSION, maxClientFrameBytes, parseJson } from '../shared/protocol'
 import { createdPublicRoom, exactPublicBase, exactPublicRoom, MEET_ROOM_SOFT_CAP } from '../shared/publicRooms'
@@ -19,7 +20,7 @@ import { isPublicBase, PRESENCE_TTL_MS, RoomRegistry } from './registry'
 import { PUBLIC_SEARCH_BODY_MAX } from '../shared/publicSearch'
 import { allowPublicSearch, publicSearchResponse, readSearchQuery } from './publicSearch'
 import { PresenceReporter } from './presenceReporter'
-import { LobbyPopulation } from './lobbyPopulation'
+import { DevLobbyPopulation } from './devLobbyPopulation'
 import { cleanPublicWorldProposal, PublicWorldClaims, publicWorldReservation } from './publicWorldCreation'
 import { createNodeRoomService } from './nodeRoomServer'
 
@@ -53,7 +54,7 @@ const service = createNodeRoomService({
   isPublicBase,
   PRESENCE_TTL_MS,
   PresenceReporter: PresenceReporter as never,
-  LobbyPopulation,
+  LobbyPopulation: DevLobbyPopulation,
   PublicWorldClaims: PublicWorldClaims as never,
   cleanPublicWorldProposal,
   publicWorldReservation,

@@ -134,7 +134,7 @@ for (const name of files) {
   const urlArgument = /process\.argv\[2\]\s*\?\?\s*'http/.test(source)
   const [devPort, roomPort] = [String(await freePort()), String(await freePort())]
   const url = `http://127.0.0.1:${devPort}/`
-  const vars = { MIRA_ROOM_PORT: roomPort, VITE_SERVER_URL: `ws://127.0.0.1:${roomPort}`, MIRA_VITE_CACHE: viteCache }
+  const vars = { MIRA_ROOM_PORT: roomPort, VITE_SERVER_URL: `ws://127.0.0.1:${roomPort}`, MIRA_VITE_CACHE: viteCache, MIRA_DEV_MIRROR_PRESENCE: '0' }
   if (/MIRA_RELEASE_VERSION|SYN3H_RELEASE_VERSION/.test(head)) vars.MIRA_RELEASE_VERSION = releaseVersion() // rename-keep: the older names too
   const t0 = Date.now()
   let server = null, result
