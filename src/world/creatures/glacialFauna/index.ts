@@ -812,6 +812,15 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     hello.wave(baby, y.bones, welcome)
   }
 
+  // Measure the posed body on the same world copy as the eye. The child
+  // can be closer than the carrier, both in the sling and on the ground.
+  function fitCoat(b: Body, near2: number, mid2: number, slots: number) {
+    const distance = b.root.position.distanceToSquared(camera.position)
+    b.root.userData.dist2 = distance
+    b.root.userData.level = yetiLevel(distance, near2, mid2, slots)
+    return distance
+  }
+
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
     const eye = camera.position
@@ -921,9 +930,10 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       }
       const distance = (pose.x + o.x - eye.x) ** 2 + (pose.y - eye.y) ** 2 + (pose.z + o.z - eye.z) ** 2
       b.root.visible = distance < drawn * drawn
-      b.root.userData.dist2 = distance
-      b.root.userData.level = b.yeti ? yetiLevel(distance, near2, mid2, slots)
-        : distance > mid2 ? 2 : distance > near2 ? 1 : 0
+      if (!b.yeti) {
+        b.root.userData.dist2 = distance
+        b.root.userData.level = distance > mid2 ? 2 : distance > near2 ? 1 : 0
+      }
       if (!b.root.visible) { if (!frozen) hideShield(b); continue }
       if (b.yeti) {
         driveYeti(b, t + b.phase, people, now, huddle, dt)
@@ -932,17 +942,17 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
         harpist?.grip(b.yeti.bones)
       } else driveBear(b, t + b.phase, people, previousTime, frozen)
       b.root.position.x += o.x; b.root.position.z += o.z
+      if (b.yeti) fitCoat(b, near2, mid2, slots)
       b.shade.visible = b.root.userData.level < 2
       if (b.shade.visible) layShade(b.shade, pose, one.ground)
       if (!paused) syncShield(b, o, dt, now, vehicles, mobile || distance > 60 * 60)
     }
     if (rider && carrier) {
       rider.root.visible = carrier.root.visible
-      rider.root.userData.dist2 = carrier.root.userData.dist2
-      rider.root.userData.level = carrier.root.userData.level
       if (rider.root.visible) {
         driveRider(t, people, dt)
         rider.root.position.x += offset[0].x; rider.root.position.z += offset[0].z
+        fitCoat(rider, near2, mid2, slots)
         rider.shade.visible = down > .83 && rider.root.userData.level < 2
         if (rider.shade.visible) layShade(rider.shade, rider.pose, land)
         // Protect the baby independently as soon as it leaves the pack.
@@ -956,13 +966,11 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
         if (!co?.near) { b.root.visible = false; if (!frozen) hideShield(b); continue }
         driveCaveVillager(b, t + b.phase, people, dt)
         const pose = b.pose
-        const distance = (pose.x + co.x - eye.x) ** 2 + (pose.y - eye.y) ** 2 + (pose.z + co.z - eye.z) ** 2
-        b.root.visible = distance < drawn * drawn
-        b.root.userData.dist2 = distance
-        b.root.userData.level = yetiLevel(distance, near2, mid2, slots)
-        if (!b.root.visible) { if (!frozen) hideShield(b); continue }
         b.root.position.x += co.x
         b.root.position.z += co.z
+        const distance = fitCoat(b, near2, mid2, slots)
+        b.root.visible = distance < drawn * drawn
+        if (!b.root.visible) { if (!frozen) hideShield(b); continue }
         b.shade.visible = b.root.userData.level < 2
         if (b.shade.visible) layShade(b.shade, pose, b.caveVillager!.ground)
         if (!paused) syncShield(b, co, dt, now, vehicles, mobile || distance > 60 * 60)
@@ -971,10 +979,11 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     // The poses now include the drummer's mark, the rider and the cave.
     // Promote the closest portraits before the batch chooses skins. The
     // sling already has its pose and needs only the matching cloth.
-    if (slots > 0 && slots < Infinity) for (const b of fullCoats(camera, portrait2, slots)) {
-      b.root.userData.level = 0
-      const pack = b.yeti?.pack
-      if (pack) for (const mesh of pack.meshes) mesh.visible = mesh === pack.meshes[0]
+    if (slots > 0 && slots < Infinity) for (const b of fullCoats(camera, portrait2, slots)) b.root.userData.level = 0
+    const pack = carrier?.yeti?.pack
+    if (pack && carrier?.root.visible) {
+      const cloth = pack.meshes[carrier.root.userData.level]
+      for (const mesh of pack.meshes) mesh.visible = mesh === cloth
     }
     greetings.update()
     batch.sync()

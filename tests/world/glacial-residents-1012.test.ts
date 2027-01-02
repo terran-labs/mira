@@ -24,7 +24,7 @@ import { planResidents, Residents, type Resident, type ResidentPlans } from '../
 import { gatheringAt } from '../../src/world/creatures/glacialFauna/yetiLife'
 import * as rounds from '../../src/world/creatures/glacialFauna/yetiRound'
 import { campRound } from '../../src/world/creatures/glacialFauna/yetiRound'
-import { YETI_FAMILY } from '../../src/world/creatures/glacialFauna/yetiSpecies'
+import { YETI_FAMILY, YETI_RIDER } from '../../src/world/creatures/glacialFauna/yetiSpecies'
 import { yetiLookAtRest } from '../../src/world/creatures/glacialFauna/yeti'
 import { carryPose } from '../../src/world/creatures/glacialFauna/yetiCarry'
 import { bodiesOverlap, type CreatureLeg } from '../../src/world/creatures/plan'
@@ -809,8 +809,8 @@ describe('Glacial residents (#1012)', () => {
   })
 
   it('keeps the whole camp on the same distance rule as the cave on High and excludes far coats through 25 m', () => {
-    for (const profile of ['desktop', 'mobile'] as const) {
-      const high = profile === 'desktop', level = high ? 3 : 2
+    for (const [profile, level] of [['desktop', 3], ['mobile', 2], ['mobile', 1], ['mobile', 0]] as const) {
+      const high = profile === 'desktop'
       const preset = presetFor(level, profile)
       const near = Number(preset['fauna.residentNear']) ** 2, mid = Number(preset['fauna.residentMid']) ** 2
       const slots = coatSlots(profile, levelsForProfile(profile)[level])
@@ -874,6 +874,10 @@ describe('Glacial residents (#1012)', () => {
       }
       expect.soft(handStep).toBeLessThan(.05)
       expect.soft(headStep).toBeLessThan(.08)
+      const child = family.group.children.find(body => body instanceof THREE.Group && body.name === YETI_RIDER.name)!
+      expect(child.visible).toBe(true)
+      expect(child.userData.dist2).toBeCloseTo(child.position.distanceToSquared(camera.position))
+      expect(child.userData.level).toBeLessThan(2)
     } finally {
       family?.dispose()
       setDayClock(roomSeconds)
