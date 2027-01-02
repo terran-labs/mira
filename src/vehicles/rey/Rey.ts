@@ -532,6 +532,7 @@ export class Rey extends Vehicle {
       this.hoverboard.setDetail(next)
     })
     // Attach the rider to shared showroom before adding the separate board and shield.
+    this.rig.pelvis.add(this.hoverboard.emitter.baton.dock)
     if (typeof window !== 'undefined') this.detachShowroom = applySharedPlainShowroom(this.object)
     this.rig.boardAnchor.add(this.hoverboard.object)
     this.object.add(this.shieldVisual.mesh)
@@ -558,6 +559,8 @@ export class Rey extends Vehicle {
     this.rig.setColors(this.colors.body, this.colors.accent, this.colors.trim, this.colors.skin)
     this.energyHex = this.energyTint()
     this.hoverboard.setTint(this.energyHex)
+    this.hoverboard.emitter.baton.shell.color.set(this.colors.body)
+    this.hoverboard.emitter.baton.trim.color.set(this.colors.trim)
     this.shieldVisual.setTint(this.energyHex)
   }
 
@@ -567,8 +570,11 @@ export class Rey extends Vehicle {
     for (const plume of this.jets) plume.visible = true
     const prevBoard = this.hoverboard.object.visible
     const prevDetail = this.hoverboard.detail
+    const arc = this.hoverboard.emitter.arc.mesh
+    const prevArc = arc.visible
     this.hoverboard.setDetail(0)
     const prevShield = this.shieldVisual.mesh.visible
+    arc.visible = true
     this.hoverboard.object.visible = true
     this.shieldVisual.mesh.visible = true
     try {
@@ -577,6 +583,7 @@ export class Rey extends Vehicle {
       for (const plume of this.jets) plume.visible = prevPulse
       this.hoverboard.setDetail(prevDetail)
       this.hoverboard.object.visible = prevBoard
+      arc.visible = prevArc
       this.shieldVisual.mesh.visible = prevShield
     }
   }
@@ -1939,6 +1946,7 @@ export class Rey extends Vehicle {
     }
     this.hoverboard.conformGlow(glow ? this.glowGround : undefined)
     this.ridePosition.position.copy(this.rig.rideEye)
+    this.hoverboard.emitter.align(this.hoverboard.object)
     this.resetMotion = false
   }
 
