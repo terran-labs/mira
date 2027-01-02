@@ -44,6 +44,7 @@ import { addWetSurface, wetDarkening } from './wetSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { skyAccessHere } from '../../world/terrain/caves/skyAccessNodes'
 import { caveSunShare } from '../../world/terrain/caves/skyAccessParams'
+import { mirrorsSkyLight } from '../../world/sky/terminatorNodes'
 import { applyInlineRideFade } from '../effects/rideVisibility'
 import { lampsAsPainted } from '../effects/lampDarkGround'
 import { attachFollowingWaterHalf, inheritWaterHalf, weighWaterHalf } from '../../world/water/sideOfSurface'
@@ -1227,13 +1228,15 @@ function canUseTyrePalette(sources: readonly Standard[], roles: readonly Surface
 export const showroomSkyVisibility = perObjectFloat(1, paint => paint.look?.skyVisibility)
 
 function shadeEnvironment(material: T.MeshStandardNodeMaterial, slotMetalMask?: N): void {
+  // In the open a car mirrors the sky map alone (#1897). What the cave takes of that, the sky's soft light gives back (#1551).
+  mirrorsSkyLight.set(material, float(1).sub(showroomSkyVisibility))
   const baseSetupEnv = material.setupEnvironment.bind(material)
   material.setupEnvironment = (builder: N) => {
     const envLighting = baseSetupEnv(builder)
     if (!envLighting) return null
     const baseSetup = envLighting.setup.bind(envLighting)
     envLighting.setup = (b: N) => {
-      // r188 adds the hemisphere light to the same three sums. Keep it apart: the cave's own sky access already dims it, and metal
+      // The soft light under rock is in the same sums. Keep it apart: the cave's own sky access already dims it, and metal
       // shows no other soft light, so a car deep in a cave went black when the sun's share took it as well (#1551).
       const { irradiance: ambient, radiance: soft, lightingModel: model } = b.context, coat = model?.clearcoatRadiance
       const sky = vec3(0).toVar(), mirrored = vec3(0).toVar(), skyCoat = coat ? vec3(0).toVar() : null

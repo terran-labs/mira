@@ -4,6 +4,7 @@ import { params } from '../../shared/params'
 import { vehicleShading } from '../../src/core/quality'
 import type { VehicleDetail } from '../../src/vehicles/skins/mergeStatic'
 import { applyShowroom, paintCanopy, setRole, showroomSkyVisibility } from '../../src/vehicles/skins/showroom'
+import { TerminatorSkyLight } from '../../src/world/sky/terminatorNodes'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { setSkyAccessGrids } from '../../src/world/terrain/caves/skyAccessNodes'
 import { CAVE_SUN_FULL, CAVE_SUN_GONE } from '../../src/world/terrain/caves/skyAccessParams'
@@ -92,6 +93,37 @@ it('updates paint, glass and coat as one car crosses a mouth while another share
   } finally {
     a.dispose(); b.dispose(); env.dispose()
     setSkyAccessGrids([], 0)
+    params.set(vehicleShading.def.id, tier)
+    params.set(paintCanopy.def.id, canopy)
+  }
+})
+
+it('shows the sky\'s soft light in a car\'s paint and coat as the cave takes the mirrored sky, and in nothing else (#1551, #1897)', () => {
+  const tier = vehicleShading.value, canopy = paintCanopy.value
+  params.set(vehicleShading.def.id, 2)
+  params.set(paintCanopy.def.id, false)
+  const car = vehicle(), env = new T.CubeTexture()
+  const other = new T.Mesh(new T.BoxGeometry(), new T.MeshPhysicalNodeMaterial({ metalness: 1, clearcoat: 1, envMap: env }))
+  /** What one more light, the game's own, adds to the light a surface mirrors. The builder's first light is three's and mirrors itself. */
+  const added = (mesh: T.Mesh, lang: 'wgsl' | 'glsl', Builder: (typeof backends)[number][1]) => {
+    const [without, lit] = [[], [new TerminatorSkyLight()]].map(lights => buildStages(mesh, Builder, lights))
+    expect(shaderScopeErrors(lit.vertex, lit.fragment, lang)).toEqual([])
+    const more = (sum: string) => { const line = new RegExp(`\\b${sum} = \\( ${sum} \\+ `); return lit.fragment.split(line).length - without.fragment.split(line).length }
+    return { paint: more('radiance'), coat: more('clearcoatRadiance') }
+  }
+  try {
+    car.move(1)
+    for (const [lang, Builder] of backends) {
+      for (const part of car.parts) {
+        part.material.envMap = env
+        // Metal shows no other soft light: without this a car is black between the lit walls of a cave.
+        expect(added(part, lang, Builder), `${lang} ${part.material.name}`).toEqual({ paint: 1, coat: 1 })
+      }
+      // In the open everything that shines mirrors the sky's map alone.
+      expect(added(other, lang, Builder), `${lang} another surface`).toEqual({ paint: 0, coat: 0 })
+    }
+  } finally {
+    car.dispose(); env.dispose(); other.geometry.dispose(); other.material.dispose()
     params.set(vehicleShading.def.id, tier)
     params.set(paintCanopy.def.id, canopy)
   }
