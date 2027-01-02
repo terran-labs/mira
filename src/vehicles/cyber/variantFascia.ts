@@ -49,7 +49,7 @@ function roofBar(kit: StockParts, near: boolean) {
 }
 
 /** Forged bow shackle and horizontal pivot seated in a bumper pocket. */
-function rearShackle(kit: StockParts, x: number) {
+function rearShackle(kit: StockParts, x: number, depth: number) {
   const pin = 0.601, radius = 0.043
   const bow: Point[][] = []
   for (let i = -1; i <= 7; i++) {
@@ -58,15 +58,15 @@ function rearShackle(kit: StockParts, x: number) {
     bow.push(Array.from({ length: 6 }, (_, k): Point => {
       const t = k * Math.PI / 3
       const r = radius + 0.011 * Math.cos(t)
-      return [x + r * Math.cos(a), tail + 0.017 + 0.011 * Math.sin(t), z - r * Math.sin(a)]
+      return [x + r * Math.cos(a), tail + depth + 0.011 * Math.sin(t), z - r * Math.sin(a)]
     }))
   }
   kit.rings('CyberRotor', bow, 70)
   kit.rings(satin, [-0.066, 0.066].map(dx =>
     Array.from({ length: 8 }, (_, k): Point => [
-      x + dx, tail + 0.017 + 0.015 * Math.cos(k * Math.PI / 4), pin + 0.015 * Math.sin(k * Math.PI / 4),
+      x + dx, tail + depth + 0.015 * Math.cos(k * Math.PI / 4), pin + 0.015 * Math.sin(k * Math.PI / 4),
     ])), 50)
-  kit.box(trim, [0.048, 0.076, 0.05], [x, tail + 0.047, pin], 0, [0, 0, 0], 0)
+  kit.box(trim, [0.048, 0.076, 0.05], [x, tail + depth + 0.03, pin], 0, [0, 0, 0], 0)
 }
 
 /** Sweep the optics, recesses and armour around the same two front corner
@@ -208,26 +208,28 @@ export function fascia(
     ]),
     0
   )
-  band(dark, 0, 1.956, 0.682, 0.078, 0.084, tracks ? 0.037 : 0.142)
-  band(trim, 0, tracks ? 0.97 : 1.12, 0.489, 0.098, 0.146, 0.238)
-  for (const s of [-1, 1]) {
-    kit.rings(
-      trim,
-      [0.228, ...(near ? [0.342, 0.36, 0.51, 0.528] : []), 0.677, 0.99].map(x => {
-        const cut = tracks ? 0 : Math.max(0, x - 0.677) * 0.34
-        const pocket = x === 0.36 || x === 0.51
-        const depth = tracks ? 0.087 : 0.212
-        return [
-          [s * x, tail + 0.018 + cut, 0.664],
-          [s * x, tail + (pocket ? 0.064 : 0.005) + cut, 0.623],
-          [s * x, tail + (pocket ? 0.074 : 0.043) + cut, 0.521 + cut * 0.48],
-          [s * x, tail + depth, 0.525 + cut * 0.48],
-          [s * x, tail + depth + 0.007, 0.661],
-        ]
-      }),
-      0
-    )
-    if (near) band('CyberAccent', s * 0.793, 0.146, 0.686, 0.021, 0.074, 0.026)
+  if (tracks || six) {
+    band(dark, 0, 1.956, 0.682, 0.078, 0.084, tracks ? 0.037 : 0.142)
+    band(trim, 0, tracks ? 0.97 : 1.12, 0.489, 0.098, 0.146, 0.238)
+    for (const s of [-1, 1]) {
+      kit.rings(
+        trim,
+        [0.228, ...(near ? [0.342, 0.36, 0.51, 0.528] : []), 0.677, 0.99].map(x => {
+          const cut = tracks ? 0 : Math.max(0, x - 0.677) * 0.34
+          const pocket = x === 0.36 || x === 0.51
+          const depth = tracks ? 0.087 : 0.212
+          return [
+            [s * x, tail + 0.018 + cut, 0.664],
+            [s * x, tail + (pocket ? 0.064 : 0.005) + cut, 0.623],
+            [s * x, tail + (pocket ? 0.074 : 0.043) + cut, 0.521 + cut * 0.48],
+            [s * x, tail + depth, 0.525 + cut * 0.48],
+            [s * x, tail + depth + 0.007, 0.661],
+          ]
+        }),
+        0
+      )
+      if (near) band('CyberAccent', s * 0.793, 0.146, 0.686, 0.021, 0.074, 0.026)
+    }
   }
   if (!near) return
   for (const s of [-1, 1]) {
@@ -252,7 +254,7 @@ export function fascia(
     for (const x of [0.122, 0.236, 0.35]) {
       kit.box(dark, [0.039, 0.153, 0.011], [s * x, 2.574, 0.365], 0.003, [0.302, 0, 0], 0)
     }
-    rearShackle(kit, s * 0.435)
+    rearShackle(kit, s * 0.435, tracks || six ? 0.017 : 0.037)
   }
   for (const h of [0.439, 0.474, 0.509])
     ribbon(kit, trim, [-width, 0, width], () => [

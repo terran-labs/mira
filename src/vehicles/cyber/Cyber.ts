@@ -53,7 +53,7 @@ import {
 } from './params'
 import {
   BAJA_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, LEVIATHAN_SHAPE, OFFROAD_SHAPE, CYBER_FRONT, CYBER_REAR, CYBER_HALF_LENGTH,
-  BAJA_LIFT, BAJA_TYRE_SCALE, TRACK_CHASSIS_LIFT, TRACK_WHEEL_OUTSET, LEVIATHAN_WHEEL_OUTSET, cyberHullPoints, cyberShapeFor, levelRun, type CyberShape,
+  BAJA_LIFT, BAJA_LIP, BAJA_TYRE_SCALE, TRACK_CHASSIS_LIFT, TRACK_WHEEL_OUTSET, LEVIATHAN_WHEEL_OUTSET, cyberHullPoints, cyberShapeFor, levelRun, type CyberShape,
 } from './shape'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { coverFrame, cyberSolarArray, cyberSolarDelay, solarReach } from './solarTonneau'
@@ -181,8 +181,8 @@ export const CYBER_CHASSIS: ChassisSpec = buildChassis(
 const CYBER_BAJA_REST_HEIGHT = CYBER_REST_HEIGHT + BAJA_LIFT
 
 export const CYBER_KNOBBY_CHASSIS: ChassisSpec = buildChassis(
-  OFFROAD_SHAPE, CYBER_MASS, 0.34, 0.54, -0.06, 1.14, 0.24,
-  { x: 2.38, y: 0.85, z: 5.95 }, BAJA_TYRE_SCALE, 1.24, 1.10, 0.88, CYBER_BAJA_REST_HEIGHT,
+  cyberShapeFor(CYBER_CONFIG.knobby), CYBER_MASS, 0.34, 0.54, -0.06, 1.14, 0.24,
+  { x: 2 * BAJA_LIP, y: 0.85, z: 5.95 }, BAJA_TYRE_SCALE, 1.24, 1.10, 0.88, CYBER_BAJA_REST_HEIGHT,
   { wheelMountY: -0.054, wheelOutset: BAJA_WHEEL_OUTSET, liftOffset: 0, speedRideHeight: 0.40, comY: -0.22, rollRelief: 0.76, springScale: 0.84, shockScale: 1.48, reboundScale: 1.75, bumpScale: 1.1 },
 )
 

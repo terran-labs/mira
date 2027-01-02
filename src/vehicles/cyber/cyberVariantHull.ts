@@ -2,11 +2,10 @@ import * as T from 'three/webgpu'
 import { StockParts, type Point } from '../omega/stockGeometry'
 import { CYBER_CONFIG } from './params'
 import {
-  BAJA_WHEEL_OUTSET,
+  BAJA_LIP,
   CANTRAIL_WIDTH,
   TRACK_WHEEL_OUTSET,
   LEVIATHAN_WHEEL_OUTSET,
-  CYBER_BAJA_TYRE_HALF_WIDTH,
   OFFROAD_SHAPE,
   LEVIATHAN_SHAPE,
   cyberArches,
@@ -16,6 +15,7 @@ import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { TRACK_POD_HALF_WIDTH } from '../trackPod'
 import { fitCyberCabin } from './stockHardware'
 import { fascia } from './variantFascia'
+import { bajaBumper } from './bajaBumper'
 import {
   back,
   belt,
@@ -61,17 +61,16 @@ function frame(config: number) {
     }
     return path
   })
-  const half = six
-    ? LEVIATHAN_SHAPE.hub.x + LEVIATHAN_WHEEL_OUTSET + LEVIATHAN_SHAPE.tyreHalfWidth
-    : OFFROAD_SHAPE.hub.x +
-      (tracks ? TRACK_WHEEL_OUTSET + TRACK_POD_HALF_WIDTH : BAJA_WHEEL_OUTSET + CYBER_BAJA_TYRE_HALF_WIDTH)
-  const lip = (half + (six ? 0.095 : tracks ? 0.047 : 0.037)) / m[0]
+  const lip = six
+    ? (LEVIATHAN_SHAPE.hub.x + LEVIATHAN_WHEEL_OUTSET + LEVIATHAN_SHAPE.tyreHalfWidth + 0.095) / m[0]
+    : tracks ? OFFROAD_SHAPE.hub.x + TRACK_WHEEL_OUTSET + TRACK_POD_HALF_WIDTH + 0.047 : BAJA_LIP
   return { six, tracks, carry, arch, lip }
 }
 type Frame = ReturnType<typeof frame>
 
 function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
   const [front, rear] = f.arch
+  if (!f.tracks && !f.six) bajaBumper(kit, f.lip, rear[0][0], near)
   // The liner laps the leading and trailing returns. Keep the steel
   // behind the lip and leave room for the fold into the vertical legs.
   const wing = (path: Pair[]): Pair[] => path.map(([y, h], i) => {
@@ -357,7 +356,17 @@ function distant(f: Frame) {
   lens('CyberTailLamp', 0, 0.41, 1.268, 1.298)
   for (const s of [-1, 1]) lens('CyberTailLamp', s * 0.92, 0.14, 1.25, 1.335)
   p.box(trim, [1.91, 0.153, 0.196], [0, nose - 0.088, 0.558], 0, [0, 0, 0], 0)
-  p.box(trim, [1.98, 0.232, 0.213], [0, tail + 0.121, 0.559], 0, [0, 0, 0], 0)
+  if (f.tracks || f.six) {
+    p.box(trim, [1.98, 0.232, 0.213], [0, tail + 0.121, 0.559], 0, [0, 0, 0], 0)
+  } else {
+    p.rings(trim, [-f.lip, -1, 1, f.lip].map(x => {
+      const tuck = Math.abs(x) > 1 ? 0.218 : 0.01
+      return [
+        [x, tail + tuck, 0.7], [x, tail + tuck, 0.502], [x, tail + tuck + 0.103, 0.394],
+        [x, f.arch[1][0][0] - 0.012, 0.4], [x, f.arch[1][0][0] - 0.012, 0.697],
+      ]
+    }), 0)
+  }
   return part('LOD2', p)
 }
 

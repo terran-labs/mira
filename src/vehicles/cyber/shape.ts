@@ -143,6 +143,19 @@ export const LEVIATHAN_SHAPE: CyberShape = {
  */
 export const CYBER_BAJA_TYRE_HALF_WIDTH = 0.21
 export const BAJA_WHEEL_OUTSET = 0.14 - (CYBER_BAJA_TYRE_HALF_WIDTH - OFFROAD_SHAPE.tyreHalfWidth) * (1 + (BAJA_TYRE_SCALE - 1) * 0.5)
+export const BAJA_LIP = OFFROAD_SHAPE.hub.x + BAJA_WHEEL_OUTSET + CYBER_BAJA_TYRE_HALF_WIDTH + 0.037
+
+// Tuck the rear collision ramp into the rising skid. Only Behemoth has
+// the deep step beam, which reaches almost to the rolled edge of the arch.
+const bumperZ = OFFROAD_TAIL - 0.24
+const BAJA_SHAPE: CyberShape = {
+  ...OFFROAD_SHAPE,
+  stations: [
+    ...OFFROAD_SHAPE.stations.slice(0, -1),
+    { z: bumperZ, belt: [BAJA_LIP - 0.065, 0.65], top: [deckEdge(-bumperZ), deckHeight(-bumperZ)], sill: 0.435 },
+    { ...OFFROAD_SHAPE.stations.at(-1)!, sill: 0.585 },
+  ],
+}
 
 /**
  * The wheel arches in the side view: each is (z, y) points in
@@ -220,7 +233,8 @@ export function cyberMaxHubY(arches: readonly ArchOutline[], ground: number, z: 
 }
 
 export function cyberShapeFor(config: number): CyberShape {
-  if (config === CYBER_CONFIG.knobby || config === CYBER_CONFIG.tracks) return OFFROAD_SHAPE
+  if (config === CYBER_CONFIG.knobby) return BAJA_SHAPE
+  if (config === CYBER_CONFIG.tracks) return OFFROAD_SHAPE
   return config === CYBER_CONFIG.leviathan ? LEVIATHAN_SHAPE : CYBER_SHAPE
 }
 
