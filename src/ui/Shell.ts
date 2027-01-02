@@ -395,6 +395,7 @@ const heading = (text: string) => `<h2 tabindex="-1">${text}</h2>`
 
 /** A camera that can be posed from outside, used by the descent from the galaxy, paused photo framing (#487), and live photo camera (#597). */
 export interface CinematicCamera {
+  readonly arrivalYaw?: number
   setCinematicPose(position: Vector3, target: Vector3): void
   clearCinematicPose(): void
   /** The lens a link's first picture is held at (`?meet=`), null on every other visit. */
@@ -2934,7 +2935,7 @@ export class Shell implements System {
     this.descentStill = under
     // The path itself is src/core/arrival.ts, built from where the vehicle is now.
     const fov = camera.linkFov ?? camFov.value
-    const path = arrivalPath({ x: self.x, z: self.z, heading: self.heading, floor: ground?.heightAt(self.x, self.z) ?? 0, altitude: live?.altitude ?? this.telemetry.altitude,
+    const path = arrivalPath({ x: self.x, z: self.z, heading: camera.arrivalYaw ?? self.heading, floor: ground?.heightAt(self.x, self.z) ?? 0, altitude: live?.altitude ?? this.telemetry.altitude,
       arm: camOffset.value + camDistance.value, heightRatio: camHeight.value, fov,
       ...(lens ? { lens: { ...lens, x: nearestImage(lens.x, self.x, size), z: nearestImage(lens.z, self.z, size), under } } : {}) })
     if (preparing) {
