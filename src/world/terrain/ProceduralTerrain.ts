@@ -46,7 +46,7 @@ import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
 import { GroundTiles, NotingSampler, changedGround, changedGroundSteps, movedShore, movedThings, movedWater, sameValue } from './groundTiles'
 import { LampCaves, type LampCave } from './caves/lampCave'
 import { LampIces, type LampIce } from './lampIce'
-import { createTerrainColliders, recenterTerrainColliders, reshapeTerrainColliders, terrainColliderSteps } from './collider'
+import { createTerrainColliders, recenterTerrainColliders, reshapeAheadSteps, reshapeTerrainColliders, terrainColliderSteps } from './collider'
 import { adoptRealHoleState, applyRealHoleOpenings, buriedInCaveRock, realHoleTrial, supportBelowAt, type SerializedRealHoleState } from './caves/realHoles'
 import { createSeaIceColliders, raiseSeaIceCollider, recenterSeaIceColliders, seaFrozen, seaLeadRevision, setSeaLeads, updateSeaLeadSlots } from './seaIce'
 import { LeadKeeper } from './leadKeeper'
@@ -2849,6 +2849,8 @@ export class ProceduralTerrain implements Terrain {
           yield
           if (superseded()) return
         }
+        // As are the chunks it is driven on, so the swap has only the few that moved to put in.
+        for (const _ of reshapeAheadSteps(this.colliders, ready.data)) { yield; if (superseded()) return }
       }
       yield
       if (superseded()) return

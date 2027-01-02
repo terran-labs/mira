@@ -1,4 +1,5 @@
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { ALPINE_CROWN_RADIUS } from '../../terrain/alpineCanopy'
 import { CONIFER_VARIANTS, coniferVariant, plantedConiferVariant } from '../../terrain/conifers/coniferVariants'
 import { forestKindsPlanted, forestOccupancy, SPECIES, TREE_STRIDE } from '../../terrain/forest'
@@ -16,6 +17,8 @@ import type { WorldFaunaContext } from '../worldFauna'
 export interface Point { x: number; z: number }
 export interface Site extends Point { dx: number; dz: number }
 export interface Grove extends Site { tree: Point; play: number }
+export interface Meadow extends Site { water: number; shore: number[]; browse: boolean }
+export interface ValleySites { elk: Meadow | undefined; bears: Grove | undefined }
 /** Half the gap between the cubs as they play, then when they make room for their mother. */
 export const cubLane = { together: .61, apart: 1.68 }
 export type Habitat = Pick<WorldFaunaContext, 'data' | 'sampler' | 'clear' | 'plants'>
@@ -48,7 +51,10 @@ export function circle(fraction: number) {
   }
 }
 
-export function valley(ctx: Habitat, includeBears: boolean) {
+export const valley = (ctx: Habitat, includeBears: boolean) => drain(valleySteps(ctx, includeBears))
+
+/** `valley`, a few shores or trees at a time: the whole search holds a frame for a tenth of a second on a fast computer (#1580). */
+export function* valleySteps(ctx: Habitat, includeBears: boolean): Generator<SliceStep, ValleySites> {
   const { data, sampler } = ctx
   const { seed, size, layout, trees, cell, resolution } = data
   const ground = (p: Point) => sampler.heightAt(p.x, p.z)
@@ -94,7 +100,7 @@ export function valley(ctx: Habitat, includeBears: boolean) {
     return true
   }
 
-  function approach(s: Site, slope: number, water: number, browse: boolean) {
+  function approach(s: Site, slope: number, water: number, browse: boolean): Meadow | undefined {
     // Test the calves' running circle and the space for turns at either end.
     // Requiring the same nine metre clearing along the single file track
     // discarded whole lakes for a trunk far from any hoof.
@@ -151,8 +157,8 @@ export function valley(ctx: Habitat, includeBears: boolean) {
     return open
   }
 
-  function meadow() {
-    let best: ReturnType<typeof approach>, space = -1
+  function* meadow(): Generator<SliceStep, Meadow | undefined> {
+    let best: Meadow | undefined, space = -1, tried = 0
     // If every wet edge is blocked, graze on the bench above the lake.
     // A driver should still find the family in a steep or wooded valley.
     const samples = 256
@@ -175,12 +181,14 @@ export function valley(ctx: Habitat, includeBears: boolean) {
           }
           banks.push({ ...at(ray, hi + rise), dx, dz })
         }
+        yield
         banks.sort((a, b) => dist2(a, pad) - dist2(b, pad))
         // Try the normal first. A shallow diagonal can pass between two
         // stands of trees even when a straight walk from the shore cannot.
         shore: for (const turn of [0, 1, -1, 2, -2]) {
           const { x, z } = circle(Math.abs(turn) / 48), side = turn < 0 ? -z : z
           for (const s of banks) {
+            if (++tried % 8 === 0) yield
             const found = approach({ ...s,
               dx: s.dx * x - s.dz * side,
               dz: s.dz * x + s.dx * side,
@@ -200,7 +208,7 @@ export function valley(ctx: Habitat, includeBears: boolean) {
     return best
   }
 
-  function grove(bank?: Site): Grove | undefined {
+  function* grove(bank?: Site): Generator<SliceStep, Grove | undefined> {
     const high: number[] = [], low: number[] = []
     const trunk = (i: number) => ({ x: trees[i], z: trees[i + 2] })
     // Use the planting's original slot, just as the renderer does. A tall
@@ -222,9 +230,12 @@ export function valley(ctx: Habitat, includeBears: boolean) {
     const trunks = [high, low]
     for (const list of trunks) list.sort((a, b) => dist2(home, trunk(a)) - dist2(home, trunk(b)))
     const water = basin ? .25 : -Infinity
+    yield
+    let tried = 0
     // The cubs play just beyond the den. Leave three metres of grass
     // between them and the edge of every crown, including their own tree.
     for (const list of trunks) for (const slope of [.16, .29]) for (const i of list) {
+      if (++tried % 32 === 0) yield
       const tree = trunk(i)
       const scale = trees[i + 3], bark = .71 + scale * .44
       const play = Math.max(10.35, scale * ALPINE_CROWN_RADIUS + 3.2 - bark)
@@ -245,6 +256,7 @@ export function valley(ctx: Habitat, includeBears: boolean) {
       }
     }
   }
-  const elk = meadow()
-  return { elk, bears: includeBears ? grove(elk) : undefined }
+  const elk = yield* meadow()
+  yield
+  return { elk, bears: includeBears ? yield* grove(elk) : undefined }
 }
