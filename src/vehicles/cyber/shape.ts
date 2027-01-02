@@ -57,6 +57,8 @@ export const deckHeight = (y: number) => 1.358 + (y + OFFROAD_TAIL) * (CYBER_HEI
 export const beltHeight = (y: number) => 1.358 + (y + OFFROAD_TAIL) * (1.110 - 1.358) / (2.56 + OFFROAD_TAIL)
 const TUMBLEHOME = 0.395
 export const sideGlassX = (y: number, z: number) => 1 - TUMBLEHOME * (z - beltHeight(y))
+/** Steel below the windows on Tracks and the tandem truck, before the carry. */
+export const doorSkinX = (h: number) => 0.987 + (h - 0.622) * (h < 0.622 ? 0.24 : 0.022)
 export const deckEdge = (y: number) => sideGlassX(y, deckHeight(y))
 export const coverHalf = (y: number, scaleX: number) => deckEdge(y) - (CANTRAIL_WIDTH + CANTRAIL_SEAL) / scaleX
 export const BAJA_TYRE_SCALE = 1.17
@@ -150,27 +152,35 @@ export const BAJA_LIP = OFFROAD_SHAPE.hub.x + BAJA_WHEEL_OUTSET + CYBER_BAJA_TYR
 // At 42 degrees of lock the tread shoulder sweeps inward to x = 0.47 m.
 // Seat the pan, wheel tubs and suspension on the same return.
 export const BAJA_TUB_X = 0.44
-// The window plane continues to the rocker. Intersect it with a constant
-// half width so the bottom of the steel follows the slope of the belt.
-export const BAJA_ROCKER_X = 1.22
-export const bajaRocker = (y: number) => beltHeight(y) - (BAJA_ROCKER_X - 1) / TUMBLEHOME
+// Carry the window angle through the upper half of the door. The lower
+// sheet folds back in, leaving the full track width to the four arches.
+export const BAJA_ROCKER_X = 1.086
+export const bajaCrease = (y: number) => beltHeight(y) - 0.337
+export const bajaRocker = (y: number) => beltHeight(y) - 0.725
+export function bajaPanelX(y: number, z: number) {
+  const fold = bajaCrease(y)
+  const width = z >= fold ? sideGlassX(y, z)
+    : BAJA_ROCKER_X + (sideGlassX(y, fold) - BAJA_ROCKER_X) * (z - bajaRocker(y)) / (fold - bajaRocker(y))
+  // Both corners return to the stock width at the ends of the light bars.
+  return 1 + (width - 1) * Math.max(0, Math.min(1, (2.525 - y) / 0.266, (y + OFFROAD_TAIL - 0.012) / 0.268))
+}
 
 // The knobby chassis follows the steel at both crowns and rocker edges.
 // Preserve the cab indices and the approach and departure ramps.
 const bumperZ = OFFROAD_TAIL - 0.24
 const rearCrown = 2.1
-const rockerStation = (station: Station): Station => ({
-  ...station, belt: [BAJA_ROCKER_X, bajaRocker(-station.z)],
+const doorStation = (station: Station): Station => ({
+  ...station, belt: [bajaPanelX(-station.z, bajaCrease(-station.z)), bajaCrease(-station.z)],
 })
 const BAJA_SHAPE: CyberShape = {
   ...OFFROAD_SHAPE,
   stations: [
     OFFROAD_SHAPE.stations[0],
-    { ...OFFROAD_SHAPE.stations[1], belt: [sideGlassX(2.56, 0.76), 0.76] },
-    { ...OFFROAD_SHAPE.stations[2], belt: [sideGlassX(2.18, 1.034), 1.034] },
-    ...OFFROAD_SHAPE.stations.slice(3, 5).map(rockerStation),
-    { z: rearCrown, belt: [sideGlassX(-rearCrown, 1.034), 1.034], top: [deckEdge(-rearCrown), deckHeight(-rearCrown)] },
-    rockerStation(OFFROAD_SHAPE.stations[5]),
+    { ...OFFROAD_SHAPE.stations[1], belt: [1, 0.67] },
+    { ...OFFROAD_SHAPE.stations[2], belt: [BAJA_LIP, 1.034] },
+    ...OFFROAD_SHAPE.stations.slice(3, 5).map(doorStation),
+    { z: rearCrown, belt: [BAJA_LIP, 1.034], top: [deckEdge(-rearCrown), deckHeight(-rearCrown)] },
+    doorStation(OFFROAD_SHAPE.stations[5]),
     { z: bumperZ, belt: [BAJA_LIP - 0.065, 0.65], top: [deckEdge(-bumperZ), deckHeight(-bumperZ)], sill: 0.435 },
     { ...OFFROAD_SHAPE.stations.at(-1)!, sill: 0.585 },
   ],

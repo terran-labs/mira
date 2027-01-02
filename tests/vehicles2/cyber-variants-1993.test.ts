@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import * as T from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { countStats } from '../../src/dev/vehicleLab/logic'
@@ -5,9 +7,11 @@ import { Cyber, cyberBuildFor } from '../../src/vehicles/cyber/Cyber'
 import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
 import { CYBER_CONFIG, cyberSuspensionLift } from '../../src/vehicles/cyber/params'
 import { cyberWheelLinkPoints } from '../../src/vehicles/cyber/cyberLinkages'
+import { cyberSource } from '../../src/vehicles/cyber/cyberAsset'
+import { parseMeshoptGlb } from '../../src/vehicles/skins/meshoptGlb'
 import { LEVIATHAN_CARRY } from '../../src/vehicles/cyber/leviathanCarry'
 import {
-  BAJA_LIP, BAJA_ROCKER_X, bajaRocker, CANTRAIL_WIDTH, deckEdge, OFFROAD_GLASS_END, OFFROAD_PEAK, OFFROAD_TAIL, sideGlassX,
+  BAJA_LIP, BAJA_ROCKER_X, bajaCrease, bajaPanelX, bajaRocker, CANTRAIL_WIDTH, deckEdge, doorSkinX, OFFROAD_GLASS_END, OFFROAD_PEAK, OFFROAD_TAIL, sideGlassX,
 } from '../../src/vehicles/cyber/shape'
 import { belt, cowl, outer, roof } from '../../src/vehicles/cyber/variantPanels'
 import { loadCyberShape } from '../../src/vehicles/cyber/stockBase'
@@ -16,6 +20,73 @@ import { detailDistances, mergedSurfaces, type VehicleDetail } from '../../src/v
 import { loadTrackPod } from '../../src/vehicles/trackPod'
 
 const { knobby, tracks, leviathan } = CYBER_CONFIG
+
+// Test the whole lining, including the foot of each pillar below the
+// window. Use the narrower section at the fold into the steel.
+function checkCabin(base: T.Object3D, config: number, skin?: CyberSkin, near?: T.Object3D) {
+  const point = new T.Vector3()
+  const gaps = [Infinity, Infinity]
+  let count = 0
+  function inside(v: T.Vector3) {
+    const y = -v.z, z = v.y
+    const limit = config === knobby ? bajaPanelX(y, z) : Math.min(doorSkinX(z), sideGlassX(y, z))
+    const side = v.x < 0 ? 0 : 1
+    gaps[side] = Math.min(gaps[side], limit - Math.abs(v.x))
+    count++
+  }
+  base.updateMatrixWorld(true)
+  for (const tag of ['Shared_Interior', 'Shared_Trim', 'Shared_Seats', 'Shared_DriverSeat', 'Shared_Screen']) {
+    const root = base.getObjectByName(tag)
+    expect(root, tag).toBeDefined()
+    root!.traverse(mesh => {
+      if (!(mesh instanceof T.Mesh)) return
+      const pos = mesh.geometry.attributes.position
+      for (let i = 0; i < pos.count; i++) inside(point.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld))
+    })
+  }
+  if (skin && near) {
+    const spec = cyberBuildFor(config)
+    const drawing = (spec.is6x6 ? LEVIATHAN_CARRY.clone().invert() : new T.Matrix4())
+      .multiply(new T.Matrix4().makeTranslation(0, spec.shape.ground, 0))
+    // Include the separately fitted bench and floor after batching.
+    const cabin = ['CyberInterior', 'CyberInteriorLight', 'CyberSeat', 'CyberDriverSeat', 'CyberScreen'].map(m => skin.mapGlbMaterial(m))
+    near.traverseVisible(mesh => {
+      if (!(mesh instanceof T.Mesh)) return
+      const { position, surfaceId } = mesh.geometry.attributes
+      const slots = mergedSurfaces.get(mesh.material)
+      const transform = drawing.clone().multiply(mesh.matrixWorld)
+      for (let i = 0; i < position.count; i++) {
+        if (cabin.includes(slots?.[surfaceId.getX(i)] ?? mesh.material)) inside(point.fromBufferAttribute(position, i).applyMatrix4(transform))
+      }
+    })
+    if (spec.is6x6) {
+      // After roll-up, every plate is still stacked inside the cassette.
+      // Only the panels themselves are meant to cross the rails when open.
+      for (const t of [0, 0.18, 1]) {
+        const parts = skin.solar.exportParts(t)
+        if (t === 0.18) expect(parts.some(p => p.part === 'vault')).toBe(true)
+        for (const { part, positions } of parts) {
+          if (t === 1 && (part === 'frame' || part === 'cells')) continue
+          for (let i = 0; i < positions.length; i += 3) inside(point.fromArray(positions, i).applyMatrix4(drawing))
+        }
+      }
+      skin.solar.pose(0)
+    }
+  }
+  console.info('Cyber inside door skins', config, count, gaps)
+  for (const gap of gaps) {
+    expect(Number.isFinite(gap)).toBe(true)
+    expect(gap).toBeGreaterThan(0)
+  }
+}
+
+it('keeps the decoded and fallback Standard cabins behind both side panels', async () => {
+  const file = resolve(import.meta.dirname, '../../src/vehicles/cyber/meshes/cyber-base.glb')
+  const { scene } = await parseMeshoptGlb(readFileSync(file))
+  checkCabin(await cyberSource(scene), CYBER_CONFIG.standard)
+  const [fallback] = await loadCyberShape(CYBER_CONFIG.standard)
+  checkCabin(fallback, CYBER_CONFIG.standard)
+})
 
 // Use the installed linkage and actual belt vertices. A straight wheel at
 // rest misses the inner shoulder and both raised ends of a rocking pod.
@@ -125,6 +196,7 @@ it.each([knobby, tracks, leviathan])('keeps the cabin, lights and gear aligned o
     expect(skin.restHubY() - spec.shape.ground).toBeCloseTo(spec.restHubY, 5)
     const near = skin.object.getObjectByName('cyber-lod0')!
     near.updateWorldMatrix(true, true)
+    checkCabin(base, config, skin, near)
     checkFrontTravel(skin, near, spec)
     if (config === leviathan) checkSolarLift(skin, near)
     function hit(x: number, y: number, end: number) {
@@ -160,22 +232,29 @@ it.each([knobby, tracks, leviathan])('keeps the cabin, lights and gear aligned o
     const carry = config === leviathan ? LEVIATHAN_CARRY : new T.Matrix4()
     checkSideWindows(near, carry, spec.shape.ground)
     if (config === knobby) {
-      // Intersect the mounted truck across both doors and over each wheel.
-      // Even a correctly sized sill can hide a jog underneath the window.
-      for (const y of [-1.8, -0.42, 0.76, 1.91]) {
-        const door = Math.abs(y) < 1
-        const samples = [belt(y) + 0.028, belt(y) - 0.028, door ? bajaRocker(y) + 0.004 : 1.062]
-        for (const s of [-1, 1]) {
-          for (const z of samples) {
-            const from = new T.Vector3(s * 2, z - spec.shape.ground, -y)
-            const [hit] = new T.Raycaster(from, new T.Vector3(-s, 0, 0)).intersectObject(near, true)
-            expect(hit.point.x * s).toBeCloseTo(sideGlassX(y, z), 5)
-          }
+      for (const s of [-1, 1]) {
+        const section = (y: number, z: number) => {
+          const from = new T.Vector3(s * 2, z - spec.shape.ground, -y)
+          const [hit] = new T.Raycaster(from, new T.Vector3(-s, 0, 0)).intersectObject(near, true)
+          return hit.point.x * s
         }
-        if (door) expect(sideGlassX(y, bajaRocker(y))).toBeCloseTo(BAJA_ROCKER_X, 6)
+        for (const y of [-0.42, 0.76]) {
+          const shoulder = bajaCrease(y), foot = bajaRocker(y) + 0.024
+          for (const z of [belt(y) + 0.028, belt(y) - 0.028, shoulder + 0.01]) {
+            expect(section(y, z)).toBeCloseTo(sideGlassX(y, z), 5)
+          }
+          expect(section(y, foot)).toBeCloseTo(bajaPanelX(y, foot), 5)
+          expect(section(y, foot)).toBeLessThan(section(y, shoulder))
+        }
+        for (const wheel of spec.wheels.filter(w => w.side === s)) {
+          const crown = section(wheel.axle * spec.chassis.wheel.z, 1.046)
+          expect(crown).toBeGreaterThan(spec.chassis.wheel.x + spec.tyreHalfWidth)
+          expect(crown).toBeCloseTo(BAJA_LIP, 5)
+        }
+        // The arch turns into the end cap at the width of the nose.
+        expect(section(2.53, 0.63)).toBeCloseTo(section(2.55, 0.72), 2)
       }
-      expect(BAJA_ROCKER_X).toBeGreaterThan(spec.chassis.wheel.x + spec.tyreHalfWidth)
-      expect(BAJA_LIP).toBeGreaterThanOrEqual(BAJA_ROCKER_X)
+      expect(BAJA_LIP).toBeGreaterThan(BAJA_ROCKER_X)
     }
     for (const y of [OFFROAD_PEAK - 0.2, OFFROAD_GLASS_END + 0.04, OFFROAD_GLASS_END - 0.04, -OFFROAD_TAIL + 0.25]) {
       for (const s of [-1, 1]) {

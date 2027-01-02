@@ -5,6 +5,7 @@ import {
   BAJA_LIP,
   BAJA_ROCKER_X,
   BAJA_TUB_X,
+  bajaPanelX,
   bajaRocker,
   CANTRAIL_WIDTH,
   TRACK_WHEEL_OUTSET,
@@ -13,6 +14,7 @@ import {
   LEVIATHAN_SHAPE,
   cyberArches,
   coverHalf,
+  doorSkinX,
   sideGlassX,
 } from './shape'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
@@ -20,7 +22,7 @@ import { TRACK_POD_HALF_WIDTH } from '../trackPod'
 import { fitCyberCabin } from './stockHardware'
 import { fascia } from './variantFascia'
 import { bajaBumper } from './bajaBumper'
-import { bajaOutline, bajaReturns, bajaSection } from './bajaFlank'
+import { bajaArch, bajaOutline, bajaReturns, bajaSection } from './bajaFlank'
 import {
   back,
   belt,
@@ -99,7 +101,6 @@ function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
     return baja ? height : Math.max(0.46, height + 0.007)
   }
   const edges = [line[0][0], ...(near ? joints.map(p => p[0]) : []), 2.56]
-  const xAt = (h: number) => 0.987 + (h - 0.622) * (h < 0.622 ? 0.24 : 0.022)
   for (const s of [-1, 1]) {
     function cross(y: number, tuck: number): Point[] {
       const lo = bottom(y)
@@ -111,19 +112,19 @@ function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
             [0.999, top],
             [0.999707, top - 0.000293],
             [1, top - 0.001],
-            [xAt(fold), fold],
-            [xAt(lo), lo + 0.002],
-            [xAt(lo) - 0.000586, lo + 0.000586],
-            [xAt(lo) - 0.002, lo],
-            [xAt(lo) - 0.018, lo],
-            [xAt(fold) - 0.019, fold],
+            [doorSkinX(fold), fold],
+            [doorSkinX(lo), lo + 0.002],
+            [doorSkinX(lo) - 0.000586, lo + 0.000586],
+            [doorSkinX(lo) - 0.002, lo],
+            [doorSkinX(lo) - 0.018, lo],
+            [doorSkinX(fold) - 0.019, fold],
             [0.982, top],
           ]
         : [
             [1, top],
-            [xAt(fold), fold],
-            [xAt(lo), lo],
-            [xAt(lo) - 0.018, lo],
+            [doorSkinX(fold), fold],
+            [doorSkinX(lo), lo],
+            [doorSkinX(lo) - 0.018, lo],
             [0.982, top],
           ]
       return path.map(([x, z]) => [s * (x - tuck), y, z])
@@ -145,7 +146,7 @@ function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
         )
     }
     if (baja) {
-      bajaReturns(body, kit, s, f.arch, near)
+      bajaReturns(kit, s, f.arch, near)
       continue
     }
     for (const [i, path] of f.arch.entries()) {
@@ -319,16 +320,21 @@ function distant(f: Frame) {
     [tail + 0.042, 0.6],
   ]
   if (!f.six && !f.tracks) {
-    const rows = bajaOutline(f.arch).map(([y, h]) => {
-      const x = sideGlassX(y, h)
+    const lower: Pair[] = [[tail + 0.012, 0.69], ...f.arch[1], ...f.arch[0]]
+    const rows = lower.map(([y, z]) => {
+      const h = Math.max(z, bajaRocker(y))
+      const x = bajaPanelX(y, h)
       return [[-1, y, belt(y)], [-x, y, h], [x, y, h], [1, y, belt(y)]] as Point[]
     })
-    rows.unshift([[-1, tail, belt(tail)], [-1, tail, 0.694], [1, tail, 0.694], [1, tail, belt(tail)]])
     rows.push([[-0.67, nose, roof(nose)], [-0.67, nose, 0.65], [0.67, nose, 0.65], [0.67, nose, roof(nose)]])
     p.rings(steel, rows, 0)
+    for (const s of [-1, 1]) {
+      bajaArch(p, f.arch[0], s, true, 2)
+      bajaArch(p, f.arch[1], s, false, 2)
+    }
     p.rings(trim, [f.arch[1].at(-1)![0], f.arch[0][0][0]].map(y => [
-      [-BAJA_ROCKER_X, y, bajaRocker(y)], [-1.19, y, 0.392],
-      [1.19, y, 0.392], [BAJA_ROCKER_X, y, bajaRocker(y)],
+      [-BAJA_ROCKER_X, y, bajaRocker(y)], [-1.11, y, 0.392],
+      [1.11, y, 0.392], [BAJA_ROCKER_X, y, bajaRocker(y)],
     ]), 0)
   } else {
     sheet(
