@@ -1,5 +1,5 @@
 /**
- * The hawk in Rey's company (#2050). If this fails a player sees the hawk jump, fly through a hill or a fir, hang in
+ * The hawk in Rey's company (#2050). If this fails a player sees the hawk jump, fly through a hill, a fir or a base, hang in
  * another place on a friend's screen, or vanish when its guest leaves the game.
  *
  * `HAWK_REPORT=1` prints the whole replay: the gap between the two over time.
@@ -11,6 +11,7 @@ import {
   decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../../shared/creatureEvents'
 import { nearestImage } from '../../shared/wrap'
+import { builtHeight } from '../../src/world/creatures/builtHeight'
 import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { MODE_PERCH, type FlightPath, type FlightWorld } from '../../src/world/creatures/flight/plan'
 import { flightPose, newFlightPose, type FlightPose } from '../../src/world/creatures/flight/pose'
@@ -29,9 +30,13 @@ import { WATER } from './sierraWorlds'
 const HAWK = ALPINE_SKY_CAST.findIndex(k => k.name === 'Red-tailed hawk'), kind = ALPINE_SKY_CAST[HAWK]
 const REPORT = !!process.env.HAWK_REPORT
 const WORLDS = [373048, 894493, 90210]
+/** Looked through in this order for somebody's way past a base, an arch or the monument, until four worlds have one. */
+const BUILT_WORLDS = [...WORLDS, 8526, 4242, 42, 1234, 777, 31337, 2027]
+/** Metres from everything the world has built that the hawk has to keep. */
+const APART = 3
 const DT = 1 / 60
 
-interface Valley { seed: number; round: FlightPath; land: HawkLand; trees: ReturnType<typeof forestOccupancy> }
+interface Valley { seed: number; round: FlightPath; land: HawkLand; bare: HawkLand['surface']; near: (x: number, y: number, z: number) => number; trees: ReturnType<typeof forestOccupancy> }
 const kept = new Map<number, Valley>()
 function valley(seed: number): Valley {
   let v = kept.get(seed)
@@ -43,8 +48,11 @@ function valley(seed: number): Valley {
     seed, canopy: ALPINE_CANOPY, ground: (x, z) => sampler.heightAt(x, z), water: stillWater, grassy, clear: (x, z, r) => !trees.overlaps(x, z, r),
   }
   const round = planAlpineSky(world, multiLakeFaunaFrame(terrain, sampler).lake.centre, terrain).paths[HAWK]
-  v = { seed, round, trees, land: {
-    size: terrain.size, canopy: ALPINE_CANOPY, clear: world.clear, surface: (x, z) => Math.max(world.ground(x, z), stillWater?.(x, z) ?? -Infinity),
+  const bare = (x: number, z: number) => Math.max(world.ground(x, z), stillWater?.(x, z) ?? -Infinity), built = builtHeight(terrain, HAWK_COMPANY.berth)
+  // Whole metres to the nearest thing built that reaches as high as `y`: 0 inside it, and 12 for anything further.
+  const rings = Array.from({ length: 13 }, (_, m) => builtHeight(terrain, m))
+  v = { seed, round, trees, bare, near: (x, y, z) => { const m = rings.findIndex(top => top(x, z) > y); return m < 0 ? 12 : Math.max(0, m - 1) }, land: {
+    size: terrain.size, canopy: ALPINE_CANOPY, clear: world.clear, built, surface: (x, z) => Math.max(bare(x, z), built(x, z)),
   } }
   kept.set(seed, v)
   return v
@@ -73,11 +81,11 @@ function jump(most: Jump, a: Look, b: Look) {
   most.head = Math.max(most.head, Math.abs(b.head - a.head))
 }
 
-interface Trip { records: CreatureEvent[]; refused: string[]; rows: string[]; most: Jump; apart: number; gone: number; walked: number; together: number; farFromRound: number; lowest: number; behind: number; ended: number }
+interface Trip { records: CreatureEvent[]; refused: string[]; rows: string[]; most: Jump; apart: number; gone: number; walked: number; together: number; farFromRound: number; lowest: number; near: number; behind: number; ended: number }
 
 /** One outing at 60 Hz. `walk` gives Rey's velocity by time since the hawk set off; a guest who has gone is undefined. */
 function outing(v: Valley, seat: { t: number; x: number; z: number }, walk: (since: number, walked: number) => { vx: number; vz: number; onFoot?: boolean } | undefined, late = Infinity, built?: HawkLand): Trip {
-  const { round, land } = v, trip: Trip = { records: [], refused: [], rows: [], most: none(), apart: 0, gone: 0, walked: 0, together: 0, farFromRound: 0, lowest: Infinity, behind: 0, ended: NaN }
+  const { round, land, bare } = v, trip: Trip = { records: [], refused: [], rows: [], most: none(), apart: 0, gone: 0, walked: 0, together: 0, farFromRound: 0, lowest: Infinity, near: Infinity, behind: 0, ended: NaN }
   const first = walk(0, 0)!, way = Math.hypot(first.vx, first.vz) || 1
   const rey: WorldPerson = { id: 1, onFoot: true, x: seat.x - first.vx / way * 6, z: seat.z - first.vz / way * 6, y: 0, vx: 0, vy: 0, vz: 0, heading: Math.atan2(-first.vx, -first.vz) }
   const sent: { e: CreatureEvent; at: number }[] = [], chain: CreatureEvent[] = []
@@ -107,7 +115,7 @@ function outing(v: Valley, seat: { t: number; x: number; z: number }, walk: (sin
         rey.vx = step.vx; rey.vz = step.vz; rey.onFoot = step.onFoot ?? true
         if (step.vx || step.vz) rey.heading = Math.atan2(-step.vx, -step.vz)
         rey.x += step.vx * DT; rey.z += step.vz * DT
-        rey.y = land.surface(rey.x, rey.z) + 1
+        rey.y = bare(rey.x, rey.z) + 1
         trip.walked += Math.hypot(step.vx, step.vz) * DT
       }
       let news = false
@@ -129,6 +137,7 @@ function outing(v: Valley, seat: { t: number; x: number; z: number }, walk: (sin
       }
       last = seen
       const over = f.y - (built ?? land).surface(f.x, f.z)
+      if (mine.away) trip.near = Math.min(trip.near, v.near(f.x, f.y, f.z))
       if (mine.away && !f.perched) {
         const fromSeat = Math.min(...round.perches.map(p => Math.hypot(p.x - f.x, p.z - f.z)))
         if (fromSeat > 25) trip.lowest = Math.min(trip.lowest, over - (v.trees.overlaps(f.x, f.z, 4) && fromSeat > 90 ? ALPINE_CANOPY - HAWK_COMPANY.low : 0))
@@ -173,20 +182,24 @@ const course = (angle: number, speed: number, stop = 8, length = 300) => {
 }
 /** A slow walk, Rey's walk, their swim and their run with a key held down (`rey.walkSpeed`, `rey.runSpeed`), metres a second. */
 const SPEEDS = [3.5, 7.5, 8.6, 14]
-/** The way with the most open ground, as somebody on foot would pick. */
-function openWay({ land }: Valley, seat: { x: number; z: number }, make: (angle: number) => ReturnType<typeof course>): number {
+/** The way with the most open ground, as somebody on foot would pick. With `past`, the one that goes closest by something built. */
+function openWay({ land, bare, near }: Valley, seat: { x: number; z: number }, make: (angle: number) => ReturnType<typeof course>, past?: { by: number }): number {
   let best = 0, least = Infinity
   for (let k = 0; k < 16; k++) {
     const angle = k * Math.PI / 8, walk = make(angle)
-    let { x, z } = seat, walked = 0, cost = 0, y = land.surface(x, z)
+    let { x, z } = seat, walked = 0, cost = 0, by = 12, y = bare(x, z)
     while (walked < 300) {
       const v = walk(0, walked)
       if (!v.vx && !v.vz) continue
       x += v.vx * DT * 30; z += v.vz * DT * 30; walked += Math.hypot(v.vx, v.vz) * DT * 30
-      const g = land.surface(x, z)
+      const g = bare(x, z)
+      by = Math.min(by, near(x, g, z))
       cost += Math.max(0, Math.abs(g - y) - 3) + (land.clear!(x, z, 8) ? 0 : 1); y = g
     }
-    if (cost < least) { least = cost; best = angle }
+    // Nobody walks through a wall.
+    if (by < 1) cost += 1000
+    if (past) cost += by * 50
+    if (cost < least) { least = cost; best = angle; if (past) past.by = by < 1 ? 12 : by }
   }
   return best
 }
@@ -202,7 +215,7 @@ describe('the hawk in company', () => {
     for (const seat of seats(v.round)) for (const speed of SPEEDS) {
       const angle = openWay(v, seat, a => course(a, speed)), trip = outing(v, seat, course(angle, speed), 20)
       const done = trip.together >= 295
-      say(`\nWORLD ${seed} seat ${seat.x.toFixed(0)},${seat.z.toFixed(0)} at ${speed} m/s: ${done ? 'WHOLE' : 'SHORT'}, together for ${trip.together.toFixed(0)} m, legs ${trip.records.length}, widest gap ${trip.gone.toFixed(0)}, far from round ${trip.farFromRound.toFixed(0)}, lowest ${trip.lowest.toFixed(1)}, stopped behind ${trip.behind.toFixed(0)}, second client apart ${trip.apart}`,
+      say(`\nWORLD ${seed} seat ${seat.x.toFixed(0)},${seat.z.toFixed(0)} at ${speed} m/s: ${done ? 'WHOLE' : 'SHORT'}, together for ${trip.together.toFixed(0)} m, legs ${trip.records.length}, widest gap ${trip.gone.toFixed(0)}, far from round ${trip.farFromRound.toFixed(0)}, lowest ${trip.lowest.toFixed(1)}, from anything built ${trip.near}, stopped behind ${trip.behind.toFixed(0)}, second client apart ${trip.apart}`,
         `  trip  ${figures(trip.most)}`, `  round ${figures(usual)}`, '  s | leg | hawk | walked | gap | height | Rey', ...trip.rows.map(r => '  ' + r), ...trip.refused.map(r => '  REFUSED ' + r))
       if (done) whole.add(speed)
       if (trip.behind > 15) behind++
@@ -218,6 +231,30 @@ describe('the hawk in company', () => {
     for (const speed of SPEEDS.slice(1)) expect([...whole], `${seed}: 300 m at ${speed} m/s from one of its seats at least`).toContain(speed)
     expect(behind, `${seed}: it stops ahead of somebody who walks on`).toBeLessThanOrEqual(1)
   }, 180_000)
+
+  it('keeps clear of the bases, arches and domes on its guest\'s way, and never goes in under them', () => {
+    let found = 0
+    for (const seed of BUILT_WORLDS) {
+      const v = valley(seed), past = { by: 12 }
+      let seat = seats(v.round)[0], angle = 0, by = 12
+      for (const one of seats(v.round)) {
+        const a = openWay(v, one, k => course(k, 7.5), past)
+        if (past.by < by) { by = past.by; seat = one; angle = a }
+      }
+      if (by > 8) { say(`\nBUILT ${seed}: nothing stands on a way from any of its ${seats(v.round).length} seats`); continue }
+      for (const speed of [3.5, 7.5, 14]) {
+        const trip = outing(v, seat, course(angle, speed), 20)
+        say(`\nBUILT ${seed} at ${speed} m/s, its guest ${by} m from it: together for ${trip.together.toFixed(0)} m, hawk never nearer than ${trip.near} m, lowest ${trip.lowest.toFixed(1)}, widest gap ${trip.gone.toFixed(0)}, second client apart ${trip.apart}`,
+          ...trip.rows.map(r => '  ' + r), ...trip.refused.map(r => '  REFUSED ' + r))
+        expect(trip.records.length, `${seed} at ${speed}`).toBeGreaterThan(0)
+        expect(trip.refused, `${seed} at ${speed}`).toEqual([])
+        expect(trip.near, `${seed} at ${speed}: metres from anything built`).toBeGreaterThanOrEqual(APART)
+        expect(trip.apart, `${seed} at ${speed}: one hawk on both screens`).toBeLessThan(.01)
+      }
+      if (++found === 4) break
+    }
+    expect(found, 'worlds with something built on the way').toBe(4)
+  }, 300_000)
 
   it('flies home the same way for both when its guest leaves the game', () => {
     const v = valley(WORLDS[0]), seat = seats(v.round)[0]

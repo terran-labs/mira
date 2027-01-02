@@ -381,7 +381,7 @@ function* layLeg(round: FlightPath, land: HawkLand, e: CreatureEvent, prior: Haw
     depart = k.t
   }
   const first = from.still ? knots.length - 1 : 2
-  const angle = e.heading * Math.PI / 180, dx = -Math.sin(angle), dz = -Math.cos(angle)
+  const angle = (e.heading ?? 0) * Math.PI / 180, dx = -Math.sin(angle), dz = -Math.cos(angle)
   const guest = { x: nearestImage(e.x / 4, a.x, land.size), z: nearestImage(e.z / 4, a.z, land.size) }
   const far = reach(e.cue)
   const hang: Way = { x: guest.x + dx * far, z: guest.z + dz * far, y: 0, dx, dz }
@@ -927,6 +927,6 @@ export class HawkCompany {
     if (!join) return
     e.end = join.end
     // As every client will read it, so the leg found is the leg flown.
-    return decodeCreatureEvent(encodeCreatureEvent(e))
+    return decodeCreatureEvent(encodeCreatureEvent(e)) ?? undefined
   }
 }
