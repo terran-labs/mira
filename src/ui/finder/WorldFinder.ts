@@ -282,20 +282,27 @@ export class WorldFinderBrowser {
       const held = this.rows.find(row => row.button === document.activeElement)?.find.id
       let activeSlot: CategorySlot | null = null
       let activeFinds: WorldFind[] = []
-      let total = 0
+      const nearby = new Set<string>()
 
-      const creatures = this.source.find('', ['creature'])
+      // Both rows use the same wildlife snapshot and count each destination once.
+      const creatures = nearestFirst(this.source.find('', ['creature']), from, size)
+      const friends = creatures.filter(f => f.friend)
       for (const slot of this.slots) {
-        const finds = slot.id === 'exit'
-          ? exitFinds
-          : nearestFirst(slot.id === 'friends' ? creatures.filter(f => f.friend)
-            : slot.id === 'creatures' ? creatures : this.source.find('', slot.groups), from, size)
-        const hidden = slot.id === 'exit' && !this.wayOutShown || slot.id === 'friends' && !finds.length
+        if (slot.id === 'friends' && !friends.length) {
+          slot.item.hidden = true
+          if (this.chip === slot.id) this.chip = ''
+          continue
+        }
+        const finds = slot.id === 'friends' ? friends
+          : slot.id === 'creatures' ? creatures
+          : slot.id === 'exit' ? exitFinds
+          : nearestFirst(this.source.find('', slot.groups), from, size)
+        const hidden = slot.id === 'exit' && !this.wayOutShown
         slot.item.hidden = hidden
         if (hidden && this.chip === slot.id) this.chip = ''
         slot.item.classList.toggle('is-empty', finds.length === 0)
         setLiveText(slot.count, finds.length ? String(finds.length) : '0')
-        if (!hidden && slot.id !== 'friends') total += finds.length
+        if (!hidden) for (const find of finds) nearby.add(find.id)
 
         const art = CATEGORY_ART[slot.id] ?? CATEGORY_ART.peaks
         if (finds.length > 0) {
@@ -363,7 +370,7 @@ export class WorldFinderBrowser {
       }
 
       this.sync()
-      const summary = total ? `${total} nearby` : ''
+      const summary = nearby.size ? `${nearby.size} nearby` : ''
       this.options.onStateChange?.({ summary, category: null })
       return { hasContent: true, summary, category: null }
     }
