@@ -237,6 +237,217 @@ function crest(world: AresWorld, foot: Point, dx: number, dz: number, scale: num
   return height - base > 1 && distance(top, foot) >= 5 ? top : undefined
 }
 
+/**
+ * Metres between the middles of any two tumblers, at the least. All five are one size, so it goes by their radius. In the
+ * survey of public Mars (#1303) shells met at .61 m and nothing touched at .82. A game of tag comes as close as .84.
+ */
+export const APART = 3.3 * TUMBLER_RADIUS
+/** No two get up within this many seconds of each other. */
+export const WAKES_APART = 3
+/** Seconds between two hours tried, and between two lengths of the wait at home. */
+const HOUR = 1, WAIT = 2
+/** Seconds the shared round is longer than the longest of the five, the next where one is too short. */
+const SPARE = [4, 12, 24, 40] as const
+/** Seconds to a step of the table of meetings. */
+const STEP = .1
+
+const ease = (x: number) => { const k = x < 0 ? 0 : x > 1 ? 1 : x; return k * k * (3 - 2 * k) }
+const wrap = (x: number, d: number) => ((x % d) + d) % d
+
+/** A stretch of a round spent at about one place. */
+interface Stretch { from: number; to: number; x: number; z: number }
+/** A round cut up. What comes after the game of tag can start later than the timetable says. */
+interface Round { legs: { leg: Leg; late: 0 | 1; way: Stretch[] }[]; home: Point; rest: number; end: number; wake: number }
+/**
+ * Two rounds held against each other once. `gaps` has the closest the two come by how many seconds further on the second
+ * is, for each half of the one against each half of the other. `visits` are the moments one is near the other's home.
+ */
+interface Meeting { gaps: Float32Array[]; visits: [Visit[], Visit[]] }
+interface Visit { from: number; to: number; gap: number; late: 0 | 1 }
+interface Place { i: number; wait: number; offset: number }
+
+function cut(r: Routine): Round {
+  const tag = r.partner < 0 ? r.legs.length : r.legs.findIndex(s => s.activity === Activity.Tag)
+  const nap = r.legs.find(s => s.activity === Activity.Nap)!
+  return {
+    home: { x: r.legs[0].ax, z: r.legs[0].az }, rest: r.legs[tag + 1]?.start ?? r.period, end: r.period, wake: nap.start + nap.duration,
+    legs: r.legs.map((s, j) => {
+      const way: Stretch[] = [], end = s.start + s.duration
+      let from = s.start, x = s.ax, z = s.az
+      // As pose.ts has it: still while it turns or curls up, then off and to a stop again. A hand's width to a stretch.
+      const set = s.start + (s.turns ? ARES.furl : ARES.turn)
+      if (s.travel) for (let t = set; t < set + s.travel; t += .05) {
+        const u = ease((t - set) / s.travel), px = s.ax + (s.bx - s.ax) * u, pz = s.az + (s.bz - s.az) * u
+        if ((px - x) * (px - x) + (pz - z) * (pz - z) < .04) continue
+        way.push({ from, to: t, x: (x + px) / 2, z: (z + pz) / 2 })
+        from = t; x = px; z = pz
+      }
+      way.push({ from, to: end, x: (x + s.bx) / 2, z: (z + s.bz) / 2 })
+      return { leg: s, late: j > tag ? 1 : 0, way }
+    }),
+  }
+}
+
+/** Only where two lanes pass near each other is anything compared. */
+function meeting(a: Round, b: Round): Meeting {
+  // Half a stretch of each may lie nearer than their middles do.
+  const near = APART + .03, zero = Math.ceil(a.end / STEP), bins = zero + Math.ceil(b.end / STEP) + 2
+  const gaps = [0, 1, 2, 3].map(() => new Float32Array(bins).fill(near))
+  for (const B of b.legs) for (const q of B.way) for (const A of a.legs) {
+    const s = A.leg, lx = s.bx - s.ax, lz = s.bz - s.az, l2 = lx * lx + lz * lz
+    const u = l2 ? Math.max(0, Math.min(1, ((q.x - s.ax) * lx + (q.z - s.az) * lz) / l2)) : 0
+    const ox = s.ax + lx * u - q.x, oz = s.az + lz * u - q.z
+    if (ox * ox + oz * oz >= near * near) continue
+    const row = gaps[2 * A.late + B.late]
+    for (const p of A.way) {
+      const dx = p.x - q.x, dz = p.z - q.z, d2 = dx * dx + dz * dz
+      if (d2 >= near * near) continue
+      const gap = Math.sqrt(d2), last = Math.floor((q.to - p.from) / STEP) + zero
+      for (let k = Math.floor((q.from - p.to) / STEP) + zero; k <= last; k++) if (gap < row[k]) row[k] = gap
+    }
+  }
+  const visits = (who: Round, { x, z }: Point) => {
+    const list: Visit[] = []
+    for (const { late, way } of who.legs) for (const p of way) {
+      const dx = p.x - x, dz = p.z - z, gap = Math.sqrt(dx * dx + dz * dz), last = list[list.length - 1]
+      if (gap >= near) continue
+      if (last?.to === p.from && last.late === late) { last.to = p.to; last.gap = Math.min(last.gap, gap) }
+      else list.push({ from: p.from, to: p.to, gap, late })
+    }
+    return list
+  }
+  return { gaps, visits: [visits(b, a.home), visits(a, b.home)] }
+}
+
+/**
+ * The closest two come in a round of `period` seconds, the second `ahead` seconds further on, each with its wait.
+ * Anything at or under `floor` is no use to the caller, so the first such meeting ends it.
+ */
+function closest(m: Meeting, a: Round, wa: number, b: Round, wb: number, ahead: number, period: number, floor: number) {
+  const zero = Math.ceil(a.end / STEP)
+  let gap = Infinity
+  for (let half = 0; half < 4; half++) {
+    const row = m.gaps[half], d = wrap(ahead + (half > 1 ? wa : 0) - (half % 2 ? wb : 0), period)
+    const k = Math.floor(d / STEP) + zero, back = Math.floor((d - period) / STEP) + zero
+    if (k < row.length && row[k] < gap) gap = row[k]
+    if (back >= 0 && row[back] < gap) gap = row[back]
+    if (gap <= floor) return gap
+  }
+  // At home with nothing to do: the wait after the game, and what is left of the round.
+  for (let side = 0; side < 2; side++) {
+    const r = side ? b : a, own = side ? wb : wa, other = side ? wa : wb, on = side ? -ahead : ahead
+    for (const v of m.visits[side]) {
+      if (v.gap >= gap) continue
+      const from = v.from + other * v.late, long = v.to - v.from
+      if (own && wrap(on - from + r.rest + own, period) <= long + own
+        || wrap(on - from + period, period) <= long + period - r.end - own) gap = v.gap
+      if (gap <= floor) return gap
+    }
+  }
+  return gap
+}
+
+/**
+ * Hours for all five in a round of `period` seconds. Two friends set out as near their seeded hour as the others allow,
+ * and wait at home after their game as short as they can. `any` takes the widest berth there is, off a coarser grid,
+ * where the plain search would give up.
+ */
+function* hoursIn(period: number, routines: Routine[], rounds: Round[], meetings: Meeting[][], any: boolean): Generator<SliceStep, Place[] | undefined> {
+  const placed: Place[] = [{ i: 0, wait: 0, offset: routines[0].offset }]
+  const waitBy = any ? 4 * WAIT : WAIT, hourBy = any ? 3 * HOUR : HOUR, hours = Math.floor(period / hourBy)
+  /** How much room `q` has beside `p`. None at all when the two would get up together. */
+  const room = (p: Place, q: Place, floor: number) => {
+    const a = rounds[p.i], b = rounds[q.i]
+    const wakes = wrap(b.wake - q.offset - a.wake + p.offset + (b.wake > b.rest ? q.wait : 0) - (a.wake > a.rest ? p.wait : 0), period)
+    if (Math.min(wakes, period - wakes) < WAKES_APART) return -1
+    return closest(meetings[q.i][p.i], a, p.wait, b, q.wait, q.offset - p.offset, period, floor)
+  }
+  for (let i = 1; i < routines.length; i += 2) {
+    const hour = routines[i].offset, left = [period - routines[i].period, period - routines[i + 1].period]
+    const known: Float64Array[][] = [[], []]
+    let found: Place[] | undefined, top = any ? -Infinity : APART - 1e-9
+    /** What one of the two has beside everybody who has a place. Looked up when it is asked for, and once. */
+    const beside = (side: 0 | 1, wait: number, h: number) => {
+      const list = known[side][wait] ??= new Float64Array(hours).fill(NaN)
+      if (list[h] === list[h]) return list[h]
+      const q = { i: i + side, wait, offset: hour + h * hourBy }
+      let gap = Infinity
+      for (const p of placed) {
+        gap = Math.min(gap, room(p, q, top))
+        if (gap <= top) break
+      }
+      return list[h] = gap
+    }
+    for (let both = 0; both <= left[0] + left[1] && top < APART; both += waitBy) for (let a = 0; a <= both && top < APART; a += waitBy) {
+      const b = both - a
+      if (a > left[0] || b > left[1]) continue
+      const own = room({ i, wait: a, offset: 0 }, { i: i + 1, wait: b, offset: 0 }, top)
+      if (own <= top) continue
+      yield
+      for (let k = 0; k < hours; k++) {
+        // Later and earlier by turns, out from their own hour.
+        const h = k % 2 ? (k + 1) / 2 : (hours - k / 2) % hours, first = beside(0, a, h)
+        if (first <= top) continue
+        const gap = Math.min(own, first, beside(1, b, h))
+        if (gap <= top) continue
+        const offset = hour + h * hourBy
+        found = [{ i, wait: a, offset }, { i: i + 1, wait: b, offset }]
+        top = gap
+        if (gap >= APART) break
+      }
+    }
+    if (!found) return
+    placed.push(...found)
+  }
+  return placed
+}
+
+/**
+ * Hours at which no two tumblers want the same ground (#1303). Their lanes cross, and while each had a round of its own
+ * length every crossing came about sooner or later. With one length for all, a meeting that is not in the first round
+ * is in none. Everybody keeps its own errands and gets up at a moment of its own.
+ */
+function* shareRound(routines: Routine[]): Generator<SliceStep, void> {
+  const rounds: Round[] = [], meetings: Meeting[][] = []
+  for (const r of routines) {
+    yield
+    rounds.push(cut(r))
+  }
+  for (let j = 0; j < rounds.length; j++) {
+    meetings[j] = []
+    for (let i = 0; i < j; i++) {
+      yield
+      meetings[j][i] = meeting(rounds[i], rounds[j])
+    }
+  }
+  const longest = Math.ceil(Math.max(...routines.map(r => r.period)))
+  let places: Place[] | undefined, period = 0
+  for (const spare of SPARE) {
+    period = longest + spare
+    places = yield* hoursIn(period, routines, rounds, meetings, false)
+    if (places) break
+  }
+  places ??= yield* hoursIn(period, routines, rounds, meetings, true)
+  for (const p of places ?? []) settle(routines[p.i], p, period)
+}
+
+/** Write the wait into a timetable, and idle at home until the round is over. */
+function settle(r: Routine, { wait, offset }: Place, period: number) {
+  const idle = (from: Leg, start: number, duration: number): Leg =>
+    ({ ...from, ax: from.bx, az: from.bz, travel: 0, turns: 0, activity: duration < 3 ? Activity.Watch : Activity.Lounge, start, duration })
+  r.offset = offset
+  if (wait) {
+    const tag = r.legs.findIndex(s => s.activity === Activity.Tag), next = r.legs[tag + 1]
+    for (let j = tag + 1; j < r.legs.length; j++) r.legs[j].start += wait
+    // Lying down already: it stays down longer, and does not get up in between.
+    if (next.activity === Activity.Lounge) { next.start -= wait; next.duration += wait }
+    else r.legs.splice(tag + 1, 0, { ...idle(r.legs[tag], next.start - wait, wait), activity: Activity.Watch })
+    r.period += wait
+  }
+  if (period > r.period) r.legs.push(idle(r.legs[r.legs.length - 1], r.period, period - r.period))
+  r.period = period
+}
+
 /** Plan from the room clock, never the viewer or elapsed frames. Friends meet for a
  * short race, then take different routes and breaks until their next rendezvous. */
 function* routinesFor(world: AresWorld, site: Point, scale: number, run: Run | undefined, a: Point, b: Point) {
@@ -248,6 +459,7 @@ function* routinesFor(world: AresWorld, site: Point, scale: number, run: Run | u
   const dx = run?.dx ?? ex, dz = run?.dz ?? ez
   const nest = run ? { x: run.bx, z: run.bz } : site
   const routines: Routine[] = []
+  const crossing = (legs: Leg[]) => legs.find(s => s.activity === Activity.WindRoll)!
   for (let i = 0; i < TUMBLERS; i++) {
     yield
     const seed = hash(world.seed, i + 201)
@@ -324,19 +536,11 @@ function* routinesFor(world: AresWorld, site: Point, scale: number, run: Run | u
     const errands = i % 2 ? [feed, rest, climb, explore] : [rest, climb, explore, feed]
     if (boldness > laziness) [errands[1], errands[2]] = [errands[2], errands[1]]
     for (const errand of errands) errand()
-    const crossing = legs.find(s => s.activity === Activity.WindRoll)!
-    const offset = i === 0 ? crossing.start - wind.start : (i < 3 ? 13 : 57) + unit(world.seed, i < 3 ? 70 : 71) * 14
-    wind.delay.push(crossing.start - offset - wind.start)
+    const offset = i === 0 ? crossing(legs).start - wind.start : (i < 3 ? 13 : 57) + unit(world.seed, i < 3 ? 70 : 71) * 14
     routines.push({ personality, legs, period: clock, offset, partner })
   }
-  // Only the next invitation is shared. One friend can be asleep while the other returns.
-  for (const r of routines) {
-    const p = routines[r.partner]
-    if (!p || r.period >= p.period) continue
-    const home = r.legs[r.legs.length - 1]
-    r.legs.push({ ...home, ax: home.bx, az: home.bz, travel: 0, turns: 0, activity: Activity.Lounge, start: r.period, duration: p.period - r.period })
-    r.period = p.period
-  }
+  yield* shareRound(routines)
+  for (const r of routines) wind.delay.push(crossing(r.legs).start - r.offset - wind.start)
   return { routines, wind }
 }
 

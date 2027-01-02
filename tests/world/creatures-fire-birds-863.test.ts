@@ -137,7 +137,9 @@ it('hands a sidestep back to the Emberling’s own feet as a turn begins or a wa
   const pack = planEmberlings(bank,seed), frames = birdFrames(pack,bank)
   const leg = pack.groups[0].members[0].legs[2], dt = 1/60
   const car = {id:8,x:5,y:0,z:0,radius:1,vx:-5,vz:0}
-  let worst = 0
+  // The droop of each toe in radians, as the rig reads it from the swing.
+  const toes = () => frames.walkers[0].body.feet.map(f=>.55*Math.sin(Math.PI*f.swing))
+  let worst = 0, droop = 0
   for (const at of [leg.turn!.start,leg.start+leg.pre+leg.move+leg.post]) {
     // Meet the change of stride on either foot, including mid swing.
     for (let k=1;k<15;k++) {
@@ -149,11 +151,14 @@ it('hands a sidestep back to the Emberling’s own feet as a turn begins or a wa
         for (const f of body.feet) expect(f.y).toBeGreaterThanOrEqual(land(f.x,f.z)-1e-6)
         return body.feet.map(f=>new T.Vector3(f.x-body.x,f.y-body.y,f.z-body.z))
       }
-      const before = feet(at-dt/2)
+      const before = feet(at-dt/2), hung = toes()
       feet(at+dt/2).forEach((p,i)=>{ worst=Math.max(worst,p.distanceTo(before[i])) })
+      toes().forEach((a,i)=>{ droop=Math.max(droop,Math.abs(a-hung[i])) })
     }
   }
   expect(worst).toBeLessThan(.025)
+  // A toe swings through .16 a frame in the middle of an ordinary stride. At the border it was .55 (#1303).
+  expect(droop).toBeLessThan(.16)
 })
 
 it('keeps feet clear and flies over a vehicle parked on the walk, the perch or the orbit', () => {

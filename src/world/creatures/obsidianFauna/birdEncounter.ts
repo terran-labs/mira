@@ -10,7 +10,7 @@ import type { birdFrames } from './birdBodies'
 import type { GlassBank } from './glassBank'
 import { glassFlight } from './glassFlight'
 import { walkClear, type CoolGround } from './birdTraffic'
-import { emberlingPose } from './pack'
+import { emberlingPose, swingFor } from './pack'
 
 const plan = CREATURE_PLANS.fireGlassBirds
 const flock = creatureKey({plan,group:0,member:0})
@@ -123,8 +123,12 @@ export function sampleBirds(bank: GlassBank, pack: CreaturePlan, size:number, t:
           const swing = Math.min(1,(phase-beat)/(2*(1-walk.duty)))
           travel += aside*(side*length*(from+(to-from)*ease(swing))/steps-distance)
           if (from!==to && swing>0 && swing<1) {
-            lift = aside*walk.lift*scale*Math.sin(Math.PI*swing)
-            foot.stance = 0; foot.swing = swing; foot.lift += lift
+            const free = aside*Math.sin(Math.PI*swing)
+            lift = walk.lift*scale*free
+            // The toe hangs as far as the foot is off the ground, never further:
+            // a full swing here would snap it level where the regular walk takes over (#1303).
+            foot.swing = swingFor(Math.max(Math.sin(Math.PI*foot.swing),free))
+            foot.stance = 0; foot.lift += lift
           }
         }
         const fx = bank.hx*travel, fz = bank.hz*travel

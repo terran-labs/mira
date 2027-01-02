@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Activity, ARES, planAres, TUMBLERS, type AresWorld, type Routine } from '../../src/world/creatures/aresFauna/plan'
+import { Activity, APART, ARES, planAres, TUMBLERS, type AresWorld, type Routine } from '../../src/world/creatures/aresFauna/plan'
 import { followRoll, newTumblerState, tumblerPose, tumblerSlope } from '../../src/world/creatures/aresFauna/pose'
 
 const pad = { x: 0, z: 0 }
@@ -52,7 +52,24 @@ describe('individual Rust Tumblers (#1746)', () => {
       expect(sample(i, t + .1).curl).toBe(0)
       expect(rs.filter((_, j) => sample(j, t - .05).activity === Activity.Nap && sample(j, t + .05).activity === Activity.Watch)).toHaveLength(1)
     }
-    expect(new Set(rs.map(r => r.period)).size).toBeGreaterThan(1)
+  })
+
+  it('never sends two of them over the same ground at the same moment, in this round or any later one (#1303)', () => {
+    const now = Array.from({ length: TUMBLERS }, newTumblerState)
+    for (const seed of [1746, 7919, 31676, 95028]) for (const world of [{ ...sand, seed }, { ...ridge, seed }]) {
+      const plan = planAres(world, pad)!, [{ period }] = plan.routines
+      // One length for all: a round without a meeting is followed by another.
+      for (const r of plan.routines) expect(r.period).toBe(period)
+      let closest = Infinity
+      for (let t = 0; t < period; t += .05) {
+        for (let i = 0; i < TUMBLERS; i++) tumblerPose(plan, i, t, world.ground, now[i])
+        for (let i = 0; i < TUMBLERS; i++) for (let j = 0; j < i; j++) {
+          closest = Math.min(closest, Math.hypot(now[i].x - now[j].x, now[i].z - now[j].z))
+        }
+      }
+      // The plan looks twenty times a second too, but not at the same instants.
+      expect(closest, `seed ${seed}`).toBeGreaterThan(APART - .1)
+    }
   })
 
   it('sniffs on foot, digs in place, stretches out and naps even on flat land', () => {

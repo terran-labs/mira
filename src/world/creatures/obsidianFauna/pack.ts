@@ -28,7 +28,8 @@ export const EMBERLING: SpeciesSpec = {
 export const EMBERLING_PACK = [
   { scale: 1, lag: 0, side: 0, warm: 3.55, turn: .22 },
   { scale: .94, lag: .9, side: .82, warm: 3.04, turn: -1.02 },
-  { scale: .9, lag: 1.8, side: -.62, warm: 3.49, turn: -.18 },
+  // Far enough out that its tail clears the leader's breast as it turns on the spot (#1303).
+  { scale: .9, lag: 1.8, side: -.74, warm: 3.49, turn: -.18 },
   { scale: .97, lag: 2.7, side: 2.02, warm: 3.58, turn: -.25 },
   // Looks at something else, notices everyone has gone, and runs to catch up. Late, never worried.
   { scale: .78, lag: 5.2, side: -2.09, warm: 2.98, turn: .42, hurry: 1.5 },
@@ -76,6 +77,9 @@ const mod = (x: number, d: number) => ((x % d) + d) % d
 const clamp01 = (x: number) => x < 0 ? 0 : x > 1 ? 1 : x
 const ease = (t: number) => { const k = clamp01(t); return k * k * (3 - 2 * k) }
 const unit = (a: number, b: number, seed: number) => hash2(a, b, seed) / 4294967296
+
+/** The swing at which a foot is `share` of the way to hanging free. The rig reads the droop of a toe from the swing. */
+export const swingFor = (share: number) => Math.asin(clamp01(share)) / Math.PI
 
 export interface EmberlingFrame {
   look: EmberlingLook
@@ -211,7 +215,9 @@ export function emberlingPose(plan: CreaturePlan, index: number, t: number, grou
     // A planned leap: body and both feet leave the ground together and come back to the same spot.
     const rise = .2 * scale * hop
     pose.y += rise
-    for (const foot of pose.feet) { foot.y += rise; foot.lift = rise; foot.stance = 0; foot.swing = .5 }
+    // The toes droop as the feet leave the ground and are level again as they land.
+    const swing = swingFor(hop)
+    for (const foot of pose.feet) { foot.y += rise; foot.lift = rise; foot.stance = 0; foot.swing = swing }
   }
   frame.nap = napping; frame.bath = bath; frame.hop = hop
 }
