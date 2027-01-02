@@ -585,7 +585,7 @@ function sweepLensLeg(
   lensDir.x = dx / dist; lensDir.y = dy / dist; lensDir.z = dz / dist
   for (let pass = 0; pass < 2; pass++) {
     const r = pass === 0 ? radius : fallback
-    if (pass === 1 && !(fallback < radius)) return false
+    if (pass === 1 && !(fallback < radius)) break
     const hit = world.castShape(
       lensFrom, WORLD_CLIP_ROT, lensDir, lensBall(r), 0, dist, true,
       RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WORLD_CLIP_GROUPS, undefined, excludeBody, NOT_HEIGHTFIELD,
@@ -594,6 +594,16 @@ function sweepLensLeg(
     const toi = hit.time_of_impact
     if (toi > 1e-4) {
       const keep = Math.max(0, toi - 0.02)
+      to.set(from.x + lensDir.x * keep, from.y + lensDir.y * keep, from.z + lensDir.z * keep)
+      return true
+    }
+  }
+  // Both sphere passes started grazing rock (toi <= 1e-4): fall back to a center ray
+  // matching clipCameraAgainstWorld so a lens cannot slip behind a wall (#2130).
+  if (typeof world.castRay === 'function') {
+    const rayHit = castTerrainRay(world, from.x, from.y, from.z, lensDir.x, lensDir.y, lensDir.z, dist, false, excludeBody, NOT_HEIGHTFIELD)
+    if (rayHit && rayHit.timeOfImpact > 1e-4) {
+      const keep = Math.max(0, rayHit.timeOfImpact - 0.02)
       to.set(from.x + lensDir.x * keep, from.y + lensDir.y * keep, from.z + lensDir.z * keep)
       return true
     }
@@ -1822,6 +1832,8 @@ export class ChaseCamera implements System {
   private readonly best = { pitch: 0, yaw: 0, reach: 0, floor: 0, ahead: 0, score: 0 }
   private readonly lensPivot = new THREE.Vector3()
   private readonly lensHold: LensHold = { moved: false, near: 0.5 }
+  private readonly frameEye = new THREE.Vector3()
+  private readonly frameCurQuat = new THREE.Quaternion()
   /** At a cut portal the scalar terrain surface may be the roof several
    * metres above the open lane. Check both ends of the moving boom and the
    * approach. The actual floor, walls and brow are all in the Rapier mesh. */
@@ -2093,6 +2105,59 @@ export class ChaseCamera implements System {
     if (hold.moved) {
       const full = this.pivot.distanceTo(this.desired)
       if (full > 1e-3) this.arm = Math.min(this.arm, camera.position.distanceTo(this.pivot) / full)
+    }
+  }
+
+  /**
+   * Issue 2130: keep a corridor target (Rey on foot or a vehicle) framed whenever a tight wall
+   * compresses the arm, terrain lifts the lens, an escape detour shifts the eye, or a fast vertical
+   * kick/landing leaves the eased pivot far above the target. C0-continuous clamp that is a no-op
+   * whenever the target already projects comfortably inside the frustum.
+   */
+  private frameOrbitTarget(camera: THREE.PerspectiveCamera, target: THREE.Object3D, armRadius: number): void {
+    this.frameEye.copy(camera.position)
+    unplaceCurvedCamera(target.position, this.frameEye, armRadius)
+    const dx = target.position.x - this.frameEye.x
+    const dz = target.position.z - this.frameEye.z
+    const horizSq = dx * dx + dz * dz
+    if (!(horizSq > 1e-4)) return
+    const horiz = Math.sqrt(horizSq)
+    const targetYaw = Math.atan2(-dx, -dz)
+    const targetPitch = clamp(Math.atan2(target.position.y - this.frameEye.y, horiz), -Math.PI * 0.49, Math.PI * 0.49)
+    const halfTan = Math.tan(clamp(Number.isFinite(camera.fov) ? camera.fov : 80, 20, 120) * (Math.PI / 360))
+    const aspect = Number.isFinite(camera.aspect) && camera.aspect > 0 ? camera.aspect : 1
+    const maxPitchOffset = Math.atan(0.55 * halfTan)
+    const maxYawOffset = Math.atan(0.45 * halfTan * aspect)
+
+    this.frameCurQuat.copy(camera.quaternion)
+    if (Number.isFinite(armRadius)) {
+      const cdx = target.position.x - camera.position.x, cdz = target.position.z - camera.position.z
+      const arcSq = cdx * cdx + cdz * cdz
+      if (arcSq > 0) {
+        const arc = Math.sqrt(arcSq)
+        this.frameCurQuat.premultiply(this.armTilt.setFromAxisAngle(
+          this.direction.set(cdz / arc, 0, -cdx / arc), -arc / armRadius))
+      }
+    }
+    this.euler.setFromQuaternion(this.frameCurQuat, 'YXZ')
+    const curPitch = this.euler.x
+    const curYaw = this.euler.y
+    const aimPitch = clamp(clamp(curPitch, targetPitch - maxPitchOffset, targetPitch + maxPitchOffset), -Math.PI * 0.49, Math.PI * 0.49)
+    let yawErr = targetYaw - curYaw
+    yawErr -= Math.round(yawErr / (Math.PI * 2)) * (Math.PI * 2)
+    const clampedYawErr = clamp(yawErr, -maxYawOffset, maxYawOffset)
+    if (Math.abs(aimPitch - curPitch) < 1e-4 && Math.abs(clampedYawErr - yawErr) < 1e-4) return
+
+    const aimYaw = targetYaw - clampedYawErr
+    camera.quaternion.setFromEuler(this.euler.set(aimPitch, aimYaw, this.shownRoll, 'YXZ'))
+    if (Number.isFinite(armRadius)) {
+      const cdx = target.position.x - camera.position.x, cdz = target.position.z - camera.position.z
+      const arcSq = cdx * cdx + cdz * cdz
+      if (arcSq > 0) {
+        const arc = Math.sqrt(arcSq)
+        camera.quaternion.premultiply(this.armTilt.setFromAxisAngle(
+          this.direction.set(cdz / arc, 0, -cdx / arc), arc / armRadius))
+      }
     }
   }
 
@@ -2808,7 +2873,8 @@ export class ChaseCamera implements System {
     // Following Rey's velocity turns a held sideways input into a spiral.
     // Keep the view independent of the feet, including in Ride.
     const onFoot = vehicle?.kind === 'rey' && !vehicle.isHoverboarding && !vehicle.zorbed
-    const autoFollow = !onFoot && (first || (mode === CAMERA_MODE.orbit && camAutoFollow.value))
+    const playerAutoFollow = first || (mode === CAMERA_MODE.orbit && camAutoFollow.value)
+    const autoFollow = !onFoot && playerAutoFollow
     const autoDelay = this.director.active && mode === CAMERA_MODE.orbit && !first ? Math.max(camAutoDelay.value, DAYDREAM_ORBIT_HOLD_SECONDS) : camAutoDelay.value
     if (autoFollow && this.elapsed - this.lastManual > autoDelay && speed > 1 && (first || flight || this.velocity.x * this.velocity.x + this.velocity.z * this.velocity.z > 1)) {
       const tq = target.quaternion
@@ -3079,7 +3145,9 @@ export class ChaseCamera implements System {
     } else if (corridor) {
       // While looking up the arm is independent of aim. Keep finding a
       // smooth way over a bank even when a much shorter direct arm fits.
-      const manualArm = !this.lookingUp && (!autoFollow || this.elapsed - this.lastManual <= autoDelay)
+      // Rey on foot turns off yaw auto-follow (so strafing does not spiral) without
+      // disabling corridor obstacle avoidance when the player has not aimed by hand (#2130).
+      const manualArm = !this.lookingUp && (!playerAutoFollow || this.elapsed - this.lastManual <= autoDelay)
       this.solveBoom(corridor, dt, skipHistory, distance, radius, manualArm, allowUnderwater)
     } else {
       camera.position.copy(constrainCamera(this.terrain, mode === CAMERA_MODE.roam ? camera.position : this.pivot, this.desired, clearance * (1 - close * 0.8), mode === CAMERA_MODE.roam ? 0 : from, this.constrained, subLava, allowUnderwater, mode === CAMERA_MODE.roam))
@@ -3253,7 +3321,10 @@ export class ChaseCamera implements System {
       camera.position.y += correction
     }
     if (!first && !through && mode !== CAMERA_MODE.roam && camRockHold.value > 0) this.holdLens(target, vehicle, unified && !reset && worldClipped && narrowPillar && this.narrowHoldTime < 0.22)
-    if (corridor && !through) this.protectLens(corridor, allowUnderwater)
+    if (corridor && !through) {
+      this.protectLens(corridor, allowUnderwater)
+      if (!this.lookingUp) this.frameOrbitTarget(camera, target, armRadius)
+    }
     // Carry the frame through both verticals. During a short wheel unload
     // the deck can still be directly overhead. Probe towards the tyres,
     // never world down, so the opposite side of the loop cannot take over.
