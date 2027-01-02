@@ -45,23 +45,31 @@ export const HAWK_COMPANY = {
   high: 7, low: 4.5,
   /** Open means no trunk or rock within this. Elsewhere it keeps over the trees, as on its round. */
   open: 8,
-  speed: 12, push: 5,
-  /** For somebody who walks briskly it flies faster and further ahead, or they would be past it before it hangs. */
-  brisk: 5, hurry: 14, farAhead: 78,
-  /** For somebody who runs, it does not stop at all. */
-  runs: 9,
+  speed: 12, push: 7,
+  /** For somebody who walks briskly, and further yet for one who runs, it flies faster and further ahead, or they would be past it before it hangs. */
+  brisk: 5, runs: 10, hurry: 15.5, race: 18.5, onward: 68, farAhead: 120,
+  /** As fast as it ever flies with somebody: about the fastest of its round. */
+  fastest: 20.5,
+  /** Its way out has a knot this often, metres: in flight it can take another way from any of them. */
+  stride: 6,
   /** On its way home, as fast as it glides on its round: its round does not wait for it. After a goodbye it has time. */
   homeward: 15, idle: 9,
   /** The steepest it climbs or sinks, metres a second. */
   climb: 7, sink: 8,
   /** Where a wood or a hill makes that too steep it flies slower, step by step, and no slower than this share. */
   ease: .7, slowest: .45,
+  /** Out of a clearing it rises where it hangs before it sets off, and no further than this. */
+  rise: 45,
   /** The tightest it turns on the wing, radians a second. */
   bank: 1.5,
-  /** A guest this near has caught up. */
-  caught: 15,
+  /** In a tight turn it flies no faster than this. */
+  wheel: 13,
+  /** A guest this near has caught up. It sets off so many seconds sooner for one who comes quickly: it has to gather way. */
+  caught: 15, sooner: 2.2,
+  /** In flight it takes a new way once its guest, going on as they do, would be less far short of its place than this. */
+  before: 8, rethink: 1.2,
   /**
-   * Further off than this and still going away for so many seconds, the guest has gone their own way. However fast
+   * Further off than this and further with every moment for so many seconds, the guest has gone their own way. However fast
    * they go, speed alone never ends it. To somebody who has stopped it comes back.
    */
   lost: 60, lostFor: 3,
@@ -147,19 +155,19 @@ function origin(round: FlightPath, prior: HawkLeg | undefined, t: number): { kno
     const all = prior.path.knots, { phase } = prior.path
     let i = 2
     while (i < all.length - 2 && all[i + 1].t - phase <= t) i++
-    const a = all[i], still = a.still && all[i + 1].still
+    const a = all[i], still = a.still && all[i + 1].still && a.y === all[i + 1].y
     if (!still && (t < prior.depart || all[i + 4].t - phase > prior.arrive + .001)) return
     knots = all.slice(i - 2, still ? i + 2 : i + 4).map(k => ({ ...k, t: k.t - phase }))
   } else {
     const g = roundIndex(round, t)
     knots = [g - 2, g - 1, g, g + 1].map(j => roundKnot(round, j))
   }
-  const a = knots[2], b = knots[3], still = a.still && b.still && a.x === b.x && a.z === b.z
+  const a = knots[2], b = knots[3], still = a.still && b.still && a.x === b.x && a.z === b.z && a.y === b.y
   return a.t <= t && t < b.t && (still || prior) ? { knots, still } : undefined
 }
 
-/** Lay knots along one smooth bend from `a` to `b`, from rest and to rest where asked, and return its seconds. */
-function bend(a: Way, b: Way, from: boolean, rest: boolean, cruise: number, mode: FlightMode, out: Knot[]): number {
+/** Lay knots along one smooth bend from `a` to `b`, at speed `from` in the one and `to` in the other, and return its seconds. */
+function bend(a: Way, b: Way, from: number, to: number, cruise: number, mode: FlightMode, out: Knot[], stride = 14): number {
   const d = gap(a, b), pull = Math.min(d * .4, 45)
   const x1 = a.x + a.dx * pull, z1 = a.z + a.dz * pull, x2 = b.x - b.dx * pull, z2 = b.z - b.dz * pull
   const at = (u: number) => {
@@ -170,14 +178,13 @@ function bend(a: Way, b: Way, from: boolean, rest: boolean, cruise: number, mode
   let last: Point = a
   for (let i = 1; i <= fine; i++) { const p = at(i / fine); along.push(along[i - 1] + gap(last, p)); last = p }
   const length = along[fine]
-  // It gathers way from rest and loses it again at one steady push.
-  const ends = Number(from) + Number(rest)
-  const speed = ends ? Math.min(cruise, Math.sqrt(2 * C.push * length / ends)) : cruise, run = speed * speed / (2 * C.push)
-  const seconds = (length + ends * run) / speed
-  const when = (s: number) => from && s < run ? 2 * Math.sqrt(s * run) / speed
-    : rest && length - s < run ? seconds - 2 * Math.sqrt(Math.max(0, length - s) * run) / speed
-    : (s + (from ? run : 0)) / speed
-  const n = Math.max(2, Math.ceil(length / 14))
+  // It gathers way and loses it again at one steady push.
+  const push = 2 * C.push, top = Math.min(cruise, Math.sqrt((push * length + from * from + to * to) / 2))
+  const up = Math.abs(top * top - from * from) / push, down = Math.abs(top * top - to * to) / push
+  const gather = (v: number, s: number) => (Math.sqrt(Math.max(0, v * v + Math.sign(top - v) * push * s)) - v) / (Math.sign(top - v) * C.push || 1)
+  const begin = up && gather(from, up), seconds = begin + Math.max(0, length - up - down) / top + (down && gather(to, down))
+  const when = (s: number) => s < up ? gather(from, s) : length - s < down ? seconds - gather(to, length - s) : begin + (s - up) / top
+  const n = Math.max(2, Math.ceil(length / stride))
   let j = 0
   last = a
   for (let i = 1; i < n; i++) {
@@ -192,6 +199,14 @@ function bend(a: Way, b: Way, from: boolean, rest: boolean, cruise: number, mode
 
 const look = {} as FlightSample
 
+/** How far it turns from one knot to the next on the wing at speed `v`, radians. */
+const bendBy = (v: number) => Math.min(.5, C.bank * .7 * C.stride / v)
+
+/** The hawk does not play on the ground: for it that cue is the way of somebody who runs. */
+const RUN = COMPANY.play
+/** How far from its guest it hangs on each of its ways. */
+const reach = (cue: number) => cue === COMPANY.rest ? C.beside : cue === RUN ? C.farAhead : cue === COMPANY.follow ? C.onward : C.ahead
+
 /** The clear air the hawk needs under it: a little over open ground, its round's own clearance over trees. */
 function need(land: HawkLand, round: FlightPath, x: number, z: number): number {
   if (land.clear?.(x, z, C.open) === false) return requiredClearance(land.canopy, round.perches, x, z)
@@ -205,7 +220,7 @@ function need(land: HawkLand, round: FlightPath, x: number, z: number): number {
  * where that cannot be had, or the knot from which the way is too steep.
  */
 const CLEAR = -1, SHUT = -2
-function clearWay(land: HawkLand, round: FlightPath, knots: Knot[], first: number, free: number, home: number, last: number): number {
+function clearWay(land: HawkLand, round: FlightPath, knots: Knot[], first: number, free: number, home: number, last: number, lift: boolean): number {
   // Raising a knot moves nothing sideways, so what each look needs is asked of the land once.
   const floors: Float64Array[] = []
   for (let i = first; i < last; i++) {
@@ -242,26 +257,30 @@ function clearWay(land: HawkLand, round: FlightPath, knots: Knot[], first: numbe
     for (let i = first; i <= last; i++) knots[i].y += raise[i]
     // It climbs toward trees from well before them, and comes down well after: the lower knot rises, as on its round.
     const ease = (i: number) => {
-      const a = knots[i], b = knots[i + 1], h = (b.t - a.t) * .62
-      if (own(i)) a.y = Math.max(a.y, b.y - C.climb * h)
+      // The middle of a stretch is steeper than the whole: by half from rest to rest, by a quarter over a crest.
+      const a = knots[i], b = knots[i + 1], h = (b.t - a.t) * (a.still || b.still ? .62 : .76)
+      // It hangs higher for a steep climb home only when `lift` says so: first it tries to take that more slowly.
+      if (own(i) && (lift || !a.still || b.still)) a.y = Math.max(a.y, b.y - C.climb * h)
       if (own(i + 1)) b.y = Math.max(b.y, a.y - C.sink * h)
     }
-    for (let i = first; i < last; i++) ease(i)
-    for (let i = last - 1; i >= first; i--) ease(i)
-    // Where it hangs is several knots in one place.
-    for (let i = first; i < last; i++) if (own(i) && own(i + 1) && knots[i].still && knots[i + 1].still) {
-      let to = i + 1
-      while (own(to + 1) && knots[to + 1].still) to++
-      const y = Math.max(...knots.slice(i, to + 1).map(k => k.y))
-      for (; i <= to; i++) knots[i].y = y
+    for (let n = 0; n < 2; n++) {
+      for (let i = first; i < last; i++) ease(i)
+      for (let i = last - 1; i >= first; i--) ease(i)
+      // Where it hangs is several knots in one place.
+      for (let i = first; i < last; i++) if (own(i) && own(i + 1) && knots[i].still && knots[i + 1].still) {
+        let to = i + 1
+        while (own(to + 1) && knots[to + 1].still) to++
+        const y = Math.max(...knots.slice(i, to + 1).map(k => k.y))
+        for (; i <= to; i++) knots[i].y = y
+      }
     }
   }
   // Its round may climb faster than this. Where the way runs into it, and on the round's own knots, that is no fault of the way.
   for (let i = first; i < last && i < home; i++) {
     const a = knots[i], h = knots[i + 1].t - a.t
     for (let j = 0; j <= (i === home - 1 ? 2 : 4); j++) {
-      const { vy } = sampleSegment(knots, i, a.t + h * j / 4, look)
-      if (vy > C.climb || vy < -C.sink) return i
+      const { vx, vy, vz } = sampleSegment(knots, i, a.t + h * j / 4, look)
+      if (vy > C.climb || vy < -C.sink || (i < home - 1 && vx * vx + vz * vz > C.fastest ** 2)) return i
     }
   }
   return CLEAR
@@ -280,17 +299,29 @@ function gentle(knots: readonly Knot[], first: number, last: number): boolean {
 
 /** The leg a record describes, or nothing where this world or this hawk has no such leg. */
 export function hawkLeg(round: FlightPath, land: HawkLand, e: CreatureEvent, prior?: HawkLeg): HawkLeg | undefined {
-  for (let out = 1, back = 1; Math.min(out, back) >= C.slowest;) {
-    const made = layLeg(round, land, e, prior, out, back)
+  for (const flown: Flown = { out: 1, home: 1, rise: 0, lift: false }; ;) {
+    const made = layLeg(round, land, e, prior, flown)
     if (typeof made !== 'string') return made
-    if (made === 'out') out *= C.ease
-    else back *= C.ease
+    if (!slower(flown, made)) return
   }
-  return undefined
+}
+
+/** How a leg is flown: shares of its speed out and home, how far it rises on the wind before it sets off, and whether it may hang higher for the climb home. */
+interface Flown { out: number; home: number; rise: number; lift: boolean }
+type Steep = 'out' | 'home' | 'rise'
+
+/** The next way to fly a leg that was too steep `where`, always in this order, or false when there is none. */
+function slower(flown: Flown, where: Steep): boolean {
+  if (where === 'rise') { if (flown.rise <= C.rise) return true }
+  else if ((flown[where] *= C.ease) >= C.slowest) return true
+  if (flown.lift) return false
+  flown.out = flown.home = 1
+  flown.rise = 0
+  return flown.lift = true
 }
 
 /** That leg at a share of its speed on the way out and on the way home, or which of the two is too steep so. */
-function layLeg(round: FlightPath, land: HawkLand, e: CreatureEvent, prior: HawkLeg | undefined, outward: number, homeward: number): HawkLeg | 'out' | 'home' | undefined {
+function layLeg(round: FlightPath, land: HawkLand, e: CreatureEvent, prior: HawkLeg | undefined, flown: Flown): HawkLeg | Steep | undefined {
   if ((e.after ?? 0) !== (prior?.event.start ?? 0) || e.heading === undefined || round.period < MOST + 4 * MARGIN) return
   const from = origin(round, prior, e.start)
   if (!from) return
@@ -298,7 +329,7 @@ function layLeg(round: FlightPath, land: HawkLand, e: CreatureEvent, prior: Hawk
   const join = stay ? there : there - TAIL, home = roundKnot(round, join), seat = stay && home.mode === MODE_PERCH
   if (stay ? e.end - home.t < SAT || roundKnot(round, there + 1).t - e.end < .8
     : Math.abs(roundKnot(round, there).t - e.end) > .01 || home.mode === MODE_PERCH || roundKnot(round, join + 1).mode === MODE_PERCH) return
-  const leaving = e.cue === COMPANY.goodbye, aside = e.cue === COMPANY.rest, running = e.cue === COMPANY.follow
+  const leaving = e.cue === COMPANY.goodbye, aside = e.cue === COMPANY.rest, pace = (e.cue === RUN ? C.race : e.cue === COMPANY.follow ? C.hurry : C.speed) * flown.out
   const a = from.knots[2], perched = a.mode === MODE_PERCH
   // Where and when it turns onto its own way, and how it faces there.
   const off: Way = { x: a.x, y: a.y, z: a.z, dx: 1, dz: 0 }
@@ -317,7 +348,7 @@ function layLeg(round: FlightPath, land: HawkLand, e: CreatureEvent, prior: Hawk
   const first = from.still ? knots.length - 1 : 2
   const angle = e.heading * Math.PI / 180, dx = -Math.sin(angle), dz = -Math.cos(angle)
   const guest = { x: nearestImage(e.x / 4, a.x, land.size), z: nearestImage(e.z / 4, a.z, land.size) }
-  const far = aside ? C.beside : running ? C.farAhead : C.ahead
+  const far = reach(e.cue)
   const hang: Way = { x: guest.x + dx * far, z: guest.z + dz * far, y: 0, dx, dz }
   let arrive = e.start, free = knots.length
   if (leaving || gap(off, hang) < 6) {
@@ -327,32 +358,57 @@ function layLeg(round: FlightPath, land: HawkLand, e: CreatureEvent, prior: Hawk
   } else {
     hang.y = land.surface(hang.x, hang.z) + Math.max(C.high, need(land, round, hang.x, hang.z))
     // From high over a valley it comes down by stages: as far as it can on the way there, and the rest on the next leg.
-    hang.y = Math.max(hang.y, off.y - C.sink * .5 * gap(off, hang) / ((running ? C.hurry : C.speed) * outward))
+    hang.y = Math.max(hang.y, off.y - C.sink * .5 * gap(off, hang) / pace)
     if (from.still) knots.push({ ...a, t: depart, fx: off.dx, fz: off.dz, mode: perched ? MODE_PERCH : MODE_KITE })
+    let risen = depart
+    if (flown.rise) {
+      // From beside a wood it rises on the wind first, where it hangs.
+      off.y += flown.rise; risen += flown.rise / C.climb * 1.6
+      knots.push({ ...a, y: off.y, t: risen, fx: off.dx, fz: off.dz, mode: MODE_KITE })
+    }
     free = knots.length
-    const d = gap(off, hang), cx = (hang.x - off.x) / d, cz = (hang.z - off.z) / d
-    // On the wing it goes on to a place before it. One behind waits until it has stopped.
-    if (!from.still && off.dx * cx + off.dz * cz < .4) return
+    // Where its guest has turned off it flies round on the wing first, until what is ahead is before it.
+    const out: Knot[] = [], begin = { ...off }
+    let speed = 0, spent = 0
+    if (!from.still) {
+      const a = knots[knots.length - 2], b = knots[knots.length - 1]
+      speed = gap(a, b) / (b.t - a.t)
+      const v = Math.max(6, Math.min(speed, pace, C.wheel)), turns = bendBy(v)
+      for (let i = 0, side = 0; i < 9; i++) {
+        const turn = wrapAngle(Math.atan2(hang.z - begin.z, hang.x - begin.x) - Math.atan2(begin.dz, begin.dx))
+        if (Math.abs(turn) < .8) break
+        side ||= Math.sign(turn)
+        const half = Math.atan2(begin.dz, begin.dx) + side * turns / 2
+        begin.x += Math.cos(half) * C.stride; begin.z += Math.sin(half) * C.stride
+        begin.dx = Math.cos(half + side * turns / 2); begin.dz = Math.sin(half + side * turns / 2)
+        spent += C.stride / ((speed + v) / 2)
+        speed = v
+        out.push({ x: begin.x, y: begin.y, z: begin.z, t: spent, mode: MODE_FLAP, still: false, fx: begin.dx, fz: begin.dz })
+      }
+    }
+    const d = gap(begin, hang), cx = (hang.x - begin.x) / d, cz = (hang.z - begin.z) / d
     // A little to one side and back, never a ruled line. Alternate legs bend the other way.
     const side = (prior?.count ?? 0) % 2 ? -.35 : .35, s = Math.hypot(1, side)
     // Coming back to somebody it arrives across them, not through a turn on the spot.
     if (dx * cx + dz * cz < .2) { hang.dx = cx; hang.dz = cz }
-    const out: Knot[] = [], start = from.still ? { ...off, dx: (cx - cz * side) / s, dz: (cz + cx * side) / s } : off
-    arrive = depart + bend(start, hang, from.still, true, (running ? C.hurry : C.speed) * outward, MODE_FLAP, out)
-    for (const k of out) knots.push({ ...k, t: k.t + depart })
+    if (from.still) { begin.dx = (cx - cz * side) / s; begin.dz = (cz + cx * side) / s }
+    const own = out.length
+    arrive = risen + spent + bend(begin, hang, speed, 0, pace, MODE_FLAP, out, C.stride)
+    for (let i = own; i < out.length; i++) out[i].t += spent
+    for (const k of out) knots.push({ ...k, t: k.t + risen })
     knots.push({ x: hang.x, y: hang.y, z: hang.z, t: arrive, mode: MODE_KITE, still: true, fx: hang.dx, fz: hang.dz })
   }
   // The way home is laid first from where it hangs: its length says when it has to leave.
   const back: Knot[] = [], d = gap(hang, home) || 1, hx = (home.x - hang.x) / d, hz = (home.z - hang.z) / d
   const gx = guest.x - hang.x, gz = guest.z - hang.z, gl = Math.hypot(gx, gz) || 1
   const start = { ...hang, dx: hx, dz: hz }
-  const cruise = C.homeward * homeward
+  const cruise = C.homeward * flown.home
   let seconds: number
   if (seat) {
     // Straight in and down, as the round lands: slower before the rock, then the last beat onto it.
     const out = Math.min(26, d * .5)
     if (d < 20) return
-    seconds = bend(start, { x: home.x - hx * out, y: home.y + 2 + out * .3, z: home.z - hz * out, dx: hx, dz: hz }, true, false, cruise * .8, MODE_GLIDE, back)
+    seconds = bend(start, { x: home.x - hx * out, y: home.y + 2 + out * .3, z: home.z - hz * out, dx: hx, dz: hz }, 0, cruise * .8, cruise * .8, MODE_GLIDE, back)
     const near = (away: number, up: number, mode: FlightMode) =>
       back.push({ x: home.x - hx * away, y: home.y + up, z: home.z - hz * away, t: seconds, mode, still: false, fx: hx, fz: hz })
     near(out, 2 + out * .3, MODE_GLIDE)
@@ -360,11 +416,31 @@ function layLeg(round: FlightPath, land: HawkLand, e: CreatureEvent, prior: Hawk
     near(5, 1.6, MODE_FLAP)
     seconds += 1.4
   } else if (stay) {
-    seconds = bend(start, { x: home.x, y: home.y, z: home.z, dx: hx, dz: hz }, true, true, cruise, MODE_GLIDE, back)
+    seconds = bend(start, { x: home.x, y: home.y, z: home.z, dx: hx, dz: hz }, 0, 0, cruise, MODE_GLIDE, back)
   } else {
     const next = roundKnot(round, join + 1), before = roundKnot(round, join - 1)
     const ex = next.x - before.x, ez = next.z - before.z, el = Math.hypot(ex, ez)
-    seconds = bend(start, { x: home.x, y: home.y, z: home.z, dx: el > 1 ? ex / el : hx, dz: el > 1 ? ez / el : hz }, true, home.still, cruise, MODE_GLIDE, back)
+    // Where its round comes the other way, it flies round onto it: laid backward from there, until what it comes from is behind it.
+    const entry: Way = { x: home.x, y: home.y, z: home.z, dx: el > 1 ? ex / el : hx, dz: el > 1 ? ez / el : hz }, onto: Way[] = []
+    const v = Math.max(6, Math.min(cruise, C.wheel)), turns = bendBy(v)
+    for (let i = 0, side = 0; !home.still && i < 9; i++) {
+      const facing = Math.atan2(entry.dz, entry.dx), turn = wrapAngle(Math.atan2(entry.z - hang.z, entry.x - hang.x) - facing)
+      if (Math.abs(turn) < .8) break
+      side ||= Math.sign(turn)
+      onto.push({ ...entry })
+      const half = facing + side * turns / 2
+      entry.x -= Math.cos(half) * C.stride; entry.z -= Math.sin(half) * C.stride
+      entry.dx = Math.cos(half + side * turns / 2); entry.dz = Math.sin(half + side * turns / 2)
+    }
+    start.dx = entry.x - hang.x; start.dz = entry.z - hang.z
+    const l = Math.hypot(start.dx, start.dz) || 1
+    start.dx /= l; start.dz /= l
+    seconds = bend(start, entry, 0, home.still ? 0 : onto.length ? v : cruise, cruise, MODE_GLIDE, back)
+    // The last of them is the round's own knot.
+    for (let w = entry; onto.length; w = onto.pop()!) {
+      back.push({ x: w.x, y: w.y, z: w.z, t: seconds, mode: MODE_GLIDE, still: false, fx: w.dx, fz: w.dz })
+      seconds += C.stride / v
+    }
   }
   let leave = (stay ? e.end - SAT : home.t) - seconds
   if (stay && !leaving) leave = Math.min(leave, arrive + C.most)
@@ -390,9 +466,14 @@ function layLeg(round: FlightPath, land: HawkLand, e: CreatureEvent, prior: Hawk
   const joined = knots.length
   for (let i = 0; i <= TAIL + 2; i++) knots.push(roundKnot(round, join + i))
   if (stay) knots[joined].t = leave + seconds
-  if (!gentle(knots, free, joined + (stay ? 0 : 1))) return
-  const way = clearWay(land, round, knots, first, free, joined, stay ? joined : joined + 1)
+  if (!gentle(knots, from.still ? free : free - 1, joined + (stay ? 0 : 1))) return
+  const way = clearWay(land, round, knots, first, free, joined, stay ? joined : joined + 1, flown.lift)
   if (way === SHUT) return
+  if (way === free - 1 && from.still && !perched) {
+    const a = knots[way], b = knots[free]
+    flown.rise += Math.max(3, b.y - a.y - C.climb * .5 * (b.t - a.t))
+    return 'rise'
+  }
   if (way !== CLEAR) return way < joined - back.length - 1 ? 'out' : 'home'
   hang.y = knots[joined - back.length - 1].y
   // Put the leg on the round's own clock, a whole number of the nose's steps along: `pitchAt` then reads the same moments in both.
@@ -444,7 +525,7 @@ function gazeAt(leg: HawkLeg, f: FlightPose, t: number, out: { yaw: number; weig
 const WAYS = [0, 20, -20, 40, -40, 65, -65, 100, -100] as const, ONWARD = WAYS.slice(0, 7)
 
 /** One way the guest's client is looking into, and how much slower it is flown by now. A steep one takes several frames. */
-interface Trial { e: CreatureEvent; prior?: HawkLeg; since: number; outward: number; homeward: number }
+interface Trial { e: CreatureEvent; prior?: HawkLeg; since: number; flown: Flown }
 /** A trial may take this long, seconds, before the rest of it is done in one frame: its leg is about to start. */
 const TRIAL = .1
 
@@ -461,6 +542,7 @@ export class HawkCompany {
   private calm = 0
   private stopped = 0
   private apart = 0
+  private gap = 0
   private next = 0
   private tries = 0
   private trial?: Trial
@@ -559,8 +641,8 @@ export class HawkCompany {
     pos.x = nearestImage(rey.x, f.x, land.size)
     pos.z = nearestImage(rey.z, f.z, land.size)
     const d = gap(pos, f), under = f.y - rey.y
-    const going = ((pos.x - f.x) * (rey.vx ?? 0) + (pos.z - f.z) * (rey.vz ?? 0)) / (d || 1) > .6
-    this.apart = claim && d > C.lost && going ? this.apart + Math.min(dt, .25) : 0
+    this.apart = claim && d > C.lost && d > this.gap ? this.apart + Math.min(dt, .25) : 0
+    this.gap = d
     if (this.pending) return
     if (!leg) this.greet(round, land, t, dt, rey, speed, pos, d, under, f)
     else this.lead(round, land, t, rey, speed, pos, d, leg)
@@ -582,20 +664,26 @@ export class HawkCompany {
     const { cue } = leg.event, start = t + CREATURE_EVENT_LEAD
     // Once it has started home it goes home.
     if (cue === COMPANY.goodbye || start >= leg.leave - .1) return
-    const gone = !rey.onFoot || this.apart > C.lostFor, running = speed > C.runs, walking = speed > .6
+    const gone = !rey.onFoot || this.apart > C.lostFor, walking = speed > .6, on = speed > C.runs ? RUN : speed > C.brisk ? COMPANY.follow : COMPANY.guide
     const heading = walking ? Math.atan2(-(rey.vx ?? 0), -(rey.vz ?? 0)) : rey.heading ?? 0
     if (start < leg.arrive + .1) {
-      // On its way. For somebody who will be there as soon as it is, it flies on without a stop.
-      if (running && !gone && gap(pos, leg.hang) - speed * (leg.arrive - t) < C.caught) this.propose(round, land, t, rey, COMPANY.follow, heading, pos, leg)
+      // On its way. Where its guest turns off, or will be there as soon as it is, it bends its way in the air.
+      if (gone || t < leg.event.start + C.rethink) return
+      if (!walking) {
+        const dx = leg.hang.x - pos.x, dz = leg.hang.z - pos.z
+        if (this.stopped > 1 && Math.hypot(dx, dz) > C.ahead) this.propose(round, land, t, rey, COMPANY.rest, Math.atan2(-dx, -dz), pos, leg)
+        return
+      }
+      const then = leg.arrive - t, tx = leg.hang.x - pos.x - (rey.vx ?? 0) * then, tz = leg.hang.z - pos.z - (rey.vz ?? 0) * then
+      if (-(tx * Math.sin(heading) + tz * Math.cos(heading)) < C.before) this.propose(round, land, t, rey, on, heading, pos, leg)
       return
     }
     if (gone) { this.propose(round, land, t, rey, COMPANY.goodbye, rey.heading ?? 0, pos, leg); return }
     this.inviting = speed < 3
-    const tx = leg.hang.x - pos.x, tz = leg.hang.z - pos.z
+    const tx = leg.hang.x - pos.x, tz = leg.hang.z - pos.z, near = C.caught + Math.max(0, speed - 3) * C.sooner
     // Going away from it, whether they have passed below or turned off.
-    const turned = walking && d > C.caught && -(tx * Math.sin(heading) + tz * Math.cos(heading)) / (d || 1) < .35
-    const on = speed > C.brisk ? COMPANY.follow : COMPANY.guide
-    if (walking && (d < C.caught || turned)) this.propose(round, land, t, rey, on, heading, pos, leg)
+    const turned = walking && d > near && -(tx * Math.sin(heading) + tz * Math.cos(heading)) / (d || 1) < .35
+    if (walking && (d < near || turned)) this.propose(round, land, t, rey, on, heading, pos, leg)
     else if (!walking && this.stopped > 1.5 && ((cue !== COMPANY.rest && d > C.beside + 8) || rey.waving && d > C.beside + 4 || leg.leave - start < 2.5)) {
       // Stand before them, on the side it is already on.
       const side = d > 1 ? Math.atan2(-tx, -tz) : heading
@@ -613,14 +701,12 @@ export class HawkCompany {
       if (t < this.next) return
       const e = this.pick(round, land, t, rey, cue, heading, pos, prior)
       if (!e) return
-      trial = this.trial = { e, prior, since: t, outward: 1, homeward: 1 }
+      trial = this.trial = { e, prior, since: t, flown: { out: 1, home: 1, rise: 0, lift: false } }
     }
     let made: ReturnType<typeof layLeg>
     do {
-      made = layLeg(round, land, trial.e, prior, trial.outward, trial.homeward)
-      if (made === 'out') trial.outward *= C.ease
-      if (made === 'home') trial.homeward *= C.ease
-      if (Math.min(trial.outward, trial.homeward) < C.slowest) made = undefined
+      made = layLeg(round, land, trial.e, prior, trial.flown)
+      if (typeof made === 'string' && !slower(trial.flown, made)) made = undefined
     } while (typeof made === 'string' && t - trial.since > TRIAL)
     if (typeof made === 'string') return
     this.trial = undefined
@@ -646,8 +732,8 @@ export class HawkCompany {
     // Its wings are already opening, or it has only just sat down.
     if (!prior && (start > b.t - .8 || start < a.t + .8)) return
     const ahead = Math.min(6, Math.hypot(rey.vx ?? 0, rey.vz ?? 0) * .7), leaving = cue === COMPANY.goodbye
-    const far = cue === COMPANY.rest ? C.beside : cue === COMPANY.follow ? C.farAhead : C.ahead
-    const ways = leaving ? [0] : (cue === COMPANY.follow || cue === COMPANY.guide ? ONWARD : WAYS).map(turn => {
+    const far = reach(cue)
+    const ways = leaving ? [0] : (cue === COMPANY.follow || cue === COMPANY.guide || cue === RUN ? ONWARD : WAYS).map(turn => {
       const h = heading + turn * Math.PI / 180, dx = -Math.sin(h), dz = -Math.cos(h)
       let cost = Math.abs(turn) / 30
       // Open air between the two of them: under trees the guest would lose sight of it.
@@ -663,7 +749,7 @@ export class HawkCompany {
       x: toQuarters(pos.x - Math.sin(h) * ahead), z: toQuarters(pos.z - Math.cos(h) * ahead),
     }
     const hang = leaving ? a : { x: e.x / 4 - Math.sin(h) * far, z: e.z / 4 - Math.cos(h) * far }
-    const out = leaving ? 0 : gap(a, hang) / C.speed + (from.still ? 3 : a.t - start + 1.2) + (a.mode === MODE_PERCH ? C.look : 0)
+    const out = leaving ? 0 : gap(a, hang) / (cue === RUN ? C.race : cue === COMPANY.follow ? C.hurry : C.speed) + (from.still ? 3 : a.t - start + 1.2) + (a.mode === MODE_PERCH ? C.look : 0)
     // Which knot of the round to come home to: as long a wait as the room's minute allows, or for a goodbye the first that can be met.
     const joins: { end: number; wait: number }[] = []
     // From the one before the start: that can be the very seat it left, where its round still has it.
@@ -679,7 +765,7 @@ export class HawkCompany {
         if (done < k.t + SAT + .1) continue
         wait = Math.min(wait, C.most)
       } else {
-        if (k.mode === MODE_PERCH || roundKnot(round, g + 1).mode === MODE_PERCH) continue
+        if (k.mode === MODE_PERCH || roundKnot(round, g + 1).mode === MODE_PERCH || stays(round, g + TAIL)) continue
         done = roundKnot(round, g + TAIL).t
         wait = k.t - start - out - home
       }
@@ -691,7 +777,7 @@ export class HawkCompany {
     const lap = Math.floor(tried / ways.length)
     const join = joins[leaving ? tried : lap]
     // Nothing found in the whole fan: it stays where it is, and goes home by the way it already has.
-    if (tried >= (leaving ? 12 : ways.length * 4)) { this.tries = 0; this.next = t + 1.5 }
+    if (tried >= (leaving ? 12 : ways.length * 4)) { this.tries = 0; this.next = t + (Math.hypot(rey.vx ?? 0, rey.vz ?? 0) > C.brisk ? .3 : 1.5) }
     if (!join) return
     e.end = join.end
     return e

@@ -73,11 +73,11 @@ function jump(most: Jump, a: Look, b: Look) {
   most.head = Math.max(most.head, Math.abs(b.head - a.head))
 }
 
-interface Trip { records: CreatureEvent[]; refused: string[]; rows: string[]; most: Jump; apart: number; gone: number; walked: number; together: number; farFromRound: number; lowest: number; ended: number }
+interface Trip { records: CreatureEvent[]; refused: string[]; rows: string[]; most: Jump; apart: number; gone: number; walked: number; together: number; farFromRound: number; lowest: number; behind: number; ended: number }
 
 /** One outing at 60 Hz. `walk` gives Rey's velocity by time since the hawk set off; a guest who has gone is undefined. */
 function outing(v: Valley, seat: { t: number; x: number; z: number }, walk: (since: number, walked: number) => { vx: number; vz: number; onFoot?: boolean } | undefined, late = Infinity, built?: HawkLand): Trip {
-  const { round, land } = v, trip: Trip = { records: [], refused: [], rows: [], most: none(), apart: 0, gone: 0, walked: 0, together: 0, farFromRound: 0, lowest: Infinity, ended: NaN }
+  const { round, land } = v, trip: Trip = { records: [], refused: [], rows: [], most: none(), apart: 0, gone: 0, walked: 0, together: 0, farFromRound: 0, lowest: Infinity, behind: 0, ended: NaN }
   const first = walk(0, 0)!, way = Math.hypot(first.vx, first.vz) || 1
   const rey: WorldPerson = { id: 1, onFoot: true, x: seat.x - first.vx / way * 6, z: seat.z - first.vz / way * 6, y: 0, vx: 0, vy: 0, vz: 0, heading: Math.atan2(-first.vx, -first.vz) }
   const sent: { e: CreatureEvent; at: number }[] = [], chain: CreatureEvent[] = []
@@ -94,7 +94,7 @@ function outing(v: Valley, seat: { t: number; x: number; z: number }, walk: (sin
     chain.push(e!); trip.records.push(e!); sent.push({ e: e!, at: now + .2 })
   } })
   const mine = new HawkCompany()
-  let theirs: HawkCompany | undefined, last: Look | undefined, since = NaN, row = -Infinity
+  let theirs: HawkCompany | undefined, last: Look | undefined, since = NaN, row = -Infinity, steady = 0
   try {
     for (let i = 0; i < 400 * 60; i++) {
       now += DT
@@ -103,6 +103,7 @@ function outing(v: Valley, seat: { t: number; x: number; z: number }, walk: (sin
       const step = Number.isFinite(since) ? walk(now - since, trip.walked) : { vx: 0, vz: 0 }
       here = !!step
       if (step) {
+        steady = step.vx === rey.vx && step.vz === rey.vz && (step.vx || step.vz) ? steady + DT : 0
         rey.vx = step.vx; rey.vz = step.vz; rey.onFoot = step.onFoot ?? true
         if (step.vx || step.vz) rey.heading = Math.atan2(-step.vx, -step.vz)
         rey.x += step.vx * DT; rey.z += step.vz * DT
@@ -121,6 +122,11 @@ function outing(v: Valley, seat: { t: number; x: number; z: number }, walk: (sin
         trip.apart = Math.max(trip.apart, Math.hypot(other.f.x - f.x, other.f.y - f.y, other.f.z - f.z), turned(other.f.yaw, f.yaw), Math.abs(other.head - seen.head))
       }
       if (last) jump(trip.most, last, seen)
+      // It comes to rest: for somebody who has kept their way for a while that should be ahead of them.
+      const doing = chain.filter(e => e.start <= now).at(-1)
+      if (last && last.f.speed >= .3 && f.speed < .3 && !f.perched && steady > 5 && doing && doing.cue !== COMPANY.greet && doing.cue !== COMPANY.goodbye && !mine.homeward(now)) {
+        trip.behind = Math.max(trip.behind, -((f.x - rey.x) * rey.vx! + (f.z - rey.z) * rey.vz!) / Math.hypot(rey.vx!, rey.vz!))
+      }
       last = seen
       const over = f.y - (built ?? land).surface(f.x, f.z)
       if (mine.away && !f.perched) {
@@ -134,7 +140,6 @@ function outing(v: Valley, seat: { t: number; x: number; z: number }, walk: (sin
       }
       const gap = Math.hypot(f.x - rey.x, f.z - rey.z)
       // Still in company: on a leg that is not a goodbye, and not yet on its way home from it.
-      const doing = chain.filter(e => e.start <= now).at(-1)
       if (step && doing && doing.cue !== COMPANY.goodbye && mine.away && gap < 95 && !mine.homeward(now)) trip.together = trip.walked
       if (Number.isFinite(since) && step && mine.away) trip.gone = Math.max(trip.gone, gap)
       if (chain.length && now - row >= 3 && mine.away) {
@@ -156,16 +161,18 @@ function ordinary(round: FlightPath): Jump {
   return most
 }
 
-/** 300 metres at `speed`, a turn to the left at 130 and a stop nobody planned at 200. */
-const course = (angle: number, speed: number, stop = 12, length = 300) => {
-  let stopped = 0
+/** 300 metres at `speed`: sharp left at 75, a stop nobody planned at 120, sharper right at 180, another stop at 240. */
+const course = (angle: number, speed: number, stop = 8, length = 300) => {
+  const left = [stop, stop]
   return (_since: number, walked: number) => {
-    if (walked >= 200 && stopped < stop) { stopped += DT; return { vx: 0, vz: 0 } }
+    for (const i of [0, 1]) if (walked >= 120 * (i + 1) && left[i] > 0) { left[i] -= DT; return { vx: 0, vz: 0 } }
     if (walked >= length) return { vx: 0, vz: 0, onFoot: false }
-    const a = walked < 130 ? angle : angle + 1.2
+    const a = angle + (walked < 75 ? 0 : walked < 180 ? 1.75 : -.52)
     return { vx: Math.cos(a) * speed, vz: Math.sin(a) * speed }
   }
 }
+/** A slow walk, Rey's walk, their swim and their run with a key held down (`rey.walkSpeed`, `rey.runSpeed`), metres a second. */
+const SPEEDS = [3.5, 7.5, 8.6, 14]
 /** The way with the most open ground, as somebody on foot would pick. */
 function openWay({ land }: Valley, seat: { x: number; z: number }, make: (angle: number) => ReturnType<typeof course>): number {
   let best = 0, least = Infinity
@@ -189,28 +196,27 @@ const figures = (j: Jump) => ACROSS.map(k => `${k} ${j[k].toFixed(4)}`).join(', 
 afterEach(() => { setCreatureRoom(undefined); resetCreatureEvents() })
 
 describe('the hawk in company', () => {
-  it('keeps somebody company for 300 metres, over a turn and a stop, in two worlds of three', () => {
-    const far: string[] = []
-    for (const seed of WORLDS) {
-      const v = valley(seed), usual = ordinary(v.round)
-      let whole = false
-      for (const seat of seats(v.round)) for (const speed of [4, 7.5, 14]) {
-        const angle = openWay(v, seat, a => course(a, speed)), trip = outing(v, seat, course(angle, speed), 20)
-        const done = trip.together >= 295
-        say(`\nWORLD ${seed} seat ${seat.x.toFixed(0)},${seat.z.toFixed(0)} at ${speed} m/s: ${done ? 'WHOLE' : 'SHORT'}, together for ${trip.together.toFixed(0)} m, legs ${trip.records.length}, widest gap ${trip.gone.toFixed(0)}, far from round ${trip.farFromRound.toFixed(0)}, lowest ${trip.lowest.toFixed(1)}, second client apart ${trip.apart}`,
-          `  trip  ${figures(trip.most)}`, `  round ${figures(usual)}`, '  s | leg | hawk | walked | gap | height | Rey', ...trip.rows.map(r => '  ' + r), ...trip.refused.map(r => '  REFUSED ' + r))
-        whole ||= done && speed === 7.5
-        expect(trip.refused, `${seed} at ${speed}`).toEqual([])
-        expect(trip.apart, `${seed} at ${speed}: one hawk on both screens`).toBeLessThan(.01)
-        expect(trip.lowest, `${seed} at ${speed}: clear air`).toBeGreaterThan(HAWK_COMPANY.low - 1)
-        // Where one path takes over from another nothing may move faster than the hawk can fly and turn.
-        expect(trip.most.step, `${seed} at ${speed}`).toBeLessThan(Math.max(usual.step, 20 * DT) + .02)
-        for (const k of ['yaw', 'pitch', 'roll'] as const) expect(trip.most[k], `${seed} at ${speed}: ${k}`).toBeLessThan(Math.max(usual[k], 4.5 * DT) + .005)
-        expect(trip.most.head, `${seed} at ${speed}: head`).toBeLessThan(Math.max(usual.head, 4.5 * DT) + .005)
-      }
-      if (whole) far.push(String(seed))
+  it.each(WORLDS)('keeps somebody company for 300 metres in world %i, walking and running, over sharp turns and stops', seed => {
+    const v = valley(seed), usual = ordinary(v.round), whole = new Set<number>()
+    let behind = 0
+    for (const seat of seats(v.round)) for (const speed of SPEEDS) {
+      const angle = openWay(v, seat, a => course(a, speed)), trip = outing(v, seat, course(angle, speed), 20)
+      const done = trip.together >= 295
+      say(`\nWORLD ${seed} seat ${seat.x.toFixed(0)},${seat.z.toFixed(0)} at ${speed} m/s: ${done ? 'WHOLE' : 'SHORT'}, together for ${trip.together.toFixed(0)} m, legs ${trip.records.length}, widest gap ${trip.gone.toFixed(0)}, far from round ${trip.farFromRound.toFixed(0)}, lowest ${trip.lowest.toFixed(1)}, stopped behind ${trip.behind.toFixed(0)}, second client apart ${trip.apart}`,
+        `  trip  ${figures(trip.most)}`, `  round ${figures(usual)}`, '  s | leg | hawk | walked | gap | height | Rey', ...trip.rows.map(r => '  ' + r), ...trip.refused.map(r => '  REFUSED ' + r))
+      if (done) whole.add(speed)
+      if (trip.behind > 15) behind++
+      expect(trip.refused, `${seed} at ${speed}`).toEqual([])
+      expect(trip.apart, `${seed} at ${speed}: one hawk on both screens`).toBeLessThan(.01)
+      expect(trip.lowest, `${seed} at ${speed}: clear air`).toBeGreaterThan(HAWK_COMPANY.low - 1)
+      // Where one path takes over from another nothing may move faster than the hawk can fly and turn.
+      expect(trip.most.step, `${seed} at ${speed}`).toBeLessThan(Math.max(usual.step, HAWK_COMPANY.fastest * DT) + .02)
+      for (const k of ['yaw', 'pitch', 'roll'] as const) expect(trip.most[k], `${seed} at ${speed}: ${k}`).toBeLessThan(Math.max(usual[k], 4.5 * DT) + .005)
+      expect(trip.most.head, `${seed} at ${speed}: head`).toBeLessThan(Math.max(usual.head, 4.5 * DT) + .005)
     }
-    expect(far.length, `300 m held on ${far.join(', ') || 'none'}`).toBeGreaterThanOrEqual(2)
+    // A slow walk takes longer than the hawk can be away from its round on some of them: that one is only reported.
+    for (const speed of SPEEDS.slice(1)) expect([...whole], `${seed}: 300 m at ${speed} m/s from one of its seats at least`).toContain(speed)
+    expect(behind, `${seed}: it stops ahead of somebody who walks on`).toBeLessThanOrEqual(1)
   }, 180_000)
 
   it('flies home the same way for both when its guest leaves the game', () => {
