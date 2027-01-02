@@ -310,8 +310,10 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
     expect(home, 'home again').toBe(true)
   }, 60_000)
 
-  it('goes home by itself, the same way for everybody, when the one it went with is gone', () => {
+  it('goes home by itself, the same way for everybody, when the one it went with is gone', async () => {
     if (!plan || !offered) return
+    vi.resetModules()
+    const far = await import('../../src/world/creatures/aresFauna/scoutCompany'), farEvents = await import('../../src/world/creatures/events')
     let t = calmMoment(plan)
     const pose = newScoutState(), { x, z } = tumblerPose(plan, 0, t, ground, newTumblerState())
     const from = [0, 1, 2, 3, 4, 5, 6, 7].map(k => ({ x: x + 3 * Math.cos(k * .785), z: z + 3 * Math.sin(k * .785) })).find(p => clear(p.x, p.z, .8))!
@@ -319,6 +321,8 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
     const room = theRoom(rey, data.size, () => t), company = new ScoutCompany(plan, world, true)
     setCreatureRoom({ active: () => true, companions: () => true, speaksFor: id => id === 1, send: e => room.send(e) })
     room.hear.push(receiveCreatureEvent)
+    let late: InstanceType<typeof far.ScoutCompany> | undefined, since = 0
+    const theirs = far.newScoutState()
     let left = false, started = false, last: { x: number; z: number } | undefined, farthest = 0
     for (let n = 0; n < 60 * 120; n++) {
       t += FRAME
@@ -328,7 +332,18 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
       const away = company.sample(t, pose)
       if (!away) tumblerPose(plan, 0, t, ground, pose)
       if (away && !started && t > room.chain[0].start + 2) { started = true; walk.go(way.there, 7.5) }
-      if (started && walk.left < 30) left = true
+      if (started && !left && walk.left < 30) { left = true; since = t }
+      // Somebody who arrives when Rey is gone already has only the room's records.
+      if (left && !late && t > since + 1) {
+        farEvents.setCreatureRoom({ active: () => true, companions: () => true, speaksFor: () => false, send() {} })
+        farEvents.resetCreatureEvents(room.chain)
+        late = new far.ScoutCompany(plan, world, true)
+      }
+      if (late) {
+        late.update(t, FRAME, undefined)
+        if (late.sample(t, theirs) !== away) throw Error('only one of two sees it away')
+        if (away) for (const key of ['x', 'y', 'z', 'yaw', 'roll', 'curl', 'stand'] as const) if (Math.abs(theirs[key] - pose[key]) > 1e-6) throw Error(`who came later sees another ${key}`)
+      }
       if (left && !clear(pose.x, pose.z, .3)) throw Error('in a stone on the way home')
       if (last && Math.hypot(pose.x - last.x, pose.z - last.z) > 1.05 * SCOUT.fastest * FRAME) throw Error(`jumped on the way home at ${t - START}`)
       last = { x: pose.x, z: pose.z }
@@ -337,6 +352,7 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
     }
     expect(farthest).toBeGreaterThan(60)
     expect(left).toBe(true)
+    expect(late, 'somebody came later').toBeDefined()
     expect(company.sample(t, pose), 'home').toBe(false)
   }, 60_000)
 })
