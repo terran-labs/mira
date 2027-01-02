@@ -189,6 +189,9 @@ export function paddleStrokes(m: Walrus) {
         const dx = at.x - shoulder.x,
           dz = at.z - shoulder.z
         const vertical = sqrt(max(0, reach * reach - dx * dx - dz * dz))
+        // On dry ice a foot that passes under the hip stays low. The calf's nearly went through it, and no knee can
+        // follow that.
+        lift *= 1 - 0.9 * ease(0.45, 0.15, sqrt(dx * dx + dz * dz)) * ease(0.12, 0, max(p.water, tow))
         at.y = max(0.06 + (h.sea - p.y) / scale + lift - under, shoulder.y - vertical)
         // The knee faces out on the move and in when tucked, and turns along with the leg. A fixed direction would
         // lie along the leg in the middle of a push, and the knee would jump to the other side.
