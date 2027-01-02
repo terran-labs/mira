@@ -168,8 +168,7 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
 
 .touch-controls .touch-actions { grid-template-rows: repeat(2, var(--thumb-size)); grid-template-areas: "fire special" "zorb brakes"; }
 /* Reserve the inner slot even when Rey needs both hands. */
-.touch-controls[data-vehicle="rey"] .touch-actions { grid-template-areas: "wave fire special" "tuck zorb brakes"; }
-.touch-controls .touch-actions [data-action="tuck"] { grid-area: tuck; }
+.touch-controls[data-vehicle="rey"] .touch-actions { grid-template-areas: "wave fire special" ". zorb brakes"; }
 .touch-controls .touch-actions [data-action="wave"] { grid-area: wave; }
 .touch-controls[data-trim] .touch-actions { grid-template-areas: "throttleUp fire special" "throttleDown zorb brakes"; }
 /* Keep single-word gear verbs on one line; let two-word labels (PORTAL A / PORTAL B) wrap cleanly onto two centred lines. */

@@ -1165,26 +1165,19 @@ export class ChaseCamera implements System {
       this.unbind.push(() => target.removeEventListener(type, handler, options))
     }
     const editable = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(target.tagName))
-    // Rey holds C to tuck. A short tap still cycles cameras.
-    let cameraPress: number | undefined
-    const cycleCamera = () => {
-      const nextMode = nextCameraMode(camMode.value)
-      // Release old driving keys before entering roam, then capture its controls below. In every
-      // other mode the same keys still drive, so a held one stays held (#951).
-      if (nextMode === CAMERA_MODE.roam) {
-        for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft']) window.dispatchEvent(new KeyboardEvent('keyup', { code }))
-      }
-      params.set(camMode.def.id, nextMode)
-      if (this.director.active) this.yieldDirector(nextMode !== CAMERA_MODE.ride)
-    }
     listen(window, 'keydown', ((event: KeyboardEvent) => {
       // Ctrl or Command with a key is a shortcut (browser zoom, Search), never the camera (#747).
       if (editable(event.target) || this.game.input.suspended || this.game.input.typing || event.ctrlKey || event.metaKey) return
       this.keys.add(event.code)
       if (event.code === 'KeyC' && !event.repeat) {
-        event.preventDefault()
-        if (this.game.input.jumpOnSpace && !this.game.input.state.zorb) cameraPress = event.timeStamp
-        else cycleCamera()
+        const nextMode = nextCameraMode(camMode.value)
+        // Release old driving keys before entering roam, then capture its controls below. In every
+        // other mode the same keys still drive, so a held one stays held (#951).
+        if (nextMode === CAMERA_MODE.roam) {
+          for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft']) window.dispatchEvent(new KeyboardEvent('keyup', { code }))
+        }
+        params.set(camMode.def.id, nextMode); event.preventDefault()
+        if (this.director.active) this.yieldDirector(nextMode !== CAMERA_MODE.ride)
       }
       if (event.code === 'KeyT' && !event.ctrlKey && !event.metaKey && !event.altKey) { this.scopeHeld = true; if (this.director.active) this.yieldDirector(false) }
       if (event.code === 'Equal' || event.code === 'Minus') {
@@ -1193,15 +1186,7 @@ export class ChaseCamera implements System {
       }
       if (normalizeCameraMode(camMode.value) === CAMERA_MODE.roam && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft'].includes(event.code)) { event.stopImmediatePropagation(); event.preventDefault() }
     }) as EventListener, { capture: true })
-    listen(window, 'keyup', ((event: KeyboardEvent) => {
-      if (event.code === 'KeyC' && cameraPress !== undefined) {
-        if (this.keys.has(event.code) && event.timeStamp - cameraPress < 180 &&
-          !this.game.input.suspended && !this.game.input.typing) cycleCamera()
-        cameraPress = undefined
-      }
-      this.keys.delete(event.code)
-      if (event.code === 'KeyT') this.scopeHeld = false
-    }) as EventListener)
+    listen(window, 'keyup', ((event: KeyboardEvent) => { this.keys.delete(event.code); if (event.code === 'KeyT') this.scopeHeld = false }) as EventListener)
     const clearCameraInputs = () => {
       this.keys.clear(); this.scopeHeld = false; this.dragging = false; this.roamStick.x = this.roamStick.y = 0
       if (typeof document !== 'undefined' && document.pointerLockElement === game.canvas) document.exitPointerLock?.()

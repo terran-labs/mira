@@ -544,7 +544,6 @@ export class Input {
     if (ext.x !== undefined && Number.isFinite(ext.x)) s.x = Math.max(-1, Math.min(1, s.x + ext.x))
     if (ext.y !== undefined && Number.isFinite(ext.y)) s.y = Math.max(-1, Math.min(1, s.y + ext.y))
     if (ext.z !== undefined && Number.isFinite(ext.z)) s.z = Math.max(-1, Math.min(1, s.z + ext.z))
-    if (this.keysSwapped && keys.has('KeyC')) s.z = -1
     if (ext.w !== undefined && Number.isFinite(ext.w)) s.w = Math.max(-1, Math.min(1, s.w + ext.w))
     if (this.crabTapUntil) {
       if (s.w || performance.now() >= this.crabTapUntil) this.crabTapUntil = 0

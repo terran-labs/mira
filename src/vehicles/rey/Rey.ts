@@ -208,10 +208,10 @@ export class Rey extends Vehicle {
   /** Monotonic counters so a cue survives multiple physics steps in one frame. */
   greetings = 0
   jumps = 0
+  landings = 0
   /** Audio and particles may sample less often than physics, including across transfers. */
   railLocks = 0
   private jumpedOnFoot = false
-  landings = 0
   private autoBoardTimer = 0
   private jumpCooldown = 0
   private readonly grind = newGrindState()
@@ -774,8 +774,8 @@ export class Rey extends Vehicle {
 
     const wasGrounded = this.groundedNow
     this.groundedNow = this.boardActive ? supportCount > 0 : clearance <= 0.24 && v.y < 6.5
-    if (this.groundedNow || this.boardActive) this.jumpedOnFoot = false
     this.wheelsGrounded = this.boardActive ? Math.min(2, supportCount) : this.groundedNow ? 2 : 0
+    if (this.groundedNow || this.boardActive) this.jumpedOnFoot = false
     this.grab.step(dt, this.isWakeboarding && !this.groundedNow && this.tmpUp.y > .45,
       clearance - reyHoverHeight.value - .55, v.y - surfaceVy, g)
     // A press on foot is the jump (and the vault, the wall run). Held on through the air it
