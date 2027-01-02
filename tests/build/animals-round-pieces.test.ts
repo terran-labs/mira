@@ -23,6 +23,7 @@ import { snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { sharedTerrain } from '../world/sharedTerrain'
 import { NotingSampler, sameValue } from '../../src/world/terrain/groundTiles'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
@@ -41,7 +42,9 @@ function world(planet: string, seed: number, made?: TerrainData, pieces: KeepOut
   setDayClock(() => NOON)
   applyPlanet(planet, seed, { nameSeed: 1, resetWorld: true, fresh: true })
   snapSeaLevel()
-  const data = generateTerrain(seed, currentTerrainSettings(), pieces.length ? { scatterKeepOut: pieces } : {})
+  const data = pieces.length
+    ? generateTerrain(seed, currentTerrainSettings(), { scatterKeepOut: pieces })
+    : structuredClone(sharedTerrain(seed, currentTerrainSettings()))
   openGround(data)
   if (made) data.made = made
   const sampler = residents === 'noted' ? new NotingSampler(data) : new HeightSampler(data), forest = forestOccupancy(data), leads = new LeadKeeper(), sea = worldLavaAltitude.value
