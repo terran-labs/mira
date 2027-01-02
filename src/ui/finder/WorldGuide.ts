@@ -85,7 +85,8 @@ export class WorldGuide {
     if (!groups || groups.includes('exit')) { const exit = wayOut(terrain, places, at); if (exit) all.push(exit) }
     if (!groups || groups.includes('water')) { all.push(...slabFinds(terrain, at)); const sea = nearestSea(terrain, at); if (sea) all.push(sea) }
     if (!groups) return searchFinds([...all, ...botFinds(this.bots)], query, at, size)
-    return nearestFirst(all.filter(find => groups.includes(find.group)), at, size).slice(0, CATEGORY_MOST)
+    const gatherings = groups.includes('gathering')
+    return nearestFirst(all.filter(find => groups.includes(find.group) || (gatherings && find.gathering)), at, size).slice(0, CATEGORY_MOST)
   }
 
   /** `playing`: in a world, not in the lobby. `quiet`: the chip must not show (phone panels are open, or the interface is hidden). `open`: the sidebar shows. */
@@ -122,7 +123,7 @@ export class WorldGuide {
    */
   private keepIfStillThere(marksOnly: boolean): void {
     const { target } = this.waypoint
-    if (!target || !this.terrain || (marksOnly && !/^(mark|sea-ice):/.test(target.id))) return
+    if (!target || !this.terrain || (marksOnly && !/^(mark|sea-ice|geckos|gathering):/.test(target.id))) return
     this.places ??= placeFinds(this.terrain)
     if (target.live || !this.places.some(place => place.id === target.id && place.name === target.name)) this.waypoint.clear()
   }
