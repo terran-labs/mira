@@ -58,6 +58,7 @@ import { botCount, botsKeepCount } from './bots/params'
 import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
 import { linkCameraHold, type LinkCameraHold } from './core/linkCamera'
 import { readLinkStart, settleGeckoView, settleVisitLight } from './world/linkStart'
+import { expandDirectMeetQuery } from './world/meetLinks'
 import { LandingHour } from './world/landingHour'
 import { canEditWorld, hostControls } from './ui/worldPermissions'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
@@ -283,10 +284,7 @@ async function main(): Promise<void> {
   if (saved && recoveredRoom && destination.world?.seed === saved.seed) saved.room = recoveredRoom
   // Expand the invitation only in memory. A reload keeps the vehicle the driver switched to.
   const direct = !saved && linkStart.direct
-  if (direct) {
-    query.set('autoplay', '1')
-    if (!query.has('vehicle')) query.set('vehicle', direct.vehicle)
-  }
+  const explicitVehicleQuery = expandDirectMeetQuery(query, direct)
   // ?arch=1 (#993): the arch is part of the first ground built, in a room this visit opens.
   const archLink = new ArchLink(flashSwitches.arch)
   archLink.start(query, currentPlanet().id, Boolean(saved))
@@ -575,7 +573,7 @@ async function main(): Promise<void> {
       direct: direct || undefined,
       saved,
       choice,
-      explicitVehicleQuery: query.has('vehicle'),
+      explicitVehicleQuery,
     })
     const requestedConfig = resolveVehicleConfig(requested, desiredConfig)
     if (fromDirectLink && requestedConfig > 0) {

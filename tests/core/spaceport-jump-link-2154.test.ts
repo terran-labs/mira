@@ -14,7 +14,7 @@ import { resolveVehicleConfig } from '../../src/vehicles/configs'
 import { cyberBuildFor } from '../../src/vehicles/cyber/Cyber'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { readLinkStart } from '../../src/world/linkStart'
-import { directMeet, SPACEPORT_MEET } from '../../src/world/meetLinks'
+import { directMeet, expandDirectMeetQuery, SPACEPORT_MEET } from '../../src/world/meetLinks'
 import { currentPlanet } from '../../src/world/planets'
 import { portCollision } from '../../src/world/spaceport/collision'
 import { accessArmDeploy, qdArmDeploy } from '../../src/world/spaceport/elevator'
@@ -553,19 +553,35 @@ describe('/spaceport Cyber Behemoth config persistence across reload', () => {
     const seed = 451470
     params.set('world.seed', seed)
 
-    // 1. Fresh arrival via /spaceport selects Cyber Behemoth (config 1) and persists cyber: 1 without clobbering vehicleKind or other configs.
+    // 1. Fresh arrival via /spaceport expands query in memory (setting autoplay=1 & vehicle=cyber)
+    // while capturing explicitVehicleQuery BEFORE expansion so Cyber Behemoth (config 1) is applied
+    // and persisted without clobbering vehicleKind or other vehicle configs.
     const startChoice = baseChoice()
+    const freshQuery = new URLSearchParams()
+    const freshVanity = resolveVanityAlias('/spaceport')
+    const freshLink = readLinkStart(freshQuery, undefined, false, undefined, freshVanity)
+    const freshDirect = freshLink.direct
+    const explicitVehicleQuery = expandDirectMeetQuery(freshQuery, freshDirect)
+    expect(explicitVehicleQuery).toBe(false)
+    expect(freshQuery.get('autoplay')).toBe('1')
+    expect(freshQuery.get('vehicle')).toBe('cyber')
     const fresh = resolveInitialVehicleConfig({
-      requested: 'cyber',
-      direct: SPACEPORT_MEET,
+      requested: freshQuery.get('vehicle') as 'cyber',
+      direct: freshDirect,
       saved: null,
       choice: startChoice,
-      explicitVehicleQuery: false,
+      explicitVehicleQuery,
     })
     expect(fresh).toEqual({ config: CYBER_CONFIG.knobby, fromDirectLink: true })
     const persistedChoice = withSavedVehicleConfig(startChoice, 'cyber', fresh.config)
     expect(persistedChoice.vehicleKind).toBe('buggy-syn3h')
     expect(persistedChoice.vehicleConfigs).toEqual({ omega: 1, cyber: CYBER_CONFIG.knobby })
+
+    // Explicit ?vehicle=cyber in the incoming URL stays explicit even through expandDirectMeetQuery.
+    const explicitQuery = new URLSearchParams('vehicle=cyber')
+    expect(expandDirectMeetQuery(explicitQuery, SPACEPORT_MEET)).toBe(true)
+    expect(explicitQuery.get('autoplay')).toBe('1')
+    expect(explicitQuery.get('vehicle')).toBe('cyber')
 
     // 2. ResumeSession saves the active vehicle's config (1) into sessionStorage.
     const store = new Map<string, string>()
