@@ -1,6 +1,7 @@
 /* The same top-layer dialog holds Search and its guide. The world supplies the backdrop. */
 html .mira-shell.exploration-ui dialog.modal-card#lobby-spotlight[open][data-guide] {
   --edge: max(14px, min(4vw, 28px), env(safe-area-inset-left), env(safe-area-inset-right));
+  --divider: linear-gradient(transparent, #ffffff40 18% 82%, transparent);
   position: fixed;
   inset: 0;
   box-sizing: border-box;
@@ -124,20 +125,25 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
 }
 .guide-actions { flex-wrap: wrap; gap: 12px clamp(16px, 4vw, 38px); }
 .guide-actions > span { gap: 9px; font-size: 17px; font-weight: 500; }
-.guide-halves { width: min(100%, 920px); display: grid; grid-template-columns: 1fr 1fr; }
-.guide-half { display: grid; justify-items: center; gap: 5px; font-size: 18px; color: #e0e9f6; }
-.guide-half strong { font-size: 24px; color: white; }
-.guide-half svg { width: 112px; height: 112px; margin-bottom: 10px; filter: drop-shadow(0 4px 16px #0008); }
-.guide-touch .guide-actions { margin-top: 36px; }
-.guide-actions b.glass-round {
+.guide-halves {
+  position: relative;
+  flex: 1 0 auto;
+  width: min(100%, 920px);
   display: grid;
-  place-items: center;
-  width: 62px;
-  height: 62px;
-  font: 600 12px/1 system-ui, sans-serif;
-  letter-spacing: .04em;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+}
+.guide-halves::before {
+  content: '';
+  position: absolute;
+  inset: 8% auto 8% 50%;
+  width: 1px;
+  background: var(--divider);
   pointer-events: none;
 }
+.guide-half { display: grid; justify-items: center; gap: 5px; padding: 0 12px; font-size: 18px; color: #e0e9f6; }
+.guide-half strong { font-size: 24px; color: white; }
+.guide-half svg { width: 112px; height: 112px; margin-bottom: 10px; filter: drop-shadow(0 4px 16px #0008); }
 .guide-prompt { gap: 8px; font-weight: 500; margin-top: 8px; letter-spacing: .015em; }
 .guide-prompt svg, .guide-cards h3 svg {
   width: 21px;
@@ -199,8 +205,6 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
   .guide-half strong { font-size: 16px; }
   .guide-half { font-size: 14px; }
   .guide-half svg { width: 80px; height: 80px; }
-  .guide-actions b.glass-round { width: 54px; height: 54px; font-size: 11px; }
-  .guide-touch .guide-actions { margin-top: 24px; }
   .guide-prompt { font-size: 15px; }
 }
 /* Keep the two sides together on phones. Stack each gesture under its action. */
@@ -230,7 +234,6 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
   .spotlight-guide { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
   .guide-keyboard, .guide-touch { --guide-space: 10px; }
   .guide-half svg { width: 56px; height: 56px; margin-bottom: 0; }
-  .guide-touch .guide-actions { margin-top: 12px; }
   .guide-prompt { margin-top: 0; }
 }
 @media (max-height: 500px) and (orientation: landscape) {
@@ -240,7 +243,6 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
   .guide-half { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; }
   .guide-half strong, .guide-half, .guide-actions > span { font-size: 13px; }
   .guide-actions > span { flex-direction: row; }
-  .guide-actions b.glass-round { width: 44px; height: 44px; font-size: 10px; }
   .guide-cluster kbd.keycap { width: 30px; font-size: 15px; }
   .guide-keyboard h3 { margin-top: 5px; }
 }

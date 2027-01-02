@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 import { spatialGuide, welcomeOnEntry, type GuideVehicle } from '../../src/ui/help/spatialGuide'
 import { command } from '../../src/ui/searchVocabulary'
@@ -201,7 +202,9 @@ it.each([false, true])('maps both touch views to the driving hand (left-handed %
     expect(guide.innerHTML).toContain(look)
     expect(guide.innerHTML.indexOf(look) < guide.innerHTML.indexOf(drive)).toBe(left)
     expect(guide.innerHTML).toContain(left ? 'Tap twice on the left' : 'Tap twice on the right')
-    for (const word of ['Pinch', 'Tap anywhere to play']) expect(guide.innerHTML).toContain(word)
+    expect(guide.innerHTML).toContain('<span>Zoom</span><strong>Two-finger pinch</strong>')
+    expect(guide.innerHTML).toContain('Tap anywhere to play')
+    expect(guide.innerHTML).not.toMatch(/Zoom in|Zoom out|Spread two fingers|guide-actions|glass-round/)
     const headings = [...guide.innerHTML.matchAll(/<h3>.*?<\/svg>(.*?)<\/h3>/g)].map(match => match[1])
     expect(headings).toEqual(['Tips &amp; Extras', left ? 'Camera' : 'On the Right Side'])
     expect(guide.innerHTML).not.toContain('About Mira')
@@ -245,23 +248,41 @@ it('teaches parkour instead of the old board, camera and Zorb bindings when Rey 
   for (const action of ['Shift</kbd> Sprint', 'Space</kbd> Jump', 'Z</kbd> Hoverboard']) expect(keyboard).toContain(action)
   expect(keyboard).not.toMatch(/Zorb|Cycle cameras|guide-halves/)
   const touch = spatialGuide(true, false, rey)
-  expect(touch).toContain('JUMP')
-  expect(touch).toContain('BOARD')
-  expect(touch).not.toMatch(/BRAKE|ZORB|<kbd|Space|Shift/)
+  expect(touch).toContain('Hold JUMP in the air')
+  expect(touch).toContain('Hold TUCK as you run')
+  expect(touch).not.toMatch(/BRAKE|ZORB|<kbd|Space|Shift|guide-actions|glass-round/)
 })
 
-it('keeps touch free of keyboard hints and only offers available vehicle actions', () => {
-  const vehicles: GuideVehicle[] = [{ kind: 'buggy' }, { kind: 'rey' }, { kind: 'cyber', config: 2 }, { kind: 'jet' }, { kind: 'hovercraft', subMode: 'sub' }]
+it('keeps touch free of keyboard hints, omits redundant pill captions, combines zoom, and restores the center divider (#2159)', () => {
+  const vehicles: GuideVehicle[] = [
+    { kind: 'buggy' },
+    { kind: 'hovercraft' },
+    { kind: 'rey' },
+    { kind: 'cyber', config: 2 },
+    { kind: 'jet' },
+    { kind: 'hovercraft', subMode: 'sub' },
+    { kind: 'buggy', zorbed: true },
+  ]
   const views = vehicles.map(vehicle => spatialGuide(true, false, vehicle))
   for (const guide of views) {
     expect(guide).toContain('guide-halves')
+    expect(guide).toContain('<span>Zoom</span><strong>Two-finger pinch</strong>')
+    expect(guide).not.toMatch(/Zoom in|Zoom out|Spread two fingers|Pinch two fingers/)
+    expect(guide).not.toMatch(/guide-actions|glass-round/)
     expect(guide).not.toMatch(/<kbd|W\s*A\s*S\s*D|arrow keys|mouse|keyboard|guide-cluster/i)
   }
-  expect(views[0]).toContain('WINGS')
-  expect(views[1]).toContain('BOARD')
-  expect(views[2]).not.toContain('THRUST')
-  expect(views[3]).toContain('THR +')
-  expect(views[4]).toContain('Surface')
+  expect(views[0]).not.toMatch(/BRAKE|WINGS|ZORB/)
+  expect(views[1]).not.toMatch(/BRAKE|HOP|ZORB/)
+  expect(views[0]).toContain('Drive and steer')
+  expect(views[2]).toContain('Move Rey')
+  expect(views[4]).toContain('Pitch and bank')
+  expect(views[6]).toContain('Roll and steer')
+
+  const css = readFileSync(new URL('../../src/ui/help/spatialGuide.css', import.meta.url), 'utf8')
+  expect(css).toMatch(/--divider:\s*linear-gradient\(/)
+  expect(css).toMatch(/\.guide-halves\s*\{[^}]*position:\s*relative;[^}]*\}/s)
+  expect(css).toMatch(/\.guide-halves::before\s*\{[^}]*width:\s*1px;[^}]*background:\s*var\(--divider\);[^}]*\}/s)
+  expect(css).not.toMatch(/\.guide-touch\s+\.guide-actions|b\.glass-round/)
 })
 
 it('offers Help once on first world entry and only remembers a successful opening', () => {

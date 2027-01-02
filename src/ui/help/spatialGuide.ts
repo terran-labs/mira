@@ -130,12 +130,9 @@ function touchGuide(vehicle: GuideVehicle, leftHanded: boolean): string {
   const lookSide = leftHanded ? 'left' : 'right'
   const drive = half(stick, `Drag on the ${driveSide}`, movement(vehicle))
   const orbit = half(look, `Drag on the ${lookSide}`, 'Look around')
-  const buttons = actions(vehicle).filter(([, button]) => button).map(([, button, effect]) =>
-    `<span><b class="liquid-glass glass-round">${button}</b>${effect}</span>`).join('')
   const view: Row[] = [
     ['Ride mode', `Tap twice on the ${lookSide}`],
-    ['Zoom in', 'Spread two fingers'],
-    ['Zoom out', 'Pinch two fingers'],
+    ['Zoom', 'Two-finger pinch'],
   ]
   const rey = vehicle.kind === 'rey' && !vehicle.zorbed
   const tips: Row[] = rey && vehicle.jumpOnSpace
@@ -145,7 +142,6 @@ function touchGuide(vehicle: GuideVehicle, leftHanded: boolean): string {
       vehicle.zorbed ? ['Hop', 'Tap HOP'] : ['Use gear', 'Tap TAG']]
   return `<div class="guide-touch">
     <div class="guide-halves">${leftHanded ? orbit + drive : drive + orbit}</div>
-    <div class="guide-actions">${buttons}</div>
   </div>
   <div class="guide-cards">${card('Tips &amp; Extras', bulb, tips)}${card(leftHanded ? 'Camera' : 'On the Right Side', camera, view)}</div>`
 }
