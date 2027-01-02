@@ -84,6 +84,177 @@ function clearance(mask: Uint8Array, n: number, step: number) {
   return f
 }
 
+// Only the broad noise fields use this interpolation. The cuts, lips,
+// wet outlines and soil thresholds are all evaluated on the actual grid.
+function expandField(front: Float32Array, side: number, coarse: number) {
+  const m = side * coarse,
+    n = m + 1,
+    edge = new Float32Array(n * n)
+  for (let j = 0; j < m; j++) {
+    const y = Math.floor(j / coarse),
+      row = y * side,
+      down = y + 1 === side ? 0 : row + side
+    const t = j / coarse - y
+    for (let i = 0; i < side; i++) {
+      const right = i + 1 === side ? 0 : i + 1
+      const a = front[row + i] + t * (front[down + i] - front[row + i])
+      const b = front[row + right] + t * (front[down + right] - front[row + right])
+      const first = j * n + i * coarse
+      for (let v = 0; v < coarse; v++) edge[first + v] = a + ((b - a) * v) / coarse
+    }
+  }
+  return edge
+}
+
+function regionalNoise(d: TerrainData, seed: number, octaves: number) {
+  const m = d.resolution - 1,
+    stride = Math.max(1, Math.floor(16 / d.cell))
+  const coarse = m % stride ? 1 : stride,
+    side = m / coarse
+  const values = new Float32Array(side * side)
+  for (let j = 0; j < side; j++)
+    for (let i = 0; i < side; i++) {
+      values[j * side + i] = pperlin((i * octaves) / side, (j * octaves) / side, seed, octaves, octaves)
+    }
+  return expandField(values, side, coarse)
+}
+
+const direction = (x: number, z: number) => {
+  const length = length2D(x, z) || 1
+  return { dx: x / length, dz: z / length }
+}
+
+function pressureRidges(
+  d: TerrainData,
+  apron: Float32Array,
+  free: Float32Array,
+  space: Float32Array,
+  inland: Float32Array,
+  bending: Float32Array,
+) {
+  const { size, cell, resolution: n, seed } = d
+  const m = n - 1,
+    N = apron.length,
+    half = size / 2
+  const ix = (v: number) => Math.floor((dist(v + cell * 0.5, size) + half) / cell)
+  const pressure = new Float32Array(N)
+  // Bin eligible columns by row and duplicate the indices at the seam.
+  const cols = new Uint16Array(2 * m * m),
+    limits = new Uint32Array(m + 1)
+  let total = 0
+  for (let j = 0; j < m; j++) {
+    limits[j] = total
+    for (let i = 0; i < m; i++) {
+      const k = j * n + i
+      const ramp = ease(0, 23, apron[k])
+      free[k] *= ramp
+      // Lift exposed shoulders. Compressing the lower slopes would bring
+      // back the smooth ring of the old shore at the feet of these ridges.
+      if (d.heights[k] > 27 && inland[k] < 90 && free[k]) {
+        const relief = ease(90, 18, inland[k]) * free[k] * ease(12, 22, d.roadDist[k])
+        d.heights[k] += relief * 7 * ease(27, 54, d.heights[k])
+      }
+      if (inland[k] >= 90 || !ramp || space[k] < 6) continue
+      cols[total++] = i
+      bending[k] += 18 * (1 - ease(8, 72, apron[k]))
+    }
+    const end = total
+    for (let i = limits[j]; i < end; i++) cols[total++] = cols[i] + m
+  }
+  limits[m] = total
+  // Each bit marks a fold that can reach an eight metre patch. Expand
+  // across by the greatest slope of the quadratic and evaluate only
+  // those candidates on the full height grid, including the lee.
+  const candidates = new Uint8Array(72 * 144)
+  // Visit each cooling tongue once. Within it, a traveller crosses
+  // several unevenly spaced crests, then a break before the next field.
+  const ridges = rng(subSeed(seed, 19929))
+  const pitch = size / 9
+  for (let j = 0; j < 9; j++)
+    for (let i = 0; i < 9; i++) {
+      const x = (i + 0.14 + 0.72 * ridges()) * pitch - half,
+        z = (j + 0.14 + 0.72 * ridges()) * pitch - half
+      const { dx, dz } = direction(ridges() - 0.5, ridges() - 0.5)
+      const count = 4 + Math.floor(3 * ridges())
+      const arc = (ridges() - 0.5) * 0.0029,
+        slope = (ridges() - 0.5) * 0.24
+      let shift = -106 + 32 * ridges()
+      const folds = []
+      for (let r = 0; r < count; r++) {
+        if (r) shift += 25 + 18 * ridges() + (ridges() < 0.18 ? 77 * ridges() : 0)
+        const length = 156 + 102 * ridges(),
+          tall = 7.2 + 2.5 * ridges()
+        const bow = arc + 0.0004 * (ridges() - 0.5),
+          tip = 48 * (ridges() - 0.5)
+        const tilt = slope * (r - count * 0.5) * 0.4 + 0.002 * tip
+        const fork = ridges() < 0.26 ? 1 : 0
+        folds.push({ length, tall, bow, tip, tilt, fork, shift })
+      }
+      candidates.fill(0)
+      for (let r = 0; r < count; r++) {
+        const f = folds[r]
+        for (let i = 0; i < 72; i++) {
+          const v = i * 8 - 284 - f.tip
+          if (Math.abs(v) > f.length + 4) continue
+          const crest = f.shift + f.bow * v * v + f.tilt * v
+          // |2*bow*v + tilt| stays below 1.06 for a live fold.
+          const lo = Math.floor((crest - 23 - 5 + 320) / 8)
+          const hi = Math.floor((crest + (f.fork ? 48 : 14) + 5 + 320) / 8)
+          for (let u = Math.max(lo, 0); u <= hi && u < 144; u++) candidates[i * 144 + u] |= 1 << r
+        }
+      }
+      const cz = ix(z),
+        extent = Math.floor(366 / cell)
+      const first = ix(x) - extent
+      const left = first < 0 ? first + m : first
+      const origin = x + half + (first < 0 ? size : 0)
+      for (let y = cz - extent; y <= cz + extent; y++) {
+        const row = y - m * Math.floor(y / m),
+          b = dist(y * cell - half - z, size)
+        let a0 = limits[row],
+          a1 = limits[row + 1]
+        while (a0 < a1) {
+          const mid = (a0 + a1) >>> 1
+          if (cols[mid] < left) a0 = mid + 1
+          else a1 = mid
+        }
+        for (let slot = a0; slot < limits[row + 1]; slot++) {
+          const col = cols[slot]
+          if (col > left + extent * 2) break
+          const k = row * n + (col < m ? col : col - m)
+          const a = col * cell - origin
+          const along = a * dx + b * dz + bending[k],
+            across = b * dx - a * dz
+          if (Math.abs(across) >= 282 || along < -320 || along >= 832) continue
+          let bits = candidates[Math.floor((across + 288) / 8) * 144 + Math.floor((along + 320) / 8)]
+          if (!bits) continue
+          let peak = 0
+          for (let r = 0; bits; r++, bits >>= 1) {
+            if (!(bits & 1)) continue
+            const f = folds[r]
+            const v = across - f.tip
+            if (Math.abs(v) >= f.length) continue
+            const turn = along - f.shift - f.bow * v * v - f.tilt * v
+            if (turn < -23 || turn > (f.fork ? 48 : 14)) continue
+            const branch = f.fork ? ease(-30, 130, v) * 34 : 0
+            const distance = turn > branch * 0.5 ? turn - branch : turn
+            const amount = 1 - Math.abs(distance) / (distance > 0 ? 14 : 23)
+            if (amount <= 0) continue
+            const height = ease(f.length, f.length * 0.62, Math.abs(v)) * f.tall * amount * (0.43 + 0.57 * amount)
+            if (height > peak) peak = height
+          }
+          if (peak > pressure[k]) {
+            peak *= ease(360, 286, Math.max(Math.abs(a), Math.abs(b)))
+            if (peak > pressure[k]) pressure[k] = peak
+          }
+        }
+      }
+    }
+  for (let k = 0; k < N; k++)
+    if (pressure[k]) pressure[k] *= ease(0, 23, apron[k]) * ease(5, 21, space[k]) * ease(90, 22, inland[k])
+  return pressure
+}
+
 export function newLand(d: TerrainData, mix: Mix) {
   const { size, resolution: n, cell, heights: h, roadDist: road, seed } = d
   const half = size / 2,
@@ -107,6 +278,8 @@ export function newLand(d: TerrainData, mix: Mix) {
   }
   const space = clearance(stop, n, cell)
   const sea = clearance(shore, n, cell)
+  for (let k = 0; k < N; k++) shore[k] = 1 - shore[k]
+  const inland = clearance(shore, n, cell)
   const country: Country = { sinks: [], deeps: [], basins: [], streams: [], corridors: [] }
   const protectedLand = new Uint8Array(N)
   const noise = subSeed(seed, 1999)
@@ -135,10 +308,7 @@ export function newLand(d: TerrainData, mix: Mix) {
     }
   }
   const bearing = rng(subSeed(seed, 20203))
-  const direction = (x: number, z: number) => {
-    const length = length2D(x, z) || 1
-    return { dx: x / length, dz: z / length }
-  }
+
   function pair() {
     const tilt = (bearing() > 0.5 ? -1 : 1) * (0.19 + 0.51 * bearing())
     const bearings = [direction(1, tilt), direction(-tilt, 1)]
@@ -184,6 +354,9 @@ export function newLand(d: TerrainData, mix: Mix) {
   if (!plan) throw new Error('No sheltered roof on this study world')
   const deep = country.deeps[0]
   const bending = new Float32Array(N)
+  const shelves = regionalNoise(d, noise, 6),
+    lobes = regionalNoise(d, noise + 1, 15)
+  const tongues = regionalNoise(d, seed, 43)
   // The clearance metric protects square reservations, but stamping
   // those distances into the height field would carve square shelves.
   // Sample four diagonal neighbours and fade the correction at the toe.
@@ -200,19 +373,25 @@ export function newLand(d: TerrainData, mix: Mix) {
   for (let j = 0; j < m; j++)
     for (let i = 0; i < m; i++) {
       const k = j * n + i
-      if (old[k] >= 0 || free[k] === 0 || road[k] < 11) continue
-      const a = pperlin((i * 6) / m, (j * 6) / m, noise, 6, 6)
-      const b = pperlin((i * 15) / m, (j * 15) / m, noise + 1, 15, 15)
+      if (inland[k] >= 90 || !free[k] || road[k] < 11) continue
+      const a = shelves[k],
+        b = lobes[k]
       bending[k] = 17 * a + 9 * b
       const f = a + 0.26 * b
       const shelf = ease(-0.47, -0.17, f) + ease(0.07, 0.42, f)
       const y = 24 + 22 * shelf + 16 * f + 5 * b
-      const fill = Math.min(y, soften(i, j, sea, k) * (0.52 + 0.08 * b))
-      // Keep the original coast's toe. Let the former shallows bridge
-      // to the old ramp approaches without cutting the road surface.
-      const toe = Math.min(5 + 3 * b, fill)
-      const rise = Math.max(toe, Math.min(fill, soften(i, j, space, k) * (0.55 + 0.07 * a)))
-      h[k] += (rise - old[k]) * free[k] * ease(10, 21, road[k])
+      // Send pressure tongues across the old waterline and up onto
+      // the island. A low swale or shoulder can cross in either direction.
+      const cross = ease(94, 19, inland[k])
+      const lobe = 7 + 14 * ease(-0.47, 0.57, 0.76 * b + 0.38 * a)
+      const distance = sea[k] ? soften(i, j, sea, k) : -inland[k]
+      const fill = Math.min(y, Math.max(lobe * 0.52, lobe + distance * (0.43 + 0.09 * b)))
+      const rise = Math.max(Math.min(5 + 3 * b, fill), Math.min(fill, soften(i, j, space, k) * (0.55 + 0.07 * a)))
+      const weight = free[k] * ease(11, 21, road[k])
+      const offset =
+        old[k] < 0 ? rise - old[k] : cross * (Math.max(rise - old[k], 0) + (lobe * 0.22 - 1.3) * ease(0, 27, inland[k]))
+      const hummock = ease(65, 9, Math.max(inland[k], sea[k])) * (3.6 + 6.4 * tongues[k])
+      h[k] += (offset + hummock) * weight
     }
   function protect(p: XZ, r: number) {
     bound(p, r, (k) => {
@@ -268,6 +447,25 @@ export function newLand(d: TerrainData, mix: Mix) {
     protect(p, p.radius + 34)
     const salt = subSeed(noise, 110 + d.lava.pools.indexOf(p))
     const mouth = d.lava.rivers.find((r) => r.pool === p)?.points.at(-1)
+    // Drain a single tongue along the lowest bank, keeping its toe
+    // within the hot pool's indexed extent.
+    let outlet = cardinal[0],
+      low = Infinity
+    for (const q of cardinal) {
+      const v = off({ ...p, ...q }, p.radius + 8, 0)
+      const y = h[at(v.x, v.z)] + (mouth && gap(mouth, v) < 30 ? 32 : 0)
+      if (y < low) {
+        low = y
+        outlet = q
+      }
+    }
+    bound(p, p.radius + 62, (k, x, z) => {
+      const u = x * outlet.dx + z * outlet.dz,
+        v = z * outlet.dx - x * outlet.dz
+      const run = Math.max(0, u)
+      const toe = length2D(u - 0.54 * run, v + 0.23 * run)
+      ground[k] *= ease(p.radius - 2, p.radius + 19, toe + 9 * perlin(u / 23, v / 18, salt))
+    })
     // Preserve existing feeder levels and their open throats. Broken
     // inward ledges cool in shallow lava, leaving a crooked wet edge.
     const lip = (x: number, z: number) => {
@@ -276,14 +474,22 @@ export function newLand(d: TerrainData, mix: Mix) {
       const fold = perlin(x / 21, z / 32, salt)
       const lobe = perlin(x / 49, z / 41, salt + 1)
       const split = ease(0.54, 0.14, length2D(x / p.radius - 0.59, z / p.radius - 0.28))
-      const shore = 0.89 + open * Math.min(0, 0.39 * fold + 0.52 * lobe - 0.15 - 0.3 * split)
-      return p.surface + (r - p.radius * shore) * 0.3
+      const spill =
+        ease(0.05, 0.6, (x * outlet.dx + z * outlet.dz) / p.radius) *
+        ease(15, 4, Math.abs(z * outlet.dx - x * outlet.dz + 6 * fold))
+      const shore = 0.89 + open * Math.min(0, 0.39 * fold + 0.52 * lobe - 0.21 - 0.31 * split)
+      const y = p.surface + (r - p.radius * shore) * 0.3
+      return y + spill * (p.surface + 0.22 * (r - 0.94 * p.radius) - y)
     }
     if (!receivers.has(p)) {
       bound(p, p.radius, (k, x, z) => {
         const edge = length2D(x, z) / p.radius
         if (road[k] < 12 || edge < 0.3) return
-        h[k] += Math.max(0, lip(x, z) - h[k]) * ease(0.3, 0.59, edge) * ease(1, 0.76, edge)
+        const change = lip(x, z) - h[k]
+        h[k] +=
+          (mouth && gap(mouth, { x: p.x + x, z: p.z + z }) < 13 ? Math.max(0, change) : change) *
+          ease(0.3, 0.59, edge) *
+          ease(1, 0.84, edge)
       })
       continue
     }
@@ -524,10 +730,36 @@ export function newLand(d: TerrainData, mix: Mix) {
         ),
       )
       const extent = width + irregular * (bend - width)
-      const shore = ray - radius * extent
+      let shore = ray - radius * extent
       const rim = Math.min(shore * (0.15 + 0.24 * irregular), Math.max(1.8 + 1.6 * folding, h[k] - surface))
       let y = surface + (shore > 0 ? rim : (depth * shore) / (radius * extent))
-      if (island) {
+      if (radius > 108) {
+        // A long fault lake. The main basin shoals along its axis.
+        // A narrower side chamber shares the plane through a saddle.
+        // Preserve the exit lane while the far bank breaks into glass.
+        const u0 = u / radius,
+          t = b / radius
+        const wake = ease(0.26, -0.56, u0)
+        const warp = ease(12, 34, Math.abs(v) + Math.max(0, -u) * 0.5)
+        const turn = wake * (0.09 + 0.35 * bias)
+        const first = length2D((u0 - 0.305) / 0.568, (t + 0.045) / (0.36 + 0.11 * horn))
+        const arm = length2D((u0 + 0.59) / 0.336, (t - turn) / (0.245 + 0.18 * horn))
+        const neck = length2D((u0 + 0.261) / 0.36, (t - turn * 0.7) / (0.088 + 0.07 * cross))
+        const broken = warp * (7.1 * folding + 3.6 * fine)
+        const shape = radius * Math.min(0.44 * (first - 1), 0.32 * (arm - 1), 0.17 * (neck - 1)) + broken
+        const beach = ease(-0.22, 0.08, u0) * ease(0.24, 0.1, Math.abs(t))
+        const sideDist = shape + beach * (u - entry - shape)
+        shore = Math.max(sideDist, r - radius * 0.951)
+        const glass = ease(0.04, 0.26, t) * ease(0.79, 0.24, u0)
+        const cut = Math.max(-depth, (u - entry) * 0.152)
+        const bed = Math.max(shore * (0.5 + 0.21 * glass), cut)
+        const bank = Math.min(
+          shore * (0.29 + 0.94 * glass - 0.138 * beach),
+          Math.max(3 + 17 * glass + 2 * folding, h[k] - surface),
+        )
+        y = surface + (shore > 0 ? bank : bed)
+        ground[k] *= 1 - glass * ease(39 + 18 * folding, 14, shore)
+      } else if (island) {
         const rock = length2D((u + radius * 0.22) * 0.77, (b + radius * 0.32) * 1.24) + 4 * fine
         y = Math.max(y, surface + 4 - 0.39 * rock)
       }
@@ -601,104 +833,27 @@ export function newLand(d: TerrainData, mix: Mix) {
     ground[k] *= ease(16, 23, length2D(x, z) + 5 * perlin(x / 15, z / 19, noise))
   })
   const apron = clearance(protectedLand, n, cell)
-  const pressure = new Float32Array(N)
-  const available = new Uint8Array(N)
-  for (let k = 0; k < N; k++) {
-    const ramp = ease(0, 23, apron[k])
-    free[k] *= ramp
-    if (old[k] >= 0 || !ramp || space[k] < 6 || sea[k] < 6) continue
-    available[k] = 1
-    bending[k] += 18 * (1 - ease(8, 72, apron[k]))
-  }
-  // Bin eligible samples by row. Copy only their column indices
-  // through the seam, so the inner loop has no modulo and never visits
-  // a protected cell. The fold profile still runs at the full pitch.
-  const cols = new Int32Array(2 * m * m)
-  const limits = new Uint32Array(m + 1)
-  let total = 0
-  for (let j = 0; j < m; j++) {
-    limits[j] = total
-    for (let i = 0; i < m; i++) if (available[j * n + i]) cols[total++] = i
-    const end = total
-    for (let i = limits[j]; i < end; i++) cols[total++] = cols[i] + m
-  }
-  limits[m] = total
-  // Visit each cooling tongue once. Within it, a traveller crosses
-  // several unevenly spaced crests, then a break before the next field.
-  const ridges = rng(subSeed(seed, 19929))
-  const pitch = size / 9
-  for (let j = 0; j < 9; j++)
-    for (let i = 0; i < 9; i++) {
-      const x = (i + 0.14 + 0.72 * ridges()) * pitch - half,
-        z = (j + 0.14 + 0.72 * ridges()) * pitch - half
-      const { dx, dz } = direction(ridges() - 0.5, ridges() - 0.5)
-      const count = 4 + Math.floor(3 * ridges())
-      const arc = (ridges() - 0.5) * 0.0029,
-        slope = (ridges() - 0.5) * 0.24
-      let shift = -106 + 32 * ridges()
-      const folds = []
-      for (let r = 0; r < count; r++) {
-        if (r) shift += 25 + 18 * ridges() + (ridges() < 0.18 ? 77 * ridges() : 0)
-        const length = 156 + 102 * ridges(),
-          tall = 7.2 + 2.5 * ridges()
-        const bow = arc + 0.0004 * (ridges() - 0.5),
-          tip = 48 * (ridges() - 0.5)
-        const tilt = slope * (r - count * 0.5) * 0.4 + 0.002 * tip
-        const fork = ridges() < 0.26 ? 1 : 0
-        folds.push({ length, tall, bow, tip, tilt, fork, shift })
-      }
-      const cz = ix(z),
-        extent = Math.floor(366 / cell)
-      const first = ix(x) - extent
-      const left = first < 0 ? first + m : first
-      const origin = x + half + (first < 0 ? size : 0)
-      for (let y = cz - extent; y <= cz + extent; y++) {
-        const row = y - m * Math.floor(y / m),
-          b = dist(y * cell - half - z, size)
-        let a0 = limits[row],
-          a1 = limits[row + 1]
-        while (a0 < a1) {
-          const mid = (a0 + a1) >>> 1
-          if (cols[mid] < left) a0 = mid + 1
-          else a1 = mid
-        }
-        for (let slot = a0; slot < limits[row + 1]; slot++) {
-          const col = cols[slot]
-          if (col > left + extent * 2) break
-          const k = row * n + (col < m ? col : col - m)
-          const a = col * cell - origin
-          const along = a * dx + b * dz + bending[k],
-            across = b * dx - a * dz
-          if (Math.abs(across) > 282 || along < -246 || along > shift + 163) continue
-          const nominal = along - arc * across * across
-          const spread = 18 + 0.26 * Math.abs(across)
-          if (nominal < folds[0].shift - 23 - spread || nominal > shift + 48 + spread) continue
-          let peak = 0
-          for (let r = 0; r < count; r++) {
-            const f = folds[r]
-            const v = across - f.tip
-            if (Math.abs(v) >= f.length) continue
-            const turn = along - f.shift - f.bow * v * v - f.tilt * v
-            if (turn < -23 || turn > (f.fork ? 48 : 14)) continue
-            const branch = f.fork ? ease(-30, 130, v) * 34 : 0
-            const distance = turn > branch * 0.5 ? turn - branch : turn
-            const amount = 1 - Math.abs(distance) / (distance > 0 ? 14 : 23)
-            if (amount <= 0) continue
-            const height = ease(f.length, f.length * 0.62, Math.abs(v)) * f.tall * amount * (0.43 + 0.57 * amount)
-            if (height > peak) peak = height
-          }
-          if (peak > pressure[k]) {
-            peak *= ease(360, 286, Math.max(Math.abs(a), Math.abs(b)))
-            if (peak > pressure[k]) pressure[k] = peak
-          }
-        }
-      }
-    }
-  for (let k = 0; k < N; k++)
-    if (pressure[k]) pressure[k] *= ease(0, 23, apron[k]) * ease(5, 21, Math.min(space[k], sea[k]))
+  const pressure = pressureRidges(d, apron, free, space, inland, bending)
   const primary = country.sinks[2]
   d.fireCountry = country
-  return { country, space, sea, free, ground, plan, protectedLand, old, at, off, bound, primary, wet, pressure, apron }
+  return {
+    country,
+    space,
+    sea,
+    free,
+    ground,
+    plan,
+    protectedLand,
+    old,
+    at,
+    off,
+    bound,
+    primary,
+    wet,
+    pressure,
+    apron,
+    tongues,
+  }
 }
 
 /** Calculate coverage over the available dry surface. A lake, a root
@@ -721,7 +876,7 @@ export function districts(d: TerrainData, mix: Mix, land: ReturnType<typeof newL
   const side = m / coarse,
     half = d.size / 2
   const front = new Float32Array(side * side).fill(600)
-  const edge = new Float32Array(N)
+  const tongues = land.tongues
   const stretch = mix === 'garden' ? 1.26 : mix === 'swell' ? 1.52 : 1.09
   const tilt = mix === 'swell' ? -0.39 : 0.29
   const radiusCells = Math.floor(670 / pitch) + 1
@@ -745,19 +900,7 @@ export function districts(d: TerrainData, mix: Mix, land: ReturnType<typeof newL
       }
     }
   }
-  for (let j = 0; j < m; j++) {
-    const y = Math.floor(j / coarse),
-      row = y * side,
-      down = y + 1 === side ? 0 : row + side
-    const t = j / coarse - y
-    for (let i = 0; i < side; i++) {
-      const right = i + 1 === side ? 0 : i + 1
-      const a = front[row + i] + t * (front[down + i] - front[row + i])
-      const b = front[row + right] + t * (front[down + right] - front[row + right])
-      const first = j * n + i * coarse
-      for (let v = 0; v < coarse; v++) edge[first + v] = a + ((b - a) * v) / coarse
-    }
-  }
+  const edge = expandField(front, side, coarse)
   const bins = new Uint32Array(500)
   let dry = 0
   for (let j = 0; j < m; j++)
@@ -765,6 +908,8 @@ export function districts(d: TerrainData, mix: Mix, land: ReturnType<typeof newL
       const k = j * n + i
       if (!wet[k]) dry++
       if (wet[k] || road[k] < 8 || h[k] < 1 || h[k] > 110) ground[k] = 0
+      // Break long soil margins along the nearest cooling front.
+      if (edge[k] < 480 && edge[k] > 100) edge[k] += 2.1 * land.pressure[k] - 6 + 12 * tongues[k]
       if (ground[k] > 0.5 && edge[k] < 500) bins[Math.max(0, Math.floor(edge[k]))]++
     }
   let radius = 0,

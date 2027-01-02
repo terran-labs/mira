@@ -82,13 +82,23 @@ for (const mix of process.env.MIX ? [process.env.MIX] : ['forest', 'garden', 'sw
     let maxDepth = 0,
       wet = 0,
       band = 0
+    let near = Infinity,
+      far = -Infinity,
+      left = Infinity,
+      right = -Infinity
     const limit = Math.floor(r / cell) * cell
     for (let a = -limit; a <= limit; a += cell)
       for (let v = -limit; v <= limit; v += cell)
         if (a * a + v * v <= r * r) {
           const t = depth(pos(a, v))
           maxDepth = Math.max(maxDepth, t)
-          if (t > 0) wet += cell * cell
+          if (t > 0) {
+            near = Math.min(near, a)
+            far = Math.max(far, a)
+            left = Math.min(left, v)
+            right = Math.max(right, v)
+            wet += cell * cell
+          }
           if (t >= 3 && t <= 8) band += cell * cell
         }
     // Measure one metre lanes across the gentle bank. A lane qualifies
@@ -150,6 +160,8 @@ for (const mix of process.env.MIX ? [process.env.MIX] : ['forest', 'garden', 'sw
       z: b.z,
       radius: r,
       wetRadius: round(Math.sqrt(wet / Math.PI)),
+      length: far - near + cell,
+      breadth: right - left + cell,
       depth: round(maxDepth),
       entry: pos(b.entry, 0),
       maxSlope: round(middle.steep),

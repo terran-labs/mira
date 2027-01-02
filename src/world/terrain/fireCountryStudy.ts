@@ -72,6 +72,49 @@ export function reserves(d: TerrainData, fitted = false, openOutlets = false) {
   // An open hillside in the district can carry loam. Never regrade any
   // part of that district, including the ground between its towers.
   const ground = free.slice()
+  if (fitted && !openOutlets) {
+    // Collision reservations are circular. Only the cave glass and
+    // active lava need to keep that whole setback in the material.
+    ground.fill(1)
+    function stone(p: Point, r: number, dx = 1, dz = 0, hard = false) {
+      const cx = (p.x + half) / cell,
+        cz = (p.z + half) / cell
+      const reach = (r + 58) / cell,
+        salt = subSeed(d.seed, 19961)
+      for (let j = Math.floor(cz - reach); j <= cz + reach; j++) {
+        const row = (j - m * Math.floor(j / m)) * n,
+          z = (j - cz) * cell
+        for (let i = Math.floor(cx - reach); i <= cx + reach; i++) {
+          const k = row + i - m * Math.floor(i / m)
+          if (!ground[k]) continue
+          const x = (i - cx) * cell
+          const u = x * dx + z * dz,
+            v = z * dx - x * dz
+          const along = Math.abs(u),
+            across = Math.abs(v)
+          const core = hard ? length2D(u, v) : Math.max(along * 0.89, across * 1.11, (along + across) * 0.69)
+          if (core > r + 47) continue
+          const fracture = perlin(u / 29, v / 18, salt) * 13 + perlin(u / 44, v / 9, salt + 1) * 6
+          const tongue = hard ? 0 : 18 * ease(17, 4, across) * ease(0, r, u)
+          const edge = core - r - tongue - (hard ? Math.max(0, fracture) : fracture)
+          ground[k] = Math.min(ground[k], ease(hard ? 0 : -7, hard ? 20 : 13, edge))
+        }
+      }
+    }
+    for (const c of d.caves ?? []) stone(c, c.clearRadius + CAVERN_REACH + 3 * cell, 1, 0, true)
+    for (const c of d.caverns ?? [])
+      stone({ x: c.centreX, z: c.centreZ }, c.clearRadius + CAVERN_REACH + 3 * cell, 1, 0, true)
+    for (const p of d.bladeClusters ?? []) stone(p, p.radius * 0.72, p.dirX, p.dirZ)
+    for (const p of d.fireShelves ?? []) stone(p, p.width * 0.48, p.dirX, p.dirZ)
+    for (const p of d.vents) stone(p, p.size + 3)
+    for (const p of d.spaceBases ?? []) {
+      if (p.featured) stone(p.featured, 42)
+      stone(p, p.plinthRadius)
+    }
+    // Pads, arches and kickers retain all their physics reservations.
+    // Allow weathered soil up to the built edges between the supports.
+    for (const p of layout.spawns) stone(p, 26)
+  }
   for (const p of d.spaceBases ?? []) {
     const grade = fitted && fireGrade.get(d)
     if (!grade) { keep(p, Math.max(p.gradeRadius ?? 0, p.footprintRadius) + cell); continue }

@@ -72,7 +72,7 @@ export function makeStudyRiver(d: TerrainData, floor: Floor) {
       if (r < b.radius + 5 || r > b.radius + pitch + 6) continue
       const dx = wrap(p.x - b.x),
         dz = wrap(p.z - b.z)
-      if (dx * b.shelfX + dz * b.shelfZ > 0.35 * r) continue
+      if (dx * b.shelfX + dz * b.shelfZ > (b.radius > 108 ? -0.85 : 0.35) * r) continue
       next[k] = -1
       length[k] = r - b.radius + 10
       cost[k] = 0
@@ -174,7 +174,7 @@ export function makeStudyRiver(d: TerrainData, floor: Floor) {
   const end = points[points.length - 1],
     dx = wrap(b.x - end.x),
     dz = wrap(b.z - end.z)
-  const line = [...points, { x: end.x + dx * 0.59, z: end.z + dz * 0.59, y: b.surface }]
+  const line = [...points, { x: end.x + dx * 0.75, z: end.z + dz * 0.75, y: b.surface }]
   const reach = new Float32Array(h.length).fill(60),
     water = new Float32Array(h.length),
     along = new Float32Array(h.length)

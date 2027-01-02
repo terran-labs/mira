@@ -383,8 +383,16 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   function nearDrive(x: number, z: number) {
     let distance = sampleGrid(data, data.roadDist, x, z)
     for (const s of country!.sinks) {
-      const r = length2D(wrapCoord(x - s.x, size), wrapCoord(z - s.z, size))
-      distance = Math.min(distance, Math.abs(r - s.radius))
+      const u = wrapCoord(x - s.x, size),
+        v = wrapCoord(z - s.z, size)
+      if (s.radius === 146) {
+        // Trees follow the sides of the collapsed tube, whose radius
+        // is half its length. A round band would miss both banks.
+        const along = u * s.mouth.dx + v * s.mouth.dz
+        const cross = Math.abs(v * s.mouth.dx - u * s.mouth.dz)
+        const end = Math.max(0, Math.abs(along) - s.radius)
+        distance = Math.min(distance, length2D(end, cross - 30))
+      } else distance = Math.min(distance, Math.abs(length2D(u, v) - s.radius))
     }
     return 1 - smoothstep(20, 42, distance)
   }
@@ -395,7 +403,7 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
       const x = wrapCoord(gx + (random() - 0.5) * 5, size)
       const z = wrapCoord(gz + (random() - 0.5) * 5, size)
       if (country) {
-        const keep = .057 + .943 * nearDrive(x, z)
+        const keep = .028 + .972 * nearDrive(x, z)
         if (hash2(gx, gz, data.seed) >= keep * 4294967296) continue
       }
       if (!permitsRoot(sampler, x, z)) continue
@@ -602,5 +610,17 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
       return next
     },
   }
-  return yield* seatSteps(wild, landKinds.fire, p => p.kind, firePlantStack, space, slide)
+  if (!country) return yield* seatSteps(wild, landKinds.fire, p => p.kind, firePlantStack, space, slide)
+  // The seating pass tests the original stack twice for a plant that
+  // needs to slide. A moved copy has a new identity and its own stack.
+  const rooms = new WeakMap<FireSite, ReturnType<typeof firePlantStack>>()
+  function room(p: FireSite) {
+    let r = rooms.get(p)
+    if (!r) {
+      r = firePlantStack(p)
+      rooms.set(p, r)
+    }
+    return r
+  }
+  return yield * seatSteps(wild, landKinds.fire, (p) => p.kind, room, space, slide)
 }
