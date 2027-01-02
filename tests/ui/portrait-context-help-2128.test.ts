@@ -18,9 +18,11 @@ const base: HelpState = {
 const rows = (s: Partial<HelpState> = {}) => helpEntries({ ...base, ...s })
 
 function makeFakeDom() {
+  const FakeButton = class {} as unknown as typeof HTMLButtonElement
   const makeEl = (tag = 'div') => {
     const classes = new Set<string>()
-    const el: any = {
+    const el: any = tag === 'button' ? new (FakeButton as unknown as new () => any)() : {}
+    Object.assign(el, {
       tagName: tag.toUpperCase(),
       children: [] as any[],
       parentElement: null as any,
@@ -43,12 +45,6 @@ function makeFakeDom() {
       setAttribute() {},
       addEventListener() {},
       blur() {},
-      get firstChild() { return el.children[0] ?? null },
-      get nextSibling() {
-        if (!el.parentElement) return null
-        const idx = el.parentElement.children.indexOf(el)
-        return idx >= 0 ? el.parentElement.children[idx + 1] ?? null : null
-      },
       append(...nodes: any[]) {
         for (const n of nodes) {
           if (typeof n === 'string') continue
@@ -72,10 +68,20 @@ function makeFakeDom() {
         if (i >= 0) el.parentElement.children.splice(i, 1)
         el.parentElement = null
       },
-    }
+    })
+    Object.defineProperties(el, {
+      firstChild: { get: () => el.children[0] ?? null },
+      nextSibling: {
+        get: () => {
+          if (!el.parentElement) return null
+          const idx = el.parentElement.children.indexOf(el)
+          return idx >= 0 ? el.parentElement.children[idx + 1] ?? null : null
+        },
+      },
+    })
     return el
   }
-  return makeEl
+  return { FakeButton, makeEl }
 }
 
 describe('portrait phone contextual help row budget (#2128)', () => {
@@ -152,14 +158,12 @@ describe('portrait phone contextual help row budget (#2128)', () => {
   })
 
   it('replaces the 5th row in place in ContextHelp without a transient 6th DOM row or upper-row jump', () => {
-    const makeEl = makeFakeDom()
+    const { FakeButton, makeEl } = makeFakeDom()
     const prevDoc = globalThis.document
     const prevBtn = globalThis.HTMLButtonElement
-    globalThis.HTMLButtonElement = class FakeButton {} as unknown as typeof HTMLButtonElement
+    globalThis.HTMLButtonElement = FakeButton
     globalThis.document = {
-      createElement: (tag: string) => (tag === 'button'
-        ? Object.assign(new (globalThis.HTMLButtonElement as unknown as new () => any)(), makeEl(tag))
-        : makeEl(tag)),
+      createElement: (tag: string) => makeEl(tag),
       createTextNode: (t: string) => t,
     } as unknown as Document
     try {
