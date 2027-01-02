@@ -194,6 +194,14 @@ export interface RailLine {
   readonly closed: boolean
 }
 
+/** Fixed social sites whose centres are separate from map markers. */
+export interface GatheringSite {
+  kind: 'hearth' | 'town' | 'port' | 'choir'
+  x: number
+  y: number
+  z: number
+}
+
 export interface Terrain {
   /**
    * Candidates whose horizontal bounds overlap the search, in a reused read-only list. A rail
@@ -258,6 +266,8 @@ export interface Terrain {
   materializationPoint?(): SpawnPoint
   /** First arrivals share the same centre and nearby places, even before other cars report positions. */
   canyonStart?(): (SpawnPoint & { beside: readonly { x: number; z: number }[] }) | undefined
+  /** Optional first camera bearing from this driver's seat on Rift. */
+  canyonPortraitYaw?(x: number, z: number): number | undefined
   /** The clear places round that point, nearest first, where a base stands beside it. */
   arrivalPlaces?(): readonly { readonly x: number; readonly z: number }[] | undefined
   /** Brightest active arrival on the deck, zero when the deck is idle. */
@@ -485,6 +495,7 @@ export interface Terrain {
   geography?(): readonly GeographyPlace[]
   prepareGeckoVisit?(): Promise<void>
   showGeckoVisit?(): void
+  gatheringSites?(): readonly GatheringSite[]
   readonly geckoRaves?: readonly { x: number; y: number; z: number; kind: 'reef' | 'cave' }[]
   /** Exact chamber landmark, queried only for a room-confirmed creator. */
   mapSanctum?(cave: CavernPlacement): { x: number; z: number } | null

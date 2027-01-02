@@ -1,6 +1,7 @@
 import { faunaRange } from '../../../../shared/faunaParams'
 import { DEW_SEND_INTERVAL_S, encodeDewShifts } from '../../../../shared/dewCarriers'
 import { nearestImage, wrapDistance } from '../../../../shared/wrap'
+import { dropStage } from '../../../audio/song/sevenDrops'
 import { FarGroup } from '../../../core/farGroup'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { orTakenBack, type SliceStep } from '../../../core/sliced'
@@ -15,7 +16,7 @@ import { rankedHome } from '../returnHome'
 import { guardBodies } from '../volcanicFauna/guards'
 import type { WorldFaunaContext } from '../worldFauna'
 import { FAN_SCALE } from './body'
-import { morningAt } from './day'
+import { circleStart, morningAt } from './day'
 import { dewDue, dewOnFans } from './dew'
 import { COUNT, DUNE_HOME, duneGrounds } from './dune'
 import { guideToCarriers } from './guide'
@@ -89,6 +90,9 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
   drop.push(guideToCarriers(()=>home.here && faunaRange.value ? group.line : undefined,()=>group.activity()))
   const detail = new LodField(fanLevels,COUNT)
   const shiftBuf = new Array<number>(COUNT * 2).fill(0)
+  const circle = { x:0, y:0, z:0, start:-Infinity }
+  const quiet = () => { if (dropStage.circle===circle) dropStage.circle = undefined }
+  drop.push(quiet)
   let last = -Infinity, shown = 0, visible = true
   let reporting = false, lastSent = -Infinity
   function hide() {
@@ -109,7 +113,7 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
       last = -Infinity
     }
     const site = home.here
-    if (!site) return hide()
+    if (!site) { quiet(); return hide() }
     const fresh = !Number.isFinite(last)
     const dt = fresh ? -1 : game.isPaused ? 0 : Math.max(0,Math.min(.1,seconds-last))
     if (fresh || dt>0) shown = dayNow()
@@ -118,6 +122,11 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
     // reconstruct the feet and solve the skeletons within sight.
     morningAt(site,size,shown,morning)
     const cars = worldVehicles()
+    detail.begin()
+    const eye = camera.position, range = reach(), zoom = lodViewFactor(camera.fov)
+    // A phone can hear the circle beyond the last visible shell.
+    // Keep the sound independent of the camera's zoom and mesh range.
+    circle.start = range ? circleStart(site,size,shown,morning) : -Infinity
     // Before the carriers have been drawn on screen, start from the room's current sidesteps
     // so late joiners match an active driver from frame 1 without ever snapping a visible carrier (#1968).
     let stepDt = dt
@@ -128,7 +137,7 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
         stepDt = -1
       }
     }
-    group.update(shown,morning,stepDt,cars)
+    group.update(shown,morning,stepDt,cars,circle.start)
     const room = dewRoom()
     if (room) {
       const { active } = group.sidesteps(shiftBuf)
@@ -147,8 +156,15 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
     } else {
       reporting = false
     }
-    detail.begin()
-    const eye = camera.position, range = reach(), zoom = lodViewFactor(camera.fov)
+    if (Number.isFinite(circle.start)) {
+      circle.x = circle.y = circle.z = 0
+      for (const m of group.line) {
+        circle.x += m.x/COUNT
+        circle.y += m.y/COUNT
+        circle.z += m.z/COUNT
+      }
+      dropStage.circle = circle
+    } else quiet()
     if (!far.mayDraw(eye) || !range || away(eye)>=range/zoom) return hide()
     const { x,z } = site
     top.position.set(nearestImage(x,eye.x,size)-x,0,nearestImage(z,eye.z,size)-z)
@@ -162,7 +178,7 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
       if (!fan.root.visible) continue
       any = true
       fan.root.userData.level = detail.step(i,metric/m.scale,Math.max(0,dt),reaches)
-      poseFan(fan,drawn,m.path,shown,m.phase,m.raised,m.look,m.rest,m.lift)
+      poseFan(fan,drawn,m.path,shown,m.phase,m.raised,m.look,m.rest,m.lift,m.hands)
     }
     if (!any) return hide()
     visible = true
@@ -176,7 +192,7 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
 
   function settle(now: WorldFaunaContext, untouched?: Parameters<typeof home.check>[1]) {
     ctx = now
-    if (home.check(now,untouched)) hide()
+    if (home.check(now,untouched)) { quiet(); hide() }
     return true
   }
   update(0)

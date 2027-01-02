@@ -20,6 +20,18 @@ export interface CategoryArtSpec {
  * midground terrain/silhouette, foreground highlights) stay crisp at any DPI and in forced-colors.
  */
 export const CATEGORY_ART: Record<string, CategoryArtSpec> = {
+  gatherings: {
+    accent: '#7eead8',
+    emptySubtitle: 'No gatherings nearby',
+    svg: `<svg class="finder-silhouette" viewBox="0 0 64 44" aria-hidden="true" focusable="false" fill="currentColor">
+      <circle cx="32" cy="21" r="19" opacity=".13"/>
+      <ellipse cx="32" cy="34" rx="29" ry="7" opacity=".22"/>
+      <path d="M5 32q0-10 9-10t9 10zm36 0q0-10 9-10t9 10z" opacity=".66"/>
+      <circle cx="14" cy="16" r="4.5" opacity=".8"/><circle cx="50" cy="16" r="4.5" opacity=".8"/>
+      <circle cx="32" cy="20" r="5.5"/><path d="M21 36q0-9 11-9t11 9z"/>
+      <path d="M32 2v6m-11-2 4 5m18-5-4 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </svg>`,
+  },
   creatures: {
     accent: '#6be6bc',
     emptySubtitle: 'Quiet out here right now',
@@ -112,6 +124,7 @@ export const CATEGORY_ART: Record<string, CategoryArtSpec> = {
 
 /** Compact 24x24 icons for individual place rows (a bot takes its mark from playerMarks.ts). */
 export const FIND_ROW_ICONS: Record<Exclude<FindGroup, 'driver'>, string> = {
+  gathering: 'M9 10a3 3 0 1 0 6 0 3 3 0 1 0-6 0ZM6 20a6 5 0 0 1 12 0M6 6a2.5 2.5 0 1 0 0 5M2 17q0-4 4-4M18 6a2.5 2.5 0 1 1 0 5M22 17q0-4-4-4',
   creature: 'M12 12c-2.600 0-4.700 2.400-4.700 4.500 0 1.500 1.100 2.500 2.500 2.500.9 0 1.400-.4 2.200-.4s1.300.4 2.200.4c1.400 0 2.500-1 2.500-2.500 0-2.100-2.100-4.500-4.700-4.500ZM4.500 10a1.300 1.700 0 1 0 2.600 0 1.300 1.700 0 1 0-2.600 0ZM8.200 6.500a1.300 1.700 0 1 0 2.600 0 1.300 1.700 0 1 0-2.600 0ZM13.200 6.500a1.300 1.700 0 1 0 2.600 0 1.300 1.700 0 1 0-2.600 0ZM16.900 10a1.300 1.700 0 1 0 2.600 0 1.300 1.700 0 1 0-2.600 0Z',
   cave: 'M3 19c0-9 4-14 9-14s9 5 9 14h-5c0-5-1.500-8-4-8s-4 3-4 8Z',
   peak: 'M2.500 19 9 7l3.500 6L15 9l6.500 10ZM7 11l2 1.500 2-1.500',

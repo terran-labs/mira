@@ -16,8 +16,9 @@ import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { lobbyOrbitPlanets, planetById } from '../../src/world/planetRecipes'
 import { arrivalViewCone } from '../../src/world/terrain/arrivalView'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import type { TerrainData } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { sharedTerrain } from './sharedTerrain'
 import {
   arrivalPlacesOf, materializationPointOf, resolveMaterializationSpot, spawnPointAt, type MaterializationOccupant,
 } from '../../src/world/terrain/spawn'
@@ -40,7 +41,7 @@ it('checks the pad edge only where a sloping face crosses vehicle height', () =>
 
 it.each(lobbyOrbitPlanets())('lands before a ramp it can drive up when dropping into $label', recipe => {
   const biome = cleanRecipeId(recipe.id)!
-  const data = generateTerrain(canonicalSeed(biome), settingsForRecipe(recipe))
+  const data = sharedTerrain(canonicalSeed(biome), settingsForRecipe(recipe))
   const sampler = new HeightSampler(data)
   // The way to the ramp, whichever way the arrival faces.
   const pad = { ...materializationPointOf(sampler), heading: data.spaceBases![0].featured!.heading }
@@ -190,7 +191,7 @@ it.each(lobbyOrbitPlanets())('lands before a ramp it can drive up when dropping 
 const drivable = [...lobbyOrbitPlanets().map(recipe => ({ recipe, seed: canonicalSeed(cleanRecipeId(recipe.id)!) })),
   ...([['alpine', 4], ['alpine', 1], ['ice', 24]] as const).map(([id, seed]) => ({ recipe: planetById(id)!, seed }))]
 it.each(drivable)('leaves a way to drive from the base to the mountain and back in $recipe.label, seed $seed', ({ recipe, seed }) => {
-  const data = generateTerrain(seed, settingsForRecipe(recipe))
+  const data = sharedTerrain(seed, settingsForRecipe(recipe))
   expect(data.spaceBases?.[0]?.featured).toBeDefined()
   const sea = data.settings.dry > 0 ? -Infinity : Number(recipe.values['world.lavaAltitude'] ?? 0)
   const nav = createNavigator(terrainOf(data, sea))
@@ -203,7 +204,7 @@ it.each(drivable)('leaves a way to drive from the base to the mountain and back 
 // while a friend stood at the pad, and a stuck bot hopped back to where nobody was. Whoever joined while the arrival was
 // taken got a place on a ring round it that knew nothing of the base: in Mire the sixth stood inside it.
 it.each(lobbyOrbitPlanets())('sets a full room down together, on level clear ground, beside the base in $label', recipe => {
-  const data = generateTerrain(canonicalSeed(cleanRecipeId(recipe.id)!), settingsForRecipe(recipe))
+  const data = sharedTerrain(canonicalSeed(cleanRecipeId(recipe.id)!), settingsForRecipe(recipe))
   const sampler = new HeightSampler(data), arrival = materializationPointOf(sampler), up = { x: 0, y: 0, z: 0 }
   expect(data.spaceBases?.[0]?.featured).toBeDefined()
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), bases = new SpaceBaseSystem(new Scene(), world, sampler)
@@ -234,7 +235,7 @@ it.each(lobbyOrbitPlanets())('sets a full room down together, on level clear gro
 // Mire paved the very lane picked for the pad. Include the merged Obsidian recipe
 // here and reuse the other worlds below to check every planet without rebuilding it.
 it.each(['swamp', 'obsidian'])('keeps the arrival off roads and elevated routes connected on %s 886002 (#1379)', id => {
-  checkBaseRoutes(generateTerrain(886002, settingsForRecipe(planetById(id)!)))
+  checkBaseRoutes(sharedTerrain(886002, settingsForRecipe(planetById(id)!)))
 })
 
 // #1119: only the landing was asked for a clear view. The second to join public Ice faced a column ten metres away.
@@ -242,7 +243,7 @@ const FRIENDS = 8
 const views = lobbyOrbitPlanets().flatMap(recipe => [[recipe, canonicalSeed(cleanRecipeId(recipe.id)!)], [recipe, 7]] as const)
   .concat(([['ares', 102488], ['badlands', 45190]] as const).map(([id, seed]) => [planetById(id)!, seed] as const))
 it.each(views)('gives the first friends who join as clear a view as the first arrival: $0.label, seed $1', (recipe, seed) => {
-  const data = generateTerrain(seed, settingsForRecipe(recipe)), sampler = new HeightSampler(data)
+  const data = sharedTerrain(seed, settingsForRecipe(recipe)), sampler = new HeightSampler(data)
   checkBaseRoutes(data)
   const { x: px, z: pz, heading } = materializationPointOf(sampler), places = arrivalPlacesOf(sampler)
   if (!places) throw Error('Not entered at its base')
@@ -267,7 +268,7 @@ it.each(views)('gives the first friends who join as clear a view as the first ar
 // The owner, 24 December 2026, asked whether you may arrive facing a base: "Face open country" (#1119). Every landing
 // looked up its ramp. In the lobby's Glacial the only way off its old landing that was not the base was a cliff.
 it.each(views)('faces open country, with the base beside or behind: $0.label, seed $1', (recipe, seed) => {
-  const data = generateTerrain(seed, settingsForRecipe(recipe)), sampler = new HeightSampler(data)
+  const data = sharedTerrain(seed, settingsForRecipe(recipe)), sampler = new HeightSampler(data)
   const { x: px, z: pz, heading } = materializationPointOf(sampler), floor = sampler.heightAt(px, pz)
   expect(arrivalPlacesOf(sampler), 'entered at its base').toBeDefined()
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), bases = new SpaceBaseSystem(new Scene(), world, sampler)
@@ -295,7 +296,7 @@ it.each(views)('faces open country, with the base beside or behind: $0.label, se
 
 // A world of islands set you down behind the crest of the beach, with no water in sight whichever way you turned (#1251).
 it.each([canonicalSeed('archipelago'), 7, 1009])('shows the sea to whoever lands on Tropic: seed %i', seed => {
-  const data = generateTerrain(seed, settingsForRecipe(planetById('archipelago')!)), sampler = new HeightSampler(data)
+  const data = sharedTerrain(seed, settingsForRecipe(planetById('archipelago')!)), sampler = new HeightSampler(data)
   const { x, z, heading } = materializationPointOf(sampler), bend = curveParam.def.default * Math.sqrt(Math.PI) / data.size
   const floor = sampler.heightAt(x, z), carDx = -Math.sin(heading), carDz = -Math.cos(heading)
   const turns = [-15, -7.5, 0, 7.5, 15].map(turn => {
@@ -306,7 +307,7 @@ it.each([canonicalSeed('archipelago'), 7, 1009])('shows the sea to whoever lands
 })
 
 /** The foot of the ramp a landing stands before, in the world, and the way there. */
-function rampAhead(site: NonNullable<ReturnType<typeof generateTerrain>['spaceBases']>[number]) {
+function rampAhead(site: NonNullable<TerrainData['spaceBases']>[number]) {
   const pad = site.featured!, c = Math.cos(site.yaw), s = Math.sin(site.yaw), dx = -Math.sin(pad.heading), dz = -Math.cos(pad.heading)
   const [foot] = groundFeatures(site.plan!).ramps
     .map(({ toe: [u, v], halfWidth, pts }) => ({ x: site.x + u * c + v * s, z: site.z - u * s + v * c, y: site.y + pts[0][1], halfWidth }))
@@ -319,7 +320,7 @@ const desert = () => settingsForRecipe(lobbyOrbitPlanets().find(r => cleanRecipe
 
 // Two Deserts set you down at the foot of a sand bank ten metres high, as steep as 45 degrees, with the ramp on top (#1119).
 it.each([42, 1042])('lands where a car can drive up to its ramp: Desert %i', seed => {
-  const data = generateTerrain(seed, desert()), sampler = new HeightSampler(data), site = data.spaceBases![0], pad = site.featured!
+  const data = sharedTerrain(seed, desert()), sampler = new HeightSampler(data), site = data.spaceBases![0], pad = site.featured!
   const { foot, dx, dz } = rampAhead(site)
   for (const side of [-1, 1]) for (let k = 0; k + 4 <= foot.ahead; k++) {
     const on = (d: number) => sampler.heightAt(pad.x + dx * d + dz * side, pad.z + dz * d - dx * side)
@@ -330,7 +331,7 @@ it.each([42, 1042])('lands where a car can drive up to its ramp: Desert %i', see
 // The level ground of a landing set lower than its ramp took the ground from under the ramp's foot (#1119). In this
 // Mire it left a ledge of half a metre between the arrival and the base.
 it('keeps the ground up to the foot of the ramp before a landing', () => {
-  const data = generateTerrain(1, settingsForRecipe(lobbyOrbitPlanets().find(r => cleanRecipeId(r.id) === 'swamp')!))
+  const data = sharedTerrain(1, settingsForRecipe(lobbyOrbitPlanets().find(r => cleanRecipeId(r.id) === 'swamp')!))
   const sampler = new HeightSampler(data), { foot, dx, dz } = rampAhead(data.spaceBases![0])
   for (const side of [-1, 0, 1]) {
     const edge = side * foot.halfWidth

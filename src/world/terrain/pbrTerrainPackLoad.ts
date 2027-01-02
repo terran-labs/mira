@@ -7,8 +7,8 @@ import mire512Url from '../../assets/terrain/mire-512.ktx2?url'
 import mire1kUrl from '../../assets/terrain/mire-1k.ktx2?url'
 import mars512Url from '../../assets/terrain/mars-512.ktx2?url'
 import mars1kUrl from '../../assets/terrain/mars-1k.ktx2?url'
-import volcanic512Url from '../../assets/terrain/volcanic-512.ktx2?url'
-import volcanic1kUrl from '../../assets/terrain/volcanic-1k.ktx2?url'
+import glass512 from '../../assets/terrain/volcanic-512.ktx2?url'
+import glass1k from '../../assets/terrain/volcanic-1k.ktx2?url'
 import desert512Url from '../../assets/terrain/desert-512.ktx2?url'
 import desert1kUrl from '../../assets/terrain/desert-1k.ktx2?url'
 import type { TerrainPbrPackId } from './pbrTerrainPacks'
@@ -43,8 +43,8 @@ export const TERRAIN_PBR_PACK_URLS: Readonly<Record<TerrainPbrPackId, TerrainPbr
     desktopUrl: mars1kUrl,
   },
   volcanic: {
-    mobileUrl: volcanic512Url,
-    desktopUrl: volcanic1kUrl,
+    mobileUrl: glass512,
+    desktopUrl: glass1k,
   },
   desert: {
     mobileUrl: desert512Url,
