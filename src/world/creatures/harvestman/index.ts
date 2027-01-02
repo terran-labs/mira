@@ -92,6 +92,8 @@ export function* harvestmanSteps(ctx: WorldFaunaContext, others: OtherHomes = {}
   const meshes = () => warm.warmMeshes(camera)
   let meeting = false
   const system = {
+    // Start the saddle on the first covered draw, even when the bank is far away.
+    precompileLongestMeshes:meshes,
     precompileMeshes:meshes, precompileQualityMeshes:meshes, dispose() {},
     async warmCpuDuringBatch(next:(label:string)=>Promise<void>) {
       if (!bodies.done && (meeting || nearArrival(game,away,range()+8)))
