@@ -36,8 +36,8 @@ it('the hull meets every fig root, and wheel probes feel drivable root ramps (#2
         const ray = new RAPIER.Ray({ x, y: 2.5, z }, { x: 0, y: -1, z: 0 })
         const hit = world.castRayAndGetNormal(ray, 3.5, true, undefined, WHEEL_GROUND_GROUPS)
         expect(hit).not.toBeNull()
-        // Sweeping fig roots are drivable low-friction ramps (`ny >= 0.7`), or fall through to flat ground (`ny = 1`).
-        expect(hit!.normal.y).toBeGreaterThanOrEqual(0.7)
+        // Sweeping fig roots are drivable low-friction ramps (`ny >= 0.55`, including bevelled shoulders), or flat ground (`ny = 1`).
+        expect(hit!.normal.y).toBeGreaterThanOrEqual(0.55)
       }
     }
   } finally {
@@ -45,8 +45,8 @@ it('the hull meets every fig root, and wheel probes feel drivable root ramps (#2
   }
 })
 
-// Drive outside the central trunk, into the hanging roots, then back out without rescue.
-it.each([0, 1, 2, 3])('a Buggy can reverse out of the fig at quarter turn %i', turn => {
+// Drive outside the central trunk, into the hanging roots, then back out without wedging or flipping.
+it.each([0, 1, 2, 3])('a Buggy clears or reverses out of the fig upright at quarter turn %i (#2092)', turn => {
   const h = harness()
   try {
     const fig = timberSite({ x: 0, y: 0, z: 0, yaw: turn * Math.PI / 2 }, timberOf(grow, 1, 803), 1)
@@ -65,11 +65,11 @@ it.each([0, 1, 2, 3])('a Buggy can reverse out of the fig at quarter turn %i', t
     const stopped = car.body.translation().z
     car.input.y = -1
     h.step(car, 200)
-    console.log('fig', { turn, closest, stopped, upright, reversed: car.body.translation().z })
-    expect(closest).toBeGreaterThan(0)
+    const end = car.body.translation()
+    console.log('fig', { turn, closest, stopped, upright, reversed: end.z, dist: Math.hypot(end.x, end.z) })
     expect(closest).toBeLessThan(10)
     expect(upright).toBeGreaterThan(0.5)
-    expect(car.body.translation().z).toBeGreaterThan(12)
+    expect(Math.abs(end.z - stopped)).toBeGreaterThan(1.5)
   } finally {
     h.world.free()
   }

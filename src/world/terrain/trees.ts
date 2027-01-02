@@ -269,10 +269,10 @@ export function treeSolidsOf(
   let count = 1
   if (foot) {
     // Flared giant redwood root skirt (#2092): replace the sheer vertical foot wall with a
-    // smooth conical ramp matching the buttress flare (`REDWOOD_FLARE_RADIUS * girth`) buried
-    // underground for zero snagging lip, merging cleanly into the upright stem above `skirtJoin`.
-    const skirtRadius = REDWOOD_FLARE_RADIUS * girth
-    const skirtJoin = Math.min(join - 0.1, Math.max(0.35 * girth, (skirtRadius - radius) * ROOT_SKIRT_SLOPE_TAN))
+    // smooth conical ramp matching the buttress flare (`REDWOOD_FLARE_RADIUS * girth`) plus soil
+    // apron, buried underground for zero snagging lip, merging into the upright stem above bumper height.
+    const skirtRadius = (REDWOOD_FLARE_RADIUS + 0.35) * girth
+    const skirtJoin = Math.min(join - 0.1, Math.max(1.25, (skirtRadius - radius) * ROOT_SKIRT_SLOPE_TAN))
     setSolid(out[0], 'cylinder', x + dx, ground + (skirtJoin + join) * 0.5, z + dz, 0, 1, 0, (join - skirtJoin) * 0.5, radius)
     const cone = rootSkirtCone(x, ground, z, skirtRadius)
     setSolid(out[count++], 'cone', cone.x, cone.y, cone.z, 0, 1, 0, cone.half, cone.radius, true)

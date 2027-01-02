@@ -9,8 +9,8 @@ import { BUMPER, HardParts, type HardShape, type HardStrut } from './hardParts'
  * upright upper trunks and hanging prop roots.
  */
 export const ROOT_SKIRT_GROUPS = groups(GROUP_TERRAIN, GROUP_ALL)
-/** Tangent of the root-skirt launch slope (`atan(0.75) = 36.87 deg`, `cos = 0.80`, `sin = 0.60`). */
-export const ROOT_SKIRT_SLOPE_TAN = 0.75
+/** Tangent of the root-skirt launch slope (`atan(0.84) = 40.0 deg`, `cos = 0.766`, `sin = 0.643`). */
+export const ROOT_SKIRT_SLOPE_TAN = 0.84
 /** Steepest launch slope allowed on sweeping flared prop-root ramps (`atan(0.9) = 42.0 deg`, `cos = 0.743`). */
 export const ROOT_RAMP_MAX_TAN = 0.9
 /** Depth (m) the skirt cone extends below ground `y` so slopes never expose an undercut lip. */
@@ -170,10 +170,11 @@ const skirts = new WeakMap<Timber, TrunkSkirt | null>()
  * Glacial Bristlecone), returning null for slim stems, springy stems, and low shrubs (#2092).
  */
 export function rootSkirtOf(wood: Timber): TrunkSkirt | null {
+  if (wood.core) return null
   const cached = skirts.get(wood)
   if (cached !== undefined) return cached
   const { shape, girth, scale, yaw } = wood
-  if (wood.core || shape.height < 5) {
+  if (shape.height < 5) {
     skirts.set(wood, null)
     return null
   }
@@ -215,16 +216,18 @@ export function rootSkirtOf(wood: Timber): TrunkSkirt | null {
   const maxUnit = Math.max(rBaseUnit * 1.45, rShaftUnit + 1.35)
   const groundRadius = Math.min(buttressUnit, maxUnit) * girth
   const shaftRadius = Math.max(0.18 * girth, rShaftUnit * girth)
-  const joinH = Math.max(0.35 * scale, (groundRadius - shaftRadius) * ROOT_SKIRT_SLOPE_TAN)
+  // Keep the upright TIMBER_GROUPS upper trunk above bumper height (`>= 1.15 * scale`) so a
+  // vehicle's front overhang climbs the smooth flared skirt without `timberImpact` pre-braking it.
+  const joinH = Math.max(1.15 * scale, (groundRadius - shaftRadius) * ROOT_SKIRT_SLOPE_TAN)
 
   // Check if visual flared bark at mid-height (around y = 1.05 m) extends past the ramp/shaft
   // envelope by > 0.15 m so bipedal walkers (Rey) stay flush with the drawn bark without
   // creating any vertical wall for vehicles or wheels.
-  const midY = Math.min(1.1 * scale, joinH + 0.35 * scale)
+  const midY = Math.min(1.1 * scale, joinH)
   const midSample = sampleStrutAtY(trunk, midY / scale)
   const midRadius = midSample.r * girth
   const coneAtMid = groundRadius - midY / ROOT_SKIRT_SLOPE_TAN
-  const walkerRadius = midRadius > Math.max(shaftRadius, coneAtMid) + 0.15 ? midRadius : 0
+  const walkerRadius = midRadius > coneAtMid + 0.15 ? midRadius : 0
 
   const c = Math.cos(yaw), s = Math.sin(yaw)
   const bx = baseSample.x * girth, bz = baseSample.z * girth
@@ -378,12 +381,13 @@ export function* timberSteps(world: RAPIER.World, site: Site, wx: number, wz: nu
         .setRestitution(0),
     )
     if (skirt.walkerRadius > 0) {
+      const walkerBottom = Math.max(0.45 * site.timber!.scale, (skirt.groundRadius - skirt.walkerRadius) * ROOT_SKIRT_SLOPE_TAN)
       const top = Math.min(site.height, 1.85 * site.timber!.scale)
-      const half = (top - skirt.joinH) * 0.5
+      const half = (top - walkerBottom) * 0.5
       if (half > 0.05) {
         yield world.createCollider(
           RAPIER.ColliderDesc.cylinder(half, skirt.walkerRadius)
-            .setTranslation(wx + skirt.walkerX, site.y + skirt.joinH + half, wz + skirt.walkerZ)
+            .setTranslation(wx + skirt.walkerX, site.y + walkerBottom + half, wz + skirt.walkerZ)
             .setCollisionGroups(WALKER_ONLY_GROUPS)
             .setFriction(0.05)
             .setRestitution(0),
