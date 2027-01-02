@@ -15,7 +15,7 @@ import { launchRampProfile } from './launchRampProfile'
 import { rng } from './noise'
 import {
   anchorY, BAR_CHAMFERS, bar, collarY, type Colours, dice, type Frame, type GroundFn, level, mixc, mitred,
-  type MonumentShape, type Paint, type PaintFn, polygon, type Profile, ShapeBuilder, type V3,
+  type MonumentShape, type Paint, type PaintFn, PAVING_LIFT, polygon, type Profile, ShapeBuilder, type V3,
 } from './monumentShapes'
 
 export interface RampSample {
@@ -254,8 +254,9 @@ function addRampDeck(
     const zCollarLo = crestAtStart ? zFirst + 0.55 : zFirst + span * 0.25 + 0.35
     const zCollarHi = crestAtStart ? zLast - span * 0.25 - 0.35 : zLast - 0.55
 
+    const skirtHalfW = Math.max(1.2, halfW - 1.1)
     if (zSkirtHi > zSkirtLo + 0.5) {
-      const steps = 6
+      const steps = 12
       const footMin = Math.min(
         anchorY(ground, centerX, zSkirtLo, halfW, 5),
         anchorY(ground, centerX, zSkirtHi, halfW, 5),
@@ -266,12 +267,12 @@ function addRampDeck(
         const dy = sampleDeckY(z)
         const gHere = Math.max(ground(centerX - halfW * 0.5, z), ground(centerX, z), ground(centerX + halfW * 0.5, z))
         const topY = Math.min(dy - deckThick * 0.65, gHere + Math.max(0.1, dy - gHere - 0.5))
-        const botY = footMin
+        const botY = Math.min(footMin, topY - 0.8)
         const midY = (topY + botY) * 0.5
-        const hy = Math.max(0.4, (topY - botY) * 0.5)
+        const hy = (topY - botY) * 0.5
         skirtFrames.push({
           o: [centerX, midY, z],
-          u: [Math.max(1.2, halfW - 1.1), 0, 0],
+          u: [skirtHalfW, 0, 0],
           v: [0, hy, 0],
         })
       }
@@ -282,20 +283,27 @@ function addRampDeck(
       b.solidMesh(skirtFirst)
     }
 
-    // A matte footing follows the cross slope and disappears into the soil at both edges.
+    // A matte footing wraps the foundation skirt along the cross slope while staying
+    // strictly inside the deck width and below the deck underside on any terrain (#2101).
     if (!opts.primaryLaunch && zCollarHi > zCollarLo + 0.5) {
-      const steps = 6
-      const width = halfW + 0.8
+      const steps = 12
+      const width = Math.min(halfW - 0.25, skirtHalfW + 0.65)
       const collar: Frame[] = []
       for (let k = 0; k <= steps; k++) {
         const z = zCollarLo + ((zCollarHi - zCollarLo) * k) / steps
-        const left = ground(centerX - width, z), right = ground(centerX + width, z)
-        collar.push({ o: [centerX, (left + right) / 2 - 0.2, z], u: [width, (right - left) / 2, 0], v: [0, 0.45, 0] })
+        const maxTop = sampleDeckY(z) - deckThick * 0.60
+        const topL = Math.min(ground(centerX - width, z) + 0.25, maxTop)
+        const topR = Math.min(ground(centerX + width, z) + 0.25, maxTop)
+        collar.push({
+          o: [centerX, (topL + topR) * 0.5 - 0.45, z],
+          u: [width, (topR - topL) * 0.5, 0],
+          v: [0, 0.45, 0],
+        })
       }
       const collarFirst = b.idx.length
       const collarPaint: Paint = { c: mixc(C.rim, C.body, 0.45), gloss: 0.04 }
       b.sweep(collar, COLLAR_PROFILE, () => collarPaint, { smoothAlong: true, capStart: true, capEnd: true })
-      // It stands up to half a metre proud beside the deck: solid where it is drawn (#484).
+      // Solid wherever exposed beneath the elevated deck (#484).
       b.solidMesh(collarFirst)
     }
   }
@@ -674,18 +682,30 @@ function buildChevronArcade(b: ShapeBuilder, C: Colours, ground: GroundFn, seed:
 /** 5. Dual staggered opposing angular kickers straddling an inlaid monolithic plaza with a central spine. */
 function buildSplitKickers(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: number): void {
   const d = dice(seed)
-  b.drape(15.5, 13.0, ground, C.paving, C.rim, C.inlay)
-  const laneOffX = d.f(5.4, 6.2)
+  const rawLaneOffX = d.f(5.4, 6.2)
   const halfW = d.f(4.2, 4.8)
+  // Keep both inner guardrails (halfW + 0.64 m) clear of the central divider fin (half-width 0.62 m) (#2101).
+  const laneOffX = Math.max(rawLaneOffX, halfW + 1.42)
   const zBack = -19.5
   const zLip = -2.0
   const riseH = d.f(5.0, 6.2)
+  const funnelFlare = 1.05
+  const funnelLen = 5.4
 
   // Left lane launches +Z; right lane launches -Z.
   const kickerSegs = 18
+  const lanes: {
+    cx: number
+    dir: 1 | -1
+    ordered: RampSample[]
+    zMin: number
+    zMax: number
+    deckYAt: (z: number) => number
+    halfWAt: (z: number) => number
+  }[] = []
   for (const lane of [-1, 1] as const) {
     const cx = lane * laneOffX
-    const dir = lane < 0 ? 1 : -1
+    const dir: 1 | -1 = lane < 0 ? 1 : -1
     const z0 = zBack * dir
     const z3 = zLip * dir
     const g0 = Math.min(ground(cx - halfW, z0), ground(cx, z0), ground(cx + halfW, z0)) - 0.04
@@ -698,29 +718,66 @@ function buildSplitKickers(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: 
       return { z: z0 + (z3 - z0) * u, y: g0 + rise * h }
     })
     if (dir < 0) ordered.reverse()
-    addRampDeck(b, C, ground, ordered, cx, halfW, 1.35, {
+    const zMin = ordered[0].z
+    const zMax = ordered[ordered.length - 1].z
+    const deckYAt = (z: number): number => {
+      const clamped = Math.max(zMin, Math.min(zMax, z))
+      const u = (clamped - z0) / (z3 - z0)
+      return g0 + rise * u * u
+    }
+    const halfWAt = (z: number): number => {
+      const dEntry = dir > 0 ? Math.max(0, z - zMin) : Math.max(0, zMax - z)
+      const t = Math.max(0, Math.min(1, dEntry / funnelLen))
+      return halfW + funnelFlare * (1 - t * t * (3 - 2 * t))
+    }
+    lanes.push({ cx, dir, ordered, zMin, zMax, deckYAt, halfWAt })
+  }
+
+  // Keep the draped circular plaza cleanly beneath the lower kicker approaches on sloped terrain (#2101).
+  const pavingGround: GroundFn = (x, z) => {
+    let y = ground(x, z)
+    for (const lane of lanes) {
+      const dz = z < lane.zMin ? lane.zMin - z : z > lane.zMax ? z - lane.zMax : 0
+      if (dz >= 1.6) continue
+      const hw = lane.halfWAt(z) + 1.15
+      const dx = Math.max(0, Math.abs(x - lane.cx) - hw)
+      const dist = Math.hypot(dx, dz)
+      if (dist >= 1.6) continue
+      const maxGround = lane.deckYAt(z) - PAVING_LIFT - 0.32
+      if (y > maxGround) {
+        const t = dist / 1.6
+        const blend = 1 - t * t * (3 - 2 * t)
+        y += (maxGround - y) * blend
+      }
+    }
+    return y
+  }
+  b.drape(15.5, 13.0, pavingGround, C.paving, C.rim, C.inlay)
+
+  for (const lane of lanes) {
+    addRampDeck(b, C, ground, lane.ordered, lane.cx, halfW, 1.35, {
       curbStartIdx: 0,
-      curbEndIdx: ordered.length - 1,
+      curbEndIdx: lane.ordered.length - 1,
       curbHeight: 0.38,
-      funnelStart: dir > 0,
-      funnelEnd: dir < 0,
-      taperStart: dir < 0,
-      taperEnd: dir > 0,
-      funnelFlare: 1.05,
-      funnelLen: 5.4,
+      funnelStart: lane.dir > 0,
+      funnelEnd: lane.dir < 0,
+      taperStart: lane.dir < 0,
+      taperEnd: lane.dir > 0,
+      funnelFlare,
+      funnelLen,
       inlayGlow: 0.72,
     })
   }
 
-  // Sculpted obsidian divider monolith fin centered safely between the two kicker lanes (`|x| < 1.1 m`).
+  // Sculpted obsidian divider monolith fin centered safely between the two kicker lanes (`|x| <= 0.62 m`).
   const finFoot = anchorY(ground, 0, 0, 2, 5.5)
   const finTop = d.f(9.0, 12.5)
   const finObsPaint: Paint = { c: C.obsidian, gloss: 0.88 }
   const finBodyPaint: Paint = { c: C.body, gloss: 0.2, course: 1 }
   const finFrames = [
-    level(0, finFoot, 0, 0.85, 5.5, 0),
-    level(0, finTop * 0.55, 0, 0.72, 4.2, 0),
-    level(0, finTop, 0, 0.38, 2.2, 0),
+    level(0, finFoot, 0, 0.62, 5.5, 0),
+    level(0, finTop * 0.55, 0, 0.54, 4.2, 0),
+    level(0, finTop, 0, 0.32, 2.2, 0),
   ]
   b.sweep(finFrames, BAR_SPLIT_FIN, (e, t) => (
     e === 3 || e === 9 ? { c: C.inlay, glow: 0.5 + 0.45 * t, gloss: 0.4 }
