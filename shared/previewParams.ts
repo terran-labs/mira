@@ -823,12 +823,13 @@ export const zorbAnchor = defineParam<number>({
 /**
  * Next-gen steering limit at speed, as a multiple of what the tyres can hold. Up to half the
  * grip fade speed full lock asks for 1.1 times the grip, so it corners without sliding. From
- * there to the fade speed that loosens to this value: 1 grips, higher breaks into a drift. The
- * classic Mira angles are always the ceiling.
+ * there to the fade speed that eases to this value: 1.55 keeps highway turns planted near peak
+ * grip without unwanted Stribeck rear washout (#2091), while higher values loosen into a drift.
+ * The classic Mira angles are always the ceiling.
  */
 export const buggySteerLimit = defineParam({
   id: 'buggy.steerLimit', label: 'Steering at speed (x grip)', group: 'Buggy', scope: 'world',
-  default: 4, min: 0.5, max: 4, step: 0.05,
+  default: 1.55, min: 0.5, max: 4, step: 0.05,
 })
 
 /**

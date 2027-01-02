@@ -1243,16 +1243,22 @@ export class MiraBuggy extends Vehicle {
       let s = smoothed.x * (lerp(30, 25, vOverS) * INV_90)
       targetFront = -Math.atan2(s, 1 - Math.abs(s))
       s = -smoothed.x * (lerp(30, 10, vOverS) * INV_90)
-      // Next-gen: the rear wheels steer against the fronts when slow, and fade to
-      // buggy.rearSteerFast of that (straight, or with the fronts) by the grip fade speed.
+      // Next-gen: the rear wheels steer against the fronts when slow, then fade earlier (8 to
+      // 18 m/s at default gripFade = 30) into buggy.rearSteerFast so highway speed transitions
+      // cleanly into subtle in-phase 4WS instead of lingering counter-phase (#2091). During an
+      // active Shift handbrake drift or ice/snow brake-spin (#2059), keep the stock 15 to 30 m/s
+      // counter-phase fade and release in-phase rear stabilization so the tail steps out cleanly.
       if (nextGen) {
-        const gfHalf = gripFade * 0.5
+        const spinning = this.handbrake || this.brakeSpin.active
+        const rsFrom = spinning ? gripFade * 0.5 : gripFade * (8 / 30)
+        const rsTo = spinning ? gripFade : gripFade * (18 / 30)
         let rsFade = 0
-        if (myVelocity >= gripFade) rsFade = 1
-        else if (myVelocity > gfHalf) { const u = (myVelocity - gfHalf) / (gripFade - gfHalf); rsFade = u * u * (3 - 2 * u) }
-        // Rear wheels that steer with the fronts would hold the tail in a spin (#2059).
+        if (myVelocity >= rsTo) rsFade = 1
+        else if (myVelocity > rsFrom) { const u = (myVelocity - rsFrom) / (rsTo - rsFrom); rsFade = u * u * (3 - 2 * u) }
+        // Rear wheels that steer with the fronts would hold the tail in a spin (#2059) or handbrake drift (#2091).
         const rearFast = buggyRearSteerFast.value
-        s *= lerp(1, rearFast < 0 ? rearFast * this.brakeSpin.assist : rearFast, rsFade)
+        const effRearFast = rearFast < 0 ? (this.handbrake ? 0 : rearFast * this.brakeSpin.assist) : rearFast
+        s *= lerp(1, effRearFast, rsFade)
       }
       targetRear = -Math.atan2(s, 1 - Math.abs(s))
       // Precision creep (issue 463) and stopped-on-brake full steering lock (#550): ease the
@@ -1285,11 +1291,13 @@ export class MiraBuggy extends Vehicle {
       // Skip speed-clamping while airborne so 4WS stays at max reach for mid-air attitude control (#513).
       if (!airborne4ws && (targetFront !== 0 || targetRear !== 0)) {
         const v2 = Math.max(speedSq, 1)
-        // Precise up to half the grip fade speed (STEER_LIMIT_SLOW times the grip), loosening to
-        // buggy.steerLimit by the fade speed so full lock at speed breaks into a drift.
+        // Precise up to half the grip fade speed (STEER_LIMIT_SLOW times the grip), easing to
+        // buggy.steerLimit by the fade speed for planted roadway cornering (#2091). During an
+        // active Shift handbrake pull, relax the cap so deliberate drifts still kick the tail out.
         const grip = nextGenGrip
         const loose = THREE.MathUtils.clamp(fast * 2 - 1, 0, 1)
-        const limit = lerp(Math.min(STEER_LIMIT_SLOW, buggySteerLimit.value), buggySteerLimit.value, loose)
+        const highLimit = this.handbrake || this.brakeSpin.active ? Math.max(buggySteerLimit.value, 4) : buggySteerLimit.value
+        const limit = lerp(Math.min(STEER_LIMIT_SLOW, highLimit), highLimit, loose)
         const cap = (this.hubZ * 2 * grip * buggyTraction.value * 9.81 * limit) / v2
         // Front minus rear: they add when opposed and cancel when the rear steers with the front.
         const tanF = Math.tan(targetFront), tanR = Math.tan(targetRear)
@@ -2392,11 +2400,15 @@ export class MiraBuggy extends Vehicle {
       }
       const roughAssist = buggyRoughGroundAssist.value
       const stabilityGrounded = grounded >= 2 || (roughAssist > 0 && grounded >= 1 && this.bumpGroundHold > 0)
-      if (stabilityGrounded && speed > ASSIST_SPEED_MIN && absSteer < 1 && buggyStability.value > 0 && handbrakeEase > 0) {
+      // Keep mild yaw-rate damping smoothly active during normal cornering (retaining 50% at full
+      // steering input) so the rear stays planted on high-speed roadway turns, while letting the
+      // Shift handbrake ease it out cleanly via handbrakeEase and full steering fade (#2091).
+      const stabSteer = this.handbrake || this.brakeSpin.active ? absSteer : absSteer * 0.5
+      if (stabilityGrounded && speed > ASSIST_SPEED_MIN && stabSteer < 1 && buggyStability.value > 0 && handbrakeEase > 0) {
         BUGGY_FIN_TUNE.finCoeff = 0; BUGGY_FIN_TUNE.yawStability = buggyStability.value
         BUGGY_FIN_TUNE.aeroMax = AERO_SPEED_MAX; BUGGY_FIN_TUNE.assistFrom = ASSIST_SPEED_MIN; BUGGY_FIN_TUNE.assistTo = ASSIST_SPEED_FULL
         BUGGY_FIN_STATE.sideSpeed = side; BUGGY_FIN_STATE.yawRate = yawRate; BUGGY_FIN_STATE.speed = speed
-        BUGGY_FIN_STATE.finZ = finZ; BUGGY_FIN_STATE.steer = absSteer; BUGGY_FIN_STATE.strength = handbrakeEase
+        BUGGY_FIN_STATE.finZ = finZ; BUGGY_FIN_STATE.steer = stabSteer; BUGGY_FIN_STATE.strength = handbrakeEase
         BUGGY_FIN_STATE.mass = mass; BUGGY_FIN_STATE.yawInertia = 1
         const yOut = finStability(BUGGY_FIN_STATE, BUGGY_FIN_TUNE, BUGGY_FIN_OUT)
         if (yOut.yawTorque !== 0) {
