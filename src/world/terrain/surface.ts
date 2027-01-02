@@ -177,7 +177,7 @@ export const FIRE_DRAWN_SOIL = 0.55
 
 /**
  * Exact Fire drawn soil share at (x, z) for one shader noise path (`useF16`), mirroring
- * `material.ts` `applyBank()` and `dustSource.ts` `fireGround()` using the shared cavity bake.
+ * `material.ts` `applyBank()`. Vehicles supply the live clipmap cavity so a contact never starts a bake.
  */
 export function fireSoilAt(
   sampler: HeightSampler,
@@ -187,11 +187,12 @@ export function fireSoilAt(
   y = sampler.heightAt(x, z),
   shiftX = 0,
   shiftZ = 0,
+  liveCavity?: number,
 ): number {
   const weathered = volcanicSoilShareAt(sampler, x, z, y)
   if (weathered < ROOT_SOIL) return 0
   const { data } = sampler
-  const cavity = sampleCavity(cachedCavity(data), data.size, data.cell, x, z)
+  const cavity = liveCavity ?? sampleCavity(cachedCavity(data), data.size, data.cell, x, z)
   if (cavity < -0.05) return 0
   const px = x + shiftX, pz = z + shiftZ
   const { mid, fine } = ROCK_NOISE

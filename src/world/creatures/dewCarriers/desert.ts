@@ -1,3 +1,4 @@
+import { GreetingReply } from '../greeting'
 import { faunaRange } from '../../../../shared/faunaParams'
 import { DEW_SEND_INTERVAL_S, encodeDewShifts } from '../../../../shared/dewCarriers'
 import { nearestImage, wrapDistance } from '../../../../shared/wrap'
@@ -90,6 +91,7 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
   drop.push(guideToCarriers(()=>home.here && faunaRange.value ? group.line : undefined,()=>group.activity()))
   const detail = new LodField(fanLevels,COUNT)
   const shiftBuf = new Array<number>(COUNT * 2).fill(0)
+  const replies = fans.map((_, i) => new GreetingReply('dewCarrier', i))
   const circle = { x:0, y:0, z:0, start:-Infinity }
   const quiet = () => { if (dropStage.circle===circle) dropStage.circle = undefined }
   drop.push(quiet)
@@ -179,6 +181,10 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
       any = true
       fan.root.userData.level = detail.step(i,metric/m.scale,Math.max(0,dt),reaches)
       poseFan(fan,drawn,m.path,shown,m.phase,m.raised,m.look,m.rest,m.lift,m.hands)
+      const perk = replies[i].sample(shown, m, size, m.raised > 0 && m.raised < 1)
+      fan.ears[0].rotation.z += .34 * perk
+      fan.ears[1].rotation.z += .24 * perk
+      fan.head.rotation.z -= .23 * perk
     }
     if (!any) return hide()
     visible = true

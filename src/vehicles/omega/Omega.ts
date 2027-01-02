@@ -66,6 +66,7 @@ import { finStability, reliefArm, type FinOut, type FinState, type FinTune } fro
 import { secondsToSubmerge, shouldSealAhead, type SealPath } from './omegaSeal'
 import type { CockpitVolume } from '../../world/water/vehicleCutout'
 import { gripAt } from '../surfaceGrip'
+import { BrakeSpinState, type SpinTyreOut } from '../chassis/BrakeSpin'
 import { DriftTrialState, driftBuildOf, driftForceProbe } from '../chassis/DriftTrial'
 import { LAUNCH_UPRIGHT, LaunchState, launchSpringOffset, stepLaunch, type LaunchInput } from '../chassis/LaunchControl'
 import { Vehicle, type WaterWheel, type WheelEffect, createWaterWheels, createWheelEffects } from '../Vehicle'
@@ -197,6 +198,7 @@ const LIMITS: SteerLimits = { steerAngle: 0, rearSteer: 0, crabAngle: 0, grip: 0
 const RATES: SpringRates = { spring: 0, damper: 0 }
 const ARM = { x: 0, y: 0, z: 0 }
 const BRAKE_OUT: BrakeSteerOut = { side: 0, along: 0, sideKeep: 1, alongKeep: 1 }
+const SPIN_OUT: SpinTyreOut = { side: 0, along: 0, drive: 0 }
 const GYRO_IN: AirGyroInput = { throttle: 0, brakes: false, steerRate: 0, wheelSpin: 0 }
 const GYRO_OUT: AirGyroOut = { pitch: 0, yaw: 0, roll: 0 }
 const ARM_IN: AirArmInput = { throttle: 0, brakes: false }
@@ -337,7 +339,9 @@ export class Omega extends Vehicle {
   private followPast = 0
   /** High-speed Shift + throttle rear handbrake drift (issue 463). */
   handbrake = false
-  get handbraking(): boolean { return this.handbrake }
+  get handbraking(): boolean { return this.handbrake || this.brakeSpin.active }
+  /** Brake and steer spins on ice and snow (#2059). */
+  private readonly brakeSpin = new BrakeSpinState()
   /** The powered drift trial's per-pull state (#550; stock unless vehicle.ebrakeDriftTrial is on). */
   private readonly driftTrial = new DriftTrialState()
   /** Launch mode (#922): the squat and the surge of a standing start. */
@@ -830,7 +834,8 @@ export class Omega extends Vehicle {
     const handbrakeGate = this.creep ? Math.max(omegaHandbrakeStop.value, omegaCreepSpeed.value + 1) : omegaHandbrakeStop.value
     this.handbrake = brakes && human && omegaHandbrakeGrip.value > 0 && Math.abs(rawThrottle) > DEADZONE && horizSpeedSq > handbrakeGate * handbrakeGate
     this.creep = brakes && !this.handbrake && !this.launch.holding && human && omegaCreepSpeed.value > 0 && Math.abs(rawThrottle) > DEADZONE
-    const handbrakeEase = this.handbrake ? 1 - omegaHandbrakeEase.value : 1
+    this.brakeSpin.step(brakes && human && !this.creep && !this.launch.holding, this.input.x, horizSpeed, yawRate, dt)
+    const handbrakeEase = (this.handbrake ? 1 - omegaHandbrakeEase.value : 1) * this.brakeSpin.assist
     this.driftTrial.step(this.build.gear === 'tracks' ? null : driftBuildOf('omega', this.build.name), this.handbrake, brakes && !this.handbrake && !this.creep, dt)
     const driftLock = this.driftTrial.lock()
     const driftFront = this.driftTrial.frontSteer()
@@ -1119,9 +1124,11 @@ export class Omega extends Vehicle {
       // On 6x6 (4 rear wheels vs 2 front), keep a higher rear-grip floor so tapping the e-brake
       // does not dump two-thirds of the truck's total lateral stability at once.
       const hbBase = n > 4 ? omegaHandbrakeGrip.value + (1 - omegaHandbrakeGrip.value) * (wheel.steerShare < 1 ? 0.5 : 0.35) : omegaHandbrakeGrip.value
-      const hbFloor = rearLoose ? this.driftTrial.rearGrip(hbBase) : hbBase
+      const hbFloor = rearLoose ? this.driftTrial.rearGrip(this.brakeSpin.rearGrip(hbBase)) : hbBase
       const wheelGrip = rearLoose ? grip * (hbFloor + (1 - hbFloor) * recovery) : wheel.front ? grip : grip * this.driftTrial.releaseGrip(hbBase)
-      const cap = wheelGrip * this.launch.gripScale * gripAt(this.terrain, POINT.x, POINT.z, POINT.y) * support
+      const ground = gripAt(this.terrain, POINT.x, POINT.z, POINT.y)
+      this.brakeSpin.feel(ground)
+      const cap = wheelGrip * this.launch.gripScale * ground * support
       if (serviceBrake) {
         const brakeShare = wheel.front ? frontBrakeBias : 1
         const sideCap = wheel.front ? 0.72 : 0.58
@@ -1137,6 +1144,12 @@ export class Omega extends Vehicle {
           // A sliding tyre does not wind up further than it holds.
           this.windS[i] *= keep; this.windF[i] *= keep
         }
+      }
+      if (this.brakeSpin.weight > 0) {
+        SPIN_OUT.side = side; SPIN_OUT.along = along; SPIN_OUT.drive = 0
+        const pull = rawThrottle !== 0 ? motorForce(rawThrottle, vF, share, G0, top, power, MOTOR) : 0
+        this.brakeSpin.tyre(SPIN_OUT, lx - c.x, lz - c.z, cos, sin, vS, vF, share, dt, pull, grip * this.launch.gripScale * ground * support)
+        side = SPIN_OUT.side; along = SPIN_OUT.along
       }
       pushed += along
       // Count traction in the commanded direction, after the grip limit. Service braking,
@@ -1488,6 +1501,7 @@ export class Omega extends Vehicle {
     this.contactNormals.resetAll()
     this.handbrake = false
     this.driftTrial.reset()
+    this.brakeSpin.reset()
     this.creep = false
     this.launch.reset()
     this.followPast = 0

@@ -7,6 +7,8 @@ import { reactAt, supportingVehicle, vehicleLoad, wheelSupportFor } from './chas
 import { RAPIER, WHEEL_ANY_GROUPS } from '../core/physics'
 import { defineParam } from '../../shared/params'
 import { defaultPreset, definePresets } from '../../shared/presets'
+import { BrakeSpinState } from './chassis/BrakeSpin'
+import { gripAt } from './surfaceGrip'
 import { Vehicle, type WaterWheel, createWaterWheels } from './Vehicle'
 
 
@@ -120,6 +122,8 @@ export class Tank extends Vehicle {
   private lastCosClimbLimit=-2
   private bellyUp=false
   groundedTracks=0
+  /** Brake and steer spins on ice and snow (#2059). Its motors already turn it on the spot; the belts only have to let it slide. */
+  private readonly brakeSpin = new BrakeSpinState()
   constructor(game:Game,terrain:Terrain,position:THREE.Vector3,heading=0){
     super(game,terrain,position,heading)
     this.object.add(this.ridePosition)
@@ -227,6 +231,7 @@ export class Tank extends Vehicle {
     const power=tankPower.value,maxSpeed=tankSpeed.value,invMaxSpeed=1/maxSpeed,gripHeight=tankGrip.value
     const mx=0.8*dt,motorDecay=1/(1+mx+.48*mx*mx+.235*mx*mx*mx)
     this.groundedTracks=0
+    this.brakeSpin.step(driven&&this.input.brakes&&!parked&&!this.botDriven&&!this.object.userData.autopilot,this.input.x,Math.sqrt(speedSq),ANGULAR.dot(up),dt)
     const wheelSupport=wheelSupportFor(this.body)
     let sumFx=0,sumFy=0,sumFz=0,sumTx=0,sumTy=0,sumTz=0
     for(let i=0;i<6;i++){
@@ -308,7 +313,8 @@ export class Tank extends Vehicle {
       const fLenSq=fx*fx+fy*fy+fz*fz
       if(fLenSq>0){const invF=1/Math.sqrt(fLenSq);fx*=invF;fy*=invF;fz*=invF}
       const sx=fy*nz-fz*ny,sy=fz*nx-fx*nz,sz=fx*ny-fy*nx
-      let lat=-lvx*150,fwd=Math.abs(motor)>.1?motor:lvz*50
+      this.brakeSpin.feel(gripAt(this.terrain,px,pz,py))
+      let lat=-lvx*150*this.brakeSpin.slide,fwd=Math.abs(motor)>.1?motor:lvz*50
       if(this.standHold){
         const trackMass=this.bodyMass()/6,trackG=Math.max(0,-this.game.world.gravity.y)
         const vAlongF=pvX*fx+pvY*fy+pvZ*fz,vAlongS=pvX*sx+pvY*sy+pvZ*sz
@@ -371,6 +377,7 @@ export class Tank extends Vehicle {
   private resetTransientState(): void {
     this.motors.forEach(m=>{m.speed=m.velocity=0})
     this.bellyUp=false
+    this.brakeSpin.reset()
     this.groundedTracks=0
     this.wheelsGrounded=0
     this.podBelt.fill(0)

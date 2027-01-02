@@ -20,8 +20,9 @@ import { params } from '../../shared/params'
 import { RECIPE_IDS } from '../../shared/recipes'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
-import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
-import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import type { TerrainData } from '../../src/world/terrain/generate'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { sharedTerrain } from './sharedTerrain'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
 import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
@@ -45,8 +46,7 @@ interface World { planet: string; seed: number; data: TerrainData; ground: Heigh
 function world(planet: string, seed: number): World {
   applyPlanet(planet, seed, { nameSeed: 1 })
   snapSeaLevel()
-  const data = generateTerrain(seed, currentTerrainSettings())
-  sealSeam(data)
+  const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
   const gravity = Number(params.get('world.gravity')?.value ?? 9.81)
   return { planet, seed, data, ground: new HeightSampler(data), gravity }
 }
