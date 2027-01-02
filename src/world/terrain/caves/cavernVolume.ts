@@ -29,6 +29,7 @@ import {
   centreline, floorAt, hasChamber, hasLiftedRockFloor, isVolcanoChamber, magmaBasinDrop, springProfile as springBed, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
 import { deepFloors, deepHeights, deepReachBoxes } from './deep/deepPlan'
+import { deepTop } from './deep/deepRock'
 import { growGlassBlades } from './deep/glassBlades'
 import { noise3 } from './field'
 import { wrapDelta } from '../../../../shared/wrap'
@@ -438,6 +439,12 @@ export interface CavernVolumeStepper {
  */
 export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement, voxel = 1): CavernVolumeStepper {
   const floors = { near: 0, low: 0 }
+  /** Of a great cave, for each column of the field: the height over which it is only hill (#1999). Nearly half of all corners are, and need not ask the cave. */
+  let tops: Float32Array | null = null
+  const onlyHill = (gx: number, gz: number, y: number): boolean => {
+    const i = Math.min(nx - 2, Math.floor(gx)) + Math.min(nz - 2, Math.floor(gz)) * nx
+    return y > tops![i] && y > tops![i + 1] && y > tops![i + nx] && y > tops![i + nx + 1]
+  }
   const cell = data.cell, half = data.size / 2
   const g = c.ground
   const world = { x: 0, z: 0 }
@@ -547,6 +554,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
         ny = Math.ceil((yTop - y0) / voxel) + 1
         nz = Math.ceil((t1 - t0) / voxel) + 1
         field = new Float32Array(nx * ny * nz)
+        if (c.deep) tops = new Float32Array(nx * nz).fill(-Infinity)
         kCursor = 0
         stage = 1
         if (deadline !== Infinity && performance.now() >= deadline) return null
@@ -572,6 +580,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
               for (let j = 0, fi = kBase + i; j < ny; j++, fi += nx) field[fi] = ground - (y0 + j * voxel)
               continue
             }
+            if (tops) tops[kCursor * nx + i] = deepTop(c.deep!, c.seed, s, t) + FLOOR_LIFT
             rockFieldColumn(c, s, t, y0, voxel, ny, ground, field, kBase + i, nx)
           }
           kDone++
@@ -616,7 +625,8 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           const ground = fieldGround(s, t, original)
           // Deep underground interior vertices (`ground - y > 4.5`) always have `cavity - hill < 0.4`
           // so `rockField(...).skin` is identically 0; skip full SDF evaluation on ~90% of vertices.
-          const hillSkin = ground - y > 4.5 ? 0 : rockField(c, s, t, y, ground, sample).skin
+          const inside = ground - y > 4.5, bare = !inside && tops !== null && onlyHill(gx, gz, y)
+          const hillSkin = inside ? 0 : bare ? 1 : rockField(c, s, t, y, ground, sample).skin
           const distIn = c.through && c.exitPortal !== undefined
             ? Math.min(s - c.portal, c.exitPortal - s)
             : s - c.portal
@@ -625,7 +635,8 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
           // A great cave has a ledge's top and the floor under it at one place. Only what lies under the lower one is out of sight:
           // measured from the top, the ledge's whole face was left out and the collider had holes there.
-          if (c.deep) deepFloors(c.deep, s, t, y, floors)
+          if (bare) floors.near = floors.low = -Infinity
+          else if (c.deep) deepFloors(c.deep, s, t, y, floors)
           const floorY = c.deep ? floors.near : floorAt(c, sc), lowFloorY = c.deep ? floors.low : floorY
           if (hillSkin < 0.5) {
             const nearFloor = y < floorY + 0.3 && y > floorY - 0.3

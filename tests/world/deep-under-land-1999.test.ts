@@ -4,7 +4,7 @@
  */
 import { expect, it } from 'vitest'
 import { deepStaysUnder } from '../../src/world/terrain/caves/deep/deepPlan'
-import { deepCavity } from '../../src/world/terrain/caves/deep/deepRock'
+import { deepBed, deepCavity, deepTop } from '../../src/world/terrain/caves/deep/deepRock'
 import { deepSystem } from '../../src/world/terrain/caves/deep/deepSystem'
 
 it('passes over no land that a great cave opens', () => {
@@ -19,4 +19,15 @@ it('passes over no land that a great cave opens', () => {
   }
   expect(wrong).toEqual([])
   expect(passed).toBeGreaterThan(asked / 4)
+})
+
+it('leaves out no room when it meshes only the middle of a column', () => {
+  const plan = deepSystem('whole'), wrong: string[] = []
+  for (const seed of [77123, 982014]) for (let s = -20; s <= 470; s += 4.5) for (let t = -115; t <= 125; t += 4.5) {
+    const top = deepTop(plan, seed, s, t), bed = deepBed(plan, seed, s, t)
+    // A wall's own roughness is under 7 m, so rock that far off can neither open nor bend the surface beside it.
+    for (let y = Math.max(top, -95) + 0.1; y < 30; y += 4) if (deepCavity(plan, seed, s, t, y) < 7) wrong.push(`${s}, ${t}: room at ${y} over ${top}`)
+    for (let y = bed - 0.1; y > -95; y -= 4) if (deepCavity(plan, seed, s, t, y) < 7) wrong.push(`${s}, ${t}: room at ${y} under ${bed}`)
+  }
+  expect(wrong).toEqual([])
 })

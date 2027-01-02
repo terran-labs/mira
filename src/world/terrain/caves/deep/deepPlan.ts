@@ -120,6 +120,11 @@ export function vaultPlan(v: DeepVault, s: number, t: number): number {
   const p = n === 2 ? Math.sqrt(a * a + b * b) : Math.pow(Math.pow(a, n) + Math.pow(b, n), 1 / n)
   return (p - 1) * Math.min(v.long, v.wide)
 }
+/** Never more than `vaultPlan`, without its roots: a vault further off than wanted is passed over by it. */
+export function vaultAtLeast(v: DeepVault, s: number, t: number): number {
+  const a = Math.abs(s - v.s) / v.long, b = Math.abs(t - v.t) / v.wide
+  return ((a > b ? a : b) - 1) * Math.min(v.long, v.wide) - 1e-6
+}
 /** How full a vault's curve is from its foot to its crown: 2 is an egg, more stands up as a wall and turns over late. */
 export const VAULT = 3
 /** The height of a vault's roof over a place, -Infinity outside it. */
@@ -185,6 +190,7 @@ export function deepPlace(plan: DeepPlan, s: number, t: number, out: DeepPlace):
   out.plan = out.hall = out.rockEdge = Infinity; out.rock = -Infinity; out.tubes = 0
   let hall: DeepHall | null = null
   for (const h of plan.halls) for (const v of h.vaults) {
+    if (vaultAtLeast(v, s, t) >= out.hall) continue
     const d = vaultPlan(v, s, t)
     if (d < out.hall) { out.hall = d; hall = h }
   }
@@ -247,12 +253,18 @@ export function deepPlace(plan: DeepPlan, s: number, t: number, out: DeepPlace):
 }
 
 const place = makePlace()
+let placedIn: DeepPlan | null = null, placedS = NaN, placedT = NaN
+/** What the plan says at (s, t), kept until another place is asked: the mesher asks the same one several times over. */
+export function placeAt(plan: DeepPlan, s: number, t: number): Readonly<DeepPlace> {
+  if (plan !== placedIn || s !== placedS || t !== placedT) { deepPlace(plan, s, t, place); placedIn = plan; placedS = s; placedT = t }
+  return place
+}
 /** The height a wheel stands at: the ledge or the ramp where there is one, else the floor. */
 export function deepFloorAt(plan: DeepPlan, s: number, t: number): number {
-  deepPlace(plan, s, t, place)
+  placeAt(plan, s, t)
   return place.rockEdge < 0 && place.rock > place.base ? place.rock : place.base
 }
-export function deepPlanDistance(plan: DeepPlan, s: number, t: number): number { return deepPlace(plan, s, t, place).plan }
+export function deepPlanDistance(plan: DeepPlan, s: number, t: number): number { return placeAt(plan, s, t).plan }
 
 /**
  * Metres from the middle of the nearest way a driver follows, less what the way is wider than a clear lane of half width
@@ -277,7 +289,7 @@ export function deepLaneDistance(plan: DeepPlan, s: number, t: number, lane: num
  * its middle under the top has the floor below it: told that it stood on the ledge, the ground guard lifted a car that was sliding off.
  */
 export function deepFloorUnder(plan: DeepPlan, s: number, t: number, y: number): number {
-  deepPlace(plan, s, t, place)
+  placeAt(plan, s, t)
   return place.rockEdge < 0 && place.rock > place.base && !(place.rockEdge > -2.5 && y < place.rock + 0.3) ? place.rock : place.base
 }
 /** Rock thinner than this over a room counts as its roof showing in the land: nothing heavy stands on it and no road crosses it, metres. */
@@ -303,20 +315,20 @@ export function deepStaysUnder(plan: DeepPlan, s: number, t: number, reach: numb
 }
 /** The two floors at a place, for a point of rock at height `y`: the one it lies nearest to, a ledge's top or the floor under it, and the lower of them. */
 export function deepFloors(plan: DeepPlan, s: number, t: number, y: number, out: { near: number; low: number }): void {
-  deepPlace(plan, s, t, place)
+  placeAt(plan, s, t)
   out.low = place.base
   out.near = place.rockEdge < 0.5 && place.rock > place.base && y > (place.rock + place.base) / 2 ? place.rock : place.base
 }
 /** The roof over a place, without its relief; -Infinity where there is no room. */
 export function deepRoofAt(plan: DeepPlan, s: number, t: number): number {
-  deepPlace(plan, s, t, place)
+  placeAt(plan, s, t)
   let roof = -Infinity
   for (const h of plan.halls) for (const v of h.vaults) roof = Math.max(roof, vaultRoof(v, s, t))
   for (let i = 0; i < place.tubes; i++) { const u = place.tube[4 * i] / place.tube[4 * i + 1]; if (u < 1) roof = Math.max(roof, place.tube[4 * i + 3] + place.tube[4 * i + 2] * Math.sqrt(1 - u * u)) }
   return roof
 }
 /** How much a place belongs to a hall, 0 in a passage and 1 inside. */
-export function deepHallShare(plan: DeepPlan, s: number, t: number): number { return smooth(4, -4, deepPlace(plan, s, t, place).hall) }
+export function deepHallShare(plan: DeepPlan, s: number, t: number): number { return smooth(4, -4, placeAt(plan, s, t).hall) }
 /** The middle of the first passage at `s`: what a caller gets that knows only the metre along the cave. */
 export function deepMiddle(plan: DeepPlan, s: number): number {
   const n = plan.ways[0].nodes

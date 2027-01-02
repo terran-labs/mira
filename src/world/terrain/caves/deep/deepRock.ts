@@ -7,7 +7,7 @@
  */
 import { smoothstep } from '../../noise'
 import { fbm3, noise3, smoothMax, smoothMin } from '../field'
-import { type DeepPlan, VAULT, deepLaneDistance, deepPlace, makePlace, vaultPlan } from './deepPlan'
+import { type DeepPlan, VAULT, deepLaneDistance, makePlace, placeAt, vaultAtLeast, vaultPlan } from './deepPlan'
 
 /** How far off a vault's wall still moves the rock's surface, metres. */
 const VAULT_NEAR = 12
@@ -35,7 +35,9 @@ let vaults = 0, columns = 0, lastPlan: DeepPlan | null = null, lastS = NaN, last
 function openColumn(plan: DeepPlan, seed: number, s: number, t: number): void {
   if (plan === lastPlan && s === lastS && t === lastT && seed === lastSeed) return
   lastPlan = plan; lastS = s; lastT = t; lastSeed = seed
-  deepPlace(plan, s, t, at)
+  const p = placeAt(plan, s, t)
+  at.plan = p.plan; at.hall = p.hall; at.base = p.base; at.rock = p.rock; at.rockEdge = p.rockEdge; at.tubes = p.tubes
+  for (let i = 0; i < 4 * p.tubes; i++) at.tube[i] = p.tube[i]
   lane = NaN; vaults = 0; columns = 0; shaftOff = Infinity; shelfShare = 0; throatHalf = 0
   for (const k of plan.falls) {
     const ds = s - k.s, dt = t - k.t, a = Math.abs(ds * k.dirS + dt * k.dirT), b = ds * k.dirT - dt * k.dirS, half = k.width / 2 + 0.6
@@ -49,6 +51,7 @@ function openColumn(plan: DeepPlan, seed: number, s: number, t: number): void {
   for (let h = 0; h < plan.halls.length; h++) {
     const hall = plan.halls[h]
     for (const v of hall.vaults) {
+      if (vaultAtLeast(v, s, t) > VAULT_NEAR) continue
       const d = vaultPlan(v, s, t)
       if (d > VAULT_NEAR || vaults >= MAX_VAULTS) continue
       const size = Math.min(v.long, v.wide), p = Math.max(0, 1 + d / size)
@@ -167,3 +170,20 @@ export function deepCavity(plan: DeepPlan, seed: number, s: number, t: number, y
   }
   return under > cavity ? under : cavity
 }
+
+/** Rock this far over a room or under a floor is out of reach of all that shapes its walls, metres. */
+const CLEAR_OF = 12
+/**
+ * The height above which a column holds nothing but the hill: no room, no fall's slot and no roughness of a wall comes near. Most of a
+ * column lies there. Infinity by a shaft, which goes up into the open.
+ */
+export function deepTop(plan: DeepPlan, seed: number, s: number, t: number): number {
+  openColumn(plan, seed, s, t)
+  if (shaftOff < Infinity) return Infinity
+  let top = throatHalf > 0 ? throatBed + THROAT.high + CLEAR_OF : -Infinity
+  for (let i = 0; i < vaults; i++) { const high = 1 / vaultHigh[i]; top = Math.max(top, vaultBase[i] + high + CLEAR_OF * high / vaultScale[i]) }
+  for (let i = 0; i < at.tubes; i++) { const half = at.tube[4 * i + 1], high = at.tube[4 * i + 2]; top = Math.max(top, at.tube[4 * i + 3] + high + CLEAR_OF * high / Math.min(half, high)) }
+  return top
+}
+/** The height under which a column is rock to the bottom, further from any floor than `CLEAR_OF`. */
+export function deepBed(plan: DeepPlan, seed: number, s: number, t: number): number { openColumn(plan, seed, s, t); return at.base - CLEAR_OF }

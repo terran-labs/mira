@@ -12,7 +12,7 @@ import { smoothstep } from '../noise'
 import { fanBed, poolFloor, springSurface, springSurfaces } from './springBed'
 import { wrapDelta } from '../../../../shared/wrap'
 import { type DeepPlan, deepFloorAt, deepLaneDistance, deepMiddle, deepPlanDistance, deepReachBoxes } from './deep/deepPlan'
-import { deepCavity } from './deep/deepRock'
+import { deepBed, deepCavity, deepTop } from './deep/deepRock'
 import { fbm3, noise3, smoothMax, smoothMin } from './field'
 
 /** A rectangle of the height grid as it was before the cavern was carved into it. */
@@ -1432,9 +1432,10 @@ export function rockFieldColumn(
   ground: number, out: Float32Array, start: number, stride: number,
 ): void {
   if (c.deep) {
+    const top = deepTop(c.deep, c.seed, s, t) + FLOOR_LIFT, bed = deepBed(c.deep, c.seed, s, t) + FLOOR_LIFT
     for (let j = 0, fi = start; j < ny; j++, fi += stride) {
       const y = y0 + j * voxel, hill = ground - y
-      out[fi] = hill < -6 ? hill : smoothMin(hill, deepCavity(c.deep, c.seed, s, t, y - FLOOR_LIFT), 1.4)
+      out[fi] = hill < -6 || y > top ? hill : smoothMin(hill, y < bed ? bed + 12 - y : deepCavity(c.deep, c.seed, s, t, y - FLOOR_LIFT), 1.4)
     }
     return
   }
