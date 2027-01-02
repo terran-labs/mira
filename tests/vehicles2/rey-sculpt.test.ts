@@ -158,6 +158,11 @@ describe('Rey sculpt', () => {
       }
       expect(skinSlots).toEqual(new Set([skin, skin + 1, skin + 2]))
       expect(otherBlends.size).toBe(1)
+      // A rider at rest still catches light from the collar. Keep it off
+      // the face and the rest of the skin, including the bare hands.
+      expect(palette[skin].emissive.b).toBe(0)
+      expect(palette[skin + 1].emissive.b).toBeGreaterThan(0)
+      expect(palette[skin + 2].emissive.b).toBeGreaterThan(palette[skin + 1].emissive.b)
       const base = palette[skin].color, blend = palette[skin + 1].color, jaw = palette[skin + 2].color
       expect(blend.r).toBeGreaterThan(base.r)
       expect(blend.r).toBeLessThan(jaw.r)

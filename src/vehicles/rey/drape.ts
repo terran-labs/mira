@@ -6,25 +6,13 @@ import { boardDeckHeight, REY_BOARD_LENGTH, REY_BOARD_WIDTH } from './boardConta
 import { riderContact } from '../../world/npcContact'
 import type { Vector3 } from 'three/webgpu'
 import { REY_REST_HEIGHT, reyCapeDrag, reyTailWave } from './params'
+import { COLLAR, DUNE } from './suitColors'
 
-const LINEN = '#eee0c8'
-const COLLAR = { y: 0.451, z: 0.005, radiusX: 0.119, radiusZ: 0.113, halfArc: 2.13 }
-// Each return rolls into a recessed flex ring. The next shell grows out
-// of that same loop, so there are no independent pieces to part or clash.
-// Stations are fractions of the posed centreline, including in the carve.
-type Station = readonly [distance: number, build: number, finish: 'seal' | 'shell' | 'lip' | 'skin']
-// Keep the entire return on the body side of halfway, even when the
-// coarse tip spans a bend with a shorter chord than the collision spine.
-const CUFF_END = .485
-const sleeve: Station[] = [
-  [0, 0, 'seal'], [.041, .010, 'lip'], [.060, .012, 'shell'], [.127, .010, 'shell'],
-  [.139, .003, 'seal'], [.154, .010, 'shell'], [.232, .010, 'shell'],
-  [.244, .002, 'seal'], [.259, .009, 'shell'], [.331, .009, 'shell'],
-  [.344, .002, 'seal'], [.360, .008, 'shell'], [.424, .008, 'shell'],
-  [.437, .002, 'seal'], [.452, .008, 'lip'], [.473, .008, 'lip'],
-  [CUFF_END, 0, 'skin'], [.60, 0, 'skin'], [.72, 0, 'skin'], [.82, 0, 'skin'], [.92, 0, 'skin'],
-]
-const midSleeve = [0, 2, 7, 15, 16, 18, 19].map(i => sleeve[i])
+// Fractions of the posed centreline. Both meshes share the two samples at
+// the colour break, so the cloth ends cleanly without a separate cuff.
+const CUFF_END = .32
+const sleeve = [0, .075, .15, .23, .31, CUFF_END, .40, .48, .56, .64, .72, .8, .88, .94]
+const midSleeve = [0, .15, .31, CUFF_END, .48, .68, .86]
 const DETAIL = [
   { width: 26, shoulder: 6, drop: 9, rings: sleeve.length, sides: 10, stations: sleeve },
   { width: 12, shoulder: 3, drop: 6, rings: midSleeve.length, sides: 6, stations: midSleeve },
@@ -38,7 +26,7 @@ const GRAVITY_ACCEL = 9.81
 const MAX_LOCAL_RADIUS = 1.66
 
 const { clamp, lerp, smoothstep } = T.MathUtils
-// Ease the taper through the cuff so the exposed half keeps its volume.
+// Keep the taper continuous through the fabric and the exposed tail.
 const tailRadius = (t: number) => .065 * (1 - t) ** (1.18 - .18 * smoothstep(t, .32, .72))
 const dropProgress = (row: number, drop: number) => row === drop ? 1 : .974 * row / (drop - 1)
 const CAPE_FOLDS = DETAIL.map(({ width, shoulder, drop }) => {
@@ -58,7 +46,7 @@ const CAPE_FOLDS = DETAIL.map(({ width, shoulder, drop }) => {
       // Uneven channels open farther apart as the cloth falls. Both LODs sample this profile.
       const ridge = Math.sin(u * (9.2 + 2.1 * u) * opening + .48 + 1.18 * down)
       const fold = ridge * (.68 + .32 * Math.abs(ridge))
-      depth[i] = fold * (.034 + .031 * smoothstep(down, 0, .7))
+      depth[i] = fold * (.011 + .054 * smoothstep(down, 0, .7))
       const valley = .5 - .5 * fold
       const trough = valley * valley
       shade[i] = 1 - .10 * (1 - yoke) - trough * (.10 + .24 * gather * (.55 + .45 * valley))
@@ -253,7 +241,7 @@ export class ReyDrape {
     this.object.name = 'rey-drape'
     this.object.castShadow = true
     this.object.receiveShadow = true
-    this.setColors(LINEN, DEFAULT_SKIN)
+    this.setColors(DUNE.ceramic, DEFAULT_SKIN)
     this.update({
       dt: 0, speed: 0, forwardSpeed: 0, lateralSpeed: 0, verticalSpeed: 0,
       grounded: true, steer: 0, boardBlend: 0, bankRad: 0, glideBlend: 0, towed: false, crouch: 0,
@@ -261,30 +249,24 @@ export class ReyDrape {
     })
   }
 
-  setColors(body: string, skinHex: string, trim?: string): void {
-    const linen = new T.Color(LINEN).lerp(new T.Color(body), 0.24)
-    const binding = linen.clone().lerp(new T.Color(trim ?? 0xbea27c), 0.22)
+  setColors(body: string | number, skinHex: string, trim?: string): void {
+    const linen = new T.Color(DUNE.linen).lerp(new T.Color(body), .18)
+    const binding = linen.clone().lerp(new T.Color(trim ?? DUNE.champagne), 0.22)
     const skin = new T.Color(skinHex)
     const sample = new T.Color()
     const { width, shoulder, drop, sides } = this.detail
     for (let i = 0; i < this.tailStart; i++) {
       const row = Math.floor(i / (width + 1))
       sample.copy(row === shoulder + drop ? binding : linen).multiplyScalar(this.capeFolds.shade[i])
-      sample.g *= 0.92
-      sample.b *= 0.78
       this.color.setXYZ(i, sample.r, sample.g, sample.b)
     }
-    const shell = new T.Color(body)
-    const titanium = new T.Color(trim ?? 0xb1a89a).multiplyScalar(.64)
-    const seal = new T.Color(0x263544), lip = new T.Color(0xd79949)
+    const sand = new T.Color(DUNE.sand)
     for (let i = this.tailStart; i < this.color.count; i++) {
       const ring = Math.floor((i - this.tailStart) / sides)
-      const finish = this.detail.stations[ring]?.[2] ?? 'skin'
+      const t = this.detail.stations[ring] ?? 1
       const dorsal = Math.sin((i - this.tailStart) % sides / sides * Math.PI * 2)
-      if (finish === 'skin') sample.copy(skin).lerp(linen, .24 * Math.max(0, -dorsal))
-      else if (finish === 'seal') sample.copy(seal)
-      else if (finish === 'lip') sample.copy(lip)
-      else sample.copy(dorsal < -.65 ? seal : dorsal < 0 ? titanium : shell)
+      if (t < CUFF_END) sample.copy(sand)
+      else sample.copy(skin).lerp(linen, .24 * Math.max(0, -dorsal))
       this.color.setXYZ(i, sample.r, sample.g, sample.b)
     }
     this.color.needsUpdate = true
@@ -509,7 +491,7 @@ export class ReyDrape {
     }
     if (!seat) return
     for (let ring = 0; ring <= rings; ring++) {
-      const t = this.detail.stations[ring]?.[0] ?? 1, start = this.tailStart + ring * sides
+      const t = this.detail.stations[ring] ?? 1, start = this.tailStart + ring * sides
       const count = ring === rings ? 1 : sides
       const weight = T.MathUtils.smoothstep(seat, .34 * t, .68 + .32 * t)
       this.point.set(0, 0, 0)
@@ -521,6 +503,12 @@ export class ReyDrape {
         a.setXYZ(i, a.getX(i) + this.cross.x, a.getY(i) + this.cross.y, a.getZ(i) + this.cross.z)
       }
     }
+  }
+
+  // Keep the simulated drop, the rendered yoke and the tail clearance
+  // tangent on the same shallow arc behind the trapezius.
+  private shoulderDepth(u: number, arm: number): number {
+    return .172 - .057 * u * u + .018 * this.tow + arm
   }
 
   /** Compute shoulder anchor & reference cab-safe envelope for a column u in [-1, 1]. */
@@ -537,7 +525,7 @@ export class ReyDrape {
       const shoulderX = (.30 - .065 * tension) * u
       const shoulderY = .37 - .064 * tension - (.026 + .022 * rest) * edge
       const overArm = (u < 0 ? leftArm : rightArm) * smoothstep(Math.abs(u), .27, .75)
-      const shoulderZ = 0.245 - 0.034 * edge + 0.05 * this.tow + overArm
+      const shoulderZ = this.shoulderDepth(u, overArm)
       const totalLen = capeLengthAt(u)
       for (let r = 0; r < (full ? this.size : 1); r++) {
         const idx = (r * this.size + c) * 3
@@ -821,8 +809,7 @@ export class ReyDrape {
     if (!seat) {
       for (let i = 0; i < LINKS; i++) {
         // Leave the same linen clearance over the raised shell as over bare skin.
-        const jacket = this.arcLength[i] <= CUFF_END * this.arcLength[LINKS] ? .012 : 0
-        this.capsule(this.spineTorso[i], this.spineTorso[i + 1], tailRadius(i / LINKS) + jacket + .052)
+        this.capsule(this.spineTorso[i], this.spineTorso[i + 1], tailRadius(i / LINKS) + .052)
       }
     }
     const board = p.clothBoard ?? this.rig.boardAnchor
@@ -1021,7 +1008,6 @@ export class ReyDrape {
       const angle = u * COLLAR.halfArc
       const rootX = COLLAR.radiusX * Math.sin(angle)
       const rootZ = COLLAR.z + COLLAR.radiusZ * Math.cos(angle)
-      const wrap = smoothstep(Math.abs(u), .56, 1) * (1 - tension)
       // Round the shoulder before drawing the edges inward. The seam is
       // tucked into the suit, but the first loose row must clear its shell.
       const shoulderControl = rootX + (.066 + .087 * tension) * u
@@ -1030,19 +1016,15 @@ export class ReyDrape {
       // Carry the yoke over a retreating elbow. Keep the central folds
       // free and the outer seam behind the arm through the backswing.
       const overArm = (u < 0 ? left : right) * smoothstep(Math.abs(u), .27, .75)
-      const shoulderZ = 0.245 - 0.034 * edge + 0.05 * this.tow + overArm
+      const shoulderZ = this.shoulderDepth(u, overArm)
       for (let row = 0; row <= shoulder; row++) {
         const index = row * columns + col
         const t = row / shoulder
-        const roll = 4 * t * (1 - t)
-        const crest = .063 * wrap * roll * roll * smoothstep(t, .32, .66)
         const pleat = foldDepth[index] * t * t
-        // The open edges turn forward onto the yoke, over the shoulder and then rearward.
-        // The back of the collar hangs rearward from its first row.
+        // Start behind the clavicles and fall immediately down the back.
         const sx = cubic(rootX, shoulderControl, shoulderX + .012 * u, shoulderX, t)
-        const sy = cubic(COLLAR.y, .451 - .026 * wrap, shoulderY + .117 - .06 * tension, shoulderY, t) + crest + .55 * pleat
-        const sz = cubic(rootZ, lerp(rootZ + .045 + .055 * tension, -.182, wrap), lerp(shoulderZ - .055, -.062, wrap), shoulderZ, t)
-          + pleat * (1 - 1.45 * wrap * roll)
+        const sy = cubic(COLLAR.y, .452, shoulderY + .046, shoulderY, t) + .35 * pleat
+        const sz = cubic(rootZ, rootZ + .039 + .024 * tension, shoulderZ - .012, shoulderZ, t) + pleat
         const v = this.point.set(sx, sy, sz)
         if (row > 0 && !seat && gather < .2) this.project(v, true)
         this.write(index, this.torsoMatrix, v.x, v.y, v.z)
@@ -1088,7 +1070,7 @@ export class ReyDrape {
     const sweep = bounded(p.sweep ?? 0, -1, 1)
     const grab = bounded(p.grab ?? 0, 0, 1)
     const arch = brace + grab * (.24 + .22 * sweep) + .63 * run + (.45 - .17 * run) * this.arc.value + .65 * this.tailRise
-    // Bury the first ring under the belt and sweep out of the hip
+    // Bury the first ring in the fabric and sweep out of the hip
     // before hanging down. The cap must stay inside the suit.
     const rest = Math.max(this.rest, hearth * 0.85)
     this.spine[0].set(0, -.043 + rest * .058, .115 - rest * .075)
@@ -1127,6 +1109,7 @@ export class ReyDrape {
     const up = this.up.set(0, 1, 0).transformDirection(this.local.copy(frame).invert())
     this.local.copy(this.rig.torso.matrix).invert()
     let clearance = 0
+    const shoulderZ = this.shoulderDepth(0, 0)
     for (let i = 1; i <= LINKS; i++) {
       const joint = this.spine[i]
       const gap = this.point.copy(joint).applyMatrix4(frame).sub(point).dot(normal) / normal.y
@@ -1135,9 +1118,9 @@ export class ReyDrape {
       // Tangent from the yoke over the thickest part of the tail, in
       // torso space. Reserve space for the deepest inward linen pleat.
       const v = this.point.copy(joint).applyMatrix4(this.local)
-      const reach = v.distanceToSquared(this.cross.set(0, .37, .245))
+      const reach = v.distanceToSquared(this.cross.set(0, .37, shoulderZ))
       const under = (1 - smoothstep(Math.abs(v.x), .36, .5)) * (1 - smoothstep(reach, .96, 1.22))
-      clearance = Math.max(clearance, under * (Math.atan2(v.z - .245, .37 - v.y) + .11))
+      clearance = Math.max(clearance, under * (Math.atan2(v.z - shoulderZ, .37 - v.y) + .11))
     }
     return clearance
   }
@@ -1170,36 +1153,37 @@ export class ReyDrape {
         .lerp(this.spine[link], loose).applyMatrix4(this.local)
     }
     // Use the collision spine itself. A frame transported down its length
-    // keeps the ceramic backs facing out as the sweep changes direction.
+    // keeps the lighter underside facing down as the sweep changes direction.
     const chain = this.spineTorso, arc = this.arcLength
     for (let i = 1; i <= LINKS; i++) arc[i] = arc[i - 1] + chain[i].distanceTo(chain[i - 1])
     this.cross.set(1, 0, 0).transformDirection(this.local)
     let link = 0
     for (let ring = 0; ring < rings; ring++) {
-      const [t, build] = this.detail.stations[ring]
+      const t = this.detail.stations[ring]
       const distance = t * arc[LINKS]
       while (link < LINKS - 1 && arc[link + 1] < distance) link++
       const f = (distance - arc[link]) / Math.max(1e-6, arc[link + 1] - arc[link])
       const a = chain[link], b = chain[link + 1]
-      this.tangent.subVectors(b, chain[Math.max(0, link - 1)]).normalize()
-      this.up.subVectors(chain[Math.min(LINKS, link + 2)], a).normalize()
-      this.tangent.lerp(this.up, f).normalize()
-      this.cross.addScaledVector(this.tangent, -this.tangent.dot(this.cross)).normalize()
-      this.up.crossVectors(this.tangent, this.cross)
+      // Carry one frame across the narrow fabric-to-skin transition.
+      // Rotating two loops only millimetres apart can turn the inside of
+      // a bend backwards. The next full span resumes parallel transport.
+      if (t !== CUFF_END) {
+        this.tangent.subVectors(b, chain[Math.max(0, link - 1)]).normalize()
+        this.up.subVectors(chain[Math.min(LINKS, link + 2)], a).normalize()
+        this.tangent.lerp(this.up, f).normalize()
+        this.cross.addScaledVector(this.tangent, -this.tangent.dot(this.cross)).normalize()
+        this.up.crossVectors(this.tangent, this.cross)
+      }
       const { x, y, z } = this.point.lerpVectors(a, b, f)
       const radius = tailRadius(t)
       for (let side = 0; side < sides; side++) {
         const angle = side * Math.PI * 2 / sides
         const dorsal = Math.sin(angle)
-        const outer = radius + build * (.45 + .55 * smoothstep(dorsal, -.8, .3))
-        const across = outer * Math.cos(angle), above = .89 * outer * dorsal
-        // Sweep the overlapping lips back over the dorsal ridge, leaving
-        // the underside free to compress. Both edges of each flexure sweep together.
-        const lip = .012 * dorsal * smoothstep(t, .06, .14) * (1 - smoothstep(t, .36, .452))
+        const across = radius * Math.cos(angle), above = .89 * radius * dorsal
         this.write(this.tailStart + ring * sides + side, this.torsoMatrix,
-          x + this.cross.x * across + this.up.x * above + this.tangent.x * lip,
-          y + this.cross.y * across + this.up.y * above + this.tangent.y * lip,
-          z + this.cross.z * across + this.up.z * above + this.tangent.z * lip)
+          x + this.cross.x * across + this.up.x * above,
+          y + this.cross.y * across + this.up.y * above,
+          z + this.cross.z * across + this.up.z * above)
       }
     }
     const tip = chain[LINKS]

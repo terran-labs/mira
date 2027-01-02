@@ -45,44 +45,38 @@ export function piping(points: readonly Point[], radius: number, sides = 4, step
 
 /** Beveled front-facing panel wrapped over the underlying anatomy. Outline is clockwise from the front. */
 export function plate(outline: readonly [number, number][], surface: (x: number, y: number) => number,
-  lift: number, bevel = .83): T.BufferGeometry {
+  lift: number, bevel: number) {
   const count = outline.length
   const midX = outline.reduce((sum, [x]) => sum + x, 0) / count
   const midY = outline.reduce((sum, [, y]) => sum + y, 0) / count
-  const positions: number[] = [], indices: number[] = []
-  for (const [scale, depth] of [[1, 0], [bevel, lift]]) {
-    for (const [px, py] of outline) {
-      const x = T.MathUtils.lerp(midX, px, scale), y = T.MathUtils.lerp(midY, py, scale)
-      positions.push(x, y, surface(x, y) - depth)
+  // A single fan cuts through a convex undersuit on wide, thin panels.
+  // Follow the anatomy halfway to the centre rather than raising the rim.
+  const curved = outline.some(([x]) => Math.abs(x - midX) > .043)
+  const loop = (scale: number, depth: number) => outline.flatMap(([px, py]) => {
+    const x = T.MathUtils.lerp(midX, px, scale), y = T.MathUtils.lerp(midY, py, scale)
+    return [x, y, surface(x, y) - depth]
+  })
+  const mesh = (positions: number[], band: boolean, close: boolean) => {
+    const indices: number[] = []
+    const centre = positions.length / 3 - 1
+    for (let i = 0; i < count; i++) {
+      const j = (i + 1) % count
+      if (band) indices.push(i, j, count + i, j, count + j, count + i)
+      if (close) indices.push(centre - count + i, centre - count + j, centre)
     }
+    const g = new T.BufferGeometry()
+    g.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
+    g.setAttribute('uv', new T.Float32BufferAttribute(new Float32Array(positions.length / 3 * 2), 2))
+    g.setIndex(indices)
+    g.computeVertexNormals()
+    return g
   }
-  positions.push(midX, midY, surface(midX, midY) - lift * 1.22)
-  for (let i = 0; i < count; i++) {
-    const j = (i + 1) % count
-    indices.push(i, j, count + i, j, count + j, count + i, count + i, count + j, 2 * count)
-  }
-  const g = new T.BufferGeometry()
-  g.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
-  g.setAttribute('uv', new T.Float32BufferAttribute(new Float32Array(positions.length / 3 * 2), 2))
-  g.setIndex(indices)
-  g.computeVertexNormals()
-  return g
-}
-
-/** Give the bevel its own finish and normals, independent of the plate face. */
-export function splitPlate(geometry: T.BufferGeometry): T.BufferGeometry {
-  const bevel = geometry.clone()
-  const bevelIndices: number[] = [], faceIndices: number[] = []
-  const index = geometry.index!
-  for (let i = 0; i < index.count; i += 9) {
-    for (let j = 0; j < 6; j++) bevelIndices.push(index.getX(i + j))
-    for (let j = 6; j < 9; j++) faceIndices.push(index.getX(i + j))
-  }
-  bevel.setIndex(bevelIndices)
-  geometry.setIndex(faceIndices)
-  bevel.computeVertexNormals()
-  geometry.computeVertexNormals()
-  return bevel
+  // Give the bevel independent normals, but share the exact boundary.
+  const rim = loop(bevel, lift)
+  const edge = mesh([...loop(1, 0), ...rim], true, false)
+  const face = mesh([...rim, ...(curved ? loop(.52, lift * 1.15) : []),
+    midX, midY, surface(midX, midY) - lift * 1.22], curved, true)
+  return { face, edge }
 }
 
 /** Sample the authored triangles rather than the underlying body when seating an inlay. */
