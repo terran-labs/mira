@@ -1,17 +1,21 @@
 import { afterEach, expect, it } from 'vitest'
-import { BoxGeometry, Mesh, Scene, Vector3 } from 'three/webgpu'
+import { BoxGeometry, Mesh, Scene, Vector3, Vector4 } from 'three/webgpu'
 import { GameAudio } from '../../src/audio'
 import { HORN_HZ } from '../../src/audio/Cues'
 import { djTime, pulse, roomSeconds } from '../../src/audio/geckoJam'
 import { muted } from '../../src/audio/params'
 import { ChimePart, chimeStage } from '../../src/audio/song/chimeStage'
 import type { Game } from '../../src/core/Game'
+import { drain } from '../../src/core/sliced'
 import { Choir } from '../../src/world/chime/choir'
 import type { ChimeSite } from '../../src/world/chime/sites'
 import { walkingLine } from '../../src/world/creatures/dewCarriers/walk'
 import { Residents } from '../../src/world/creatures/glacialFauna/residents'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { ownPerson, setWorldPeople, setWorldVehicles, worldPeople, worldVehicles, type WorldPerson } from '../../src/world/people'
 import { socialSteps } from '../../src/world/terrain/mireFlora/geckoDance'
+import { geckoPalette, sculptGecko } from '../../src/world/terrain/mireFlora/geckoModel'
+import { neutral } from '../../src/world/terrain/mireFlora/geckoPoses'
 import type { Circle } from '../../src/world/terrain/mireFlora/geckoSites'
 import { createTidalVenue } from '../../src/world/terrain/mireFlora/tidalVenue'
 import { BOT_ID_BASE } from '../../shared/protocol'
@@ -132,30 +136,39 @@ it('has the geckos at the venue answer your own horn, whatever your number in th
     tidal: { centreX: 0, centreZ: 0, dirX: 0, dirZ: -1, tidalHall: { floorY: .875, sea: 0 } } } as Circle
   let warmed = () => {}
   const game = { scene, input: { state: { x: 0, w: 0 } }, warmHiddenMeshes(_: Mesh[], done: () => void) { warmed = done; return () => {} } } as unknown as Game
+  const palette = geckoPalette(true), batch = new FaunaBatch()
+  const cast = Array.from({ length: 18 }, () => {
+    const body = drain(batch.alikeSteps(sculptGecko, () => sculptGecko({ mobile: true, batch, palette, random: () => .5 })))
+    Object.assign(body.root.userData, { dye: new Vector3(), voice: new Vector4() })
+    return body
+  })
   const venue = createTidalVenue(site, game, { watchInterior(_, fit) { fit(rock); return () => {} } }, 1, socialSteps())
   try {
     await venue.cover(async () => {})
     warmed()
     expect(venue.ready).toBe(true)
     const centre = new Vector3(0, 1, 0), away = new Vector3(100, 1, 0), t = roomSeconds(89)
-    /** Where every gecko is half a second after `me` came in from far off and did or did not honk. */
+    /** How every gecko holds its head half a second after `me` came in from far off and did or did not honk. */
     const crowd = (me: number, honks: boolean) => {
-      const at: number[][] = []
       const play = (now: number, target: Vector3, honked: boolean) => {
         setWorldPeople(screen(me, [9, 3].map(id => ({ id, x: 0, y: 1, z: 0, honked: id === me ? honked : undefined }))))
-        at.length = 0
         venue.beforeFrame()
-        venue.play(1 / 60, centre, target, 4, 1, djTime(now), pulse(now, false), now, 18, () => {}, (_, m) => { at.push([...m.elements]); return undefined })
+        venue.play(1 / 60, centre, target, 4, 1, djTime(now), pulse(now, false), now, cast.length, () => {}, (i, m) => {
+          const body = cast[i]
+          neutral(body)
+          m.decompose(body.root.position, body.root.quaternion, body.root.scale)
+          return body
+        })
       }
       play(t - 1, away, false); play(t, centre, honks); play(t + .5, centre, false)
-      return at
+      return cast.map(({ neck: { rotation: r } }) => [r.x, r.y, r.z])
     }
     const quiet = crowd(9, false), answered = crowd(9, true)
     expect(answered).not.toEqual(quiet)
     expect(crowd(3, false)).toEqual(quiet)
     expect(crowd(3, true)).toEqual(answered)
   } finally {
-    venue.dispose()
+    venue.dispose(); batch.dispose(); palette.dispose()
     rock.geometry.dispose()
     for (const material of [rock.material].flat()) material.dispose()
   }
