@@ -3,7 +3,7 @@ import { float, mix, positionGeometry, smoothstep, uv, vec2, vec3 } from 'three/
 import { buildDermalDetail } from '../dermalDetail'
 import { thinParts } from '../thinParts'
 
-export function newtSkin(mobile: boolean) {
+export function newtSkin(mobile: boolean, cave: boolean) {
   const skin = new MeshStandardNodeMaterial({vertexColors:true,side:DoubleSide})
   // Broad changes are vertex tints. Pigment stays in bind space through
   // every turn. The eye has a smooth cornea instead of skin pores.
@@ -26,7 +26,7 @@ export function newtSkin(mobile: boolean) {
   const spot = vec2(along.mul(4.4),across.mul(17)).length().div(size)
   const twin = vec2(along.sub(.18).mul(6),across.add(.027).mul(24)).length()
     .add(variation.mul(2.2))
-  const gold = float(1).sub(smoothstep(.56,1.1,spot.min(twin).add(grain.mul(.14))))
+  const gold = cave ? float(0) : float(1).sub(smoothstep(.56,1.1,spot.min(twin).add(grain.mul(.14))))
     .mul(smoothstep(.07,.21,variation)).mul(smoothstep(-.22,-.1,x))
     .mul(float(1).sub(smoothstep(.16,.197,x))).mul(body)
   const pigment = float(1).add(mottle.mul(.08)).add(grain.mul(.036))

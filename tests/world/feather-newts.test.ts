@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest'
 import { Matrix4, Vector3 } from 'three/webgpu'
-import { buildNewt } from '../../src/world/creatures/featherNewts/model'
+import { buildNewt, newtLevel, newtParams } from '../../src/world/creatures/featherNewts/model'
 import { newtShelf, type NewtHabitat } from '../../src/world/creatures/featherNewts/habitat'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
-import { walkStroke, walkSpeed, newtStep, swimStroke } from '../../src/world/creatures/featherNewts/motion'
+import { walkStroke, walkSpeed, newtStep, swimStroke, poseNewt } from '../../src/world/creatures/featherNewts/motion'
 import { slotsOf } from './skinSlots'
 
 it.each([false,true])('binds every newt vertex and keeps four feet on the bed (mobile %s)', mobile => {
@@ -72,5 +72,37 @@ it('holds toes still through stance and returns to the same pose after swimming'
     walkStroke(rig,63/48,seed)
     root.updateMatrixWorld(true)
     rig.bones.forEach((b,i)=>expect(b.matrixWorld.elements).toEqual(pose[i].elements))
+  }
+})
+
+it('keeps the near shape through the encounter and binds every level to the same rig', () => {
+  expect(newtLevel(25)).toBe(0)
+  for (const mobile of [true,false]) for (const coat of ['lake','cave'] as const) {
+    const near = buildNewt(mobile,coat)
+    for (const level of [0,1,2] as const) {
+      const animal = level ? buildNewt(mobile,coat,level) : near
+      const {mesh,rig} = animal
+      expect(rig.bones.map(b=>b.name)).toEqual(near.rig.bones.map(b=>b.name))
+      const g = mesh.geometry
+      g.computeBoundingBox()
+      expect(g.boundingBox!.getSize(new Vector3()).x*animal.scale).toBeCloseTo(newtParams.length[coat],5)
+      for (let i=0;i<g.attributes.position.count;i++) slotsOf(mesh,i,true)
+      const p = new Vector3()
+      for (const action of ['walk','swim','rest','sip'] as const) {
+        let high = -Infinity, low = Infinity
+        for (let frame=0;frame<16;frame++) {
+          poseNewt(animal,action,frame*.25,19,.5,.38)
+          const at = skinPlacer(mesh,new Matrix4())
+          for (let i=0;i<g.attributes.position.count;i++) {
+            at(i,p)
+            high = Math.max(high,p.y)
+            low = Math.min(low,p.y)
+          }
+        }
+        expect(low).toBeGreaterThanOrEqual(-1e-6)
+        if (action==='sip') expect(high).toBeGreaterThanOrEqual(.5)
+        else expect(high).toBeLessThan(.5)
+      }
+    }
   }
 })

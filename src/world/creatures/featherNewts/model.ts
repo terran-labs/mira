@@ -15,7 +15,7 @@ const profile = [
   [-432,59,1.6,1,8,5],[-421,57,2,1.2,11,7],[-407,56,2.6,1.5,14,9],
   [-392,56,3,1.7,17,11],[-377,57,3.7,2,19,12],[-362,59,4.4,2.5,20,13],
   [-347,62,5,3,21,14],[-332,65,6,3.6,23,15],[-317,68,7,4.1,25,16],
-  [-302,70,8,4.8,26,17],[-287,71,9,5.5,26,18],[-272,71,10,6.2,24,18],
+  [-302,70,8,4.8,25.55,17],[-287,71,9,5.5,25.1,18],[-272,71,10,6.2,23.65,18],
   [-257,70,11,7,22,17],[-242,68,12,8,20,15],[-227,65,13,9.2,19,13],
   [-212,62,14,10.7,18,11],[-197,59,15,12.5,17,9],[-182,56,16.5,15,15,7],
   [-167,53,18.5,18,13,5],[-153,51,21,21,12,3],[-140,50,24,25,10,1],
@@ -30,13 +30,19 @@ const profile = [
   [291,74,15,30],[296,74,11,21],[299,74,6,12],[300,74,0,0],
 ]
 
+// Keep the same caps and the exact four socket rims at each distance.
+const far = new Set([-450,-407,-347,-287,-227,-167,-119,-83,-14,60,138,174,218,267,300])
+const mid = new Set([...far,-432,-377,-317,-257,-197,-140,-56,15,94,189,205,246,284,296])
+
 function trunk(surface: Surface, rig: NewtRig) {
-  const n = surface.mobile ? 20 : 28
-  const umber = color(0xaf776d), clay = color(0xe6a295), cream = color(0xffdfcf)
-  const veil = color(0xffdfd1)
+  const {level,cave} = surface
+  const n = level===2 ? 8 : level===1 ? 12 : surface.mobile ? 20 : 28
+  const umber = color(cave?0xe8d4d4:0xaf776d), clay = color(cave?0xffebe8:0xf3bdb6), cream = color(0xfff5e3)
+  const veil = color(cave?0xfff4ef:0xffdfd1)
   const openings: number[][] = []
   let last: number[] = []
   for (const [ringIndex,[x,h,r,w,d=0,b=0]] of profile.entries()) {
+    if (level && !(level===2 ? far : mid).has(x)) continue
     const ring: number[] = []
     for (let j=0; j<(r?n:1); j++) {
       const a = 2*Math.PI*j/n, y = Math.cos(a), z = Math.sin(a)
@@ -56,7 +62,8 @@ function trunk(surface: Surface, rig: NewtRig) {
       const p = new V(x,h+high+Math.sign(y)*edge+cheek*2,
         wide*(1+.075*cheek*y+.08*fold-.024*groove*(ringIndex%2))).multiplyScalar(.001)
       const shade = mix(clay,umber,smooth(y,.01,.96))
-        .lerp(cream,smooth(-y,.03,.66)).lerp(veil,Math.sqrt(amount)*blend)
+        .lerp(cream,smooth(-y,-.06,.51)).lerp(veil,Math.sqrt(amount)*blend)
+        .lerp(clay,fold*.48)
       ring.push(surface.point(p,shade,rig.hide,1,y))
     }
     if (last.length===1) ring.forEach((v,j)=>surface.tri(last[0],ring[(j+1)%n],v))
@@ -65,7 +72,7 @@ function trunk(surface: Surface, rig: NewtRig) {
       const span = Math.round(n/16)
       const omit = new Set<number>()
       for (const s of sides) {
-        const mid = s>0 ? n/4+1 : 3*n/4-1
+        const mid = (s>0 ? n/4 : 3*n/4) + (level===2 ? 0 : s)
         const rim = []
         for (let k=mid-span;k<=mid+span;k++) {
           rim.push(last[k])
@@ -86,7 +93,8 @@ function trunk(surface: Surface, rig: NewtRig) {
 }
 
 function feet(surface: Surface, rig: NewtRig, openings: number[][]) {
-  const flesh = color(0xde958a), pad = color(0xf7c2af), pink = color(0xffdfcb)
+  const {level,cave} = surface
+  const flesh = color(cave?0xf5d7d8:0xeab3a8), pad = color(cave?0xffe7df:0xf7c6b7), pink = color(0xffe6d8)
   for (const l of rig.legs) {
     const {pivot,knee,foot,side:s,fore} = l
     const ankle = foot.clone().addScaledVector(up,l.ankle)
@@ -111,39 +119,57 @@ function feet(surface: Surface, rig: NewtRig, openings: number[][]) {
     const between = (a:T.Vector3,b:T.Vector3,u:number) => a.clone().lerp(b,u)
     const out = new V(fore?.76:-.29,0,s*(fore?.65:.957))
     const palm = foot.clone().addScaledVector(up,.005).addScaledVector(out,.012)
-    const elbow = (t:number) => between(between(pivot,knee,t),between(knee,ankle,t),t)
+    const arc = (a:T.Vector3,b:T.Vector3,c:T.Vector3,t:number) => between(between(a,b,t),between(b,c,t),t)
+    const elbow = (t:number) => arc(between(pivot,knee,.38),knee,between(knee,ankle,.62),t)
+    const wrist = (t:number) => arc(between(knee,ankle,.77),ankle,palm,t)
     const rows: Row[] = [
-      [between(pivot,knee,.34),fore?.014:.016],[between(pivot,knee,.51),fore?.012:.014],
-      [elbow(.32),.0117],[elbow(.42),.0107],[elbow(.5),.0101],[elbow(.58),.0098],
-      [elbow(.68),.0094],[between(knee,ankle,.57),.0086],[between(knee,ankle,.82),.0069],
-      [ankle,.0057],[between(ankle,palm,.48),.005,.0074],[palm,.0049,.0098],
+      [between(pivot,knee,.32),fore?.014:.016],[elbow(.08),fore?.012:.014],
+      [elbow(.24),.0116],[elbow(.36),.011],[elbow(.47),.0104],[elbow(.56),.01],
+      [elbow(.68),.0095],[elbow(.83),.0091],[elbow(1),.0085],
+      [wrist(.03),.0071],[wrist(.32),.0063],[wrist(.57),.0055,.0067],
+      [wrist(.8),.0051,.0083],[palm,.0049,.0103],
       [palm.clone().addScaledVector(out,.004),.003,.008],[palm.clone().addScaledVector(out,.008),0],
     ]
     const rim = openings[(fore?2:0)+(s>0?1:0)]
-    surface.sweep(rows,surface.mobile?6:8,sleeve,flesh,pad,new V(-1),rim)
+    if (level===2) {
+      surface.sweep([rows[0],rows[4],[palm,.005,.014],
+        [palm.clone().addScaledVector(out,.033),0]],3,hold,flesh,pad,new V(-1),rim)
+      continue
+    }
+    const selected = level ? [0,2,4,7,9,11,13,15] : rows.map((_,i)=>i)
+    surface.sweep(selected.map(j=>rows[j]),level?5:surface.mobile?6:8,
+      i=>sleeve(selected[i]),flesh,pad,new V(-1),rim)
     const toes = fore ? [.019,.028,.031,.023] : [.019,.027,.033,.03,.022]
     toes.forEach((length,i) => {
       const angle = (i-(toes.length-1)/2)*.46
       const dir = out.clone().applyAxisAngle(up,s*angle)
-      const root = palm.clone().addScaledVector(out,-.004).addScaledVector(dir,.008)
-      const toe = (t:number,h:number) => root.clone().addScaledVector(dir,t*length)
+      const root = palm.clone().addScaledVector(out,-.004).addScaledVector(dir,.0055)
+      const toe = (t:number,h:number) => root.clone().addScaledVector(dir,t*(length+.0025))
         .addScaledVector(out,.003*t*(1-t)).setY(h)
-      surface.sweep([[root,.0038,.0048],[toe(.29,.0036),.00285],[toe(.64,.0026),.0021],
-        [toe(.89,.00175),.00175],[toe(.97,.0018),.00126],[toe(1,.0018),0]],
-        surface.mobile?4:5,fixed(rig.root,l.paw),pad,pink,up)
+      const digit: Row[] = [[root,.0032,.0035],[toe(.29,.0036),.00285],[toe(.64,.0026),.0021],
+        [toe(.89,.00175),.00175],[toe(.97,.0018),.00126],[toe(1,.0018),0]]
+      surface.sweep(level ? [digit[0],digit[2],digit[5]] : digit,
+        level?3:surface.mobile?4:5,fixed(rig.root,l.paw),pad,pink,up)
     })
   }
 }
 
 function plumes(surface: Surface, rig: NewtRig) {
-  const stem = color(0xd37576), blush = color(0xffb8ab), blood = color(0xf28b88)
+  const {level,cave} = surface
+  const stem = color(cave?0xe36469:0xd37576), blush = color(0xffccc1), blood = color(cave?0xff8078:0xf28b88)
+  const collar = color(cave?0xf5d6d1:0xefb4aa)
   for (const {at,end,s,i,hold} of rig.gills) {
     const lift = new V(.003,.018-i*.004,s*.012)
     const along = (t:number) => at.clone().lerp(end,t).addScaledVector(lift,4*t*(1-t))
     const rows: Row[] = []
-    for (let k=0;k<=8;k++) rows.push([along(k/8),(.0045+.004*Math.exp(-k*k*.45))*(1-k/8)**.67])
-    surface.sweep(rows,surface.mobile?5:6,hold,stem,blush,up,undefined,true)
-    const barbs = surface.mobile ? 16 : 21
+    const knots = level===2 ? [0,.48,1] : level ? [0,.2,.46,.7,1] : [-.05,.045,.11,.2,.32,.49,.65,.83,1]
+    for (const t of knots) {
+      const base = level ? .006 : .0039
+      rows.push([along(t),(base+.0045*Math.exp(-((t+.026)**2)/.005))*(1-t)**.67])
+    }
+    surface.sweep(rows,level?3:surface.mobile?5:6,hold,stem,blood,up,undefined,true,0,collar)
+    if (level===2) continue
+    const barbs = level ? 6 : surface.mobile ? 16 : 19
     for (const sign of sides) for (let j=0;j<barbs;j++) {
       const noise = Math.sin(17*j+4.6*sign+i*31)
       const t = .156+.79*(j+.29*sign+.17*noise)/barbs
@@ -157,7 +183,7 @@ function plumes(surface: Surface, rig: NewtRig) {
         return surface.point(q,c,hold)
       }
       let a = row(0,-.00165,stem), b = row(0,.00165,blood)
-      const divisions = surface.mobile ? 2 : 3
+      const divisions = level || surface.mobile ? 2 : 3
       for (let k=1;k<divisions;k++) {
         const u=k/divisions, w=.00145*(1-.9*u)
         const c=row(u,-w,blood), d=row(u,w,blush)
@@ -177,11 +203,12 @@ function face(surface: Surface, rig: NewtRig) {
     const axis = new V(.39,.67,s*.63).normalize()
     const u = new V().crossVectors(up,axis).normalize(), v = new V().crossVectors(axis,u)
     let prev: number[] = []
-    const n = surface.mobile?10:14
+    const n = surface.level?7:surface.mobile?10:14
     for (const [radius,height,shade] of [
       [8,-2.5,0xba8173],[6.5,.1,0x8e584c],[5.5,1,0x47292a],
       [4.7,1.65,0x957044],[4.1,2.05,0x392122],[3.4,2.38,0x130e13],[0,2.94,0x090a11],
     ]) {
+      if (surface.level && ![8,5.5,3.4,0].includes(radius)) continue
       const center = eye.clone().addScaledVector(axis,height*.001)
       const ring: number[] = []
       for (let k=0;k<(radius?n:1);k++) {
@@ -193,22 +220,34 @@ function face(surface: Surface, rig: NewtRig) {
       else if (prev.length) surface.join(prev,ring)
       prev = ring
     }
+    if (surface.level) continue
     const nostril = new V(.291,.083,s*.021)
     surface.sweep([[nostril.clone().addScaledVector(axis,-.004),.0033],[nostril,.0026],
       [nostril.clone().addScaledVector(axis,.0015),0]],7,hold,color(0x995541),color(0x361a19),up)
   }
 }
 
-export function buildNewt(mobile = false) {
+export const newtParams = { length:{lake:.75,cave:.55}, near:25, middle:48 } as const
+export type NewtCoat = keyof typeof newtParams.length
+export type NewtLevel = 0 | 1 | 2
+
+export function newtLevel(distance:number): NewtLevel {
+  return distance<=newtParams.near ? 0 : distance<=newtParams.middle ? 1 : 2
+}
+
+export function buildNewt(mobile = false, coat: NewtCoat = 'lake', level: NewtLevel = 0) {
   const rig = newtRig()
-  const surface = new Surface(rig.bones,mobile)
+  const surface = new Surface(rig.bones,mobile,coat==='cave',level)
   const openings = trunk(surface,rig)
   feet(surface,rig,openings)
   plumes(surface,rig)
-  face(surface,rig)
-  const mesh = new T.SkinnedMesh(surface.finish(),newtSkin(mobile))
+  if (level!==2) face(surface,rig)
+  const mesh = new T.SkinnedMesh(surface.finish(),newtSkin(mobile,surface.cave))
   rig.root.add(mesh)
   rig.root.updateMatrixWorld(true)
   mesh.bind(new T.Skeleton(rig.bones as T.Bone[]))
-  return {rig,mesh,root:rig.root}
+  const scale = newtParams.length[coat]/newtParams.length.lake
+  rig.root.scale.setScalar(scale)
+  rig.root.updateMatrixWorld(true)
+  return {rig,mesh,root:rig.root,scale,level,coat}
 }

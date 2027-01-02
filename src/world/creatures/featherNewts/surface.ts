@@ -15,7 +15,7 @@ export class Surface {
   private weights: number[] = []
   private shares: Shares = new Map()
   private faces: number[] = []
-  constructor(readonly bones: T.Object3D[], readonly mobile: boolean) {}
+  constructor(readonly bones: T.Object3D[], readonly mobile: boolean, readonly cave: boolean, readonly level: 0 | 1 | 2) {}
 
   point(p: T.Vector3, shade: T.Color, hold: Hold, skin = 0, top = 0, stroke = 0) {
     this.shares.clear()
@@ -41,12 +41,13 @@ export class Surface {
 
   /** Carry the section frame along the limb, including through the elbow. */
   sweep(rows: Row[], n: number, hold: Hold | ((row: number) => Hold), base: T.Color, tip: T.Color, axis: T.Vector3,
-    rim?: number[], stroke = false, mask = 0) {
+    rim?: number[], stroke = false, mask = 0, collar?: T.Color) {
     const u = axis.clone(), v = new V(), dir = new V()
     let prev = rim
     rows.forEach(([p, r, w = r], i) => {
       const support = typeof hold === 'function' ? hold(i) : hold
       const tint = base.clone().lerp(tip, i / (rows.length - 1))
+      if (collar && i<3) tint.lerp(collar,[1,.85,.33][i])
       dir.subVectors(rows[Math.min(i+1,rows.length-1)][0],rows[Math.max(i-1,0)][0]).normalize()
       v.crossVectors(dir,u).normalize()
       u.crossVectors(v,dir)

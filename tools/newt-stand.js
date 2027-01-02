@@ -2,7 +2,7 @@ import * as T from 'three/webgpu'
 import { params } from '../shared/params'
 import { qualityBudget, resolvedQualityProfile } from '../src/core/quality'
 import { walkStroke } from '../src/world/creatures/featherNewts/motion'
-import { buildNewt } from '../src/world/creatures/featherNewts/model'
+import { buildNewt, newtLevel, newtParams } from '../src/world/creatures/featherNewts/model'
 
 export async function stand(phone) {
   params.set('gfx.profile',phone ? 1 : 2)
@@ -39,20 +39,46 @@ export async function stand(phone) {
   }
   light(0xffe3cb,2.15,1.6,2,1,true)
   light(0xb5efff,2.5,-.7,1,-1.8,false)
-  const {root,rig,mesh} = buildNewt(mobile)
-  walkStroke(rig,.25,0)
-  mesh.castShadow = mesh.receiveShadow = true
-  scene.add(root)
-  window.shot = async ([x,y,z,tx,ty,tz,fov]) => {
-    const aim = new T.Vector3(tx,ty,tz)
-    camera.position.set(x,y,z).setLength(1.5).add(aim)
+  const models = {}
+  const counts = {}
+  for (const coat of ['lake','cave']) {
+    const levels = [0,1,2].map(level=>buildNewt(mobile,coat,level))
+    models[coat] = levels
+    counts[coat] = levels.map(({mesh})=>[mesh.geometry.attributes.position.count,mesh.geometry.index.count/3])
+    for (const {root,rig,mesh} of levels) {
+      walkStroke(rig,.25,0)
+      mesh.castShadow = mesh.receiveShadow = true
+      root.visible = false
+      scene.add(root)
+    }
+  }
+  window.shot = async ({coat,view,action}) => {
+    for (const levels of Object.values(models)) for (const m of levels) m.root.visible = false
+    const [x,y,z,tx,ty,tz,fov] = view
+    const [near,middle] = models[coat]
+    const {scale} = near
+    near.root.visible = true
+    near.root.position.set(0,0,0)
+    const compare = action==='compare'
+    const reach = compare ? newtParams.near+.01 : 1.5
+    if (compare) {
+      if (newtLevel(reach)!==1) throw Error('Wrong handoff distance')
+      middle.root.visible = true
+      near.root.position.x = -.42*scale
+      middle.root.position.x = .42*scale
+    }
+    const aim = new T.Vector3(tx,ty,tz).multiplyScalar(scale)
+    camera.position.set(x,y,z).setLength(reach).add(aim)
     camera.lookAt(aim)
-    camera.fov = fov
+    camera.far = compare ? 35 : 12
+    camera.near = compare ? 20 : .01
+    scene.fog.density = compare ? .19*1.5/reach : .19
+    camera.fov = 360/Math.PI*Math.atan(Math.tan(fov*Math.PI/360)*scale*1.5/reach)
     camera.updateProjectionMatrix()
     renderer.render(scene,camera)
     await new Promise(requestAnimationFrame)
     renderer.render(scene,camera)
     return renderer.domElement.toDataURL()
   }
-  return {quality,mobile,vertices:mesh.geometry.attributes.position.count,triangles:mesh.geometry.index.count/3}
+  return {quality,mobile,counts}
 }
