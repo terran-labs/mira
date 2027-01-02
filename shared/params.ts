@@ -369,6 +369,12 @@ export const sandGusts = defineParam<number>({
   id: 'weather.sandGusts', label: 'Wind-transport sand gusts on Desert and Mars (0 off, 1 light, 2 full)', group: 'Weather', scope: 'client',
   default: 2, min: 0, max: 2, step: 1,
 })
+export const sandGustLook = defineParam<number>({
+  id: 'weather.sandGustLook',
+  label: 'Desert and Mars sand gusts look (0 baseline, 1 silky filaments, 2 saltation veil + billow, 3 cinematic dune streamers)',
+  group: 'Weather', scope: 'client',
+  default: 1, min: 0, max: 3, step: 1,
+})
 
 export const localizedThermals = defineParam<number>({
   id: 'weather.localizedThermals', label: 'Localized thermals', group: 'Weather', scope: 'world',

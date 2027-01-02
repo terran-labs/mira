@@ -3,7 +3,7 @@
  *
  * Complements Glacial/Alpine `Spindrift.ts` (never duplicates snow streams) and Mars `DustDevils.ts`:
  *  - Zero CPU per-particle updates and zero per-frame JS vertex-buffer uploads.
- *  - One static subdivided unit ribbon geometry (`PlaneGeometry(2, 2, 16, 1)`, `StaticDrawUsage`,
+ *  - One static subdivided unit ribbon geometry (`PlaneGeometry(2, 2, 20, 1)`, `StaticDrawUsage`,
  *    1 vertex buffer slot) instanced via `instanceCount` (`0` off, `480` light, `1280` full);
  *    every particle's position, wind-aligned saltation hop, gust front surge, per-vertex dune
  *    draping, and grain/veil shape is reconstructed purely on the GPU from `instanceIndex`.
@@ -18,14 +18,15 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, cameraPosition, cameraWorldMatrix, clamp, float, floor, fract, instanceIndex, int, ivec2,
+  Fn, cameraPosition, cameraWorldMatrix, clamp, cos, float, floor, fract, instanceIndex, int, ivec2,
   max, min, mix, positionGeometry, pow, renderGroup, select, sin, smoothstep, texture, uniform,
   uv, varying, vec2, vec3, vec4,
 } from 'three/tsl'
-import { sandGusts } from '../../../shared/params'
+import { sandGustLook, sandGusts } from '../../../shared/params'
 import { flashSwitches } from '../../core/flashSwitches'
 import type { Game, System } from '../../core/Game'
 import { retire } from '../../core/retire'
+import { fastNoise3 } from '../../core/shaderF16'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import type { Environment } from '../Environment'
 import type { Terrain } from '../Terrain'
@@ -47,8 +48,44 @@ export const SAND_HEIGHT_RES = 128
 /** Exact binary-float spacing (m/texel) of the camera-local height patch (`128 * 0.625 = 80 m` span). */
 export const SAND_HEIGHT_CELL = 0.625
 export const SAND_HEIGHT_SPAN = SAND_HEIGHT_RES * SAND_HEIGHT_CELL
-/** Lengthwise subdivisions on the static unit ribbon so strands bend cleanly over dune crests (#2066). */
-export const SAND_RIBBON_SEGMENTS = 16
+/** Lengthwise subdivisions on the static unit ribbon so even 18 to 20 m strands bend cleanly over dune crests (#2066, #2090). */
+export const SAND_RIBBON_SEGMENTS = 20
+/**
+ * Uniform-selected procedural visual looks for Desert and Mars `SandGusts` (#2090):
+ *  - `0` (`baseline`): exact `#2066` (`eac161d06`) terrain-draped ribbon baseline for A/B comparison.
+ *  - `1` (`filaments`): Variant A, silky Spindrift-grade dune-crest filaments (`9 to 18 m`).
+ *  - `2` (`saltationBillow`): Variant B, dual-layer razor-crisp low saltation veil + rolling translucent dust billows.
+ *  - `3` (`cinematic`): Variant C, sweeping Dune-style wind-shear streamers with surging gust fronts and sunset backlighting.
+ */
+export const SAND_GUST_LOOKS = {
+  baseline: 0,
+  filaments: 1,
+  saltationBillow: 2,
+  cinematic: 3,
+} as const
+export type SandGustLookId = (typeof SAND_GUST_LOOKS)[keyof typeof SAND_GUST_LOOKS]
+
+/** Clamp and snap `weather.sandGustLook` to an integer look id in `{0, 1, 2, 3}` (uniform-only switch, #2090). */
+export function sandGustLookIndex(raw = sandGustLook.value): SandGustLookId {
+  if (!Number.isFinite(raw)) return SAND_GUST_LOOKS.filaments
+  const clamped = Math.min(3, Math.max(0, Math.round(raw)))
+  return clamped as SandGustLookId
+}
+
+/** Dual-clock internal filament flow phase rates (`rad/s`) so storm ramps never rescale elapsed time (#2090). */
+export const SAND_FLOW_RATES = {
+  base: 2.15,
+  storm: 3.85,
+} as const
+
+/** Golden-ratio secondary hash cut splitting Variant B veils into ~64% low saltation veil and ~36% rolling billows (#2090). */
+export const SAND_BILLOW_HASH = 0.3819660113
+export const SAND_BILLOW_CUT = 0.64
+
+/** Lifetime-fixed Variant B sub-layer role (`0` low saltation veil, `1` rolling billow) from `instanceIndex` alone (#2090). */
+export function sandGustBillowRole(idx: number): 0 | 1 {
+  return frac(idx * SAND_BILLOW_HASH + 0.17) >= SAND_BILLOW_CUT ? 1 : 0
+}
 /** Minimum vertical clearance floors (m) above interpolated ground so zero vertices clip into sand (#2066). */
 export const SAND_MIN_CLEARANCE = 0.11
 export const SAND_GRAIN_MIN_CLEARANCE = 0.08
@@ -372,10 +409,151 @@ export function sandGustInstanceCount(
   return Math.max(1, Math.min(cap, Math.round(cap * share)))
 }
 
+/**
+ * Exact CPU mirror of the per-vertex terrain-draping placement across all 4 `weather.sandGustLook`
+ * variants (`0` baseline, `1` Variant A, `2` Variant B, `3` Variant C), verifying every lengthwise
+ * station on both bottom and top edges stays strictly above curved dune surfaces (#2066, #2090).
+ */
+export function sandGustVariantVertexAt(params: {
+  readonly look: SandGustLookId
+  readonly isBillow?: 0 | 1
+  readonly wx: number
+  readonly wz: number
+  readonly windDx: number
+  readonly windDz: number
+  readonly quadX: number
+  readonly quadY: number
+  readonly h0: number
+  readonly h1: number
+  readonly h2: number
+  readonly h3: number
+  readonly storm: number
+  readonly liftScale: number
+  readonly veilScale: number
+  readonly hop: number
+  readonly bendPhase: number
+  readonly sampleGround: (x: number, z: number) => { readonly h: number; readonly slope: number }
+}): {
+  readonly vx: number
+  readonly vy: number
+  readonly vz: number
+  readonly groundY: number
+  readonly slope: number
+  readonly slopeFade: number
+  readonly clearance: number
+  readonly halfLen: number
+  readonly halfThick: number
+} {
+  const calmVeil = 1 - smooth01(0.18, 0.72, params.storm)
+  const isBillow = params.isBillow ?? 0
+  const vEdge = params.quadY * 0.5 + 0.5
+  const uEdge = params.quadX * 0.5 + 0.5
+
+  if (params.look === SAND_GUST_LOOKS.baseline) {
+    const halfLen = (1.10 + params.h3 * 1.30) * params.veilScale * (1 + calmVeil * (SAND_CALM_VEIL_LEN_MUL - 1))
+    const halfThick = (0.24 + params.h2 * 0.30) * params.veilScale * (1 - calmVeil * (1 - SAND_CALM_VEIL_THICK_MUL))
+    const base = sandGustVeilVertexAt({
+      wx: params.wx, wz: params.wz, horizX: params.windDx, horizZ: params.windDz,
+      quadX: params.quadX, quadY: params.quadY, halfLen, halfThick,
+      h2: params.h2, h3: params.h3, storm: params.storm, liftScale: params.liftScale,
+      hop: params.hop, bendPhase: params.bendPhase, sampleGround: params.sampleGround,
+    })
+    return { ...base, halfLen, halfThick }
+  }
+
+  // Organic per-ribbon wind yaw jitter (keeps true wind alignment with natural variation).
+  const yawSpread = params.look === SAND_GUST_LOOKS.cinematic ? 0.24 : 0.30
+  const yaw = (params.h2 - 0.5) * yawSpread
+  const cy = Math.cos(yaw)
+  const sy = Math.sin(yaw)
+  const hx = params.windDx * cy - params.windDz * sy
+  const hz = params.windDx * sy + params.windDz * cy
+  const cx = -hz
+  const cz = hx
+  const slantSign = params.h0 < 0.5 ? -1 : 1
+
+  let halfLen = 6.0
+  let halfThick = 0.4
+  let meanderAmp = 0.45
+  let meanderFreq = 2.6
+  let slantAmt = 0.7
+  let shearAmt = 0
+  let baseLift = SAND_MIN_CLEARANCE
+  let crestRise = 0
+
+  if (params.look === SAND_GUST_LOOKS.filaments) {
+    halfLen = Math.min(10.0, (4.5 + params.h3 * 4.5) * (0.94 + 0.12 * params.storm))
+    halfThick = (0.24 + params.h2 * 0.30) * (0.86 + 0.60 * params.storm)
+    meanderAmp = 0.35 + params.h2 * 0.35
+    meanderFreq = 2.6
+    slantAmt = (0.55 + params.h1 * 0.50) * slantSign
+    baseLift = SAND_MIN_CLEARANCE
+      + (0.02 + params.h2 * 0.14) * Math.max(params.liftScale - 0.6, 0.35)
+      + params.h3 * params.storm * 1.35
+      + params.hop * (0.04 + params.storm * 0.20)
+    crestRise = vEdge * smooth01(0.30, 1.0, uEdge) * (0.12 + params.h2 * 0.16)
+  } else if (params.look === SAND_GUST_LOOKS.saltationBillow) {
+    if (isBillow === 0) {
+      halfLen = Math.min(9.5, (4.0 + params.h3 * 3.5) * (0.92 + 0.16 * params.storm))
+      halfThick = (0.14 + params.h2 * 0.15) * (0.90 + 0.50 * params.storm)
+      meanderAmp = 0.22 + params.h2 * 0.22
+      meanderFreq = 3.0
+      slantAmt = (0.95 + params.h1 * 0.65) * slantSign
+      baseLift = SAND_MIN_CLEARANCE
+        + (0.01 + params.h2 * 0.05) * Math.max(params.liftScale - 0.6, 0.30)
+        + params.h3 * params.storm * 0.85
+        + params.hop * (0.03 + params.storm * 0.14)
+    } else {
+      halfLen = Math.min(10.0, (5.2 + params.h3 * 4.2) * (0.92 + 0.12 * params.storm))
+      halfThick = (0.62 + params.h2 * 0.58) * (0.88 + 0.48 * params.storm)
+      meanderAmp = 0.50 + params.h2 * 0.45
+      meanderFreq = 2.1
+      slantAmt = (0.55 + params.h1 * 0.55) * slantSign
+      baseLift = SAND_MIN_CLEARANCE
+        + (0.12 + params.h2 * 0.26) * Math.max(params.liftScale - 0.5, 0.42)
+        + params.h3 * params.storm * 1.85
+        + params.hop * (0.06 + params.storm * 0.24)
+      crestRise = Math.sin(uEdge * Math.PI) * (0.14 + params.h2 * 0.22)
+    }
+  } else {
+    // Variant C: Cinematographic Dune Wind Streamers
+    halfLen = Math.min(10.0, (5.6 + params.h3 * 4.2) * (0.94 + 0.10 * params.storm))
+    halfThick = (0.38 + params.h2 * 0.44) * (0.90 + 0.52 * params.storm)
+    meanderAmp = 0.55 + params.h2 * 0.55
+    meanderFreq = 2.2
+    slantAmt = (0.45 + params.h1 * 0.45) * slantSign
+    shearAmt = vEdge * (0.75 + params.h3 * 0.90)
+    baseLift = SAND_MIN_CLEARANCE
+      + (0.03 + params.h2 * 0.17) * Math.max(params.liftScale - 0.6, 0.38)
+      + params.h3 * params.storm * 1.65
+      + params.hop * (0.05 + params.storm * 0.22)
+    crestRise = vEdge * smooth01(0.25, 0.95, uEdge) * (0.26 + params.h2 * 0.32)
+  }
+
+  const meander = Math.sin(params.quadX * meanderFreq + params.h3 * 19.0 - params.bendPhase * 0.55) * meanderAmp
+  const along = params.quadX * halfLen + shearAmt
+  const across = meander + vEdge * slantAmt
+  const vx = params.wx + hx * along + cx * across
+  const vz = params.wz + hz * along + cz * across
+  const { h: groundY, slope } = params.sampleGround(vx, vz)
+  const slopeBoost = Math.min(slope, SAND_SLOPE_CLEARANCE_CAP) * SAND_SLOPE_CLEARANCE_GAIN
+  const waveRipple = (Math.sin(params.quadX * 2.4 + params.h3 * 13.7 - params.bendPhase * 1.2) * 0.5 + 0.5)
+    * (0.03 + params.storm * 0.14)
+  const vy = groundY + baseLift + slopeBoost + waveRipple + crestRise + vEdge * (2.0 * halfThick)
+  const slopeFade = 1 - smooth01(SAND_SLOPE_FADE_START, SAND_SLOPE_FADE_END, slope)
+  return { vx, vy, vz, groundY, slope, slopeFade, clearance: vy - groundY, halfLen, halfThick }
+}
+
 /** Desert and Mars linear sand albedo tints (warm dune gold vs iron-oxide butterscotch). */
 export const SAND_GUST_TINTS = {
   desert: [0.88, 0.69, 0.40] as readonly [number, number, number],
   mars: [0.78, 0.44, 0.25] as readonly [number, number, number],
+} as const
+
+/** Warm sunset backlit rim tints for Desert (amber gold) and Mars/Rift (butterscotch copper, #2090). */
+export const SAND_GUST_RIM_TINTS = {
+  desert: [1.46, 0.94, 0.36] as readonly [number, number, number],
+  mars: [1.42, 0.72, 0.32] as readonly [number, number, number],
 } as const
 
 type GustGround = Pick<Terrain, 'size' | 'heightAt' | 'liquidHeightAt' | 'lookIndex' | 'onRegenerate' | 'regeneratedByReshape'>
@@ -420,6 +598,7 @@ export class SandGusts implements System {
   // Camera-local toroidal height patch: patchMinX, patchMinZ, originModX, originModZ (#2066)
   private readonly uHeightPatch = uniform(new T.Vector4(0, 0, 0, 0)).setGroup(renderGroup)
   private readonly uTint = uniform(new T.Vector3(...SAND_GUST_TINTS.desert)).setGroup(renderGroup)
+  private readonly uRimTint = uniform(new T.Vector3(...SAND_GUST_RIM_TINTS.desert)).setGroup(renderGroup)
   private readonly uSunCol = uniform(new T.Vector3(1, 0.96, 0.88)).setGroup(renderGroup)
   private readonly uSunDir = uniform(new T.Vector3(0.4, 0.8, 0.4)).setGroup(renderGroup)
   private readonly uSkyCol = uniform(new T.Vector3(0.42, 0.44, 0.48)).setGroup(renderGroup)
@@ -427,6 +606,8 @@ export class SandGusts implements System {
   private readonly uCount = uniform(SAND_GUST_COUNTS.full).setGroup(renderGroup)
   // storm (0..1), liftScale (1..7.4), veilScale (1..1.95), gustPace (0.36..1.04)
   private readonly uStorm = uniform(new T.Vector4(0.13, 1.5, 1.12, 0.45)).setGroup(renderGroup)
+  // Uniform look selector (`0` baseline, `1` Variant A, `2` Variant B, `3` Variant C): zero shader builds on switch (#2090).
+  private readonly uLook = uniform(sandGustLookIndex()).setGroup(renderGroup)
 
   private clockSec = 0
   private stormClockSec = 0
@@ -518,6 +699,11 @@ export class SandGusts implements System {
     }
   }
 
+  /** Active look index (`0` baseline, `1` A, `2` B, `3` C) currently bound to `uLook` (#2090). */
+  get activeLook(): SandGustLookId {
+    return sandGustLookIndex(this.uLook.value)
+  }
+
   /** Snapshot of the active camera-local height patch for quantitative terrain-draping tests (#2066). */
   get heightPatchState(): {
     readonly data: Float32Array | null
@@ -583,7 +769,16 @@ export class SandGusts implements System {
     const inVeilBand = idx.lessThan(cap.mul(SAND_VEIL_BAND_SHARE))
     const veilPick = fract(idx.mul(SAND_ROLE_HASH)).greaterThanEqual(SAND_VEIL_BAND_GRAIN_CUT)
     const isVeil = select(inVeilBand, select(veilPick, float(1), float(0)), float(0)).toVar()
+    // Variant B lifetime-fixed sub-layer split inside veils: ~64% low saltation veil, ~36% rolling billow (#2090).
+    const isBillow = select(fract(idx.mul(SAND_BILLOW_HASH).add(0.17)).greaterThanEqual(SAND_BILLOW_CUT), float(1), float(0)).toVar()
     const slotFade = float(1).sub(smoothstep(this.uCount.sub(max(this.uCount.mul(0.14), 16)), this.uCount, idx))
+
+    // Uniform-only look weights (`isLook0 + isLook1 + isLook2 + isLook3 === 1`): switching builds ZERO shaders (#2090).
+    const isLook0 = select(this.uLook.lessThan(0.5), float(1), float(0)).toVar()
+    const isLook1 = select(this.uLook.sub(1.0).abs().lessThan(0.5), float(1), float(0)).toVar()
+    const isLook2 = select(this.uLook.sub(2.0).abs().lessThan(0.5), float(1), float(0)).toVar()
+    const isLook3 = select(this.uLook.greaterThanEqual(2.5), float(1), float(0)).toVar()
+    const isNewLook = float(1).sub(isLook0).toVar()
 
     const windDx = this.uWind.x
     const windDz = this.uWind.y
@@ -624,27 +819,55 @@ export class SandGusts implements System {
       .sub(gustTimePhase)
       .add(sin(wx.mul(baseCrossDx).add(wz.mul(baseCrossDz)).mul(0.065)).mul(1.1))
     const gustWave = sin(gustPhase).mul(0.5).add(0.5).toVar()
-    const gustEnvelope = float(0.24).add(gustWave.mul(gustWave).mul(0.76)).toVar()
+    // Variant C sharpens gust waves into dramatic surging fronts with calm breaths between them (#2090).
+    const baseGustEnv = float(0.24).add(gustWave.mul(gustWave).mul(0.76))
+    const cineGustEnv = float(0.14).add(pow(gustWave, float(2.1)).mul(0.86))
+    const gustEnvelope = mix(baseGustEnv, cineGustEnv, isLook3).toVar()
 
     const farFade = float(1).sub(smoothstep(SAND_GUST_HALF_SPAN * 0.60, SAND_GUST_HALF_SPAN * 0.96, max(relX.abs(), relZ.abs())))
     const baseActive = farFade.mul(gustEnvelope).mul(slotFade).toVar()
     const alive = select(baseActive.greaterThan(0.005), float(1), float(0))
 
-    // Fine wind-aligned saltation grains capped at <= 0.35 m full length; soft terrain-hugging sand veils scaling into storm curtains.
+    // Fine wind-aligned saltation grains capped at <= 0.35 m full length; terrain-hugging ribbons scaled per variant (#2090).
     const quadXY = positionGeometry.xy
+    const uEdge = quadXY.x.mul(0.5).add(0.5).toVar()
+    const vEdge = quadXY.y.mul(0.5).add(0.5).toVar()
     const horizDist = relX.mul(relX).add(relZ.mul(relZ)).max(float(0)).sqrt()
     const grainLen = float(SAND_GRAIN_HALF_LEN_BASE).add(h3.mul(SAND_GRAIN_HALF_LEN_SPREAD))
       .mul(float(SAND_GRAIN_LEN_CALM_SCALE).add(storm.mul(SAND_GRAIN_LEN_STORM_ADD)))
     const grainThick = float(0.011).add(h2.mul(0.010)).add(horizDist.mul(0.00050))
-    const veilLen = float(1.10).add(h3.mul(1.30)).mul(veilScale).mul(float(1).add(calmVeil.mul(SAND_CALM_VEIL_LEN_MUL - 1)))
-    const veilThick = float(0.24).add(h2.mul(0.30)).mul(veilScale).mul(float(1).sub(calmVeil.mul(1 - SAND_CALM_VEIL_THICK_MUL)))
+
+    // Look 0 (Baseline eac161d06): exact original 3.7 to 8 m veil dimensions.
+    const veilLen0 = float(1.10).add(h3.mul(1.30)).mul(veilScale).mul(float(1).add(calmVeil.mul(SAND_CALM_VEIL_LEN_MUL - 1)))
+    const veilThick0 = float(0.24).add(h2.mul(0.30)).mul(veilScale).mul(float(1).sub(calmVeil.mul(1 - SAND_CALM_VEIL_THICK_MUL)))
+
+    // Look 1 (Variant A): 9 to 18 m silky Spindrift-grade dune-crest filament ribbons.
+    const veilLen1 = min(float(10.0), float(4.5).add(h3.mul(4.5)).mul(float(0.94).add(storm.mul(0.12))))
+    const veilThick1 = float(0.24).add(h2.mul(0.30)).mul(float(0.86).add(storm.mul(0.60)))
+
+    // Look 2 (Variant B): dual-layer — razor-low saltation ribbons (8 to 15 m) + taller rolling billows (10.4 to 18.8 m).
+    const veilLen2Salt = min(float(9.5), float(4.0).add(h3.mul(3.5)).mul(float(0.92).add(storm.mul(0.16))))
+    const veilThick2Salt = float(0.14).add(h2.mul(0.15)).mul(float(0.90).add(storm.mul(0.50)))
+    const veilLen2Billow = min(float(10.0), float(5.2).add(h3.mul(4.2)).mul(float(0.92).add(storm.mul(0.12))))
+    const veilThick2Billow = float(0.62).add(h2.mul(0.58)).mul(float(0.88).add(storm.mul(0.48)))
+    const veilLen2 = mix(veilLen2Salt, veilLen2Billow, isBillow)
+    const veilThick2 = mix(veilThick2Salt, veilThick2Billow, isBillow)
+
+    // Look 3 (Variant C): 11.2 to 20 m dramatic Dune-style wind-shear streamers.
+    const veilLen3 = min(float(10.0), float(5.6).add(h3.mul(4.2)).mul(float(0.94).add(storm.mul(0.10))))
+    const veilThick3 = float(0.38).add(h2.mul(0.44)).mul(float(0.90).add(storm.mul(0.52)))
+
+    const veilLen = veilLen0.mul(isLook0).add(veilLen1.mul(isLook1)).add(veilLen2.mul(isLook2)).add(veilLen3.mul(isLook3))
+    const veilThick = veilThick0.mul(isLook0).add(veilThick1.mul(isLook1)).add(veilThick2.mul(isLook2)).add(veilThick3.mul(isLook3))
 
     const streakLen = mix(grainLen, veilLen, isVeil).mul(alive).toVar()
     const streakThick = mix(grainThick, veilThick, isVeil).mul(alive).toVar()
 
-    // Horizontal ribbon axis in XZ: grains follow live wind strictly; veils blend smoothly onto
-    // horizontal `camRightXZ` when viewing straight downwind/upwind so curtains stay broad and
-    // never mirror-flicker (`qDir` passes blend weight to the even/odd fragment pattern, #1692).
+    // Horizontal ribbon axis in XZ:
+    //  - Look 0 keeps exact #1692 `camRightXZ` blend so baseline captures match eac161d06.
+    //  - Looks 1/2/3 stay aligned with true live wind (+ slight per-ribbon yaw spread) and use a
+    //    gentle cross-wind ribbon slant + S-curve meander so streamers stay visible from EVERY
+    //    azimuth without ever flipping into broadside billboards or ridge semi-circles (#2090).
     const windXZ = vec2(windDx, windDz)
     const camRightRaw = cameraWorldMatrix.mul(vec4(1, 0, 0, 0)).xz
     const camRightLen = camRightRaw.length().max(float(0.001))
@@ -653,17 +876,44 @@ export class SandGusts implements System {
     const windRight = windXZ.dot(camRightXZ)
     const blendToRight = float(1).sub(smoothstep(0.35, 0.85, windRight.abs()))
     const veilSign = select(windRight.greaterThanEqual(0), float(1), float(-1))
-    const veilHorizRaw = mix(windXZ, camRightXZ.mul(veilSign), blendToRight)
-    const veilHorizXZ = veilHorizRaw.div(veilHorizRaw.length().max(float(0.001)))
+    const veilHorizRaw0 = mix(windXZ, camRightXZ.mul(veilSign), blendToRight)
+    const veilHoriz0 = veilHorizRaw0.div(veilHorizRaw0.length().max(float(0.001)))
+
+    const yawSpread = mix(float(0.30), float(0.24), isLook3)
+    const yaw = h2.sub(0.5).mul(yawSpread)
+    const cy = cos(yaw)
+    const sy = sin(yaw)
+    const veilHorizNew = vec2(windDx.mul(cy).sub(windDz.mul(sy)), windDx.mul(sy).add(windDz.mul(cy)))
+    const veilHorizXZ = mix(veilHoriz0, veilHorizNew, isNewLook)
+
     const horizXZ = mix(windXZ, veilHorizXZ, isVeil)
     const horizAxis = horizXZ.div(horizXZ.length().max(float(0.001))).toVar()
+    const crossAxis = vec2(horizAxis.y.negate(), horizAxis.x).toVar()
 
-    // Per-vertex world XZ: veils keep strictly vertical cross-sections (`(vx, vz)` independent of
-    // `quadXY.y`) so bottom and top edges share exact ground elevation; tiny grains billboard via `camUp` (#2066).
-    const along = quadXY.x.mul(streakLen)
+    // Per-variant horizontal S-curve meander, cross-wind ribbon slant, and Variant C boundary-layer wind shear (#2090).
+    const bendPhaseV = this.uClock.x.mul(SAND_PHASE_RATES.bendBase).add(this.uClock.y.mul(SAND_PHASE_RATES.bendStorm)).toVar()
+    const slantSign = select(h0.lessThan(0.5), float(-1), float(1))
+    const meanderAmp1 = float(0.35).add(h2.mul(0.35))
+    const meanderAmp2 = mix(float(0.22).add(h2.mul(0.22)), float(0.50).add(h2.mul(0.45)), isBillow)
+    const meanderAmp3 = float(0.55).add(h2.mul(0.55))
+    const meanderAmp = meanderAmp1.mul(isLook1).add(meanderAmp2.mul(isLook2)).add(meanderAmp3.mul(isLook3))
+    const meanderFreq = float(2.6).mul(isLook1).add(mix(float(3.0), float(2.1), isBillow).mul(isLook2)).add(float(2.2).mul(isLook3))
+    const meander = sin(quadXY.x.mul(meanderFreq).add(h3.mul(19.0)).sub(bendPhaseV.mul(0.55))).mul(meanderAmp).mul(isNewLook).mul(isVeil).mul(alive)
+
+    const slant1 = float(0.55).add(h1.mul(0.50))
+    const slant2 = mix(float(0.95).add(h1.mul(0.65)), float(0.55).add(h1.mul(0.55)), isBillow)
+    const slant3 = float(0.45).add(h1.mul(0.45))
+    const slantMag = slant1.mul(isLook1).add(slant2.mul(isLook2)).add(slant3.mul(isLook3))
+    const slantSigned = slantMag.mul(slantSign).mul(isNewLook).mul(isVeil).mul(alive).toVar()
+    const shearFwd = vEdge.mul(float(0.75).add(h3.mul(0.90))).mul(isLook3).mul(isVeil).mul(alive)
+
+    // Per-vertex world XZ: evaluate BEFORE heightfield sampling so even slanted/sheared/meandering
+    // vertices query exact local ground elevation and stay strictly above curved dunes (#2066, #2090).
+    const along = quadXY.x.mul(streakLen).add(shearFwd)
+    const across = meander.add(vEdge.mul(slantSigned))
     const grainCrossXZ = camUp.xz.mul(quadXY.y.mul(streakThick)).mul(float(1).sub(isVeil))
-    const vx = wx.add(horizAxis.x.mul(along)).add(grainCrossXZ.x).toVar()
-    const vz = wz.add(horizAxis.y.mul(along)).add(grainCrossXZ.y).toVar()
+    const vx = wx.add(horizAxis.x.mul(along)).add(crossAxis.x.mul(across)).add(grainCrossXZ.x).toVar()
+    const vz = wz.add(horizAxis.y.mul(along)).add(crossAxis.y.mul(across)).add(grainCrossXZ.y).toVar()
 
     // Sample exact bilinear terrain height & slope AT EVERY VERTEX `(vx, vz)` from the 0.625 m/texel patch (#2066).
     const groundInfo = sampleGroundInfo(vx, vz).toVar()
@@ -677,9 +927,8 @@ export class SandGusts implements System {
       .add(this.uClock.y.mul(SAND_PHASE_RATES.hopStorm))
       .add(h3.mul(18.7))
     const hop = sin(hopPhase).mul(0.5).add(0.5)
-    const bendPhaseV = this.uClock.x.mul(SAND_PHASE_RATES.bendBase).add(this.uClock.y.mul(SAND_PHASE_RATES.bendStorm))
-    const waveRipple = sin(quadXY.x.mul(2.4).add(h3.mul(13.7)).sub(bendPhaseV.mul(1.2))).mul(0.5).add(0.5)
-      .mul(float(0.04).add(storm.mul(0.16)))
+    const waveRippleAmp = mix(float(0.04).add(storm.mul(0.16)), float(0.03).add(storm.mul(0.14)), isNewLook)
+    const waveRipple = sin(quadXY.x.mul(2.4).add(h3.mul(13.7)).sub(bendPhaseV.mul(1.2))).mul(0.5).add(0.5).mul(waveRippleAmp)
 
     // Grains keep their lively saltation hop with a hard positive clearance floor above `groundY`.
     const grainLift = float(0.05).add(storm.mul(0.18))
@@ -691,15 +940,42 @@ export class SandGusts implements System {
     )
 
     // Veils anchor their bottom edge (`v = 0`) strictly above `groundY + SAND_MIN_CLEARANCE + slopeBoost`
-    // and rise vertically by `v * 2 * streakThick`, draping smoothly over every dune crest & slip-face (#2066).
-    const veilBaseLift = float(SAND_MIN_CLEARANCE)
+    // and drape cleanly across every dune crest & lee slip-face (#2066, #2090).
+    const veilLift0 = float(SAND_MIN_CLEARANCE)
       .add(float(0.03).add(h2.mul(0.22)).mul(max(liftScale.sub(0.6), float(0.4))))
       .add(h3.mul(storm).mul(1.6))
       .add(hop.mul(float(0.05).add(storm.mul(0.25))))
+    const veilLift1 = float(SAND_MIN_CLEARANCE)
+      .add(float(0.02).add(h2.mul(0.14)).mul(max(liftScale.sub(0.6), float(0.35))))
+      .add(h3.mul(storm).mul(1.35))
+      .add(hop.mul(float(0.04).add(storm.mul(0.20))))
+    const veilLift2Salt = float(SAND_MIN_CLEARANCE)
+      .add(float(0.01).add(h2.mul(0.05)).mul(max(liftScale.sub(0.6), float(0.30))))
+      .add(h3.mul(storm).mul(0.85))
+      .add(hop.mul(float(0.03).add(storm.mul(0.14))))
+    const veilLift2Billow = float(SAND_MIN_CLEARANCE)
+      .add(float(0.12).add(h2.mul(0.26)).mul(max(liftScale.sub(0.5), float(0.42))))
+      .add(h3.mul(storm).mul(1.85))
+      .add(hop.mul(float(0.06).add(storm.mul(0.24))))
+    const veilLift2 = mix(veilLift2Salt, veilLift2Billow, isBillow)
+    const veilLift3 = float(SAND_MIN_CLEARANCE)
+      .add(float(0.03).add(h2.mul(0.17)).mul(max(liftScale.sub(0.6), float(0.38))))
+      .add(h3.mul(storm).mul(1.65))
+      .add(hop.mul(float(0.05).add(storm.mul(0.22))))
+    const veilBaseLift = veilLift0.mul(isLook0)
+      .add(veilLift1.mul(isLook1))
+      .add(veilLift2.mul(isLook2))
+      .add(veilLift3.mul(isLook3))
       .add(slopeBoost)
       .add(waveRipple)
-    const vEdge = quadXY.y.mul(0.5).add(0.5)
-    const veilY = groundY.add(veilBaseLift).add(vEdge.mul(streakThick.mul(2.0)))
+
+    // Subtle wind-peel crest rise along downwind tails (Variants A/C) and gentle arch on Variant B billows.
+    const crestRise1 = vEdge.mul(smoothstep(0.30, 1.0, uEdge)).mul(float(0.12).add(h2.mul(0.16)))
+    const crestRise2 = sin(uEdge.mul(Math.PI)).mul(float(0.14).add(h2.mul(0.22))).mul(isBillow)
+    const crestRise3 = vEdge.mul(smoothstep(0.25, 0.95, uEdge)).mul(float(0.26).add(h2.mul(0.32)))
+    const crestRise = crestRise1.mul(isLook1).add(crestRise2.mul(isLook2)).add(crestRise3.mul(isLook3))
+
+    const veilY = groundY.add(veilBaseLift).add(crestRise).add(vEdge.mul(streakThick.mul(2.0)))
 
     const vy = mix(grainY, veilY, isVeil).toVar()
     const worldPos = vec3(vx, vy, vz)
@@ -712,47 +988,203 @@ export class SandGusts implements System {
     const grainNearFade = smoothstep(SAND_GRAIN_NEAR_FADE_START, SAND_GRAIN_NEAR_FADE_END, dist)
     const veilNearFade = smoothstep(2.4, 5.8, dist)
     const nearFade = mix(grainNearFade, veilNearFade, isVeil)
-    const active = baseActive.mul(dryLand).mul(nearFade).mul(mix(float(1), slopeFade, isVeil)).toVar()
 
-    // Lighting with Mie-like forward scatter toward low sun; cleanly darkens at twilight/night.
-    const viewRay = toVert.div(max(dist, 0.001))
-    const forward = clamp(viewRay.dot(this.uSunDir), 0, 1)
+    // Grazing edge-on fade for slanted wind-aligned ribbons (Variants A/B/C): prevents wire-thin edge
+    // lines while keeping slanted sheets clearly visible from cross-wind, diagonal, and downwind angles.
+    const viewRay = toVert.div(max(dist, 0.001)).toVar()
+    const ribbonH = max(streakThick.mul(2.0), float(0.05))
+    const surfNRaw = vec3(horizAxis.y.negate().mul(ribbonH), slantSigned.negate(), horizAxis.x.mul(ribbonH))
+    const surfN = surfNRaw.div(surfNRaw.length().max(float(0.001)))
+    const facingFade = smoothstep(0.05, 0.24, surfN.dot(viewRay).abs())
+    const angleFade = mix(float(1), facingFade, isNewLook.mul(isVeil))
+
+    const active = baseActive.mul(dryLand).mul(nearFade).mul(mix(float(1), slopeFade, isVeil)).mul(angleFade).toVar()
+
+    // Baseline lighting (preserved identically for Look 0) + forward scatter dot passed to fragment for Looks 1..3.
+    const forward = clamp(viewRay.dot(this.uSunDir), 0, 1).toVar()
     const forwardGlow = pow(forward, float(3.0)).mul(0.55).add(0.26)
     const lit = this.uTint.mul(this.uSkyCol.mul(0.68).add(this.uSunCol.mul(forwardGlow)))
     const qDir = float(1).sub(blendToRight)
     const vColor = varying(vec4(lit, qDir), 'vSandGustCol')
     const vMeta = varying(vec4(active, isVeil, h3, gustWave), 'vSandGustParam')
+    const vExtra = varying(vec4(forward, h2, isBillow, h0), 'vSandGustExtra')
 
-    this.material.colorNode = vColor.xyz
+    // Shared per-fragment procedural field helper evaluated once via 3 hardware-f16 `fastNoise3` calls
+    // (0 textures, 0 samplers; shared across color & opacity so shading matches density structure, #2090).
+    const evalField = Fn(() => {
+      const fUv = uv()
+      const u = fUv.x
+      const v = fUv.y
+      const look0 = select(this.uLook.lessThan(0.5), float(1), float(0))
+      const look1 = select(this.uLook.sub(1.0).abs().lessThan(0.5), float(1), float(0))
+      const look2 = select(this.uLook.sub(2.0).abs().lessThan(0.5), float(1), float(0))
+      const look3 = select(this.uLook.greaterThanEqual(2.5), float(1), float(0))
+      const billow = vExtra.z
+      const seedH3 = vMeta.z
+      const seedH2 = vExtra.y
+      const seedH0 = vExtra.w
 
-    // Fragment shader: ZERO textures, ZERO samplers. Pure analytical soft organic wind-streaked plume.
-    this.material.opacityNode = Fn(() => {
-      const q = uv().sub(0.5).mul(2.0)
-      // Smoothly transition q.x to C-infinity-even q.x^2 when viewing straight downwind (qDir -> 0)
-      // so crossing windAxis·camRight == 0 never mirror-flickers or kinks any storm curtain (#1692).
-      const qx = mix(q.x.mul(q.x), q.x, vColor.w)
-      const bendPhase = this.uClock.x.mul(SAND_PHASE_RATES.bendBase).add(this.uClock.y.mul(SAND_PHASE_RATES.bendStorm))
-      // Gentle slow S-curve wave bends the veil axis organically so wind wisps never look rigid or jittery.
-      const bend = sin(qx.mul(3.1).add(vMeta.z.mul(17.0)).sub(bendPhase)).mul(0.22).mul(vMeta.y)
-      const qy = q.y.add(bend)
-      const r2 = q.x.mul(q.x).add(qy.mul(qy))
-      const core = float(1).sub(r2).clamp(0, 1)
-      const grainSoft = core.mul(core)
-      // Tuck opacity cleanly to 0 at every geometric ribbon boundary so bend never exposes a hard edge (#2066).
-      const edgeMask = float(1).sub(smoothstep(float(0.74), float(1.0), q.y.abs()))
-        .mul(float(1).sub(smoothstep(float(0.78), float(1.0), q.x.abs())))
-      const veilSoft = core.mul(core).mul(core).mul(edgeMask)
-      // Multi-harmonic wispy dust breakup inside drifting sand veils, fading cleanly to 0 at every tip.
-      const wispA = sin(qy.mul(5.2).add(qx.mul(2.3)).add(vMeta.z.mul(19.0))).mul(0.5).add(0.5)
-      const wispB = sin(qx.mul(6.8).sub(qy.mul(3.1)).add(vMeta.w.mul(9.0))).mul(0.5).add(0.5)
-      const wisp = float(0.55).add(wispA.mul(wispB).mul(0.45))
-      const calmVeilFrag = float(1).sub(smoothstep(0.18, 0.72, this.uStorm.x))
-      const grainBase = mix(float(SAND_GRAIN_BASE_ALPHA_CALM), float(SAND_GRAIN_BASE_ALPHA_STORM), this.uStorm.x)
-      const veilBase = mix(float(0.105), float(0.145), this.uStorm.x).mul(float(1).add(calmVeilFrag.mul(SAND_CALM_VEIL_OPACITY_MUL - 1)))
-      const baseAlpha = mix(grainBase, veilBase, vMeta.y)
-      const shape = mix(grainSoft, veilSoft.mul(wisp), vMeta.y)
-      return shape.mul(baseAlpha).mul(vMeta.x).mul(this.uOpacity).clamp(0, 0.55)
-    })()
+      // Dual-clock internal downwind flow (strictly monotonic on storm ramps, #2090).
+      const flow = this.uClock.x.mul(SAND_FLOW_RATES.base).add(this.uClock.y.mul(SAND_FLOW_RATES.storm)).toVar()
+      const xFlow1 = u.mul(11.0).add(seedH3.mul(73.0)).sub(flow.mul(1.15))
+      const xFlow2Salt = u.mul(13.0).add(seedH3.mul(79.0)).sub(flow.mul(1.55))
+      const xFlow2Billow = u.mul(7.5).add(seedH3.mul(61.0)).sub(flow.mul(0.70))
+      const xFlow2 = mix(xFlow2Salt, xFlow2Billow, billow)
+      const xFlow3 = u.mul(10.5).add(seedH3.mul(67.0)).sub(flow.mul(1.30))
+      const xFlow = xFlow1.mul(look1).add(xFlow2.mul(look2)).add(xFlow3.mul(look3)).toVar()
+
+      // Coordinate scales per look so the same 3 `fastNoise3` calls carve 3 unmistakable aesthetics.
+      const warpXScale = float(0.34).mul(look1).add(mix(float(0.42), float(0.24), billow).mul(look2)).add(float(0.30).mul(look3))
+      const warpY = float(1.85).mul(look1)
+        .add(mix(float(2.40), float(1.45), billow).mul(look2))
+        .add(float(2.00).mul(look3))
+        .mul(v)
+        .sub(u.mul(0.90).mul(look3))
+        .sub(flow.mul(0.14).mul(look2).mul(billow))
+      const nWarp = fastNoise3(vec3(xFlow.mul(warpXScale), warpY, seedH2.mul(19.0))).toVar()
+
+      const mainXScale = float(0.56).mul(look1).add(mix(float(0.72), float(0.42), billow).mul(look2)).add(float(0.48).mul(look3))
+      const mainX = xFlow.mul(mainXScale).add(nWarp.mul(0.65).mul(look2).mul(billow))
+      const mainYScale = float(5.6).mul(look1).add(mix(float(8.2), float(2.35), billow).mul(look2)).add(float(4.6).mul(look3))
+      const mainWarpAmp = float(2.5).mul(look1).add(mix(float(2.2), float(1.25), billow).mul(look2)).add(float(2.4).mul(look3))
+      const mainY = v.mul(mainYScale).add(nWarp.mul(mainWarpAmp))
+        .sub(u.mul(2.1).mul(look3))
+        .sub(flow.mul(0.20).mul(look2).mul(billow))
+      const nMain = fastNoise3(vec3(mainX, mainY, seedH3.mul(41.0))).toVar()
+
+      const detXScale = float(2.2).mul(look1).add(mix(float(2.8), float(1.15), billow).mul(look2)).add(float(1.35).mul(look3))
+      const detX = xFlow.mul(detXScale).sub(nWarp.mul(0.5).mul(look2).mul(billow))
+      const detYScale = float(13.5).mul(look1).add(mix(float(16.0), float(4.8), billow).mul(look2)).add(float(10.5).mul(look3))
+      const detWarpAmp = float(3.0).mul(look1).add(mix(float(2.4), float(1.8), billow).mul(look2)).add(float(3.2).mul(look3))
+      const detY = v.mul(detYScale).add(nWarp.mul(detWarpAmp))
+        .sub(u.mul(3.6).mul(look3))
+        .sub(flow.mul(0.32).mul(look2).mul(billow))
+      const nDetail = fastNoise3(vec3(detX, detY, seedH0.mul(53.0))).toVar()
+
+      // Variant A: silky Spindrift-grade parallel filaments + fine hair-strands + saltation grain shimmer.
+      const uEnvA = smoothstep(0.0, 0.20, u).mul(float(1).sub(smoothstep(0.42, 1.0, u)))
+      const vEnvA = smoothstep(0.0, 0.16, v).mul(pow(clamp(float(1).sub(v), 0, 1), float(1.55)))
+      const threadsA = smoothstep(-0.24, 0.56, nMain)
+      const fineA = sin(v.mul(34.0).add(nWarp.mul(11.0)).add(xFlow.mul(1.4))).mul(0.20).add(0.80)
+      const sparkleA = smoothstep(0.28, 0.72, nDetail)
+      const shapeA = uEnvA.mul(vEnvA).mul(threadsA).mul(fineA).mul(sparkleA.mul(0.32).add(0.84))
+
+      // Variant B: dual-layer — razor-crisp low saltation streaks + tattered turbulent rolling dust billows.
+      const uEnvBs = smoothstep(0.0, 0.16, u).mul(float(1).sub(smoothstep(0.48, 1.0, u)))
+      const vEnvBs = smoothstep(0.0, 0.14, v).mul(pow(clamp(float(1).sub(v), 0, 1), float(1.75)))
+      const streaksBs = smoothstep(-0.14, 0.52, nMain)
+        .mul(sin(v.mul(44.0).add(nWarp.mul(9.0)).add(xFlow.mul(2.0))).mul(0.24).add(0.76))
+        .mul(smoothstep(0.30, 0.74, nDetail).mul(0.42).add(0.82))
+      const shapeBs = uEnvBs.mul(vEnvBs).mul(streaksBs)
+
+      const uEnvBb = smoothstep(0.0, 0.26, u).mul(float(1).sub(smoothstep(0.45, 1.0, u)))
+      const vEnvBb = smoothstep(0.0, 0.22, v).mul(pow(clamp(float(1).sub(v), 0, 1), float(1.30)))
+      const billowField = nMain.mul(0.65).add(nDetail.mul(0.35))
+      // Erode the billow silhouette with turbulent noise inside soft margins so zero oval/semi-circle outlines form.
+      const erodedBb = smoothstep(0.06, 0.56, uEnvBb.mul(vEnvBb).add(billowField.mul(0.36)).sub(0.08))
+      const marginBb = smoothstep(0.0, 0.12, u).mul(float(1).sub(smoothstep(0.86, 1.0, u)))
+        .mul(smoothstep(0.0, 0.10, v)).mul(float(1).sub(smoothstep(0.82, 1.0, v)))
+      const shapeBb = erodedBb.mul(smoothstep(-0.34, 0.58, billowField)).mul(marginBb)
+      const shapeB = mix(shapeBs, shapeBb, billow)
+
+      // Variant C: high-contrast diagonal wind-shear ribbons + asymmetric surging gust front.
+      const uEnvC = pow(smoothstep(0.0, 0.48, u), float(0.75)).mul(float(1).sub(smoothstep(0.74, 1.0, u)))
+      const vEnvC = smoothstep(0.0, 0.15, v).mul(pow(clamp(float(1).sub(v), 0, 1), float(1.35)))
+      const shearMain = smoothstep(-0.10, 0.50, nMain)
+      const whipSub = smoothstep(0.02, 0.60, nDetail)
+      const shapeC = uEnvC.mul(vEnvC).mul(clamp(shearMain.mul(0.85).add(whipSub.mul(0.45)), 0, 1.15))
+
+      const newShape = shapeA.mul(look1).add(shapeB.mul(look2)).add(shapeC.mul(look3))
+      // Return (newShape, coreDensity, sparkle/whip detail, look0 flag).
+      const coreDens = threadsA.mul(look1)
+        .add(mix(smoothstep(-0.14, 0.52, nMain), smoothstep(-0.20, 0.58, billowField), billow).mul(look2))
+        .add(shearMain.mul(look3))
+      const fineAccent = sparkleA.mul(look1)
+        .add(mix(smoothstep(0.30, 0.74, nDetail), smoothstep(0.10, 0.65, billowField), billow).mul(look2))
+        .add(whipSub.mul(look3))
+      return vec4(newShape, coreDens, fineAccent, look0)
+    })
+
+    // Evaluate shared field ONCE per fragment in the main fragment scope (3 `fastNoise3` calls total,
+    // shared across both `colorNode` and `opacityNode` via TSL DAG deduplication, #2090).
+    const fragField = evalField()
+    const fragUv = uv()
+    const fragV = fragUv.y
+    const fragLook0 = fragField.w
+    const fragLook1 = select(this.uLook.sub(1.0).abs().lessThan(0.5), float(1), float(0))
+    const fragLook2 = select(this.uLook.sub(2.0).abs().lessThan(0.5), float(1), float(0))
+    const fragLook3 = select(this.uLook.greaterThanEqual(2.5), float(1), float(0))
+    const fragBillow = vExtra.z
+    const fragFwd = vExtra.x
+
+    // Fragment color: Look 0 stays exact baseline `vColor.xyz`; Looks 1..3 add warm ground-bounce fill,
+    // volumetric self-shadowing, Mie forward scatter, and low-sun backlit amber/butterscotch rims (#2090).
+    const lowSun = smoothstep(0.42, 0.04, this.uSunDir.y).mul(smoothstep(-0.06, 0.04, this.uSunDir.y))
+    const dayAmt = smoothstep(-0.05, 0.18, this.uSunDir.y)
+    const mie = pow(fragFwd, float(3.5)).mul(0.95).add(pow(fragFwd, float(1.4)).mul(0.28))
+    const groundBounce = this.uTint.mul(dayAmt.mul(0.28).add(lowSun.mul(0.12)))
+    const ambientFill = this.uSkyCol.mul(0.34).add(groundBounce)
+    const coreDens = fragField.y
+    const fineAccent = fragField.z
+
+    // Variant A: crisp sunlit silky filaments with delicate golden sunlit grain shimmer & wispy rim.
+    const rimA = this.uRimTint.mul(float(1).sub(coreDens.mul(0.45))).mul(lowSun).mul(float(0.16).add(fragFwd.mul(0.36)))
+    const colA = this.uTint.mul(ambientFill.add(this.uSunCol.mul(float(0.34).add(mie.mul(0.65)).add(fineAccent.mul(dayAmt).mul(0.18))))).add(rimA)
+
+    // Variant B: crisp bright low saltation veil + volumetric two-tone Mie rolling dust billows.
+    const colBs = this.uTint.mul(ambientFill.mul(1.05).add(this.uSunCol.mul(float(0.40).add(mie.mul(0.55)).add(fineAccent.mul(dayAmt).mul(0.26)))))
+      .add(this.uRimTint.mul(lowSun).mul(float(0.10).add(fragFwd.mul(0.24))))
+    const coreShadeBb = mix(float(1.12), float(0.76), coreDens.mul(float(1).sub(fragV.mul(0.65))))
+    const mieRimBb = this.uRimTint.mul(smoothstep(0.15, 0.85, fragV)).mul(lowSun).mul(float(0.24).add(pow(fragFwd, float(2.2)).mul(0.68)))
+    const colBb = this.uTint.mul(coreShadeBb).mul(ambientFill.add(this.uSunCol.mul(float(0.30).add(mie.mul(0.88))))).add(mieRimBb)
+    const colB = mix(colBs, colBb, fragBillow)
+
+    // Variant C: sculptural high-contrast Dune chiaroscuro with blazing backlit amber/butterscotch sunset rims
+    // while remaining grounded and natural at high noon (`lowSun == 0`) and night (`lowSun == 0, dayAmt == 0`).
+    const coreShadeC = mix(float(1.08), float(0.68), coreDens.mul(float(1).sub(fragV.mul(0.55))))
+    const rimMaskC = smoothstep(0.20, 0.88, fragV).mul(float(1).sub(coreDens.mul(0.42))).mul(float(0.38).add(fragFwd.mul(0.62))).mul(lowSun)
+    const colC = this.uTint.mul(coreShadeC).mul(ambientFill.add(this.uSunCol.mul(float(0.32).add(mie.mul(0.78)))))
+      .add(this.uRimTint.mul(rimMaskC).mul(0.92))
+      .add(this.uRimTint.mul(fineAccent).mul(lowSun).mul(0.22))
+
+    const newCol = colA.mul(fragLook1).add(colB.mul(fragLook2)).add(colC.mul(fragLook3))
+    const grainNewCol = this.uTint.mul(ambientFill.add(this.uSunCol.mul(float(0.42).add(mie.mul(0.62)))))
+    this.material.colorNode = mix(mix(grainNewCol, newCol, vMeta.y), vColor.xyz, fragLook0)
+
+    // Fragment opacity: ZERO textures, ZERO samplers. Look 0 preserves exact baseline; Looks 1..3 render
+    // crisp, high-dynamic-range procedural filaments/billows/streamers with zero oval/pill outlines (#2090).
+    const q = fragUv.sub(0.5).mul(2.0)
+    const qx = mix(q.x.mul(q.x), q.x, vColor.w)
+    const bendPhase = this.uClock.x.mul(SAND_PHASE_RATES.bendBase).add(this.uClock.y.mul(SAND_PHASE_RATES.bendStorm))
+    const bend = sin(qx.mul(3.1).add(vMeta.z.mul(17.0)).sub(bendPhase)).mul(0.22).mul(vMeta.y)
+    const qy = q.y.add(bend)
+    const r2 = q.x.mul(q.x).add(qy.mul(qy))
+    const core = float(1).sub(r2).clamp(0, 1)
+    const grainSoft = core.mul(core)
+    const edgeMask = float(1).sub(smoothstep(float(0.74), float(1.0), q.y.abs()))
+      .mul(float(1).sub(smoothstep(float(0.78), float(1.0), q.x.abs())))
+    const veilSoft0 = core.mul(core).mul(core).mul(edgeMask)
+    const wispA = sin(qy.mul(5.2).add(qx.mul(2.3)).add(vMeta.z.mul(19.0))).mul(0.5).add(0.5)
+    const wispB = sin(qx.mul(6.8).sub(qy.mul(3.1)).add(vMeta.w.mul(9.0))).mul(0.5).add(0.5)
+    const wisp0 = float(0.55).add(wispA.mul(wispB).mul(0.45))
+    const calmVeilFrag = float(1).sub(smoothstep(0.18, 0.72, this.uStorm.x))
+    const grainBase = mix(float(SAND_GRAIN_BASE_ALPHA_CALM), float(SAND_GRAIN_BASE_ALPHA_STORM), this.uStorm.x)
+    const veilBase0 = mix(float(0.105), float(0.145), this.uStorm.x).mul(float(1).add(calmVeilFrag.mul(SAND_CALM_VEIL_OPACITY_MUL - 1)))
+
+    // Calibrated filament/billow/streamer peak alpha (carved with crisp air gaps so average density stays airy).
+    const veilBase1 = mix(float(0.34), float(0.46), this.uStorm.x).mul(float(1).add(calmVeilFrag.mul(0.24)))
+    const veilBase2 = mix(
+      mix(float(0.36), float(0.48), this.uStorm.x).mul(float(1).add(calmVeilFrag.mul(0.22))),
+      mix(float(0.25), float(0.36), this.uStorm.x).mul(float(1).add(calmVeilFrag.mul(0.18))),
+      fragBillow,
+    )
+    const veilBase3 = mix(float(0.40), float(0.52), this.uStorm.x).mul(float(1).add(calmVeilFrag.mul(0.26)))
+    const veilBase = veilBase0.mul(fragLook0).add(veilBase1.mul(fragLook1)).add(veilBase2.mul(fragLook2)).add(veilBase3.mul(fragLook3))
+
+    const veilShape = mix(fragField.x, veilSoft0.mul(wisp0), fragLook0)
+    const baseAlpha = mix(grainBase, veilBase, vMeta.y)
+    const shape = mix(grainSoft, veilShape, vMeta.y)
+    this.material.opacityNode = shape.mul(baseAlpha).mul(vMeta.x).mul(this.uOpacity).clamp(0, 0.55)
   }
 
   private releaseHeightfield(): void {
@@ -963,8 +1395,11 @@ export class SandGusts implements System {
     this.uDrift.value.set(this.driftX, this.driftZ, baseDx, baseDz)
     this.uStorm.value.set(profile.storm, profile.liftScale, profile.veilScale, profile.gustPace)
     this.uWorld.value.z = seaLevel()
+    this.uLook.value = sandGustLookIndex(sandGustLook.value)
     const tint = SAND_GUST_TINTS[biome]
     this.uTint.value.set(tint[0], tint[1], tint[2])
+    const rimTint = SAND_GUST_RIM_TINTS[biome]
+    this.uRimTint.value.set(rimTint[0], rimTint[1], rimTint[2])
     this.uSunCol.value.setFromColor(this.sky.sunColor)
     this.uSunDir.value.copy(this.sky.lightDirection).normalize()
     const horizonLum = this.sky.horizonColor.r * 0.2126 + this.sky.horizonColor.g * 0.7152 + this.sky.horizonColor.b * 0.0722
@@ -994,6 +1429,7 @@ export class SandGusts implements System {
     if (this.eligible()) {
       const eye = this.game.camera.position
       this.ensureHeightfield(eye.x, eye.z)
+      this.uLook.value = sandGustLookIndex(sandGustLook.value)
       this.uWind.value.w = sandGustTierCap(sandGusts.value)
       this.geometry.instanceCount = Math.max(1, sandGustInstanceCount())
       yield this.mesh
