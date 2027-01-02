@@ -226,6 +226,8 @@ export interface LiquidState {
  skipping:number
  entrySpeed:number
  wasImmersed:boolean
+ /** The controller already supplied the water forces for this body. */
+ ownsWaterForces?:boolean
  wingWasOpen:boolean
  fastWingContact:boolean
  wingLaunchSpeed:number
@@ -411,6 +413,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   }
   return
  }
+ if(type==='water' && state.ownsWaterForces)return
  // The submarine controller owns water forces; the contact and heat state above still applies.
  if(type==='water' && kind==='hovercraft' && wingsOpen && hoverSubMode.value)return
  if(type==='water'&&waterSinking.value){
