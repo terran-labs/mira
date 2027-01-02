@@ -251,6 +251,7 @@ export function makeStudyRiver(d: TerrainData, floor: Floor) {
         const rise = side ? bank.rise * smoothstep(toe, toe + 7, edge) : 0
         const shape = q + 1.2 + 0.065 * (edge - 4) + rise
         const w = smoothstep(4, 7, edge) * smoothstep(30, 16, edge) * smoothstep(36, 12, Math.abs(t))
+        if (side && w > 0.12 && clear > 0.5) country.faces.push(k)
         y += (shape - y) * w * smoothstep(4, 12, space[k])
       }
     }
