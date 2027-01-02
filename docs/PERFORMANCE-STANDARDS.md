@@ -703,6 +703,9 @@ map off for a visit, and `?causticMap=0` and `?causticMap=1` hold it off or ask 
 of level builds nothing, and the map's own pipeline is built behind the entry cover. Held by
 `tests/water/caustics-optics-1469.test.ts`. Frame cost has not been measured on any device.
 
+After sunset, submerged surfaces use the existing per-pixel waves for moonlight (#1819, 31 December 2026).
+The traced map, wake pass and solar shafts stay off. Night frame cost is unmeasured.
+
 **Fire plants (#1502).** Leaf weight and warmth share a pair of floats in one vertex
 buffer. With the fade between shapes this makes six buffers, leaving two for the
 current and previous instance matrices at Cinematic and Ultra. The matrices need
