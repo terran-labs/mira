@@ -215,7 +215,9 @@ describe('Fire / Volcanic dusk & night vehicle-to-terrain lighting balance (#212
       expect(fireVehicleEnvLift(0, 0)).toBe(1)
       expect(fireVehicleEnvLift(1, 0)).toBeGreaterThan(3.5)
       expect(fireVehicleEnvLift(1, 1)).toBeLessThan(fireVehicleEnvLift(1, 0))
-      expect(dusk.envLift).toBeGreaterThan(3.5)
+      // Fire's usual weather holds a light storm, so the lift sits between the full storm's and the clear sky's.
+      expect(dusk.envLift).toBeGreaterThan(fireVehicleEnvLift(1, 1))
+      expect(dusk.envLift).toBeLessThanOrEqual(fireVehicleEnvLift(1, 0))
 
       // Dusk (sunY = 0.24, exact owner shot): Fire terrain stays dark & grounded (below midday,
       // keeping hill-shadow contrast) while Omega paint, upper rim, and wheels stay clearly readable
