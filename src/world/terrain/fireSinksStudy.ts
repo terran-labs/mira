@@ -1,6 +1,7 @@
 /** Oceanless Fire, study #1999. Plan against the original world, then
  * replace the seabed. No new random draws in the existing pass sequence. */
 import type { TerrainData, TerrainPass } from './generate'
+import { worldGravity } from '../../../shared/params'
 import { findDrops } from './lava'
 import { outcrop } from './obsidianBlades/layout'
 import { rootClear } from './obsidianBlades/ramps'
@@ -1109,7 +1110,7 @@ export function districts(d: TerrainData, mix: Mix, land: ReturnType<typeof newL
 function openings(d: TerrainData, land: ReturnType<typeof newLand>, sites: Site[]) {
   const { country, at, off, wet } = land
   const height = new HeightSampler(d)
-  const gravity = (d.settings as { gravity?: number }).gravity ?? 9.81
+  const gravity = worldGravity.def.default
   function fit(p: XZ & Axis, distance: number, gap: number, delta: number) {
     const guide = (r: number) => height.heightAt(p.x + p.dx * r, p.z + p.dz * r)
     let best = 0,

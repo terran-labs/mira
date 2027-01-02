@@ -145,6 +145,9 @@ export const fireLaid = (now: HeightSampler, options: FireOptions = {}): FireSit
 // A stroke replaces the data. The live lava and bank checks stay in fireSiteSteps.
 const freshForest = new WeakMap<TerrainData, { grottos: readonly GrottoSite[]; sites: FireSite[]; footprints?: ReturnType<typeof fireFootprint>[] }>()
 
+/** The floor can use a completed canopy, but never starts another forest search. */
+export const fireParents = (data: TerrainData) => freshForest.get(data)?.sites
+
 // The worker has cut the cave openings. A world arch or hand edits can still
 // change the ground on the page, so leave their planting to the usual search.
 function plainFire(data: TerrainData): boolean {
