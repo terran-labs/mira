@@ -50,6 +50,28 @@ it('keeps a swinging foot on course when a steering correction reverses a sidest
   } finally { set.dispose() }
 })
 
+it('keeps a bent knee folded as a sidestep lifts the thigh', () => {
+  const set = createFans(new T.Scene(),ground,false,373048,1)
+  try {
+    const leg = set.fans[0].legs.find(l=>l.fore && l.side>0)!
+    const { arm, shin, fold } = leg
+    // Fan 1 at 54.8000 and 54.8167 s in the steering replay. The knee
+    // rises from .209 to .059 thigh lengths below the shoulder while
+    // the shin barely turns. Replay those two inputs to the skin.
+    function pose(height: number, halfCos: number, rest: number) {
+      arm.rotation.set(-Math.acos(-height),0,0)
+      shin.rotation.set(0,0,2*Math.acos(halfCos))
+      leg.bend(rest)
+    }
+    for (const rest of [0,1]) {
+      pose(-.209,.254,rest)
+      const before = fold.quaternion.clone(), knee = shin.quaternion.clone()
+      pose(-.059,.255,rest)
+      expect(before.angleTo(fold.quaternion)).toBeLessThanOrEqual(knee.angleTo(shin.quaternion)+1e-6)
+    }
+  } finally { set.dispose() }
+})
+
 const walk: Journey = (t,p) => {
   p.angle = T.MathUtils.smoothstep(t,3,5)*1.55
   p.x = 1 + .34*Math.max(t-5,0)*Math.cos(p.angle)

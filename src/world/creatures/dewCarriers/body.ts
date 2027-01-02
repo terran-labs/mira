@@ -46,18 +46,20 @@ function thighSkin(back: Hold, l: Leg) {
       if (part>0) shares.set(fold,bottom*part)
     },
   }
-  function bend() {
-    // The leg points down its local Y axis. Wait until the knee is within
-    // a fifth of a thigh length of hip height, clear of standing sway.
-    const { x,z } = arm.quaternion
-    const lift = smooth(2*(x*x+z*z)-1,-.2,-.045)
+  function bend(rest: number) {
+    // Both bones share their Z axis. The shin's local turn measures
+    // knee flexion even when a sidestep lifts the entire bent leg.
+    // Settle both sides of the fold as the belly comes to rest.
+    const seated = smooth(rest,.2,1)
+    const flex = smooth(Math.abs(shin.quaternion.z),.62,.8)
+    const lift = seated + (1-seated)*flex
     hip.quaternion.identity()
     fold.quaternion.identity()
     if (!lift) return
     hip.quaternion.copy(arm.quaternion).multiply(upper).slerp(still,1-.84*lift)
     fold.quaternion.copy(shin.quaternion).invert().multiply(lower).slerp(still,1-lift)
   }
-  return { hold, bend }
+  return { hold, bend, fold }
 }
 const still = new T.Quaternion()
 
