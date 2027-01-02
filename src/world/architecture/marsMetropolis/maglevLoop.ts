@@ -423,11 +423,14 @@ function buildMaglevSolidGeometry(
         for (let iv = 0; iv <= vSteps; iv++) {
           const v = vStart + ((vEnd - vStart) * iv) / vSteps
           const [px, py, pz] = shellProfile(u, v)
-          // Analytic smooth outward normal
-          const [ux, uy, uz] = shellProfile(Math.min(1, u + 0.02), v)
-          const [vx, vy, vz] = shellProfile(u, Math.min(1, v + 0.02))
-          const dux = ux - px, duy = uy - py, duz = uz - pz
-          const dvx = vx - px, dvy = vy - py, dvz = vz - pz
+          // Analytic smooth outward normal (backward-safe at u = 1 / v = 1 boundaries)
+          const eps = 0.02
+          const [ux0, uy0, uz0] = shellProfile(u > 1 - eps ? u - eps : u, v)
+          const [ux1, uy1, uz1] = shellProfile(u > 1 - eps ? u : u + eps, v)
+          const [vx0, vy0, vz0] = shellProfile(u, v > 1 - eps ? v - eps : v)
+          const [vx1, vy1, vz1] = shellProfile(u, v > 1 - eps ? v : v + eps)
+          const dux = ux1 - ux0, duy = uy1 - uy0, duz = uz1 - uz0
+          const dvx = vx1 - vx0, dvy = vy1 - vy0, dvz = vz1 - vz0
           const nx = duy * dvz - duz * dvy
           const ny = duz * dvx - dux * dvz
           const nz = dux * dvy - duy * dvx
@@ -555,11 +558,16 @@ function buildStationGlazingGeometry(
       for (let iv = 0; iv <= vSteps; iv++) {
         const v = -0.36 + (0.72 * iv) / vSteps
         const [px, py, pz] = shellPoint(u, v)
-        const [ux, uy, uz] = shellPoint(Math.min(1, u + 0.02), v)
-        const [vx, vy, vz] = shellPoint(u, Math.min(1, v + 0.02))
-        const nx = (uy - py) * (vz - pz) - (uz - pz) * (vy - py)
-        const ny = (uz - pz) * (vx - px) - (ux - px) * (vz - pz)
-        const nz = (ux - px) * (vy - py) - (uy - py) * (vx - px)
+        const eps = 0.02
+        const [ux0, uy0, uz0] = shellPoint(u > 1 - eps ? u - eps : u, v)
+        const [ux1, uy1, uz1] = shellPoint(u > 1 - eps ? u : u + eps, v)
+        const [vx0, vy0, vz0] = shellPoint(u, v > 1 - eps ? v - eps : v)
+        const [vx1, vy1, vz1] = shellPoint(u, v > 1 - eps ? v : v + eps)
+        const dux = ux1 - ux0, duy = uy1 - uy0, duz = uz1 - uz0
+        const dvx = vx1 - vx0, dvy = vy1 - vy0, dvz = vz1 - vz0
+        const nx = duy * dvz - duz * dvy
+        const ny = duz * dvx - dux * dvz
+        const nz = dux * dvy - duy * dvx
         b.pushVertex(px, py, pz, nx, ny, nz, glassCol, glassMat)
       }
     }
