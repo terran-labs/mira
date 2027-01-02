@@ -157,8 +157,8 @@ function landmarks(data: TerrainData, besideBase: boolean): { x: number; z: numb
  * drivable heading. Orbit from the actual parking place without turning the
  * vehicle. Keep a relay or a clear shoulder already in the picture. */
 export function riftPortraitYaw(sampler: HeightSampler, x: number, z: number): number | undefined {
-  const { riftStart, riftTraffic, built, shaped } = sampler.data
-  if (!riftStart || shaped || built?.length || riftTraffic?.beacon || !arrivalWelcome.value) return
+  const { riftStart, riftTraffic } = sampler.data
+  if (!riftStart || riftTraffic?.beacon || !arrivalWelcome.value) return
   const { heading } = riftStart
   const framing = riftFraming(sampler, x, z)
   if (framing(heading, 12)) return

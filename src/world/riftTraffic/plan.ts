@@ -3,6 +3,7 @@ import { wrapCoord, wrapDelta, wrapDistance } from '../../../shared/wrap'
 import { drain } from '../../core/sliced'
 import { NodeHeap } from '../../bots/nav/heap'
 import { nearCavern } from '../terrain/caves/cavernLayout'
+import { applyRealHoleOpenings } from '../terrain/caves/realHoles'
 import { MAX_CUT_FILL } from '../architecture/siteGrading'
 import { surveyPlots, type Plot } from '../architecture/riftColony/plots'
 import type { TerrainData } from '../terrain/generate'
@@ -227,16 +228,47 @@ function grade(data: TerrainData, ground: HeightSampler, path: Point[], protecte
   return Uint32Array.from(cuts)
 }
 
-/** After the cave roofs and pads are final, use exactly the same ground
- * for the worker and a page recovering from a worker failure. */
+/**
+ * The last step in making Rift itself, before anything a player made goes on (generate.ts `last`,
+ * #2180). The landing, road, town and port come from the seed alone. Everybody then drives on
+ * the same ground, whoever built what and whoever came first.
+ *
+ * The survey reads the ground as it is played, with the caves open. They are opened again once
+ * the strokes are on, so the planet only takes over what the survey graded.
+ */
+export function layRift(data: TerrainData, sea: number, progress?: (stage: string) => void) {
+  if (!hasMarsOceans(data.settings)) return
+  sealSeam(data)
+  const open = structuredClone(data)
+  open.lava.size = open.size
+  applyRealHoleOpenings(open)
+  const before = open.heights.slice()
+  finishRift(open, sea, progress)
+  const { heights, resolution: n } = data
+  for (let i = 0; i < heights.length; i++) {
+    const to = open.heights[i]
+    if (to !== before[i]) heights[i] = heights[i] === before[i] ? to : heights[i] + to - before[i]
+  }
+  // Opening a cave puts back the ground it was cut into, a good way round it. A road through
+  // that square has to be in the copy, or it ends in a wall there.
+  for (const c of data.caverns ?? []) {
+    const g = c.ground
+    let graded: Float32Array | undefined
+    for (let iz = 0; iz < g.nz; iz++) for (let ix = 0; ix < g.nx; ix++) {
+      const at = (g.iz0 + iz) * n + g.ix0 + ix
+      if (open.heights[at] !== before[at]) (graded ??= g.heights.slice())[iz * g.nx + ix] = open.heights[at]
+    }
+    if (graded) c.ground = { ...g, heights: graded }
+  }
+  const { roads, roadDist, riftStart, riftTraffic, spaceBases, timings } = open
+  const { riftLanding, riftTraffic: traffic } = timings
+  Object.assign(data, { roads, roadDist, riftStart, riftTraffic, spaceBases })
+  Object.assign(data.timings, { riftLanding, riftTraffic: traffic })
+}
+
+/** Survey and grade ground whose caves are open. */
 export function finishRift(data: TerrainData, sea: number, progress?: (stage: string) => void) {
   if (!hasMarsOceans(data.settings)) return
-  // Keep the original earthworks and reservations through the survey. Removing
-  // that grading would move roads and the ground under saved buildings.
-  if (data.shaped || data.built?.length) {
-    data.spaceBases = []
-    return
-  }
   const started = performance.now()
   const survey = surveyRift(data, sea)
   data.riftStart = survey?.start
@@ -259,7 +291,7 @@ export function finishRift(data: TerrainData, sea: number, progress?: (stage: st
 }
 
 export function planTraffic(data: TerrainData, sea: number, allows?: (heading: number) => boolean): TrafficPlan | undefined {
-  if (!hasMarsOceans(data.settings) || data.shaped || data.built?.length) return
+  if (!hasMarsOceans(data.settings)) return
   const { size }=data, ground=new HeightSampler(data)
   // A seed without a safe canyon still gets a road by its original pad.
   const start=data.riftStart ?? {...materializationPointOf(ground),beside:[]}

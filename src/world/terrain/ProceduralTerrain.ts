@@ -108,7 +108,7 @@ import { seaWaves, setWaterClock } from '../water/seaWaves'
 import { configureLiquidWaves, liquidWaveCrest, liquidWaveOffset, liquidWaveSlope, liquidWaveSpeed, type LiquidBody } from '../water/liquidWaves'
 import { ARCHIPELAGO_LOOK, getActiveSurfBreaks, placeSurfBreaks, setActiveSurfBreaks, shouldResyncSurfBreaks, surfBreaksActive, type SurfBreak } from '../../../shared/water/surfBreaks'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
-import { type TerrainData, generateTerrain } from './generate'
+import { type GenerateOptions, type TerrainData, generateTerrain } from './generate'
 import { type GlacialFieldPhases, LOOK_GLACIAL, glacialFieldPhases, sampleGlacialField } from './glacialFields'
 import { type SliceStep, drain, LateJob, runSliced } from '../../core/sliced'
 import { LOOK_ALPINE, type TerrainSettings } from './settings'
@@ -851,6 +851,19 @@ export class ProceduralTerrain implements Terrain {
     this.colony = undefined
   }
 
+  /** A stroke far from the town, the port and the causeway between them leaves all three standing (#2180). */
+  private colonyStands(changed: GroundTiles | null): boolean {
+    const plan = this.data.riftTraffic
+    if (!this.colony || !plan || !changed) return false
+    const { town, port } = plan, { size } = this.data
+    const dx = wrapDelta(town.x, port.x, size), dz = wrapDelta(town.z, port.z, size)
+    const steps = Math.ceil(Math.hypot(dx, dz) / 60)
+    for (let i = 0; i <= steps; i++) {
+      if (changed.touches(town.x + dx * i / steps, town.z + dz * i / steps, i === 0 || i === steps ? 170 : 60)) return false
+    }
+    return true
+  }
+
   private standColony(late = false) {
     const built = this.stagedColony
     if (!built) return
@@ -1064,9 +1077,9 @@ export class ProceduralTerrain implements Terrain {
    */
   static *build(game: Game, seed: number, boot?: BootGround): Generator<SliceStep, ProceduralTerrain> {
     const settings = currentTerrainSettings()
-    let fallback: typeof import('../riftTraffic/plan').finishRift | undefined
+    let fallback: typeof import('../riftTraffic/plan').layRift | undefined
     if (hasMarsOceans(settings) && (!boot?.result || boot.key !== terrainKey(seed, settings))) {
-      yield import('../riftTraffic/plan').then(m => { fallback = m.finishRift })
+      yield import('../riftTraffic/plan').then(m => { fallback = m.layRift })
     }
     const terrain = new ProceduralTerrain(game, seed, boot, true)
     terrain.riftPlanner = fallback
@@ -1083,13 +1096,17 @@ export class ProceduralTerrain implements Terrain {
     }
   }
 
-  private riftPlanner?: typeof import('../riftTraffic/plan').finishRift
+  private riftPlanner?: typeof import('../riftTraffic/plan').layRift
 
-  private finishRiftFallback() {
-    if (!this.riftPlanner || !hasMarsOceans(this.data.settings)) return
-    const start = performance.now()
-    this.riftPlanner(this.data, riftPlanningSea())
-    try { performance.measure('mira:terrain Rift fallback', { start }) } catch { /* Older engines. */ }
+  /** Rift's own last step for a world made on this thread, as the worker runs it. */
+  private lastStep(settings: TerrainSettings): Pick<GenerateOptions, 'last'> {
+    const lay = this.riftPlanner, sea = riftPlanningSea()
+    if (!lay || !hasMarsOceans(settings)) return {}
+    return { last: { key: `rift ${sea}`, run: planet => {
+      const start = performance.now()
+      lay(planet, sea)
+      try { performance.measure('mira:terrain Rift fallback', { start }) } catch { /* Older engines. */ }
+    } } }
   }
 
   private *buildSteps(boot?: BootGround): Generator<SliceStep, void> {
@@ -1120,7 +1137,6 @@ export class ProceduralTerrain implements Terrain {
       this.data = this.generate()
       this.useWorkerCaves(null)
       this.settleGround()
-      this.finishRiftFallback()
       if (!boot && !realHoleTrial()) WorkerCaves.afterReload(this.data, ground => {
         if (this.disposed || ground !== this.data || this.preparing.size || this.prepared.size) return
         const worker = this.terrainWorker()
@@ -1759,7 +1775,7 @@ export class ProceduralTerrain implements Terrain {
       const data = generateTerrain(this.seed, settings, {
         sculpt: work.sculpt, ...(hasPaths(work.paths) ? { paths: work.paths, pathTuning: pathTuning() } : {}),
         scatter: work.scatter, scatterKeepOut: work.keepOut, made: !this.holdsMade(this.seed, settings, work.arch),
-        ...(work.arch ? { arch: archOnPlanet(work.arch) } : {}),
+        ...(work.arch ? { arch: archOnPlanet(work.arch) } : {}), ...this.lastStep(settings),
       })
       if (data.made) { sealSeam(data.made); applyRealHoleOpenings(data.made) }
       if (work.arch) this.worldArchSea = work.arch.sea
@@ -1794,7 +1810,7 @@ export class ProceduralTerrain implements Terrain {
     const key = this.madeKey(data.seed, settings, arch)
     if (data.shaped && !data.made) {
       if (this.made?.key === key) data.made = this.made.data
-      else { sealSeam(data.made = generateTerrain(data.seed, settings)); applyRealHoleOpenings(data.made) }
+      else { sealSeam(data.made = generateTerrain(data.seed, settings, this.lastStep(settings))); applyRealHoleOpenings(data.made) }
     }
     // Fire replaces the old snags and crystal props, including their tree colliders.
     if (data.settings.look === 0) for (const world of data.made ? [data, data.made] : [data]) { world.trees = new Float32Array(0); delete world.treePlan }
@@ -2816,7 +2832,7 @@ export class ProceduralTerrain implements Terrain {
     const old = this.data
     const ready = this.prepared.get(key)
     if (!ready && token && !this.riftPlanner && hasMarsOceans(settings)) {
-      yield import('../riftTraffic/plan').then(m => { this.riftPlanner = m.finishRift })
+      yield import('../riftTraffic/plan').then(m => { this.riftPlanner = m.layRift })
       if (superseded()) return
     }
     const asked = token !== 0 && token === this.reshapeToken
@@ -2885,7 +2901,6 @@ export class ProceduralTerrain implements Terrain {
       this.data = this.generate()
       this.useWorkerCaves(null)
       this.settleGround()
-      this.finishRiftFallback()
     }
     // A reshape of the same world is told apart from a rebuild: what it left alone stays (#542).
     // The settings are asked too: a host's other biome keeps the seed, and a guest still on the way in asks for it as for a stroke.
@@ -3204,7 +3219,7 @@ export class ProceduralTerrain implements Terrain {
     if (watched) yield* this.rebuildAlienBase(changed)
     else drain(this.rebuildAlienBase())
     if (pause) yield
-    if (watched) this.prepareColony()
+    if (watched && !this.colonyStands(changed)) this.prepareColony()
     if (watched) { yield* this.outcroppings.rebuildSteps(changed, true, sites); yield }
     else {
       if (covered()) yield* this.underCover(this.outcroppings.rebuildSteps(null, false, sites), this.outcroppings)
@@ -4132,7 +4147,7 @@ export class ProceduralTerrain implements Terrain {
 
   canyonStart() {
     const start = this.data.riftStart
-    if (!start || this.data.shaped || this.data.built?.length) return
+    if (!start) return
     const { x, y, z, heading, beside } = start
     return { position: new THREE.Vector3(x, y, z), heading, beside }
   }

@@ -1,13 +1,16 @@
 import { isDeepStrictEqual } from 'node:util'
 import { Mesh, Scene, Vector3 } from 'three/webgpu'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { wrapDistance } from '../../shared/wrap'
 import { Game } from '../../src/core/Game'
 import { FarGroup } from '../../src/core/farGroup'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import { terrainKey } from '../../src/world/terrain/bootTerrain'
+import { GroundTiles } from '../../src/world/terrain/groundTiles'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { SCULPT } from '../../src/world/terrain/sculpt'
 import { surveyPlots } from '../../src/world/architecture/riftColony/plots'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { currentTerrainSettings, TERRAIN_PARAM_IDS } from '../../src/world/terrain/settings'
@@ -118,6 +121,17 @@ it('leaves other recipes and their terrain keys alone during a Rift tap', async 
   }
 })
 
+it('leaves the town standing through a stroke elsewhere and builds it again when its ground moves (#2180)', () => {
+  const size = 2048, riftTraffic = { town: { x: 100, z: 0 }, port: { x: 900, z: 0 } }
+  const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), { data: { size, riftTraffic }, colony: {} })
+  const moved = (x: number, z: number) => { const tiles = new GroundTiles(size); tiles.mark(x, z); return tiles }
+  expect(terrain.colonyStands(moved(-500, 600))).toBe(true)
+  for (const x of [100, 500, 900]) expect(terrain.colonyStands(moved(x, 0)), String(x)).toBe(false)
+  // Another world, or a town that is still being built.
+  expect(terrain.colonyStands(null)).toBe(false)
+  expect(Object.assign(terrain, { colony: undefined }).colonyStands(moved(-500, 600))).toBe(false)
+})
+
 describe('Rift roads before descent and after flooding', () => {
   const seed = 102488
   const scope = {
@@ -132,9 +146,14 @@ describe('Rift roads before descent and after flooding', () => {
   let key: string
   let direct: Awaited<ReturnType<typeof build>>
 
-  async function build(settings = rift) {
-    const reply = await requestTerrain(worker, key, seed, settings)
+  async function make(settings = rift, work?: Parameters<typeof requestTerrain>[7]) {
+    const reply = await requestTerrain(worker, key, seed, settings, undefined, undefined, false, work)
     if (!('data' in reply)) throw Error(JSON.stringify(reply))
+    return reply
+  }
+
+  async function build(settings = rift) {
+    const reply = await make(settings)
     const { heights, riftStart, riftTraffic } = reply.data
     expect(riftTraffic).toBeDefined()
     const plots = surveyPlots(riftTraffic!.town, new HeightSampler(reply.data))
@@ -155,6 +174,34 @@ describe('Rift roads before descent and after flooding', () => {
     rift = currentTerrainSettings()
     key = terrainKey(seed, rift)
     direct = await build()
+  })
+
+  // Whoever came after the first built piece got a world without the landing, road, town and port,
+  // and up to 46 m of other ground under the same room.
+  it('builds the same Rift for whoever arrives after somebody has built', async () => {
+    select('ares')
+    const { x, z } = direct.riftStart!
+    const { data } = await make(rift, { keepOut: [{ x: x + 41, z, x2: x + 41, z2: z, r: 6 }], made: true })
+    expect(data.built).toHaveLength(1)
+    for (const world of [data, data.made!]) {
+      const { heights, riftStart, riftTraffic } = world
+      expect(isDeepStrictEqual({ heights, riftStart, riftTraffic }, direct)).toBe(true)
+    }
+  })
+
+  it('keeps the ground of the town, the port and the landing under a brush, and the road where it was', async () => {
+    select('ares')
+    const { riftStart, riftTraffic } = direct, { town, port, townPad, points } = riftTraffic!
+    const held = [riftStart!, town, port, townPad]
+    const { size } = (await make()).data, far = (p: { x: number; z: number }) => Math.min(...held.map(h => wrapDistance(p.x, p.z, h.x, h.z, size)))
+    const open = points.reduce((a, b) => far(b) > far(a) ? b : a)
+    const r = 50, sculpt = [...held, open].map(p => ({ t: SCULPT.raise, x: p.x, z: p.z, r, a: 12 }))
+    const { data } = await make(rift, { sculpt, made: true })
+    expect(isDeepStrictEqual(data.riftTraffic, riftTraffic)).toBe(true)
+    expect(isDeepStrictEqual(data.riftStart, riftStart)).toBe(true)
+    const shaped = new HeightSampler(data), before = new HeightSampler(data.made!)
+    for (const p of held) expect(shaped.heightAt(p.x, p.z)).toBe(before.heightAt(p.x, p.z))
+    expect(shaped.heightAt(open.x, open.z)).toBeGreaterThan(before.heightAt(open.x, open.z) + 5)
   })
 
   it.each(['volcanic', 'alpine'])('builds identical Rift roads on descent from %s', async origin => {
