@@ -3084,8 +3084,10 @@ export function* riverSurfaceSteps(
       // Negative blend marks the fitted lava strip. Its second component
       // carries negative metres upstream, then flight time from 0 to 1.
       confluence[v2] = fall ? -Math.min(1, 2 * (1 + fall.t)) : row >= flowingFrom ? 0 : p.blend
-      // Above one, the same narrowing warms the molten surface.
-      confluence[v2 + 1] = fall?.spill ? 1 + .12 * fall.spill.squeeze : upstream ? -upstream : fall ? fall.t : p.fade
+      // Above one, the same narrowing warms the molten surface. On a water ribbon, take the
+      // minimum of the loop-trimmed row and current row fade so sharp bends never leak fade into a suppressed fall.
+      const waterFade = banks ? Math.min(p.fade, path[i].fade) : p.fade
+      confluence[v2 + 1] = fall?.spill ? 1 + .12 * fall.spill.squeeze : upstream ? -upstream : fall ? fall.t : waterFade
       vi++
     }
     if (i) {

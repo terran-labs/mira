@@ -352,9 +352,10 @@ export function blendCascadeShelves(points: ConfluencePoint[], lava: LavaFeature
   for (const point of points) {
     for (const p of shelves) {
       const dy = Math.abs(point.y - p.surface)
-      if (dy >= 0.55) continue
-      // Smooth vertical envelope prevents sudden fade snaps when a cascade lip drops inside a shelf rim (#2094).
-      const dyT = Math.min(1, Math.max(0, (dy - 0.22) / 0.33))
+      if (dy >= 0.72) continue
+      // Keep full shelf suppression within 0.38 m of the pool surface (matching #571 tests),
+      // then feather smoothly over [0.38, 0.72] m so exiting drops never snap fade abruptly (#2094).
+      const dyT = Math.min(1, Math.max(0, (dy - 0.38) / 0.34))
       const dyW = 1 - dyT * dyT * (3 - 2 * dyT)
       const d = Math.hypot(point.x - p.x, point.z - p.z) / p.radius
       const t = Math.min(1, Math.max(0, (d - 0.46) / 0.48))
@@ -898,11 +899,12 @@ export function suppressFallRibbonSpans(
     const footS = baseArc[footIdx]
     const dropLen = footS - lipS
     if (dropLen < 0.8) continue
-    const margin = Math.min(0.45, dropLen * 0.22)
-    const fadeInStart = Math.max(0, lipS - 1.35)
-    const zeroStart = lipS + margin
-    const zeroEnd = footS - margin
-    const fadeOutEnd = Math.min(baseArc[baseArc.length - 1], footS + 1.35)
+    // Fade the ribbon out upstream BEFORE the lip (where the fall sheet's rounded lead-in takes over)
+    // and hold strict 0 across the entire drop face [lipS, footS], resuming downstream past the plunge foot.
+    const fadeInStart = Math.max(0, lipS - 1.5)
+    const zeroStart = lipS
+    const zeroEnd = footS
+    const fadeOutEnd = Math.min(baseArc[baseArc.length - 1], footS + 1.5)
     intervals.push({ lipS, footS, fadeInStart, zeroStart, zeroEnd, fadeOutEnd })
     splitTargets.push(fadeInStart, zeroStart, zeroEnd, fadeOutEnd)
   }
