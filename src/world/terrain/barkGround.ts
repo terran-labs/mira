@@ -221,7 +221,7 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
   /** The colour of the ground it stands in, and how much of that its bark takes. */
   private barkGround: N = null
   /** How far a groove or a rib moves the edge of that colour. */
-  private barkRagged = 0
+  private barkRagged: N = null
   /** Per vertex: the first two numbers of `barkPlace`. */
   private barkVertex: N = null
   /** Where `rootInGround` puts how far up the foot's climb a point is, in place of an input of its own. */
@@ -239,12 +239,14 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
    * `wood` is 1 on bark and 0 elsewhere, from the mesh. `look` is the world. `dusk` is 0 by day.
    * `upright` is what has its far side lit, where that is more than the bark. `top` is the share of
    * its ground's colour a trunk keeps above its foot, and `fade` how many metres up that is reached.
-   * `soil` is the ground's colour where the world's own, which is made for a face turned up to the sky, comes out as
-   * another on an upright trunk. `ragged` lets that colour climb higher in the grooves than on the ribs and rings, so
-   * it does not end in a straight edge: at 5 by about half a metre of the fade's four.
+   * `standing` is for plants on which the world's own ground colour comes out as another than the ground beside them:
+   * `soil` takes its place where `on` is 1, a number a pixel reads. `ragged` lets that colour climb higher in the
+   * grooves than on the ribs and rings, so it does not end in a straight edge: at 5 by about half a metre of the
+   * fade's four.
    */
-  bark(wood: N, look: number, dusk: N, { upright = wood, top = BARK_TOP, fade = BARK_FADE, soil: own, ragged = 0 }: { upright?: N; top?: number; fade?: N; soil?: T.Color; ragged?: number } = {}): void {
-    const { soil: mean, sand } = groundTones(look), soil = own ?? mean
+  bark(wood: N, look: number, dusk: N, { upright = wood, top = BARK_TOP, fade = BARK_FADE, standing }: { upright?: N; top?: number; fade?: N; standing?: { soil: T.Color; ragged: number; on: N } } = {}): void {
+    const { soil, sand } = groundTones(look)
+    const own: N = standing ? mix(vec3(tone(soil)), vec3(tone(standing.soil)), standing.on) : vec3(tone(soil))
     const up = positionGeometry.y
     // The ground is taken to pass through the plant's own foot.
     const base = modelWorldMatrix.mul(vec4(positionLocal, 1)).y.sub(up)
@@ -252,9 +254,9 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
     const plain = tone(soil).distanceTo(tone(sand)) < 0.05
     const sandy = plain ? float(0) : smoothstep(SAND_LOW, SAND_HIGH, base.sub(stateU.y)).oneMinus().mul(SAND)
     this.barkVertex = vec2(sandy, barkGroundShare(up, top, fade).mul(stateU.x).mul(wood))
-    this.barkGround = vec4(plain ? vec3(tone(soil)) : mix(vec3(tone(soil)), vec3(tone(sand)), barkPlace.x), barkPlace.y)
+    this.barkGround = vec4(plain ? own : mix(own, vec3(tone(sand)), barkPlace.x), barkPlace.y)
     this.barkNight = upright.mul(dusk)
-    this.barkRagged = ragged
+    this.barkRagged = standing ? float(standing.on).mul(standing.ragged) : null
   }
 
   /**
