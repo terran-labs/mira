@@ -162,6 +162,36 @@ function checkTurns(cover, camera, layers) {
   assert.ok(checked > 0 && missing === 0 && cutRoots > 0)
 }
 
+// Time only the late CPU refresh after the camera moves, excluding
+// earlier planting, camera work and GPU submission. Ten full turns.
+function turnCost(cover, camera, step) {
+  const frames = 360 / step
+  const ms = new Float64Array(frames * 10)
+  const saved = camera.quaternion.clone(), {x,y,z} = camera.position
+  const buffer = cover.mergedDraw.plants
+  let total = 0, changed = 0
+  for (let i = -frames; i < ms.length; i++) {
+    cover.update(1 / 60)
+    const angle = Math.PI * i * step / 180
+    camera.lookAt(x + Math.sin(angle),y - .08,z + Math.cos(angle))
+    camera.updateMatrixWorld()
+    buffer.clearUpdateRanges()
+    const start = performance.now()
+    cover.renderUpdate()
+    const elapsed = performance.now() - start
+    if (i < 0) continue
+    if (buffer.updateRanges.length) changed++
+    ms[i] = elapsed
+    total += elapsed
+  }
+  ms.sort()
+  console.log(JSON.stringify({ step, frames:ms.length, changed, cpuMeanMs:total / ms.length,
+    cpuMedianMs:ms[ms.length / 2], cpuP95Ms:ms[Math.floor(.95 * ms.length)] }))
+  camera.quaternion.copy(saved)
+  camera.updateMatrixWorld()
+  cover.renderUpdate()
+}
+
 // Count the actual ranges offered to the merged WebGPU plant buffer,
 // before the backend combines any writes. Exclude shader uniforms and
 // the other cover layers. Use a fixed path so repeat runs agree.
@@ -286,6 +316,8 @@ for (const [profile, level] of [['mobile', 2], ['desktop', 2], ['desktop', 3], [
       assert.equal(spacing.tooClose, 0)
       if (profile === 'mobile' && process.env.FIRE_TURNS) {
         checkTurns(cover, camera, layers)
+        turnCost(cover, camera, 3)
+        turnCost(cover, camera, 6)
         uploads(cover, camera, layers, true)
         uploads(cover, camera, layers, false)
       }

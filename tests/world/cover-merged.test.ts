@@ -4,6 +4,7 @@
 // drawing twice; the merge changing what is planted.
 import * as THREE from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
+import { qualityProfile } from '../../src/core/quality'
 import { KEPT_SWEEP_FRAMES, RETIRE_FRAMES, type RetireRenderer, clearRetired, freeRetired, retiredCounts } from '../../src/core/retire'
 import { COVER_LEVELS, GroundCover, MergedCover } from '../../src/world/terrain/groundcover'
 import { generateTerrain } from '../../src/world/terrain/generate'
@@ -43,6 +44,35 @@ function plantsOf(batches: BatchView[]): string[] {
 }
 
 describe('merged ground cover draw', () => {
+  it('keeps the meadow list and upload order when the phone camera reverses before drawing', () => {
+    const profile = qualityProfile.value
+    qualityProfile.value = 1
+    let cover: GroundCover | undefined
+    try {
+      const scene = coverAt(true)
+      cover = scene.cover
+      const draw = cover.mergedDraw!
+      const buffer = (draw as unknown as { plants: THREE.StorageBufferAttribute }).plants
+      const before = scene.batches.map((_, i) => draw.plantsOf(i).slice())
+      expect(before.some(list => list.length > 0)).toBe(true)
+      const version = buffer.version
+      const writes = buffer.updateRanges.map(range => ({ ...range }))
+      scene.camera.rotateY(Math.PI)
+      cover.renderUpdate()
+      draw.layOutFor(scene.camera)
+      for (let i = 0; i < before.length; i++) {
+        const list = draw.plantsOf(i)
+        expect(list.length).toBe(before[i].length)
+        expect(list.every((value, index) => Object.is(value, before[i][index]))).toBe(true)
+      }
+      expect(buffer.version).toBe(version)
+      expect(buffer.updateRanges).toEqual(writes)
+    } finally {
+      cover?.dispose()
+      qualityProfile.value = profile
+    }
+  })
+
   it('plants exactly what the per-shape draws plant, and draws it in one mesh', () => {
     const plain = coverAt(false), merged = coverAt(true)
     try {
