@@ -9,16 +9,40 @@
 import { createHash } from 'node:crypto'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { wrapCoord } from '../../shared/wrap'
 import { RAPIER, createWorld, initPhysics } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
+import { finishRift } from '../../src/world/riftTraffic/plan'
+import { snapSeaLevel } from '../../src/world/seaLevel'
 import { MarsRocks } from '../../src/world/terrain/MarsRocks'
-import { plantMarsRocks } from '../../src/world/terrain/marsRockLayout'
+import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
+import type { TerrainData } from '../../src/world/terrain/generate'
+import { type MarsRock, plantMarsRocks } from '../../src/world/terrain/marsRockLayout'
 import { buildWindRock } from '../../src/world/terrain/marsRockShapes'
 import { marsRockGround } from '../../src/world/terrain/marsRockSurface'
 import { terrainBlendWidth } from '../../src/world/terrain/material'
-import { HeightSampler } from '../../src/world/terrain/sampler'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { riftPlanningSea } from '../../src/world/terrain/terrainWorkerClient'
 import { sharedTerrain } from './sharedTerrain'
+
+function finishedRift(seed: number): TerrainData {
+  snapSeaLevel()
+  const data = structuredClone(sharedTerrain(seed, currentTerrainSettings()))
+  data.lava.size = data.size
+  sealSeam(data)
+  applyRealHoleOpenings(data)
+  finishRift(data, riftPlanningSea())
+  return data
+}
+
+function roadDistAt(data: TerrainData, x: number, z: number): number {
+  const half = data.size * 0.5, n = data.resolution
+  const wx = wrapCoord(x, data.size), wz = wrapCoord(z, data.size)
+  const ix = Math.max(0, Math.min(n - 1, Math.round((wx + half) / data.cell)))
+  const iz = Math.max(0, Math.min(n - 1, Math.round((wz + half) / data.cell)))
+  return data.roadDist[iz * n + ix]
+}
 
 beforeAll(initPhysics)
 afterEach(() => {
@@ -72,15 +96,16 @@ describe('solid Mars rocks', () => {
 
   it('carry the ground they stand on', () => {
     applyPlanet('ares', 4)
-    const sampler = new HeightSampler(sharedTerrain(4, currentTerrainSettings()))
+    const sampler = new HeightSampler(finishedRift(4))
     const scene = new THREE.Scene(), world = createWorld(9.81)
     const system = new MarsRocks(scene, world, sampler, new THREE.PerspectiveCamera(), true)
     const at = new THREE.Matrix4(), spot = new THREE.Vector3()
     const rocks = plantMarsRocks(sampler.data, sampler)
+    const fallen = sampler.data.riftTraffic?.fallen ?? []
     const groundAt = marsRockGround(sampler.data, sampler, terrainBlendWidth.value, false)
     const ice = rocks.map(r => Math.fround(groundAt(r).ice))
     const mismatches: number[] = []
-    let read = 0, off = 0
+    let read = 0, off = 0, roadRead = 0, roadFootOff = 0, fallenSeen = 0
     try {
       scene.traverse(o => {
         const ground = o instanceof THREE.InstancedMesh && o.geometry.getAttribute('marsGround')
@@ -95,20 +120,102 @@ describe('solid Mars rocks', () => {
             if (Math.abs(under - sampler.heightAt(x + block.x, z + block.z)) > 0.3) off++
             read++
           }
-          // Both detail levels must carry the rim's ice, including dry canyon floors.
-          const x = spot.x + block.x, z = spot.z + block.z
-          const index = rocks.findIndex(r => Math.abs(r.x - x) < 1e-4 && Math.abs(r.z - z) < 1e-4)
-          if (ground.getW(i) !== ice[index]) mismatches.push(index)
+          // Both detail levels must carry the rim's ice, including dry canyon floors,
+          // and cut-wall fragments carry their negative fallen marker.
+          const wx = spot.x + block.x, wz = spot.z + block.z
+          const index = rocks.findIndex(r => Math.abs(r.x - wx) < 1e-4 && Math.abs(r.z - wz) < 1e-4)
+          let radius = 0
+          if (index >= 0) {
+            radius = rocks[index].radius
+            if (ground.getW(i) !== ice[index]) mismatches.push(index)
+          } else {
+            const frag = fallen.find(r => Math.abs(r.x - wx) < 1e-4 && Math.abs(r.z - wz) < 1e-4)
+            if (!frag || ground.getW(i) !== -1) mismatches.push(-1)
+            else {
+              radius = frag.radius
+              fallenSeen++
+            }
+          }
+          if (radius > 0 && roadDistAt(sampler.data, wx, wz) < 16) {
+            const foot = Math.max(radius * 0.9, 0.05)
+            for (let a = 0; a < 6; a++) {
+              const x = spot.x + Math.cos(a) * foot, z = spot.z + Math.sin(a) * foot
+              const under = ground.getX(i) + ground.getY(i) * x + ground.getZ(i) * z + bend.getX(i) * (x * x - z * z) + bend.getY(i) * 2 * x * z
+              if (Math.abs(under - sampler.heightAt(x + block.x, z + block.z)) > 0.3) roadFootOff++
+              roadRead++
+            }
+          }
         }
       })
       expect(read).toBeGreaterThan(600)
+      expect(fallenSeen).toBeGreaterThan(0)
+      expect(roadRead).toBeGreaterThan(0)
       // A few stand on cliff folds that no smooth ground fits.
       expect(off / read).toBeLessThan(0.03)
+      expect(roadFootOff / roadRead).toBeLessThan(0.03)
       expect(ice).toContain(0)
       expect(Math.max(...ice)).toBeGreaterThan(0)
       expect(mismatches).toEqual([])
     } finally {
       system.dispose(); world.free()
+    }
+  })
+
+  it('keeps sub-cell rocks beside a road cut free of curvature blowup (#2183)', () => {
+    const n = 33, cell = 4, size = (n - 1) * cell, half = size / 2
+    const heights = new Float32Array(n * n)
+    for (let iz = 0; iz < n; iz++) {
+      for (let ix = 0; ix < n; ix++) {
+        const x = -half + ix * cell
+        heights[iz * n + ix] = x > 0 ? 0.5 * x : 0
+      }
+    }
+    const data = {
+      resolution: n, size, cell, heights,
+      settings: { look: 9, snowLine: 2 },
+      layout: { summitHeight: 100 },
+    } as unknown as TerrainData
+    const sampler = new HeightSampler(data)
+    const groundAt = marsRockGround(data, sampler, terrainBlendWidth.value, false)
+
+    for (const radius of [0.15, 0.25, 0.45]) {
+      const rock: MarsRock = {
+        x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0,
+        sx: radius, sy: radius * 0.7, sz: radius * 0.8,
+        radius, variant: 0, solid: false, footMinY: 0,
+      }
+      const g = groundAt(rock)
+      expect(Math.hypot(g.bx, g.bz)).toBeLessThan(0.2)
+      for (const probe of [radius * 0.9, 1.5]) {
+        for (let a = 0; a < 6; a++) {
+          const dx = Math.cos(a) * probe, dz = Math.sin(a) * probe
+          const under = g.y + g.gx * dx + g.gz * dz + g.bx * (dx * dx - dz * dz) + g.bz * 2 * dx * dz
+          expect(Math.abs(under - sampler.heightAt(dx, dz))).toBeLessThan(0.3)
+        }
+      }
+    }
+
+    // Smooth harmonic saddles still recover exact tilt and curvature at every rock radius.
+    const smooth = (x: number, z: number) => 10 + 0.2 * x - 0.15 * z + 0.04 * (x * x - z * z) + 0.06 * x * z
+    const smoothSampler = {
+      data,
+      heightAt: smooth,
+      heightAndNormalAt(x: number, z: number, out: { x: number; y: number; z: number }) {
+        out.x = 0; out.y = 1; out.z = 0
+        return smooth(x, z)
+      },
+    } as unknown as HeightSampler
+    const smoothGroundAt = marsRockGround(data, smoothSampler, terrainBlendWidth.value, false)
+    for (const radius of [0.2, 2.0]) {
+      const g = smoothGroundAt({
+        x: 0, y: 10, z: 0, yaw: 0, pitch: 0, roll: 0,
+        sx: radius, sy: radius, sz: radius, radius, variant: 0, solid: false, footMinY: 10,
+      })
+      expect(g.y).toBeCloseTo(10, 4)
+      expect(g.gx).toBeCloseTo(0.2, 4)
+      expect(g.gz).toBeCloseTo(-0.15, 4)
+      expect(g.bx).toBeCloseTo(0.04, 4)
+      expect(g.bz).toBeCloseTo(0.03, 4)
     }
   })
 
