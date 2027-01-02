@@ -60,7 +60,7 @@ import { planAhead, planned } from '../ahead'
 import { roundsOf, roundThePieces, waysOf, type Way } from '../ways'
 import { GLACIAL_RESIDENTS_RECIPE } from '../glacialFauna'
 export { worldFaunaCover } from './cover'
-import { ValleyPassage, parkedHulls, type Parked } from './valleyTraffic'
+import { easeTurn, turned, VEER, ValleyPassage, parkedHulls, type Parked } from './valleyTraffic'
 import { beaverBody, chipmunkSteps, cottontailSteps, type SmallAnimal, type SmallLook } from './small'
 import { beaverSteps, besideDeer, besideOtters } from './lakeTraffic'
 import { BEAVER_RISE, lookout, smallGroupsIn, swimHome, swimmingBeaverGroup } from './speciesSmall'
@@ -222,8 +222,8 @@ const calmly = (was: number | undefined, to: number, most: number) => was === un
 
 /** How long an otter takes to join a diver, or to go back to its own round, seconds. */
 const ALONG = 4
-/** How fast it swims (m/s) and turns (radians a second) for a diver at most: about what its own round takes. */
-const SWIM = 1.7, VEER = 1.4
+/** How fast it swims for a diver at most, m/s: about what its own round takes. */
+const SWIM = 1.7
 const angle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 
 /** Out of sight it forgets who was near, and has no way to go back to its plan when it is next seen. */
@@ -705,6 +705,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       // Where it is shown, where its own round had it, and whether it is off that round.
       const round = newAquaticPose(), at = { x: 0, y: 0, z: 0, yaw: 0 }, was = { x: 0, y: 0, z: 0, yaw: 0 }
       let away = false, bend = 0, lastShown = NaN
+      // How fast it turns (radians a second), and the heading it was asked for last.
+      let spin = 0, aim = 0
       // Whom it goes along with, how far it has got with that, and when it was last asked.
       let friend: number | undefined, along = 0, asked = NaN
       const animate: Pose = (t, curiosity, turn, seconds, _depth, curPeople) => {
@@ -733,17 +735,22 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
           // advancing, even inside the last metre or when the target is a single step away.
           const travel = Math.hypot(dxW(was.x,x), y - was.y, dxW(was.z,z))
           const most = Math.max(SWIM * dt, Math.min(2*dt,travel))
-          const turns = Math.max(VEER * dt, Math.abs(angle(yaw - was.yaw)))
           const dx = dxW(at.x,aPose.x), dy = aPose.y - at.y, dz = dxW(at.z,aPose.z)
           const far = Math.hypot(dx, dy, dz), flat = Math.hypot(dx, dz)
           const bearing = flat > 1e-6 ? angle(Math.atan2(-dz, dx) - at.yaw) : 0
           const steer = far > most || Math.abs(bearing) > Math.PI / 4
-          const veer = steer && flat > 1e-6 ? bearing : angle(aPose.yaw - at.yaw)
-          const turned = Math.max(-turns, Math.min(turns, veer))
-          away = steer || Math.abs(veer) > turns
-          aPose.yaw = at.yaw + turned
+          // It heads for its place from afar, and more and more the way that place itself is going as it gets there.
+          const ahead = angle(aPose.yaw - at.yaw), toward = THREE.MathUtils.smoothstep(flat, .15, 1.5)
+          const veer = angle(ahead + angle(bearing - ahead) * toward)
+          // Ease into the turn, and out of it in time to stop at that heading.
+          const lead = dt ? THREE.MathUtils.clamp(angle(aPose.yaw - aim) / dt, -VEER, VEER) * (1 - toward) : 0
+          spin = easeTurn(spin, veer, dt, lead)
+          const there = !steer && turned(ahead, spin, dt, lead), veered = there ? ahead : spin * dt
+          away = !there
+          aim = aPose.yaw
+          aPose.yaw = at.yaw + veered
           if (steer) {
-            const share = Math.min(1, most / far), remaining = bearing - turned
+            const share = Math.min(1, most / far), remaining = bearing - veered
             // Allow a small sideways correction near the target, fading it out
             // through a tight turn. The horizontal and vertical steps share one budget.
             const forward = Math.max(0, Math.cos(remaining))
@@ -751,7 +758,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
             const run = flat * share * forward, course = aPose.yaw + slip
             aPose.x = at.x + Math.cos(course) * run; aPose.y = at.y + dy * share; aPose.z = at.z - Math.sin(course) * run
           }
-        }
+        } else aim = aPose.yaw
+        if (dt) spin = THREE.MathUtils.clamp(angle(aPose.yaw - at.yaw) / dt, -VEER, VEER)
         // Only the visit has steering history. Ignore a seek, a pause or a return from culling.
         const elapsed = shown - lastShown
         if (dt > 0 && dt < .25 && elapsed > 0 && elapsed < .25) {

@@ -43,6 +43,24 @@ export function crosses(h: Parked, a: Point, b: Point, room: number, delta: (a:n
 type Patch = (x:number,z:number,y:number)=>boolean
 const span = (l: CreatureLeg) => l.pre+l.move+l.post
 const angle = (a:number) => Math.atan2(Math.sin(a), Math.cos(a))
+/** How fast a swimmer turns at most for a visitor (radians a second), and how fast that grows and fades (a second in a second). */
+export const VEER = 1.4, SWAY = 3
+
+/**
+ * The turn of the next frame, radians a second, after one of `spin`: eased into, and out of in time to stop `off` radians
+ * further round. A swimmer whose goal jumps to its other side leans over to it, where it used to swing round in a frame
+ * (#2182). `lead` is how fast the heading it wants turns itself.
+ */
+export function easeTurn(spin:number, off:number, dt:number, lead=0) {
+  if (!(dt>0)) return spin
+  const rest=off-lead*dt
+  const rate=lead+Math.sign(rest)*Math.min(VEER,Math.sqrt(SWAY*Math.abs(rest)),Math.abs(rest)/dt)
+  return spin+Math.max(-SWAY*dt,Math.min(SWAY*dt,rate-spin))
+}
+/** At that heading, and turning as it does: it can go on with it from this frame, and nobody sees a change of turn. */
+export const turned = (off:number, spin:number, dt:number, lead=0) =>
+  Math.abs(off-spin*dt) <= SWAY*dt*dt && Math.abs(spin-lead) <= 2*SWAY*dt
+
 interface ReturnWalk {
   start: number
   leg: CreatureLeg
@@ -73,6 +91,8 @@ export class ValleyPassage {
   private readonly at = {x:0,y:0,z:0,hx:1,hz:0}
   private held = false
   private yaw = 0
+  private spin = 0
+  private asked = 0
   private next = 0
   private back?: ReturnWalk
   private obstacles: readonly Parked[] = []
@@ -395,6 +415,7 @@ export class ValleyPassage {
       }
       p.x=goal.x; p.z=goal.z
       if (heading) heading.y=yaw
+      this.spin=0
     } else if (this.held || this.cut || this.changed || this.blocked(a,p,a.y,y) ||
         (this.short && (Math.hypot(this.delta(a.x,p.x),this.delta(a.z,p.z))>travel ||
           !this.clearLine(a,p,a.y,y,usable)))) {
@@ -419,7 +440,10 @@ export class ValleyPassage {
         const course=Math.atan2(a.z-z,x-a.x)
         const recover=distance<=run && Math.abs(angle(yaw-course))<1.45
         const target=recover || (x===a.x && z===a.z) ? yaw : course
-        const next=this.yaw+Math.max(-1.4*dt,Math.min(1.4*dt,angle(target-this.yaw)))
+        const off=angle(target-this.yaw)
+        const lead=dt && target===yaw ? Math.max(-VEER,Math.min(VEER,angle(yaw-this.asked)/dt)) : 0
+        this.spin=easeTurn(this.spin,off,dt,lead)
+        const next=this.yaw+(target===yaw && turned(off,this.spin,dt,lead) ? off : this.spin*dt)
         const thrust=Math.max(0,Math.min(1,1.25*Math.cos(next-course)))
         x=a.x+(x-a.x)*thrust
         z=a.z+(z-a.z)*thrust
@@ -435,7 +459,9 @@ export class ValleyPassage {
       // Keep the scheduled heading while catching up. Only the unobstructed
       // route gets the extra motion of the lodge dive, never a detour.
       this.limitStep(a,p,travel+tunnelStep,level)
+      if (dt && heading) this.spin=Math.max(-VEER,Math.min(VEER,angle(yaw-this.yaw)/dt))
     }
+    this.asked=yaw
     this.held ||= this.cut
     this.last=t
     this.yaw=heading?.y ?? 0
