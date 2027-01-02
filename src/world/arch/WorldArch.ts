@@ -30,6 +30,7 @@ import { RAPIER } from '../../core/physics'
 import { headingOf } from '../../core/worldEntry'
 import { showsSky } from '../../fx/post/glowMark'
 import { orthonormalPortalFrame } from '../../gear/portal/portalMath'
+import type { ArchClocks } from './archClocks'
 import type { ArchSeats } from './archSeats'
 import { ArchPreviews } from './archPreviews'
 import { ARCH_PREPARE_RANGE } from './archTransit'
@@ -101,6 +102,8 @@ export interface WorldArchOptions {
   home?(): ArchDestination | null
   groupRecipe?(): string | undefined
   publicPreviews?(): ArchSeats | undefined
+  /** In a private group: the clocks of its other worlds (archClocks.ts). */
+  groupClocks?(): ArchClocks | undefined
   /** The hour of day a player who crossed to it now would find there. Absent: the hour its recipe opens at. */
   hour?(destination: ArchDestination): number
   /** The player's vehicle now. */
@@ -229,6 +232,7 @@ export class WorldArch implements System {
 
   reserve(held: ArchDestination | null): void {
     for (const [recipe, preview] of this.publicViews) preview.reserve(recipe === held?.recipe, held !== null)
+    this.options.groupClocks?.()?.reserve(held !== null)
   }
 
   /** Another player's vehicle has left this world through the arch, at `at`: the opening shimmers there once. */
@@ -534,10 +538,12 @@ export class WorldArch implements System {
       this.showDestination()
       this.coverDeferredTier()
     }
-    if (this.publicViews.size && this.site) {
+    const clocks = this.options.groupClocks?.()
+    if ((this.publicViews.size || clocks) && this.site) {
       const p = this.site.pose.p, at = this.options.vehicle?.()?.body.translation()
       const near = !!at && wrapDistance(at.x, at.z, p[0], p[2], this.terrain.wrapSize ?? 0) < ARCH_PREPARE_RANGE
       for (const preview of this.publicViews.values()) preview.approach(near)
+      clocks?.approach(near, this.destinations)
     }
     // Out of range or out of view the far view returns at once and draws nothing.
     this.lookFrom(camera)

@@ -6,8 +6,8 @@
  * for both its view and its crossing. A fresh lobby tap uses the landing hour instead (#1667).
  *
  * A room other people are in has a clock of its own, started by whoever entered first. A public one
- * tells it with its place in the directory, and that goes before the hour here (`ArchSeats.hour`).
- * Not known: the hour in a private room others are in, which may be some hours out.
+ * tells it with its place in the directory (`ArchSeats.hour`), a private one through the room the
+ * driver is in (`ArchClocks`), and either goes before the hour here.
  */
 import { tileSize } from '../../../shared/protocol'
 import { ALPINE_SIERRA_SETTINGS } from '../../../shared/alpineSierra'

@@ -12,6 +12,9 @@
  * The far hour is set so that the rule for an empty world, which the opening followed before it knew of rooms,
  * is hours off at the plane. Where it comes out close all the same, the pair proves nothing, and fails.
  * The test places the driver's vehicle at rest on the ring's deck. From there it drives, and the crossing is the game's own.
+ * With ROOM_HOUR_GROUP=1 both are in one private group instead: the first drives through the ring, sets another hour
+ * over there and makes room, and the second, who comes into the group's home world after them, follows. The public
+ * list must then know nothing of the group.
  * before.png and after.png of each pair are the driver's own view. Prints PASS or FAIL lines. The two pages
  * share the machine: read no time from this run.
  */
@@ -25,10 +28,11 @@ const out = path.resolve(process.argv[2] ?? process.env.NEXUS_OUT ?? 'room-hour'
 const STAY_S = Number(process.env.ROOM_HOUR_STAY_S) || 180
 const ENTER_MS = (Number(process.env.ARCH_ENTER_LIMIT_S) || 420) * 1000
 /** From, to (the next world in the circle, which its front shows), and what the first player does to the far day. */
+const GROUP = process.env.ROOM_HOUR_GROUP === '1'
 const PAIRS = [
   { from: 'archipelago', to: 'alpine', day: 'runs' },
   { from: 'desert', to: 'ares', day: 'runs' },
-  { from: 'swamp', to: 'archipelago', day: 'stopped' },
+  ...(GROUP ? [] : [{ from: 'swamp', to: 'archipelago', day: 'stopped' }]),
 ].filter(pair => !process.env.ROOM_HOUR_TO || process.env.ROOM_HOUR_TO.split(' ').includes(pair.to))
 /** Game hours two readings may differ by: the clock's last digits. */
 const CLOSE_H = 0.05
@@ -48,10 +52,10 @@ await mkdir(out, { recursive: true })
 const launch = () => chromium.launch({ ...(process.env.NEXUS_CHROME ?? process.env.CHROME_PATH ? { executablePath: process.env.NEXUS_CHROME ?? process.env.CHROME_PATH } : { channel: 'chrome' }), headless: true,
   args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] })
 
-async function enter(browser, recipe) {
+async function enter(browser, recipe, room = '') {
   const page = await (await browser.newContext({ viewport: { width: 1100, height: 700 } })).newPage()
   page.on('pageerror', e => console.log(`PAGE ERROR on ${recipe}: ${e.message}`))
-  await page.goto(`${base}/?planet=${recipe}&vehicle=buggy&autoplay=1`, { timeout: 60000 })
+  await page.goto(`${base}/?planet=${recipe}${room && `&room=${room}`}&vehicle=buggy&autoplay=1`, { timeout: 60000 })
   await page.waitForFunction(() => window.mira?.shell?.playing === true && !window.mira.shell.transitioning && !!window.mira.archTransit && window.miraChat?.net?.connected === true
     && window.mira.terrain.ready !== false && !window.mira.materialize.isMaterializing(window.mira.player), null, { timeout: ENTER_MS })
   await page.evaluate(() => window.mira.params.set('world.arch', true))
@@ -113,29 +117,87 @@ async function setHour(host, to, stopped) {
   console.log(`HOUR set in ${to}: ${hour.toFixed(2)} h, for ${((then % 24 + 24) % 24).toFixed(2)} h as the driver comes, where an empty world would have ${((empty % 24 + 24) % 24).toFixed(2)} h`)
 }
 
+/** At rest on the deck in front of the ring, looking in. */
+async function seat(page) {
+  await page.evaluate(out => {
+    const mira = window.mira, { p, n } = mira.terrain.worldArchSite().pose, x = p[0] + n[0] * out, z = p[2] + n[2] * out
+    const hit = mira.game.world.castRay({ origin: { x, y: p[1] + 3, z }, dir: { x: 0, y: -1, z: 0 } }, 20, true, 8, (0xffff << 16) | 1)
+    mira.player.teleport({ x, y: (hit ? p[1] + 3 - hit.timeOfImpact : p[1]) + 1.5, z, clone() { return { ...this } } }, Math.atan2(n[0], n[2]))
+  }, WAIT_M)
+  await sleep(5000)
+  await page.evaluate(() => { try { window.mira.camera?.snapBehind?.(window.mira.player.body.rotation()) } catch { /* it follows by itself */ } })
+}
+/** One moment of driving straight for the opening. */
+const steer = page => page.evaluate(() => {
+  const mira = window.mira, { p, n } = mira.terrain.worldArchSite().pose, t = mira.player.body.translation(), q = mira.player.body.rotation(), v = mira.player.body.linvel()
+  const front = (t.x - p[0]) * n[0] + (t.z - p[2]) * n[2], aim = front - 12
+  const fx = -2 * (q.w * q.y + q.x * q.z), fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
+  const off = Math.atan2(-fx, -fz) - Math.atan2(t.x - p[0] - n[0] * aim, t.z - p[2] - n[2] * aim), input = mira.game.input.external
+  input.x = Math.max(-1, Math.min(1, Math.atan2(Math.sin(off), Math.cos(off)) * 1.6))
+  input.y = Math.max(0, Math.min(1, 0.25 + (14 - Math.hypot(v.x, v.z)) * 0.5))
+})
+const letGo = page => page.evaluate(() => { const input = window.mira.game.input.external; input.x = input.y = 0 })
+/** The sun over the player as they are let go in the far world, and how far round the planet from its ring. */
+const arrival = page => page.evaluate(() => new Promise((done, fail) => {
+  const by = performance.now() + 60000, { archTransit: transit, shell, game, terrain, params } = window.mira
+  let frames = 0
+  const look = () => {
+    if (transit.arriving !== true && transit.lastHold && (window.miraNet ?? window.miraChat.net).connected) frames++
+    if (frames > 2) {
+      const site = terrain.worldArchSite(), size = terrain.wrapSize, c = game.camera.position
+      if (!site) return fail(new Error('the far world has no ring'))
+      const wrap = d => d - Math.round(d / size) * size
+      // Degrees round the planet from the ring to the camera.
+      const beside = 360 * Math.abs(Math.round(params.get('sun.spatialScale').value)) * Math.hypot(wrap(c.x - site.pose.p[0]), wrap(c.z - site.pose.p[2])) / size
+      return done({ sun: shell.skyEnvironment().sunDirection.toArray(), beside, at: Date.now() / 1000 })
+    }
+    if (performance.now() > by) return fail(new Error('the vehicle was not let go in 60 s'))
+    requestAnimationFrame(look)
+  }
+  look()
+}))
+/** The first of a private group goes through the ring and then stands aside, for the second comes out there too. */
+async function goThrough(page, name) {
+  await seat(page)
+  await page.waitForFunction(() => window.mira.worldArch.pictureSite(true) !== null && window.mira.worldArch.view.settled, null, { timeout: 90000 })
+  for (const by = Date.now() + 120000; !await page.evaluate(() => window.mira.archTransit.arriving === true || !!window.mira.archTransit.lastHold);) {
+    if (Date.now() > by) throw new Error(`${name}: the first player's vehicle never crossed`)
+    await steer(page)
+    await sleep(40)
+  }
+  await letGo(page)
+  await arrival(page)
+  await sleep(3000)
+  await page.evaluate(() => {
+    const { player, terrain } = window.mira, { p, n } = terrain.worldArchSite().pose, x = p[0] + n[2] * 45, z = p[2] - n[0] * 45
+    player.teleport({ x, y: Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity) + 2, z, clone() { return { ...this } } }, 0)
+  })
+  await page.waitForFunction(() => window.mira.terrain.ready !== false && !!window.mira.worldArch.view && !window.mira.archTransit.arriving, null, { timeout: 60000 })
+}
+
 async function pass({ from, to, day: kind }) {
-  const name = `${from} to ${to}${kind === 'stopped' ? ', its day stopped' : ''}`, file = `${from}-${to}`
+  const name = `${GROUP ? 'private group, ' : ''}${from} to ${to}${kind === 'stopped' ? ', its day stopped' : ''}`, file = `${GROUP ? 'group-' : ''}${from}-${to}`
+  const group = GROUP ? `hour${Date.now().toString(36)}${to}` : ''
   const [hostBrowser, driverBrowser] = [await launch(), await launch()]
   try {
-    const host = await enter(hostBrowser, to)
+    const host = await enter(hostBrowser, GROUP ? from : to, group)
+    if (GROUP) await goThrough(host, name)
     await setHour(host, to, kind === 'stopped')
     const first = await day(host)
     console.log(`HOST in ${first.room}: seed ${first.seed}, ${first.hour} h at ${first.epoch.toFixed(1)}, a day of ${first.length} s`)
     await sleep(STAY_S * 1000)
-    const driver = await enter(driverBrowser, from)
-    const row = await driver.evaluate(async recipe => (await (await fetch('/public-rooms?')).json()).byRecipe.find(g => g.recipeId === recipe)?.sample[0] ?? null, to)
-    const bytes = JSON.stringify(row).length, without = JSON.stringify({ ...row, clock: undefined }).length
-    console.log(`ROW ${JSON.stringify(row)}`)
-    say(Array.isArray(row?.clock), `${name}: the directory tells the far room's clock, ${bytes - without} of the row's ${bytes} bytes`)
-
+    const driver = await enter(driverBrowser, from, group)
+    const row = GROUP ? null : await driver.evaluate(async recipe => (await (await fetch('/public-rooms?')).json()).byRecipe.find(g => g.recipeId === recipe)?.sample[0] ?? null, to)
+    if (GROUP) {
+      const list = await driver.evaluate(async () => (await fetch('/public-rooms?')).text())
+      say(first.room.startsWith(`${group}__`) && !list.includes(group), `${name}: the first player is in ${first.room}, and the public list does not know the group`)
+    } else {
+      const bytes = JSON.stringify(row).length, without = JSON.stringify({ ...row, clock: undefined }).length
+      console.log(`ROW ${JSON.stringify(row)}`)
+      say(Array.isArray(row?.clock), `${name}: the directory tells the far room's clock, ${bytes - without} of the row's ${bytes} bytes`)
+    }
     // At rest in front of the opening until the far world is in it and lit, then straight through.
-    await driver.evaluate(out => {
-      const mira = window.mira, { p, n } = mira.terrain.worldArchSite().pose, x = p[0] + n[0] * out, z = p[2] + n[2] * out
-      const hit = mira.game.world.castRay({ origin: { x, y: p[1] + 3, z }, dir: { x: 0, y: -1, z: 0 } }, 20, true, 8, (0xffff << 16) | 1)
-      mira.player.teleport({ x, y: (hit ? p[1] + 3 - hit.timeOfImpact : p[1]) + 1.5, z, clone() { return { ...this } } }, Math.atan2(n[0], n[2]))
-    }, WAIT_M)
-    await sleep(5000)
-    await driver.evaluate(() => { try { window.mira.camera?.snapBehind?.(window.mira.player.body.rotation()) } catch { /* it follows by itself */ } })
+    await seat(driver)
     await driver.waitForFunction(() => window.mira.worldArch.pictureSite(true) !== null && window.mira.worldArch.view.settled, null, { timeout: 90000 })
     await sleep(12000)
     await driver.screenshot({ path: path.join(out, `${file}-before.png`), timeout: 20000 }).catch(e => console.log(`no picture before: ${e.message}`))
@@ -149,36 +211,14 @@ async function pass({ from, to, day: kind }) {
       if (now.arriving || now.lastHold) break
       last = now
       if (Date.now() > by) throw new Error(`${name}: the vehicle never crossed`)
-      await driver.evaluate(() => {
-        const mira = window.mira, { p, n } = mira.terrain.worldArchSite().pose, t = mira.player.body.translation(), q = mira.player.body.rotation(), v = mira.player.body.linvel()
-        const front = (t.x - p[0]) * n[0] + (t.z - p[2]) * n[2], aim = front - 12
-        const fx = -2 * (q.w * q.y + q.x * q.z), fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
-        const off = Math.atan2(-fx, -fz) - Math.atan2(t.x - p[0] - n[0] * aim, t.z - p[2] - n[2] * aim), input = mira.game.input.external
-        input.x = Math.max(-1, Math.min(1, Math.atan2(Math.sin(off), Math.cos(off)) * 1.6))
-        input.y = Math.max(0, Math.min(1, 0.25 + (14 - Math.hypot(v.x, v.z)) * 0.5))
-      })
+      await steer(driver)
       await sleep(40)
     }
-    await driver.evaluate(() => { const input = window.mira.game.input.external; input.x = input.y = 0 })
+    await letGo(driver)
+    // A private ring has the group's own hour for that world, whatever the seed: the first player's page tells the other one.
+    if (GROUP) last.empty = await host.evaluate(to => window.mira.worldArch.hourOf({ recipe: to, seed: -1 }), to)
     // The sun over the driver as they are let go, two frames on: later the vehicle has rolled on, and on a small planet the sun with it.
-    const landed = await driver.evaluate(() => new Promise((done, fail) => {
-      const by = performance.now() + 60000, { archTransit: transit, shell, game, terrain, params } = window.mira
-      let frames = 0
-      const look = () => {
-        if (transit.arriving !== true && transit.lastHold && (window.miraNet ?? window.miraChat.net).connected) frames++
-        if (frames > 2) {
-          const site = terrain.worldArchSite(), size = terrain.wrapSize, c = game.camera.position
-          if (!site) return fail(new Error('the far world has no ring'))
-          const wrap = d => d - Math.round(d / size) * size
-          // Degrees round the planet from the ring to the camera.
-          const beside = 360 * Math.abs(Math.round(params.get('sun.spatialScale').value)) * Math.hypot(wrap(c.x - site.pose.p[0]), wrap(c.z - site.pose.p[2])) / size
-          return done({ sun: shell.skyEnvironment().sunDirection.toArray(), beside, at: Date.now() / 1000 })
-        }
-        if (performance.now() > by) return fail(new Error('the vehicle was not let go in 60 s'))
-        requestAnimationFrame(look)
-      }
-      look()
-    }))
+    const landed = await arrival(driver)
     await sleep(1500)
     const there = await day(driver), hosts = await day(host)
     await driver.screenshot({ path: path.join(out, `${file}-after.png`), timeout: 20000 }).catch(e => console.log(`no picture after: ${e.message}`))

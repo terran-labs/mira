@@ -122,6 +122,7 @@ import { archWorldSea, archWorldSettings } from './world/arch/archGround'
 import { ARCH_DRIVE_SLICE_MS, ARCH_HOLD_SLICE_MS, ArchTransit, keepPicks, withoutVeil } from './world/arch/archTransit'
 import type { ArchDestination, ArchSite, PortalPose } from './world/arch/contract'
 import { ArchLink } from './world/arch/archLink'
+import { ArchClocks } from './world/arch/archClocks'
 import { ArchSeats } from './world/arch/archSeats'
 import { ArchSlot } from './world/arch/archSlot'
 import { worldArch } from './world/arch/params'
@@ -1411,8 +1412,13 @@ async function main(): Promise<void> {
     if (!room || !(isDefaultRoom(room) || exactPublicRoom(room))) return undefined
     return archSeats ??= new ArchSeats(previews, loadSavedPublicSeat, forgetPublicSeat)
   }
-  /** The hour by the clock of the public room a crossing would join, or null when nobody has told it. */
-  const archRoomHour = (destination: ArchDestination): number | null => archPublicSeats()?.hour(destination, dayNow()) ?? null
+  const archClocks = new ArchClocks(() => ({ room: ringRoom(), recipe: currentPlanet().id }), told => {
+    if (!sessionNetwork?.connected) return false
+    sessionNetwork.askArchClocks(told)
+    return true
+  })
+  /** The hour by the clock of the room a crossing would join, or null when nobody has told it. */
+  const archRoomHour = (destination: ArchDestination): number | null => (archPublicSeats() ?? archClocks).hour(destination, dayNow())
   /** The hour of day a driver who crossed to `destination` now would find there, and brings to an empty room. */
   const archHourNow = (destination: ArchDestination): number =>
     archRoomHour(destination) ?? (archHome && archHomeDay && archHome.recipe === destination.recipe && archHome.seed === destination.seed
@@ -1428,6 +1434,7 @@ async function main(): Promise<void> {
     home: archHomeNow,
     groupRecipe: () => archGroupRecipe(ringRoom()),
     publicPreviews: archPublicSeats,
+    groupClocks: () => (ringRoom() && !archPublicSeats() ? archClocks : undefined),
     hour: archHourNow,
     vehicle: () => slot.current,
     playing: () => shell.playing && !shell.transitioning,

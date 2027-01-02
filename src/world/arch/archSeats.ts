@@ -3,6 +3,10 @@ import { publicRoomFor, type PublicPreviews } from '../../core/publicWorlds'
 import { effectiveDayLength, hourAt } from '../sky/dayCycle'
 import type { ArchDestination } from './contract'
 
+/** The hour at `now` (room seconds) in a room on `recipe`, by the clock it told. */
+export const clockHour = (clock: PublicRoomClock, recipe: string, now: number): number =>
+  hourAt(clock[0], clock[1], effectiveDayLength(clock[2], recipe, -clock[2]), now)
+
 /** Registry order without a meet request. Only the server knows about later reservations and refusals. */
 export function publicSeat(preferred: string | null, rows: PublicRoomRow[]): number | null {
   const open = (r: PublicRoomRow) => r.joinable && r.players + r.held < r.capacity
@@ -45,7 +49,7 @@ export class ArchSeats {
   /** The hour at `now` (room seconds) in the public room pictured, by its own clock, or null when that is not known. */
   hour({ recipe, seed, preferredRoom }: ArchDestination, now: number): number | null {
     const clock = this.previews.clock(preferredRoom ?? publicRoomFor(recipe), seed)
-    return clock ? hourAt(clock[0], clock[1], effectiveDayLength(clock[2], recipe, -clock[2]), now) : null
+    return clock ? clockHour(clock, recipe, now) : null
   }
 
   pick(base: string) {

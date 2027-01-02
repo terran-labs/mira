@@ -3692,6 +3692,14 @@ export class NetClient implements System {
     if (this.connected) this.sendCreatorKey()
   }
 
+  private archClocks?: (clocks: unknown) => void
+
+  /** Ask this private room for the hour in the two worlds its rings lead to (#993). Answered once or, by an older server, never. */
+  askArchClocks(told: (clocks: unknown) => void): void {
+    this.archClocks = told
+    this.send({ type: 'arch-clocks' })
+  }
+
   private sendCreatorKey(): void {
     if (this.roomCreatorSync) this.send({ type: 'creator-key', request: this.creatorRevision, ...helloCreatorField() })
   }
@@ -4023,6 +4031,9 @@ export class NetClient implements System {
           // The bolt is away: its charge is over, whether or not its "ended" has arrived yet.
           if (msg.shot.k === 'red') this.remoteCharges.end(msg.from)
         }
+        break
+      case 'arch-clocks':
+        this.archClocks?.(msg.clocks)
         break
       case 'creature-refused': {
         const e = decodeCreatureEvent(msg.e)

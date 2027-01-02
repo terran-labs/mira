@@ -698,6 +698,9 @@ export const RACE_RUNNING_MS = 120000
 export const RACE_RESULT_MS = 8000
 export const RACE_COOLDOWN_MS = 90000
 
+/** A room answers one player's 'arch-clocks' at most this often, ms, and asks the two far rooms no oftener (#993). */
+export const ARCH_CLOCKS_GAP_MS = 10_000
+
 export type ClientMessage =
   | { type: 'leave' }
   /** Voice (shared/voice.ts). Join asks the room for an SFU session; `listen` publishes no mic. */
@@ -709,6 +712,11 @@ export type ClientMessage =
   | { type: 'voice-answer'; gen: number; sdp: string }
   /** Fresh TURN credentials before the current ones expire. */
   | { type: 'voice-ice'; gen: number }
+  /**
+   * What hour is it in the two worlds this private world's rings lead to (#993)? It names no room: the server works out
+   * which two they are, so only somebody who could drive there is told. Older servers, and rooms without rings, say nothing.
+   */
+  | { type: 'arch-clocks' }
   | { type: 'voice-channel'; channel: VoiceChannel }
   /** Players this listener has muted: the room stops sending their speech. */
   | { type: 'voice-mutes'; ids: number[] }
@@ -1084,6 +1092,11 @@ export type ServerMessage =
   | { type: 'creature'; e: CreatureEventWire; chimeVehicle?: WireVehicleKind }
   /** Only to the proposer, so a declined step never starts on just one screen. */
   | { type: 'creature-refused'; e: CreatureEventWire }
+  /**
+   * Only to who asked: the clocks of the next and the previous world's room (PublicRoomClock in publicRooms.ts). Null where a
+   * driver would start a new world, and just the same where that room did not answer.
+   */
+  | { type: 'arch-clocks'; clocks: [next: unknown, previous: unknown] }
   /** The bots start a tune on their horns (#1023), to everyone, the host included. Older clients ignore it. */
   | { type: 'tune'; e: HornTuneWire }
 

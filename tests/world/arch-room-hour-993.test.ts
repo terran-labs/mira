@@ -54,18 +54,22 @@ function farWorld(recipe: RecipeId, behind = 0) {
   const stay = async (peer: Peer, seconds: number, drives = true) => {
     for (let t = 0; t < seconds; t++) {
       await vi.advanceTimersByTimeAsync(1000)
+      if (!hidden) ring.approach(close)
       say(peer, drives ? encodeState({ id: 0, t, p: [t, 0, 0], q: [0, 0, 0, 1], v: [1, 0, 0], w: [0, 0, 0], input: emptyInputLike(), paused: false }) : { type: 'ping', t })
     }
   }
   const seats = new ArchSeats(new PublicPreviews(), () => null)
-  let shown: ArchDestination | undefined
+  let shown: ArchDestination | undefined, close = false, hidden = false, asked = 0
   const ring = new ArchPreviews(seats, planet => { shown = planet },
     async () => {
+      asked++
       const summary = JSON.parse(JSON.stringify(registry.publicDirectory(new URLSearchParams(), Date.now(), MAX_ROOM_PLAYERS))) as PublicRoomSummary
       return { ...summary, generatedAt: summary.generatedAt + behind }
     })
   const look = async () => { ring.select(recipe); await vi.advanceTimersByTimeAsync(0) }
-  const near = (on: boolean) => ring.approach(on)
+  const near = (on: boolean) => { close = on; ring.approach(on) }
+  /** The driver's page is paused or in the background: it draws no frame. */
+  const hide = (on: boolean) => { hidden = on }
   const goingIn = (on: boolean) => ring.reserve(on)
   const pictured = () => seats.hour(shown!, Date.now() / 1000)
   /** What a driver's own page makes of the welcome they get there now. */
@@ -73,7 +77,7 @@ function farWorld(recipe: RecipeId, behind = 0) {
     const of = (id: string) => Number(world[id] ?? params.get(id)!.def.default)
     return hourAt(of('sun.timeOfDay'), of('sun.dayEpoch'), effectiveDayLength(of('sun.dayLength'), recipe, of('sun.dayFloor')), Date.now() / 1000)
   }
-  return { join, stay, say, look, near, goingIn, pictured, found }
+  return { join, stay, say, look, near, hide, goingIn, pictured, found, asked: () => asked }
 }
 
 it.each([
@@ -125,6 +129,19 @@ it('tells a driver who comes back soon of an hour set meanwhile as soon as the l
   await far.stay(host.peer, 10)
   far.near(false)
   expect(far.pictured()!).toBeCloseTo((23 + 30 / 720 * 24) % 24, 1)
+})
+
+it('asks nothing while the driver has the page paused or out of sight, and looks again when they are back', async () => {
+  const far = farWorld('ares'), host = far.join(11.25)
+  far.near(true)
+  await far.look()
+  far.hide(true)
+  const asked = far.asked()
+  await far.stay(host.peer, 200)
+  expect(far.asked()).toBe(asked)
+  far.hide(false)
+  await far.stay(host.peer, 2)
+  expect(far.asked()).toBe(asked + 1)
 })
 
 it('keeps its hour while the driver goes in, also when the far world starts over just then', async () => {

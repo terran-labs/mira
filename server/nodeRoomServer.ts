@@ -42,6 +42,7 @@ export interface NodeRoom {
     searchPrefixes?: readonly string[]
   }
   matchPublicSearch?(query: string): readonly string[]
+  archClock?(recipe: string): unknown
 }
 
 export interface NodeRoomRegistry {
@@ -480,6 +481,7 @@ export function createNodeRoomService(deps: NodeRoomServiceDeps, options: NodeRo
     let room = rooms.get(name)
     if (!room) {
       const ctorOptions: Record<string, unknown> = {
+        askClock: async (far: string, recipe: string) => rooms.get(far)?.archClock?.(recipe) ?? null,
         ...options.roomOptions,
         channel: roomChannel,
         ...(created ? { createdWorld: created.world } : {}),

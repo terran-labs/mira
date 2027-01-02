@@ -20,7 +20,7 @@ export class ArchPreviews {
   private answer?: () => void
   private preferred: string | null = null
   private returnUntil = 0
-  private again?: ReturnType<typeof setTimeout>
+  private due = Infinity
 
   constructor(
     private readonly seats: ArchSeats,
@@ -44,10 +44,11 @@ export class ArchPreviews {
     this.refresh()
   }
 
+  /** Each frame: a page that is paused or out of sight draws none, and so asks nothing. */
   approach(near: boolean): void {
-    if (this.near === near) return
+    if (this.near === near && !(near && Date.now() >= this.due)) return
     this.near = near
-    clearTimeout(this.again)
+    this.due = Infinity
     if (near) {
       // A manually selected return seat can expire before the directory does.
       // If both rooms emptied in the same 15 seconds, an unknown first planet can still differ at welcome.
@@ -65,7 +66,7 @@ export class ArchPreviews {
     this.reserved = on
     this.held = held
     if (!on) this.pending = undefined
-    if (held) clearTimeout(this.again)
+    if (held) this.due = Infinity
     else if (was) this.answer = undefined
     if (was && !held && answer) answer()
     else if (!on && pending) this.show(pending)
@@ -133,15 +134,12 @@ export class ArchPreviews {
 
   /** Once the last answer has expired, and never sooner after the last question than a directory lasts. */
   private lookAgain(): void {
-    clearTimeout(this.again)
-    if (!this.near || this.held) return
-    const next = Math.max(this.until, this.asked + PUBLIC_ROOM_TTL_MS)
-    this.again = setTimeout(() => this.select(this.recipe), Math.max(1000, next - Date.now()))
+    this.due = this.near && !this.held ? Math.max(this.until, this.asked + PUBLIC_ROOM_TTL_MS, Date.now() + 1000) : Infinity
   }
 
   /** Before the hold starts, or when the arch goes away. */
   close(): void {
-    clearTimeout(this.again)
+    this.due = Infinity
     this.request?.abort()
     this.request = this.answer = undefined
   }

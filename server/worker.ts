@@ -31,7 +31,7 @@ import {
   newPlayerId, playerCookie, playersTodayDigest, readPlayerId, readPlayersTodayDigest,
 } from './playersToday'
 export { PlayersTodayDO } from './playersToday'
-import { ATTACHMENT_HEARD_MS, ATTACHMENT_PAUSE_MS, BUILD_STORE_KEYS, CLOCK_MS, type Peer, Room, snapshotHoldDeadline, type RoomSnapshot } from './room'
+import { ATTACHMENT_HEARD_MS, ATTACHMENT_PAUSE_MS, BUILD_STORE_KEYS, CLOCK_MS, type Peer, Room, snapshotArchClock, snapshotHoldDeadline, type RoomSnapshot } from './room'
 import { REJOIN_GRACE } from '../src/modes/params'
 import type { VoiceChannel } from '../shared/voice'
 import { CloudflareRealtime, voiceConfig } from './voiceProvider'
@@ -1563,6 +1563,15 @@ export class RoomDO {
       } : null
       return Response.json(world)
     }
+    if (path === '/arch-clock') {
+      // Binding-only, from a private room whose ring leads here (askClock): the clock a driver would find, and nothing else.
+      // Like a lookup by name it starts no room, takes no socket and stores nothing.
+      const ask = req.method === 'POST' && url.hostname === 'arch' ? await req.json().catch(() => null) as { recipe?: unknown } | null : null
+      if (typeof ask?.recipe !== 'string') return new Response(null, { status: 404 })
+      const seated = () => this.state.getWebSockets().some(ws => !!(ws.deserializeAttachment() as Attachment | null)?.info)
+      return Response.json(this.room ? this.room.archClock(ask.recipe) : snapshotArchClock(this.snapshot, ask.recipe, seated(), Date.now()),
+        { headers: { 'cache-control': 'no-store' } })
+    }
     if (path === '/report' || path === '/totals' || path === '/presence' || path === '/assign' || path === '/overflow'
         || path === '/public-rooms' || path === '/public-room-in-use' || path === '/public-worlds'
         || path === '/public-world-socket' || path === '/public-world-claim') return this.registryFetch(req, path)
@@ -1937,6 +1946,14 @@ export class RoomDO {
     for (const key of BUILD_STORE_KEYS) this.storeBuild(key, null)
   }
 
+  /** Ask the private room a ring here leads to, in this object's own release, for its clock. It goes nowhere near the registry. */
+  private async askClock(far: string, recipe: string): Promise<unknown> {
+    const { ROOMS } = this.env
+    const res = await ROOMS.get(ROOMS.idFromName(this.release ? releaseRoomId(far, this.release) : far))
+      .fetch(new Request('https://arch/arch-clock', { method: 'POST', body: JSON.stringify({ recipe }) }))
+    return res.ok ? res.json() : null
+  }
+
   private ensureRoom(name: string, channel?: Channel, createdWorld = this.snapshot?.createdWorld): Room {
     if (this.room) return this.room
     const room = new Room(name, {
@@ -1952,6 +1969,7 @@ export class RoomDO {
       voice: voiceProvider(this.env),
       reportPlayer: this.env.PLAYER_REPORT_EMAIL ? createReportSender(this.env.PLAYER_REPORT_EMAIL) : null,
       track: p => this.state.waitUntil(p),
+      askClock: (far, recipe) => this.askClock(far, recipe),
     })
     if (this.snapshot) room.restore(this.snapshot, this.storedBuild)
     for (const ws of this.state.getWebSockets()) {

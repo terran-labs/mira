@@ -12,7 +12,7 @@ import {
   buildClearance, buildEveryone, buildGuestBrush, buildGuestShare, buildParts, cleanBuildKey, isBuildHalf, type BuildHalf, type BuildRefusal,
 } from '../shared/buildState'
 import { BUILDER_KEY, BuildBook, type EditDone } from './buildBook'
-import { PUBLIC_EMPTY_MS, publicRoomAddress, publicRoomClock, type CreatedPublicWorld } from '../shared/publicRooms'
+import { PUBLIC_EMPTY_MS, publicRoomAddress, publicRoomClock, type CreatedPublicWorld, type PublicRoomClock } from '../shared/publicRooms'
 import { foldPublicSearch, PUBLIC_SEARCH_LIMIT, publicPlayerQuery } from '../shared/publicSearch'
 import {
   type Common, type EventName, type Extra, type Geo, type SessionRecord, cleanDevice, cleanFacts, cleanSession, commonOf, endRows,
@@ -36,13 +36,14 @@ import '../shared/livingArrivalParams'
 import '../shared/obsidianFloraParams'
 import '../shared/seaLeadParams'
 import '../shared/seaFloeParams'
-import { BIN_FLOE_STATE, FLOE_BYTES, FLOE_CLAIM_MS, FLOE_CLOCK_OFF_MS, FLOE_STATES_PER_PLAYER, FLOE_STATES_PER_SECOND, decodeFloe, encodeFloe } from '../shared/protocol'
+import { ARCH_CLOCKS_GAP_MS, BIN_FLOE_STATE, FLOE_BYTES, FLOE_CLAIM_MS, FLOE_CLOCK_OFF_MS, FLOE_STATES_PER_PLAYER, FLOE_STATES_PER_SECOND, decodeFloe, encodeFloe } from '../shared/protocol'
 import '../shared/skyFloorParams'
 import '../src/vehicles/cyber/params'
 import '../src/vehicles/effects/materializeHoldParam'
 import '../src/vehicles/rey/params'
 // World arch (#993): the room validates `world.arch` from this declaration.
-import '../src/world/arch/params'
+import { archDestinations, worldArch } from '../src/world/arch/params'
+import { archDestinationRoom, archGroupRecipe } from '../src/world/arch/archCrossing'
 import '../src/world/chime/params'
 import type { Channel } from '../shared/channel'
 import { defaultForChannel, type ParamDef, params as registry, sanitize, worldGravity } from '../shared/params'
@@ -184,6 +185,11 @@ export interface RoomOptions {
    * not configured or the server's VOICE switch is off: then no room offers voice.
    */
   voice?: VoiceProvider | null
+  /**
+   * The clock an arriving driver would find in another private room holding the world `recipe` (#993), or null: never
+   * starts that room. Absent: rings lead to worlds nobody can ask about.
+   */
+  askClock?: (room: string, recipe: string) => Promise<unknown>
   /** Register asynchronous work (SFU/TURN calls) so a Durable Object keeps it alive across teardown. */
   track?: (p: Promise<unknown>) => void
   /**
@@ -286,6 +292,8 @@ export interface RoomSnapshot {
 }
 
 interface Player {
+  /** Server ms when this player was last told the far rooms' clocks (arch-clocks). */
+  clocksAskedAt?: number
   alpineRelief4?: true
   /**
    * The highest terrain generation revision this client can build for its world's biome (hello.terrainRevision;
@@ -393,6 +401,9 @@ interface Player {
 
 const ID_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/
 const FORBIDDEN_PARAM_IDS = new Set(['__proto__', 'constructor', 'prototype'])
+
+/** How long a far room may take to tell its clock, ms, before it counts as one that tells none. */
+const ARCH_CLOCK_WAIT_MS = 2000
 
 const MAX_STATES_PER_SECOND = 70
 const MAX_JSON_PER_SECOND = 40
@@ -669,6 +680,9 @@ export class Room {
   private builder: BuilderRecord | null = null
   /** Once established, a vacant Alpine address still denotes the same world version. */
   private establishedWorld = false
+  /** The far rooms' clocks as last asked for, for everybody at the rings (tellArchClocks). */
+  private archClocks?: { recipe: string | null; at: number; clocks: Promise<[next: unknown, previous: unknown]> }
+  private readonly askClock: RoomOptions['askClock']
   private readonly publicPlanet: PlanetRecipe | undefined
   private readonly createdWorld?: CreatedPublicWorld
   /** See RoomOptions.creatorKeySha256 and server/creator.ts. */
@@ -690,6 +704,7 @@ export class Room {
     this.onBuildStore = opts.onBuildStore
     this.analytics = opts.analytics
     this.trackTask = opts.track
+    this.askClock = opts.askClock
     this.voice = new RoomVoice(opts.voice ?? null, () => this.paramBool(voiceOn.def), this.now, this.tag, opts.track, msg => this.broadcast(msg),
       (a, b) => this.voiceDistance(a as Player, b as Player))
     this.reportSender = opts.reportPlayer ?? null
@@ -780,14 +795,53 @@ export class Room {
       }
     }
     // Its day, for the picture of this world in an arch elsewhere (#993). Only a public room is listed.
-    // A day that follows the orbit is never under this room's own floor, which a page elsewhere does not know.
-    const day = Number(value('sun.dayLength'))
-    const clock = searchNames && publicRoomClock([value('sun.timeOfDay'), value('sun.dayEpoch'), day < 0 ? -Number(value('sun.dayFloor')) : day])
+    const clock = searchNames && worldClock(value)
     return { players: this.playerCount - this.heldCount, active, held: this.heldCount,
       recipeId: recipeIdForLook(value('terrain.look')), seed: value('world.seed') ?? null,
       ...(populationKeys ? { populationKeys: [...populationKeys].sort() } : {}),
       ...(searchNames ? { searchPrefixes: this.publicSearchHints(searchNames) } : {}),
       ...(clock ? { clock } : {}) }
+  }
+
+  /**
+   * The clock a driver of this group would find on coming through a ring into this private world (#993), or null where they
+   * would start a new one: nobody is here, and no place is kept for anybody. Changes nothing.
+   */
+  archClock(recipe: string): PublicRoomClock | null {
+    const value = (id: string) => this.values.get(id) ?? this.paramDefault(id)
+    const now = this.now(), rejoin = this.rejoinOn()
+    if (this.vacant || this.kind() === 'public' || recipeIdForLook(value('terrain.look')) !== recipe) return null
+    for (const p of this.players.values()) if (!p.heldUntil || (rejoin && now < p.heldUntil)) return worldClock(value) ?? null
+    return null
+  }
+
+  /**
+   * Tell a player at the rings the hour in the two worlds they lead to. Only in a private world with rings: the public
+   * ones are in the directory. Which rooms those are is worked out here, by the rule the page crosses by.
+   */
+  private tellArchClocks(peer: Peer, player: Player): void {
+    const now = this.now(), ask = this.askClock
+    if (!ask || !this.paramBool(worldArch.def) || this.kind() === 'public' || now - (player.clocksAskedAt ?? -Infinity) < ARCH_CLOCKS_GAP_MS) return
+    player.clocksAskedAt = now
+    const recipe = recipeIdForLook(this.values.get('terrain.look') ?? this.paramDefault('terrain.look'))
+    if (!this.archClocks || this.archClocks.recipe !== recipe || now - this.archClocks.at >= ARCH_CLOCKS_GAP_MS) {
+      const ends = recipe === null ? [] : archDestinations(recipe, null, archGroupRecipe(this.name) ?? recipe)
+      // A room that is empty, unknown, late or broken gives one and the same answer.
+      const clockOf = async (to?: { recipe: string }): Promise<unknown> => {
+        const far = recipe !== null && to ? archDestinationRoom(this.name, recipe, to.recipe) : null
+        if (!to || far?.shared !== 'private') return null
+        try {
+          return publicRoomClock(await Promise.race([ask(far.room, to.recipe), new Promise<null>(done => this.later(ARCH_CLOCK_WAIT_MS, () => done(null)))])) ?? null
+        } catch {
+          return null
+        }
+      }
+      this.archClocks = { recipe, at: now, clocks: Promise.all([clockOf(ends[0]), clockOf(ends[1])]) }
+    }
+    const told = this.archClocks.clocks.then(clocks => {
+      if (this.players.get(peer) === player) this.sendTo(peer, { type: 'arch-clocks', clocks })
+    })
+    this.trackTask?.(told)
   }
 
   private searchSnapshot: { names: string[]; hints: string[] } = { names: [], hints: [] }
@@ -951,6 +1005,9 @@ export class Room {
     switch (msg.type) {
       case 'ping':
         if (typeof msg.t === 'number' && Number.isFinite(msg.t)) this.sendTo(peer, { type: 'pong', t: msg.t, serverTime: this.now() / 1000 })
+        break
+      case 'arch-clocks':
+        this.tellArchClocks(peer, player)
         break
       case 'race-ready':
         if (typeof msg.driving === 'boolean') {
@@ -4745,6 +4802,26 @@ export function snapshotHoldDeadline(s: RoomSnapshot | undefined, now: number): 
     if (until > latest) latest = until
   }
   return latest
+}
+
+/**
+ * Room.archClock for a room that sleeps, from what it stored. `seated`: its players are still connected.
+ * Whoever drives in then wakes it, and finds this world.
+ */
+export function snapshotArchClock(s: RoomSnapshot | undefined, recipe: string, seated: boolean, now: number): PublicRoomClock | null {
+  if (!s || s.vacant || (!seated && snapshotHoldDeadline(s, now) <= now)) return null
+  const channel: Channel = s.channel === 'beta' ? 'beta' : 'production'
+  const value = (id: string) => {
+    const def = registry.get(id)?.def
+    return s.params?.[id] ?? (def && defaultForChannel(def, channel))
+  }
+  return recipeIdForLook(value('terrain.look')) === recipe ? worldClock(value) ?? null : null
+}
+
+/** A world's day, for its picture in an arch elsewhere. One that follows the orbit is never under this room's own floor, which a page elsewhere does not know. */
+function worldClock(value: (id: string) => unknown): PublicRoomClock | undefined {
+  const day = Number(value('sun.dayLength'))
+  return publicRoomClock([value('sun.timeOfDay'), value('sun.dayEpoch'), day < 0 ? -Number(value('sun.dayFloor')) : day])
 }
 
 /** A rejoin secret: long enough not to be guessed, plain characters only. */
