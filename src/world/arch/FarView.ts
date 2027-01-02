@@ -2483,7 +2483,7 @@ export class FarView {
       rim.assign(cut.zw.mul(near).mul(float(1).sub(smoothstep(0.018, 0.055, foot))))
       laid.mulAssign(mix(float(1), fine.mul(0.31).add(1), near))
     })
-    const shape = fireFlowRelief(at, dist, vec3(big, mid, fine).toVar(), foot, lean, mix(fine.mul(0.067).mul(near).add(0.294), float(look.wallRoughness), wall).toVar())
+    const shape: N = fireFlowRelief(at, dist, vec3(big, mid, fine).toVar(), foot, lean, mix(fine.mul(0.067).mul(near).add(0.294), float(look.wallRoughness), wall).toVar())
     const tilt: N = shape.tilted.sub(base.mul(dot(base, shape.tilted))).mul(0.55).mul(natural)
     return {
       natural, colour: mix(vec3(FIRE_ASH), min(laid.mul(tone), 0.09), natural), normal: normalize(base.add(tilt)),
