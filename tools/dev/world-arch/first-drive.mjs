@@ -377,6 +377,23 @@ try {
     console.log(`CROSSING LOOK ${crossingLook} prepared behind veil`)
   }
 
+  if (clip) {
+    const botsBefore = await page.evaluate(() => {
+      const m = window.mira
+      const before = m.params?.get?.('bots.count')?.value ?? null
+      const vehiclesBefore = m.bots?.vehicles?.length ?? null
+      m.params.set('bots.count', 0)
+      return { before, after: m.params?.get?.('bots.count')?.value ?? null, vehiclesBefore }
+    })
+    await page.waitForFunction(() => (window.mira.bots?.vehicles?.length ?? 0) === 0 && (window.mira.bots?.leaving?.size ?? 0) === 0, null, { timeout: 30000 })
+    const botsAfter = await page.evaluate(() => ({
+      param: window.mira.params?.get?.('bots.count')?.value ?? null,
+      vehicles: window.mira.bots?.vehicles?.length ?? 0,
+      leaving: window.mira.bots?.leaving?.size ?? 0,
+    }))
+    console.log(`BOTS cleared for film: bots.count ${botsBefore.before} -> ${botsAfter.param}, vehicles ${botsBefore.vehiclesBefore} -> ${botsAfter.vehicles}, leaving ${botsAfter.leaving}`)
+  }
+
   if (driveOn) {
     // Thrown after the entry, so what it needs has not been drawn yet: once behind the veil, as a change of settings is.
     const unveiled = () => page.waitForFunction(() => !window.mira.shell.qualityVeil && !window.mira.shell.queuedPost, null, { timeout: ENTER_LIMIT_MS })
