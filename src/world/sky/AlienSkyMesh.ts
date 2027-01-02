@@ -1779,7 +1779,10 @@ export class AlienSkyMesh extends Mesh {
 
     let viewLut: SkyViewLut | null = null
     let highMap: HighCloudMap | null = null
-    const ensureHighMap = (): HighCloudMap => highMap ??= new HighCloudMap(() => this.paintedDeck.source)
+    const ensureHighMap = (): HighCloudMap => {
+      if (!highMap) { highMap = new HighCloudMap(() => this.paintedDeck.source, this.geometry, vertexNode); this.add(highMap.cover) }
+      return highMap
+    }
     const ensureViewLut = (): SkyViewLut => {
       if (!viewLut) {
         viewLut = new SkyViewLut({
@@ -2464,9 +2467,9 @@ export class AlienSkyMesh extends Mesh {
           })
         })
         else {
-        // High's clouds from the map of the sky (sky.cloudMap, issue 954), and the dome's own for what the map leaves near the deck.
+        // High's clouds from the map of the sky (sky.cloudMap, issue 954), while no cloud can stand before land or sea.
         const high = highMap ? ensureHighMap() : null
-        if (high) If(high.share.greaterThan(0).and(coverage.greaterThan(0.0)).and(this.cloudVisibility.greaterThan(0)), () => {
+        if (high) If(high.domeShare.greaterThan(0).and(coverage.greaterThan(0.0)).and(this.cloudVisibility.greaterThan(0)), () => {
           const deck = high.node(direction).toVar()
           If(deck.a.greaterThan(0.0005), () => {
             const daylight = this.cloudGlacialDaylight as N
@@ -2475,11 +2478,11 @@ export class AlienSkyMesh extends Mesh {
                 deck.rgb.assign(sierraCloudEdgeRadiance(deck.rgb, texColor.mul(deck.a), deck.a, daylight))
               })
             })
-            texColor.assign(mix(texColor, cloudCompositeHdr(texColor, deck), (this.cloudVisibility as N).mul(high.share)))
+            texColor.assign(mix(texColor, cloudCompositeHdr(texColor, deck), (this.cloudVisibility as N).mul(high.domeShare)))
           })
         })
-        const ownShare: N = high ? (this.cloudVisibility as N).mul(high.share.oneMinus()).toVar() : this.cloudVisibility
-        If(coverage.greaterThan(0.0).and(ownShare.greaterThan(0)), () => {
+        const ownShare: N = this.cloudVisibility
+        if (!high) If(coverage.greaterThan(0.0).and(ownShare.greaterThan(0)), () => {
           // The layer's shell round the planet (atmoNodes.cloudShellNode): in view wherever the ray meets it.
           const shell = cloudShellNode(direction)
           If(select(atmoOn, shell.fade, direction.y).greaterThan(0.0), () => {
@@ -3068,6 +3071,7 @@ export class AlienSkyMesh extends Mesh {
     }
     this.updateViewLut = (renderer: WebGPURenderer) => {
       if (skyFlags.highMap) ensureHighMap().update(renderer)
+      else if (highMap) highMap.cover.visible = false
       if (!skyFlags.useViewLut) return
       ensureViewLut().update(renderer)
     }

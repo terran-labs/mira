@@ -396,11 +396,15 @@ export interface CloudSharedView {
 
 /**
  * The march asked for by a map of the sky (issue 954, src/world/sky/highCloudMap.ts), and not for this frame's own view. Absent,
- * the shader is the one it was. `sums` takes the height of the cloud met, in kilometres, times its weight, and the weight;
+ * the shader is the one it was. `sums` takes 100 m over the distance of the cloud met, times its weight, and the weight;
  * `setting` reads what a level sets, for the level the map stands for; `pixelAngle` is the size of one of the map's pixels.
  * The horizon's haze and post.cloudThinAir are left to whoever draws the map: both go by where a cloud stands in the sky.
  */
-export interface CloudMapMarch { sums: N; setting: (param: { value: unknown; def: { id: string; default: ParamValue } }) => number; pixelAngle: N }
+export interface CloudMapMarch { sums: N; setting: (param: { value: unknown; def: { id: string; default: ParamValue } }) => number; pixelAngle: N
+  /** How many steps, and one over that. */
+  steps: N; invSteps: N
+  /** The stretch of the sight line this map holds, in metres, and how much of a cloud at a distance is its own: another holds the rest. */
+  from: N; to: N; share: (distance: N) => N }
 
 export function cloudVolumeStrata(
   depth: N,
@@ -417,8 +421,8 @@ export function cloudVolumeStrata(
   const marchSteps = options.steps, map = options.map, levelSetting = map?.setting ?? marchSetting
   // Uniform step count and temporal jitter selector let full and shed cloud passes share one
   // compiled 67 KB pipeline instead of compiling a duplicate pass during covered warm-up.
-  const marchStepsU = uniform(marchSteps, 'int').setGroup(renderGroup)
-  const invMarchStepsU = uniform(1 / marchSteps).setGroup(renderGroup)
+  const marchStepsU: N = map?.steps ?? uniform(marchSteps, 'int').setGroup(renderGroup)
+  const invMarchStepsU: N = map?.invSteps ?? uniform(1 / marchSteps).setGroup(renderGroup)
   const temporalJitterU = uniform(options.temporalJitter ? 1 : 0).setGroup(renderGroup)
   const weatherNode: N = texture(neutralWeatherTexture())
   /** Look 2: the volumetric deck from baked noise and the weather map, lit by scattering octaves. */
@@ -1204,6 +1208,13 @@ export function cloudVolumeStrata(
         })
       })
 
+      if (map) {
+        start.assign(max(start, map.from)); end.assign(min(end, map.to))
+        // The clear stretch, where it still lies between the two.
+        const past = gapStart.add(gap).toVar()
+        If(start.greaterThanEqual(gapStart), () => { start.assign(max(start, past)); gap.assign(0) })
+          .ElseIf(end.lessThanEqual(past), () => { end.assign(min(end, gapStart)); gap.assign(0) })
+      }
       const deckHits = end.greaterThan(start).toVar()
 
       If(deckHits, () => {
@@ -1465,7 +1476,7 @@ export function cloudVolumeStrata(
                 const riftLuma = max(dot(horizon, vec3(0.2126, 0.7152, 0.0722)).add(dot(deckSun, vec3(0.2126, 0.7152, 0.0722)).mul(0.08)), float(0.04))
                 illumination.addAssign(mireRift.xyz.mul(mireRift.w).mul(thinEdge).mul(lowSky.mul(0.75).add(0.25)).mul(riftLuma).mul(0.88))
               })
-              const alpha = float(1).sub(exp(rho.mul(stepHere).mul(-EXTINCTION))).toVar()
+              const alpha = float(1).sub(exp((map ? rho.mul(map.share(distance)) : rho).mul(stepHere).mul(-EXTINCTION))).toVar()
               const shaded = illumination.toVar()
               if (air) {
                 If(hasDeckHaze, () => {
@@ -1474,7 +1485,7 @@ export function cloudVolumeStrata(
                 })
               }
               radiance.addAssign(shaded.mul(alpha).mul(transmission))
-              if (map) map.sums.addAssign(vec2(point.sub(centre).length().sub(radius).mul(0.001), 1).mul(alpha.mul(transmission)))
+              if (map) map.sums.addAssign(vec2(float(100).div(distance.max(10)), 1).mul(alpha.mul(transmission)))
               transmission.mulAssign(float(1).sub(alpha))
             })
           })
