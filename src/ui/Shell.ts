@@ -4546,7 +4546,7 @@ export class Shell implements System {
 
   private biomeAvoidNames(recipe: RecipeId, rows: readonly PublicRoomRow[] = []): string[] {
     const names: string[] = []
-    const village = this.villages.of(recipe)
+    const village = this.villages?.of(recipe)
     if (village) names.push(savedName(village))
     for (const row of rows) names.push(this.publicPlanetName(row))
     return names
@@ -4790,7 +4790,7 @@ export class Shell implements System {
       if (this.selectedBiome?.recipe !== recipe) {
         this.biomeEntryPending?.abort()
         this.biomeEntryPending = undefined
-        this.selectedBiome = { recipe, proposal: proposeNewWorld(world, undefined, undefined, undefined, this.biomeAvoidNames(recipe)) }
+        this.selectedBiome = { recipe, proposal: proposeNewWorld(world, undefined, undefined, undefined, this.biomeAvoidNames?.(recipe)) }
       }
       this.galaxy?.selectBiome(recipe)
       // A fresh exact public link still offers the friend's seat alongside the directory (#1668).
