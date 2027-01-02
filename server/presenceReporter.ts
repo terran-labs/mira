@@ -1,4 +1,5 @@
 import { PRESENCE_REFRESH_MS } from './registry'
+import type { PublicRoomClock } from '../shared/publicRooms'
 import type { RecipeId } from '../shared/recipes'
 
 /** `active`: connected players not paused; `held`: places kept for dropped players (public room overflow). */
@@ -13,11 +14,13 @@ export interface RoomPresenceReport {
   searchPrefixes?: readonly string[]
   seed?: number | boolean | null
   nameSeed?: number | boolean
+  clock?: PublicRoomClock
 }
 interface Pending { report: RoomPresenceReport; core: string; active: string }
 
 /**
- * A change in only the active count (a player pausing or resuming) is reported at most once
+ * A change in only the active count (a player pausing or resuming) or the room's clock (a host
+ * dragging the hour, #993) is reported at most once
  * per this long per room, ms, the latest value going with the first report call after the
  * window (a paused page sends a heartbeat every second, so there is traffic to carry it).
  * A pause bit flipped as fast as a client likes therefore causes at most six reports a minute
@@ -47,7 +50,7 @@ export class PresenceReporter {
   report(report: RoomPresenceReport, seed: unknown): Promise<void> {
     // The room sorts its keys, so swaps at unchanged headcount trigger a report.
     const core = JSON.stringify([report.players, report.held ?? 0, report.recipeId, seed])
-    this.latest = { report: { ...report }, core, active: JSON.stringify([report.active, report.populationKeys, report.searchPrefixes]) }
+    this.latest = { report: { ...report }, core, active: JSON.stringify([report.active, report.populationKeys, report.searchPrefixes, report.clock]) }
     if (this.running) return this.running
     if (this.now() < this.retryAt || !this.due(this.latest)) return Promise.resolve()
     this.running = this.flush().finally(() => { this.running = null })

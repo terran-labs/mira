@@ -1402,11 +1402,19 @@ async function main(): Promise<void> {
   let archSeats: ArchSeats | undefined
   // That world's clock as it was read there: with it the hour in its room is known from anywhere.
   let archHomeDay: { hour: number; epoch: number; length: number } | null = null
+  /** The public seats the rings show, or undefined in a private room, whose rings lead to others like it. */
+  const archPublicSeats = (): ArchSeats | undefined => {
+    const room = ringRoom()
+    if (!room || !(isDefaultRoom(room) || exactPublicRoom(room))) return undefined
+    return archSeats ??= new ArchSeats(previews, loadSavedPublicSeat, forgetPublicSeat)
+  }
+  /** The hour by the clock of the public room a crossing would join, or null when nobody has told it. */
+  const archRoomHour = (destination: ArchDestination): number | null => archPublicSeats()?.hour(destination, dayNow()) ?? null
   /** The hour of day a driver who crossed to `destination` now would find there, and brings to an empty room. */
   const archHourNow = (destination: ArchDestination): number =>
-    archHome && archHomeDay && archHome.recipe === destination.recipe && archHome.seed === destination.seed
+    archRoomHour(destination) ?? (archHome && archHomeDay && archHome.recipe === destination.recipe && archHome.seed === destination.seed
       ? hourAt(archHomeDay.hour, archHomeDay.epoch, archHomeDay.length, dayNow())
-      : archHour(destination, dayNow())
+      : archHour(destination, dayNow()))
   const ringRoom = () => archRoomName(joinedRoom, saved?.room, shell.room || roomFromQuery(query))
   const archHomeNow = (): ArchHome | null =>
     ringRoom() ? archHomeWorld<ArchHome>(ringRoom(), { recipe: currentPlanet().id, seed: worldSeed.value, nameSeed: worldNameSeed.value, spaceBases: worldSpaceBases.value }, archHome) : null
@@ -1416,11 +1424,7 @@ async function main(): Promise<void> {
     world: () => ({ recipe: currentPlanet().id, name: currentWorldName(), seed: worldSeed.value }),
     home: archHomeNow,
     groupRecipe: () => archGroupRecipe(ringRoom()),
-    publicPreviews: () => {
-      const room = ringRoom()
-      if (!room || !(isDefaultRoom(room) || exactPublicRoom(room))) return undefined
-      return archSeats ??= new ArchSeats(previews, loadSavedPublicSeat, forgetPublicSeat)
-    },
+    publicPreviews: archPublicSeats,
     hour: archHourNow,
     vehicle: () => slot.current,
     playing: () => shell.playing && !shell.transitioning,
@@ -1485,13 +1489,15 @@ async function main(): Promise<void> {
       const settings = archWorldSettings(destination), found = archSlot.arch?.farSite(front)
       // The far arch's place is known: the rebuild need not search for it again while the vehicle waits.
       if (found) (terrain as { offerWorldArch?: ProceduralTerrain['offerWorldArch'] }).offerWorldArch?.(destination.recipe, destination.seed, settings, archWorldSea(destination), found)
-      const timeOfDay = archSlot.arch?.hourOf(destination)
+      const timeOfDay = archSlot.arch?.hourOf(destination), roomHour = archRoomHour(destination)
       ufoSession?.cancel()
       // Those left behind last see the vehicle in the opening.
       sessionNetwork.announceArchPose()
       // Before the room and the world change: the seed this room truly holds.
       const leaving = sessionNetwork.actualRoomName ?? joinedRoom
-      if (leaving) archSeats?.remember(currentPlanet().id, leaving, { seed: worldSeed.value, nameSeed: worldNameSeed.value }, roomHumans())
+      if (leaving) archSeats?.remember(currentPlanet().id, leaving, {
+        seed: worldSeed.value, nameSeed: worldNameSeed.value, clock: [sunTimeOfDay.value, sunDayEpoch.value, effectiveDayLength()],
+      }, roomHumans())
       archHome = archHomeNow()
       if (archHome?.recipe === currentPlanet().id) archHomeDay = { hour: sunTimeOfDay.value, epoch: sunDayEpoch.value, length: effectiveDayLength() }
       joinedRoom = room
@@ -1505,6 +1511,8 @@ async function main(): Promise<void> {
       terrain.stagedBudgetMs = () => (archTransit?.arriving ? ARCH_HOLD_SLICE_MS : ARCH_DRIVE_SLICE_MS)
       sessionNetwork.switchRoom(room, () => {
         applyPlanet(destination.recipe, destination.seed, { nameSeed, source: 'preset', resetWorld: true, fresh: archFresh(destination), timeOfDay })
+        // Its people may all have left since it was pictured. The driver then brings the hour the picture had, in Alpine too.
+        if (roomHour !== null) params.set(sunTimeOfDay.def.id, roomHour, 'preset')
         params.set(worldSpaceBases.def.id, settings.spaceBases, 'preset')
         // The far world has its arch too, so the way back exists. An occupied room's own world still wins on welcome.
         params.set(worldArch.def.id, true, 'preset')

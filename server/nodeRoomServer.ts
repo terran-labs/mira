@@ -57,6 +57,7 @@ export interface NodeRoomRegistry {
     held?: number,
     seed?: number | boolean | null,
     nameSeed?: number | boolean,
+    clock?: unknown,
   ): unknown
   reportPublicSearch?(room: string, prefixes: readonly string[] | undefined, now: number, capacity: number): void
   presence(now: number): Record<string, unknown>
@@ -270,6 +271,7 @@ export function createNodeRoomService(deps: NodeRoomServiceDeps, options: NodeRo
           held,
           r.seed as number | boolean | null | undefined,
           r.nameSeed as number | boolean | undefined,
+          r.clock,
         )
         registry.reportPublicSearch?.(roomId, r.searchPrefixes as readonly string[] | undefined, now, MAX_ROOM_PLAYERS)
         population?.report(roomId, (r.populationKeys as Iterable<string> | undefined) ?? [], now)

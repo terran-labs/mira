@@ -1511,7 +1511,7 @@ export class RoomDO {
       return new Response(JSON.stringify({ on: await this.overflowReady }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
     }
     if (path === '/report' && req.method === 'POST') {
-      const body = (await req.json().catch(() => null)) as { room?: unknown; players?: unknown; recipeId?: unknown; active?: unknown; held?: unknown; channel?: unknown; seed?: unknown; nameSeed?: unknown; populationKeys?: unknown; searchPrefixes?: unknown } | null
+      const body = (await req.json().catch(() => null)) as { room?: unknown; players?: unknown; recipeId?: unknown; active?: unknown; held?: unknown; channel?: unknown; seed?: unknown; nameSeed?: unknown; populationKeys?: unknown; searchPrefixes?: unknown; clock?: unknown } | null
       if (body && typeof body.room === 'string' && typeof body.players === 'number') {
         const now = Date.now()
         const held = typeof body.held === 'number' ? body.held : 0
@@ -1519,7 +1519,7 @@ export class RoomDO {
         const worlds = createdPublicRoom(plain) ? await this.publicWorlds(registry) : null
         if (worlds && plain === body.room && !worlds.canReport(body.room, body.players, held)) return new Response(null, { status: 204 })
         await worlds?.seen(plain, now, body.nameSeed)
-        const durability = registry.report(body.room, body.players, now, body.recipeId, body.active, body.held, body.seed, body.nameSeed)
+        const durability = registry.report(body.room, body.players, now, body.recipeId, body.active, body.held, body.seed, body.nameSeed, body.clock)
         registry.reportPublicSearch(body.room, body.searchPrefixes, now, MAX_ROOM_PLAYERS)
         const entry = registry.entry(body.room)
         this.noteChannel(body.room, body.players, body.channel)

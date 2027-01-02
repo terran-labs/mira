@@ -10,9 +10,9 @@ import {
 import { cleanSearchPrefixes, PublicPrefixIndex, searchPlayerHint } from './publicSearch'
 import { REJOIN_GRACE } from '../src/modes/params'
 import {
-  createdPublicRoom, PUBLIC_EMPTY_MS, MAX_PUBLIC_DIRECTORY_SLOT, MAX_PUBLIC_ROOMS, PUBLIC_ROOM_PAGE_SIZE, PUBLIC_ROOM_TTL_MS,
+  createdPublicRoom, publicRoomClock, PUBLIC_EMPTY_MS, MAX_PUBLIC_DIRECTORY_SLOT, MAX_PUBLIC_ROOMS, PUBLIC_ROOM_PAGE_SIZE, PUBLIC_ROOM_TTL_MS,
   exactPublicRoom, PUBLIC_ROOM_AVAILABILITY_TTL_MS, publicAvailabilitySlot, publicDirectorySlot, publicRoomId, publicSlot,
-  type PublicRankedRoomPage, type PublicRoomAvailability, type PublicRoomPage, type PublicRoomRow, type PublicRoomSummary,
+  type PublicRankedRoomPage, type PublicRoomAvailability, type PublicRoomClock, type PublicRoomPage, type PublicRoomRow, type PublicRoomSummary,
 } from '../shared/publicRooms'
 export { MAX_PUBLIC_ROOMS } from '../shared/publicRooms'
 /**
@@ -77,6 +77,7 @@ export interface RegistryEntry {
   held?: number
   seed?: number
   nameSeed?: number
+  clock?: PublicRoomClock
 }
 
 export interface Totals {
@@ -120,7 +121,7 @@ export class RoomRegistry {
   /** Room name to its last reported count and when (ms). */
   private readonly entries = new Map<string, RegistryEntry>()
   private readonly publicEntries = new Map<RecipeId, Map<number, { room: string; entry: RegistryEntry }>>()
-  private readonly returning = new Map<RecipeId, { seed: number; nameSeed: number; until: number }>()
+  private readonly returning = new Map<RecipeId, { seed: number; nameSeed: number; until: number; clock?: PublicRoomClock }>()
   private directory: PublicRoomSummary | null = null
   private directoryCapacity = -1
   private readonly rankings = new Map<RecipeId, RankedSnapshot[]>()
@@ -140,6 +141,7 @@ export class RoomRegistry {
           ...activeOf(e.active, e.players),
           ...(cleanHeld(e.held) ? { held: cleanHeld(e.held) } : {}),
           ...worldSeeds(e.seed, e.nameSeed),
+          ...clockOf(e.clock),
         })
       }
     }
@@ -251,7 +253,7 @@ export class RoomRegistry {
    * absent players is kept for seat assignment (`assign`) but counts as nobody playing in totals
    * and presence.
    */
-  report(room: string, players: number, now: number, recipeId?: unknown, active?: unknown, held?: unknown, seed?: unknown, nameSeed?: unknown): Durability {
+  report(room: string, players: number, now: number, recipeId?: unknown, active?: unknown, held?: unknown, seed?: unknown, nameSeed?: unknown, clock?: unknown): Durability {
     if (typeof room !== 'string' || !room || room.length > 128 || !Number.isFinite(now)) return 'none'
     const h = cleanHeld(held)
     const recipe = room.startsWith('public-') && cleanRecipeId(room.slice(7))
@@ -259,7 +261,7 @@ export class RoomRegistry {
     if (recipe && room === 'public-' + recipe) {
       if (players > 0) this.returning.delete(recipe)
       else if (players === 0 && prior?.players && prior.seed !== undefined && prior.nameSeed !== undefined) {
-        this.returning.set(recipe, { seed: prior.seed, nameSeed: prior.nameSeed, until: now + PUBLIC_EMPTY_MS })
+        this.returning.set(recipe, { seed: prior.seed, nameSeed: prior.nameSeed, until: now + PUBLIC_EMPTY_MS, ...clockOf(prior.clock) })
       }
       if (!prior || prior.players !== players || prior.seed !== seed || prior.nameSeed !== nameSeed) this.directory = null
     }
@@ -278,13 +280,14 @@ export class RoomRegistry {
       ...activeOf(active, n),
       ...(h ? { held: h } : {}),
       ...worldSeeds(seed, nameSeed),
+      ...clockOf(clock),
     }
     this.setEntry(room, next)
     this.seats?.reported(room, before ? before.players + (before.held ?? 0) : 0, next.players + h)
     // Only the active count moved. Status and overflow seating depend on occupancy.
     const activeOnly = before !== undefined && before.players === next.players && (before.held ?? 0) === h &&
       before.recipeId === next.recipeId && before.seed === next.seed && before.nameSeed === next.nameSeed
-      && before.active !== next.active && now - before.at < REFRESH_MS
+      && String(before.clock) === String(next.clock) && before.active !== next.active && now - before.at < REFRESH_MS
     return activeOnly ? 'later' : 'save'
   }
 
@@ -366,7 +369,8 @@ export class RoomRegistry {
     return {
       row: { room, recipeId, slot, players, active: entry.active ?? players, held, capacity, joinable: availableSeats > 0,
         ...(entry.seed !== undefined && entry.nameSeed !== undefined
-          ? { name: worldName(entry.nameSeed, entry.seed), seed: entry.seed, nameSeed: entry.nameSeed } : {}) },
+          ? { name: worldName(entry.nameSeed, entry.seed), seed: entry.seed, nameSeed: entry.nameSeed } : {}),
+        ...(entry.clock ? { clock: entry.clock } : {}) },
       availableSeats,
     }
   }
@@ -536,6 +540,11 @@ function cleanHeld(raw: unknown): number {
 function worldSeeds(seed: unknown, nameSeed: unknown): { seed?: number; nameSeed?: number } {
   return typeof seed === 'number' && Number.isSafeInteger(seed) && typeof nameSeed === 'number' && Number.isSafeInteger(nameSeed)
     ? { seed, nameSeed } : {}
+}
+
+function clockOf(raw: unknown): { clock?: PublicRoomClock } {
+  const clock = publicRoomClock(raw)
+  return clock ? { clock } : {}
 }
 
 /**

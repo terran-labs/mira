@@ -24,6 +24,22 @@ export interface PublicPlanetSeeds {
   nameSeed: number
 }
 
+/**
+ * A room's day, as its settings hold it: an hour, the moment it was that hour (room seconds) and the
+ * seconds in a day (0 stopped, below 0 the planet's own). From it anyone can work out the hour there now,
+ * however old the copy is, until somebody in the room sets another.
+ */
+export type PublicRoomClock = readonly [hour: number, at: number, dayLength: number]
+
+/** A clock from outside, rounded to what an eye could tell, or undefined when it is missing or makes no sense. */
+export function publicRoomClock(raw: unknown): PublicRoomClock | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const [hour, at, day] = raw as unknown[]
+  if (!Number.isFinite(hour) || !Number.isFinite(at) || !Number.isFinite(day)) return undefined
+  if ((hour as number) < 0 || (hour as number) > 24 || (at as number) <= 0) return undefined
+  return [Math.round((hour as number) * 1000) / 1000, Math.round((at as number) * 10) / 10, Math.max(-1, Math.round((day as number) * 10) / 10)]
+}
+
 export interface PublicRoomRow extends Partial<PublicPlanetSeeds> {
   room: string
   recipeId: RecipeId
@@ -35,6 +51,8 @@ export interface PublicRoomRow extends Partial<PublicPlanetSeeds> {
   joinable: boolean
   /** The live name, including any host rename. */
   name?: string
+  /** Absent from a room or a server that does not tell it. */
+  clock?: PublicRoomClock
 }
 
 export interface PublicWorldProposal {
@@ -98,7 +116,7 @@ export interface PublicRoomAvailability {
 
 export interface PublicRoomSummary {
   /** Empty base rooms still within their return window. Never counted as occupied. */
-  returning?: (PublicPlanetSeeds & { recipeId: RecipeId; until: number })[]
+  returning?: (PublicPlanetSeeds & { recipeId: RecipeId; until: number; clock?: PublicRoomClock })[]
   version: 1
   generatedAt: number
   ttlMs: number

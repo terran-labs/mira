@@ -5,9 +5,9 @@
  * who enters an empty room brings the hour with them. An arch uses the lobby globe's spin
  * for both its view and its crossing. A fresh lobby tap uses the landing hour instead (#1667).
  *
- * Not known here: the hour in a room other people are in. Its clock was started by whoever
- * entered first and a night passes quicker than a day there (`hourAt`), so the formula may be some
- * hours out. Only the server could say.
+ * A room other people are in has a clock of its own, started by whoever entered first. A public one
+ * tells it with its place in the directory, and that goes before the hour here (`ArchSeats.hour`).
+ * Not known: the hour in a private room others are in, which may be some hours out.
  */
 import { tileSize } from '../../../shared/protocol'
 import { ALPINE_SIERRA_SETTINGS } from '../../../shared/alpineSierra'

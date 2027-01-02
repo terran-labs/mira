@@ -1,5 +1,7 @@
-import { createdPublicRoom, exactPublicRoom, MAX_PUBLIC_ROOMS, PUBLIC_EMPTY_MS, type PublicPlanetSeeds, type PublicRoomRow } from '../../../shared/publicRooms'
+import { createdPublicRoom, exactPublicRoom, MAX_PUBLIC_ROOMS, PUBLIC_EMPTY_MS, type PublicPlanetSeeds, type PublicRoomClock, type PublicRoomRow } from '../../../shared/publicRooms'
 import { publicRoomFor, type PublicPreviews } from '../../core/publicWorlds'
+import { effectiveDayLength, hourAt } from '../sky/dayCycle'
+import type { ArchDestination } from './contract'
 
 /** Registry order without a meet request. Only the server knows about later reservations and refusals. */
 export function publicSeat(preferred: string | null, rows: PublicRoomRow[]): number | null {
@@ -25,7 +27,7 @@ export class ArchSeats {
     private readonly forget?: (base: string) => void,
   ) {}
 
-  remember(recipe: string, room: string, pair: PublicPlanetSeeds, others: number): void {
+  remember(recipe: string, room: string, pair: PublicPlanetSeeds & { clock?: PublicRoomClock }, others: number): void {
     const base = publicRoomFor(recipe), until = Date.now() + PUBLIC_EMPTY_MS
     room = exactPublicRoom(room) ?? room
     if (room !== base && (!room.startsWith(base + '#') || createdPublicRoom(room))) return
@@ -38,6 +40,12 @@ export class ArchSeats {
       return
     }
     this.left.set(base, { room, until })
+  }
+
+  /** The hour at `now` (room seconds) in the public room pictured, by its own clock, or null when that is not known. */
+  hour({ recipe, seed, preferredRoom }: ArchDestination, now: number): number | null {
+    const clock = this.previews.clock(preferredRoom ?? publicRoomFor(recipe), seed)
+    return clock ? hourAt(clock[0], clock[1], effectiveDayLength(clock[2], recipe), now) : null
   }
 
   pick(base: string) {

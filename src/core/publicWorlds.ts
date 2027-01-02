@@ -16,13 +16,14 @@ import { canonicalRoom, isDefaultRoom } from './roomAddress'
 import { linkSeed } from './resume'
 import { worldName } from '../world/worldName'
 import { randomPublicPlanet } from '../../shared/publicWorldIdentity'
-import { exactPublicBase, exactPublicRoom, type PublicPlanetSeeds, type PublicRoomSummary } from '../../shared/publicRooms'
+import { exactPublicBase, exactPublicRoom, publicRoomClock, type PublicPlanetSeeds, type PublicRoomClock, type PublicRoomSummary } from '../../shared/publicRooms'
 import { isParallelRoom } from '../net/parallel'
 
 /** One draw per empty room per lobby. A directory refresh never rerolls an unused preview. */
 export class PublicPreviews {
   private readonly worlds = new Map<string, PublicPlanetSeeds>()
   private readonly live = new Map<string, number>()
+  private readonly clocks = new Map<string, PublicRoomClock>()
 
   constructor(private readonly draw = randomPublicPlanet) {}
 
@@ -38,19 +39,31 @@ export class PublicPreviews {
         fresh.nameSeed = fresh.nameSeed % 999999998 + 1
       }
       this.worlds.set(key, fresh)
+      this.clocks.delete(key)
     }
     if (!this.worlds.has(key)) this.worlds.set(key, this.draw())
     return this.worlds.get(key)!
   }
 
   offer(room: string, pair: PublicPlanetSeeds): void {
-    this.worlds.set(exactPublicRoom(room) ?? room, pair)
+    const key = exactPublicRoom(room) ?? room
+    this.worlds.set(key, pair)
+    this.clocks.delete(key)
   }
 
-  show(room: string, { seed, nameSeed }: PublicPlanetSeeds, until = Infinity): void {
+  show(room: string, { seed, nameSeed, clock }: PublicPlanetSeeds & { clock?: PublicRoomClock }, until = Infinity): void {
     const key = exactPublicRoom(room) ?? room
     this.live.set(key, until)
     this.worlds.set(key, { seed, nameSeed })
+    const told = publicRoomClock(clock)
+    if (told) this.clocks.set(key, told)
+    else this.clocks.delete(key)
+  }
+
+  /** The day of the planet `seed` as its room last told it, or undefined: nobody is there, or nobody said (#993). */
+  clock(room: string, seed: number): PublicRoomClock | undefined {
+    const key = exactPublicRoom(room) ?? room
+    return this.worlds.get(key)?.seed === seed ? this.clocks.get(key) : undefined
   }
 
   nextExpiry(): number {
@@ -70,7 +83,7 @@ export class PublicPreviews {
       const room = publicRoomFor(recipeId)
       const row = sample.find(r => r.room === room)
       if (row?.seed !== undefined && row.nameSeed !== undefined && Number.isSafeInteger(row.seed) && Number.isSafeInteger(row.nameSeed)) {
-        this.show(room, { seed: row.seed, nameSeed: row.nameSeed })
+        this.show(room, { seed: row.seed, nameSeed: row.nameSeed, clock: row.clock })
         reported.add(room)
       }
     }

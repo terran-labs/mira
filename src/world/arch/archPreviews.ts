@@ -93,7 +93,7 @@ export class ArchPreviews {
       const row = rows.find(r => r.room === room)
       this.preferred = room === base && !preferred ? null : room
       if (row && row.seed !== undefined && row.nameSeed !== undefined && Number.isSafeInteger(row.seed) && Number.isSafeInteger(row.nameSeed)) {
-        previews.show(row.room, { seed: row.seed, nameSeed: row.nameSeed })
+        previews.show(row.room, { seed: row.seed, nameSeed: row.nameSeed, clock: row.clock })
       }
       this.paint()
     }).catch(() => {

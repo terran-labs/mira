@@ -12,7 +12,7 @@ import {
   buildClearance, buildEveryone, buildGuestBrush, buildGuestShare, buildParts, cleanBuildKey, isBuildHalf, type BuildHalf, type BuildRefusal,
 } from '../shared/buildState'
 import { BUILDER_KEY, BuildBook, type EditDone } from './buildBook'
-import { PUBLIC_EMPTY_MS, publicRoomAddress, type CreatedPublicWorld } from '../shared/publicRooms'
+import { PUBLIC_EMPTY_MS, publicRoomAddress, publicRoomClock, type CreatedPublicWorld } from '../shared/publicRooms'
 import { foldPublicSearch, PUBLIC_SEARCH_LIMIT, publicPlayerQuery } from '../shared/publicSearch'
 import {
   type Common, type EventName, type Extra, type Geo, type SessionRecord, cleanDevice, cleanFacts, cleanSession, commonOf, endRows,
@@ -779,10 +779,13 @@ export class Room {
         populationKeys.add(p.populationKey)
       }
     }
+    // Its day, for the picture of this world in an arch elsewhere (#993). Only a public room is listed.
+    const clock = searchNames && publicRoomClock([value('sun.timeOfDay'), value('sun.dayEpoch'), value('sun.dayLength')])
     return { players: this.playerCount - this.heldCount, active, held: this.heldCount,
       recipeId: recipeIdForLook(value('terrain.look')), seed: value('world.seed') ?? null,
       ...(populationKeys ? { populationKeys: [...populationKeys].sort() } : {}),
-      ...(searchNames ? { searchPrefixes: this.publicSearchHints(searchNames) } : {}) }
+      ...(searchNames ? { searchPrefixes: this.publicSearchHints(searchNames) } : {}),
+      ...(clock ? { clock } : {}) }
   }
 
   private searchSnapshot: { names: string[]; hints: string[] } = { names: [], hints: [] }
