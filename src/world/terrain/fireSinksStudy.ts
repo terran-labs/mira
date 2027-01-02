@@ -296,6 +296,7 @@ export function newLand(d: TerrainData, mix: Mix) {
   const start = d.spaceBases?.[0]?.featured ?? d.layout.spawns[0]
   const gap = (a: XZ, b: XZ) => length2D(dist(a.x - b.x, size), dist(a.z - b.z, size))
   const { free, ground, terminal } = reserves(d, true)
+  fireSinksStudy.onStage?.('reservations')
   const stop = new Uint8Array(N),
     shore = new Uint8Array(N)
   for (let k = 0; k < N; k++) {
@@ -306,6 +307,7 @@ export function newLand(d: TerrainData, mix: Mix) {
   const sea = clearance(shore, n, cell)
   for (let k = 0; k < N; k++) shore[k] = 1 - shore[k]
   const inland = clearance(shore, n, cell)
+  fireSinksStudy.onStage?.('clearance')
   const country: Country = { sinks: [], deeps: [], basins: [], streams: [], corridors: [], banks: [], rises: [], caps: [], faces: [] }
   const protectedLand = new Uint8Array(N)
   const noise = subSeed(seed, 1999)
@@ -383,6 +385,7 @@ export function newLand(d: TerrainData, mix: Mix) {
   if (!plan) throw new Error('No sheltered roof on this study world')
   const deep = country.deeps[0]
   const bending = new Float32Array(N)
+  fireSinksStudy.onStage?.('cavePlan')
   const shelves = regionalNoise(d, noise, 6),
     lobes = regionalNoise(d, noise + 1, 15)
   const tongues = regionalNoise(d, seed, 43)
@@ -422,6 +425,7 @@ export function newLand(d: TerrainData, mix: Mix) {
       const hummock = ease(65, 9, Math.max(inland[k], sea[k])) * (3.6 + 6.4 * tongues[k])
       h[k] += (offset + hummock) * weight
     }
+  fireSinksStudy.onStage?.('seabed')
   function protect(p: XZ, r: number) {
     bound(p, r, (k) => {
       protectedLand[k] = 1
@@ -530,6 +534,7 @@ export function newLand(d: TerrainData, mix: Mix) {
       if (free[k] === 0) h[k] = Math.min(h[k], old[k])
     })
   }
+  fireSinksStudy.onStage?.('lavaPools')
   function patch(p: XZ & Axis, lo: number, hi: number, side: number, write: (k: number, u: number, v: number) => void) {
     const mid = off(p, (lo + hi) / 2, 0)
     bound(mid, length2D((hi - lo) / 2, side), (k, x, z) => {
@@ -706,6 +711,7 @@ export function newLand(d: TerrainData, mix: Mix) {
     roof.low = Math.min(roof.low, h[k])
     protectedLand[k] = 1
   })
+  fireSinksStudy.onStage?.('sinksAndRoof')
   // The circle only bounds the surface for the liquid query. The bed
   // crosses that plane inside the disc on its own scalloped shoreline.
   const wet = new Uint8Array(N)
@@ -885,14 +891,18 @@ export function newLand(d: TerrainData, mix: Mix) {
     }
     bowl(pick, radius, surface)
   }
+  fireSinksStudy.onStage?.('lakes')
   makeStudyRiver(d, { country, space, quiet: roomForWater, at, free, keep: protectedLand, wet, bound })
+  fireSinksStudy.onStage?.('rivers')
   // The driver needs a clear approach, yet forest soil continues
   // underneath. Reserve the route for plants in structuralOccupancy.
   bound(deep.shaft, 25, (k, x, z) => {
     ground[k] *= ease(16, 23, length2D(x, z) + 5 * perlin(x / 15, z / 19, noise))
   })
   const apron = clearance(protectedLand, n, cell)
+  fireSinksStudy.onStage?.('apron')
   const pressure = pressureRidges(d, apron, free, space, inland, bending)
+  fireSinksStudy.onStage?.('ridges')
   const primary = country.sinks[2]
   d.fireCountry = country
   return {
@@ -1034,12 +1044,16 @@ export function districts(d: TerrainData, mix: Mix, land: ReturnType<typeof newL
     ground[k] *= ease(-32, 2, margin)
     free[k] *= protectedLand[k] || wet[k] || road[k] < 12 ? 0 : ease(-20, 16, margin)
   }
+  fireSinksStudy.onStage?.('countryMasks')
   const sites = makeCountry(d, mix, { ground, free })
   // Survey the launches before sculpting the remaining ground. Run
   // connectivity on the finished slopes, including isolated cap tops.
   openings(d, land, sites)
+  fireSinksStudy.onStage?.('launchShapes')
   rollingSoil(d, land, blend)
+  fireSinksStudy.onStage?.('rollingSoil')
   carveHighGround(d, land, deposit)
+  fireSinksStudy.onStage?.('banksAndBluffs')
   const face = new Uint8Array(N)
   for(const k of country.faces) {
     face[k] = 1
@@ -1230,15 +1244,20 @@ function fillStudyWater(d: TerrainData, country: Country) {
   }
 }
 
-export const fireSinksStudy: TerrainPass = {
+// The Node comparison listens here. No clocks or timing data in the world.
+export const fireSinksStudy: TerrainPass & { onStage?: (stage: string) => void } = {
   name: 'fireSinksStudy',
   run(d) {
     const mix = oceanlessStudy(d.settings)
     if (!mix) return
+    fireSinksStudy.onStage?.('start')
     const land = newLand(d, mix)
     districts(d, mix, land)
+    fireSinksStudy.onStage?.('soilSections')
     glassEdges(d, land)
+    fireSinksStudy.onStage?.('blades')
     fillStudyWater(d, land.country)
     d.settings.landlocked = 1
+    fireSinksStudy.onStage?.('waterIndex')
   },
 }
