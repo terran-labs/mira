@@ -6,6 +6,7 @@ import type { Vehicle } from '../Vehicle'
 import type { Materialize } from '../effects/Materialize'
 import type { Omega } from '../omega/Omega'
 import { OMEGA_SEAT } from '../omega/omegaBody'
+import { ROOF_BAY_Z } from '../omega/omegaGlb'
 import type { PlayerSwapPose } from '../swap'
 import type { Rey } from './Rey'
 
@@ -13,7 +14,7 @@ const { smoothstep: ease, lerp } = T.MathUtils
 export const MOVING_SPEED = 2
 export const ROOF_SPEED = 14
 const OPEN = .24, DISSOLVE = .52, ROLL = .64
-const ROOF_RISE = 3.65
+const ROOF_RISE = 3.65, ROOF_CLEAR = .29
 const TAU = Math.PI * 2
 type Move = 'door' | 'roof' | 'vault'
 type Effect = Pick<Materialize, 'begin' | 'depart' | 'cancel'>
@@ -103,7 +104,10 @@ export class MovingOmegaTransfer {
       this.cancel()
       return false
     }
-    this.time += dt
+    // The same launch height takes longer on low-gravity worlds. Scale only
+    // the climb through the aperture, leaving the spin and scan in real time.
+    const rising = this.move === 'roof' && this.launched && this.time < OPEN + ROOF_CLEAR
+    this.time += dt * (rising ? Math.min(1, Math.sqrt(gravity / 9.81)) : 1)
     const air = this.time - OPEN
     this.impulse.set(0, 0, 0)
     if (air < 0 && grounded) {
@@ -145,13 +149,14 @@ export class MovingOmegaTransfer {
     const weight = 1 - release
     const clear = ease(air, 0, roof ? .34 : .26)
     const spring = ease(this.time, .04, OPEN)
-    const tuck = roof ? ease(air, .14, .42) : ease(air, .22, .44)
+    const tuck = roof ? ease(air, ROOF_CLEAR, .46) : ease(air, .22, .44)
     const reach = spring * (1 - tuck)
     const offset = rig.object.position.set(...OMEGA_SEAT).multiplyScalar(1 - clear)
     // Lead with the shoulder through the door, or tuck forward of the fixed roof bow.
-    offset.z -= (roof ? .34 : .23) * reach
+    if (roof) offset.z = lerp(OMEGA_SEAT[2], ROOF_BAY_Z[0], spring) * (1 - tuck)
+    else offset.z -= .23 * reach
     offset.x += (roof ? .09 : -.26) * reach * (1 - clear)
-    const yaw = roof ? TAU * ease(air, .15, .94) : 1.32 * reach
+    const yaw = roof ? TAU * ease(air, ROOF_CLEAR, .94) : 1.32 * reach
     rig.object.rotation.set(0, yaw, 0)
     // Put a shoulder under the centre of mass and tuck the chin to the other side.
     const lean = roof ? 0 : tuck * (1 - ease(roll, .24, .55))
@@ -171,7 +176,8 @@ export class MovingOmegaTransfer {
     for (const side of [-1, 1]) {
       const arm = side < 0 ? rig.leftArm : rig.rightArm
       const leg = side < 0 ? rig.leftLeg : rig.rightLeg
-      this.bend(leg.hip, lerp(1.54, .31 - side * .46, kick) * (1 - tuck) + (1.94 + side * .21) * tuck, 0, side * .18, weight)
+      const stride = roof ? .56 - side * .14 : .31 - side * .46
+      this.bend(leg.hip, lerp(1.54, stride, kick) * (1 - tuck) + (1.94 + side * .21) * tuck, 0, side * .18, weight)
       this.bend(leg.knee, -1.58 + .84 * kick * reach - .72 * tuck, 0, 0, weight)
       this.bend(arm.shoulder, .82 + (side < 0 ? 1.68 : -.98) * reach * (roof ? kick : 1), 0, side * (.17 + .51 * reach) * spread, weight)
       this.bend(arm.elbow, .72 - .53 * reach + .61 * tuck, 0, 0, weight)
@@ -229,21 +235,27 @@ export class MovingOmegaTransfer {
       if (this.time >= 1.02 || current.input.brakes || current.input.special) this.cancel()
     } else {
       const air = this.time - OPEN
+      const roof = this.move === 'roof'
       if (air < 0) object.position.copy(this.rey.object.position)
-      else {
+      else if (roof && air < ROOF_CLEAR) {
+        // Keep the empty shell under both boots until they clear the windshield.
+        const { x, z } = this.rey.object.position
+        object.position.set(x, object.position.y + this.velocity.y * dt, z)
+      } else {
         // Let the empty shell coast down behind the leap so its departure beam
         // misses the turn. Only the shell slows, the rider keeps the launch speed.
-        if (this.move === 'roof') this.velocity.multiplyScalar(Math.exp(-.65 * dt))
+        if (roof) this.velocity.multiplyScalar(Math.exp(-3.35 * dt))
         object.position.addScaledVector(this.velocity, dt)
       }
       const open = ease(this.time, 0, OPEN)
       if (this.move === 'door') craft.setDriverDoor(open)
       else craft.setRoofOpen(lerp(this.roofAtStart, 1, open))
-      if (air >= .16 && !this.departing) {
+      const departAt = roof ? ROOF_CLEAR + .11 : .16
+      if (air >= departAt && !this.departing) {
         this.departing = true
         void this.effect?.depart(this.omega, { holdSeconds: DISSOLVE })
       }
-      if (air >= .16 + DISSOLVE) object.removeFromParent()
+      if (air >= departAt + DISSOLVE) object.removeFromParent()
       if (this.move === 'roof' ? air >= .96 : (this.touchdown >= 0 && this.time - this.touchdown >= ROLL) || air > 1.65) this.cancel()
     }
     return this.closed

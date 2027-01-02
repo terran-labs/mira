@@ -1,10 +1,12 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
+import { MARS_GRAVITY } from '../../shared/params'
 import type { System } from '../../src/core/Game'
 import { FIXED_DT, initPhysics, RAPIER } from '../../src/core/physics'
 import { Materialize } from '../../src/vehicles/effects/Materialize'
 import { HINGE_X } from '../../src/vehicles/omega/driverDoor'
 import { Omega } from '../../src/vehicles/omega/Omega'
+import { omegaRoofCrown, ROOF_BAY_PITCH, ROOF_BAY_Z } from '../../src/vehicles/omega/omegaGlb'
 import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
 import { MOVING_SPEED, ROOF_SPEED } from '../../src/vehicles/rey/movingOmegaTransfer'
@@ -14,8 +16,8 @@ import { harness } from './harness'
 
 beforeAll(initPhysics)
 
-async function drive(speed: number, ceiling = false) {
-  const { game, terrain, world, step } = harness()
+async function drive(speed: number, ceiling = false, gravity?: number) {
+  const { game, terrain, world, step } = harness(gravity)
   const systems = new Set<System>()
   Object.assign(game, {
     add(s: System) { systems.add(s); return s },
@@ -101,14 +103,16 @@ describe('moving Omega handoff', () => {
     } finally { d.dispose() }
   })
 
-  it('clears the glass, turns once and rides away on an active board', async () => {
-    const d = await drive(fast)
+  it.each([9.81, MARS_GRAVITY])('clears the glass, turns once and rides away at gravity %s', async gravity => {
+    const d = await drive(fast, false, gravity)
     try {
       d.game.input.state.y = 1
       const rey = d.swap('rey') as Rey
       let apex = 0, spin = 0, launch = 0, landing = 0, dissolved = false, boardInAir = false
       const rotation = rey.rig.object.quaternion.clone()
-      for (let i = 0; i < 2.6 / FIXED_DT; i++) {
+      const bay = ROOF_BAY_Z[0], rim = omegaRoofCrown(bay)
+      const boots = new Set<T.Object3D>()
+      for (let i = 0; i < 4 / FIXED_DT; i++) {
         d.tick()
         const v = rey.body.linvel()
         if (!launch) {
@@ -119,6 +123,16 @@ describe('moving Omega handoff', () => {
         if (!launch && v.y > 2) {
           expect(d.omega.craft.roof.open).toBeCloseTo(1)
           launch = v.y
+        }
+        if (launch && v.y > 0 && !dissolved) {
+          // Both boot tips must pass between the windshield and the fixed centre bow.
+          for (const { ankle } of [rey.rig.leftLeg, rey.rig.rightLeg]) {
+            const toe = d.omega.object.worldToLocal(ankle.localToWorld(new T.Vector3(0, -.09, -.15)))
+            if (Math.abs(toe.y - rim) < .08) {
+              expect(Math.abs(toe.z - bay)).toBeLessThan(ROOF_BAY_PITCH / 2)
+              boots.add(ankle)
+            }
+          }
         }
         apex = Math.max(apex, rey.body.translation().y)
         if (!rey.wheelsGrounded) {
@@ -131,6 +145,7 @@ describe('moving Omega handoff', () => {
       }
       console.info({ fast, launch, apex, spin, boardInAir, landing, dissolved })
       expect(launch).toBeGreaterThan(0)
+      expect(boots.size).toBe(2)
       expect(spin).toBeGreaterThan(1.95 * Math.PI)
       expect(boardInAir && dissolved && rey.isHoverboarding).toBe(true)
       expect(landing).toBeGreaterThan(fast * .8)
