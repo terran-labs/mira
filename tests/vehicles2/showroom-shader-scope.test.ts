@@ -59,7 +59,7 @@ describe('showroom shaders compile as whole stages', () => {
               if (rig.name === 'single canopy') {
                 // A clear Ride windscreen must discard before writing any target,
                 // including the velocity used to reproject the world behind it (#2007).
-                expect(fragment).toMatch(/\.[aw]\s*<=\s*0\.0\s*\)+\s*\{\s*discard\b/)
+                expect(fragment.replace(/\s+/g, '')).toMatch(/\.[aw]<=0\.0\)+\{discard;/)
               }
               built++
               names.push((mesh.material as T.Material).name)
