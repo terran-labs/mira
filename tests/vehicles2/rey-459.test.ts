@@ -305,7 +305,7 @@ describe('Rey (#459) velocity-scaled Dune personal shield & precipice glide + ma
     }
   })
 
-  it('glides down from 45 m under the overhead board and lands upright on foot without a hard hit', () => {
+  it('glides down from 45 m under the hang glider and lands upright on foot without a hard hit', () => {
     // A fast fall without the glider still gets the maglev cushion.
     const cushion = computeMaglevLandingCushion(3.5, -18, 9.81, 1.45)
     expect(cushion.active).toBe(true)
@@ -344,7 +344,11 @@ describe('Rey (#459) velocity-scaled Dune personal shield & precipice glide + ma
         }))
         if (floorContact) peakFloorImpact = Math.max(peakFloorImpact, -incomingVy)
         if (!touchedFloor && !floorContact) {
-          if (rey.isGliding && rey.gliderDeployed) sawGlide = true
+          if (rey.isGliding && rey.gliderDeployed) {
+            sawGlide = true
+            // The forward leap opened the wing. Holding forward now commands a dive.
+            rey.input.y = 0
+          }
           // Once the wing has him, he never again falls as fast as an unbraked drop.
           if (sawGlide && -vy > 2.5 * reyGlideSink.value) sawFreeFall = true
         }

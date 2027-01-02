@@ -144,12 +144,12 @@ export function helpEntries(s: HelpState): HelpEntry[] {
     if (bungeeAllowed.value) out.push({ id: 'rey.hook', kind: 'keys', priority: 10, caps: ['HOOK'], text: 'Grapple by default' })
     out.push({ id: 'rey.board', kind: 'keys', priority: 13, caps: ['BOARD'], text: s.flight ? 'Step off' : 'Hoverboard' })
     out.push({ id: 'rey.jump', kind: 'keys', priority: 14, caps: [s.flight ? 'Hold JUMP' : 'JUMP'], text: s.flight ? 'Ollie' : 'Tap twice to flip' })
-    out.push({ id: 'rey.glide', kind: 'keys', priority: 17, caps: ['Hold JUMP'], text: 'Glider' })
+    out.push({ id: 'rey.glide', kind: 'keys', priority: 17, caps: ['Hold JUMP'], text: s.grappleAttached && !s.flight ? 'Reel to launch' : 'Glider' })
     if (!s.grappleAttached) out.push({ id: 'rey.greet', kind: 'keys', priority: 19, caps: ['WAVE'], text: 'High-five a Yeti' })
   } else if (s.kind === 'rey' && !s.zorbed) {
     if (bungeeAllowed.value) {
       out.push({ id: 'rey.hook', kind: 'keys', priority: 10, caps: ['Click', 'L'], text: 'Grapple equipped by default' })
-      out.push({ id: 'rey.reel', kind: 'keys', priority: 11, caps: ['Hold L'], text: 'Tow fast uphill or on flats' })
+      out.push({ id: 'rey.reel', kind: 'keys', priority: 11, caps: ['Hold L'], text: 'Tow uphill or add Jump to launch' })
       out.push({ id: 'rey.release', kind: 'keys', priority: 12, caps: CAPS_G, text: 'Slingshot past the anchor' })
     }
     // `flight` is the board key's state: for Rey, riding the hoverboard (#1753). The rows name
@@ -167,7 +167,7 @@ export function helpEntries(s: HelpState): HelpEntry[] {
       out.push({ id: 'rey.coil', kind: 'keys', priority: 16, caps: ['C'], text: 'Crouch, slide or tuck' })
     }
     out.push({ id: 'rey.glide', kind: 'keys', priority: 17, caps: ['Hold Space'], text: 'Overhead glider while falling' })
-    out.push({ id: 'rey.wing', kind: 'keys', priority: 18, caps: ['A', 'D', 'W', 'S'], text: 'Glider: bank, dive, flare' })
+    out.push({ id: 'rey.wing', kind: 'keys', priority: 18, caps: ['A', 'D', 'W', 'S'], text: 'Bank with view, dive, pull up' })
     if (!s.grappleAttached) out.push({ id: 'rey.greet', kind: 'keys', priority: 19, caps: ['N'], text: 'High-five a nearby Yeti' })
   }
   const jet = s.kind === 'jet' && !s.zorbed, mode = s.flight ? 'flight' : 'hover'

@@ -12,7 +12,7 @@
  * exports. Feel-tuned numbers are not pinned.
  */
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { Matrix4, Vector3, type Bone } from 'three/webgpu'
+import { Matrix4, PerspectiveCamera, Vector3, type Bone } from 'three/webgpu'
 import { params } from '../../shared/params'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { Rey } from '../../src/vehicles/rey/Rey'
@@ -23,9 +23,9 @@ import {
 } from '../../src/vehicles/rey/boardPhysics'
 import {
   GLIDER_BOARD_HANDOFF, GLIDER_FOOT_HANDOFF, GLIDER_MIN_CLEARANCE, GLIDER_MIN_SINK, GLIDER_TOUCHDOWN_SINK,
-  GliderPose, gliderAero, gliderGrip, newGliderAeroOut, newGliderDeployState, ridgeLift, stepGliderDeploy,
-  type GliderAeroInput,
+  GliderPose, gliderGrip, newGliderDeployState, ridgeLift, stepGliderDeploy,
 } from '../../src/vehicles/rey/boardGlider'
+import { FLIGHT, gliderAero, newGliderAeroOut, type GliderAeroInput } from '../../src/vehicles/rey/gliderFlight'
 import { newGrindState, stepGrind, type GrindInput, type RailLine } from '../../src/vehicles/rey/railGrind'
 import { ReyRig } from '../../src/vehicles/rey/ReyRig'
 import {
@@ -528,7 +528,7 @@ describe('overhead board glider: how it flies (#1753)', () => {
     const maxBank = reyGliderBank.value * Math.PI / 180
     const q: GliderAeroInput = {
       vx: 0, vy: -8, vz: -2, fx: 0, fz: -1, pitch: 0, bank: 0, maxBank, gravity, clearance: 500, updraft: 0,
-      ratio: reyGliderRatio.value, cruise: reyGliderSpeed.value, diveSink: reyGlideSink.value * 1.5, landSpeed: Infinity, blend: 1,
+      ratio: reyGliderRatio.value, cruise: reyGliderSpeed.value, diveSink: reyGlideSink.value * 1.5, landSpeed: Infinity, blend: 1, dt: DT, towing: false,
     }
     const out = newGliderAeroOut()
     let heading = 0, x = 0, y = 0, z = 0, peakSink = 0, peakLift = 0
@@ -540,8 +540,7 @@ describe('overhead board glider: how it flies (#1753)', () => {
       q.fx = -Math.sin(heading); q.fz = -Math.cos(heading)
       gliderAero(q, out)
       for (const value of [out.ax, out.ay, out.az, out.yawRate, out.pitchRad]) expect(Number.isFinite(value)).toBe(true)
-      // Lift only ever pushes up, and never harder than a few g.
-      expect(out.ay).toBeGreaterThanOrEqual(0)
+      // The wing can now push down into a dive.
       peakLift = Math.max(peakLift, out.ay / gravity)
       heading += out.yawRate * DT
       q.vx += out.ax * DT; q.vy += (out.ay - gravity) * DT; q.vz += out.az * DT
@@ -559,50 +558,57 @@ describe('overhead board glider: how it flies (#1753)', () => {
       expect(glide.forward / glide.sink).toBeLessThan(reyGliderRatio.value * 1.1)
       expect(glide.forward).toBeGreaterThan(reyGliderSpeed.value * scale * 0.93)
       expect(glide.forward).toBeLessThan(reyGliderSpeed.value * scale * 1.07)
-      expect(glide.peakLift).toBeLessThanOrEqual(3 + 1e-6)
+      expect(glide.peakLift).toBeLessThanOrEqual(1 + FLIGHT.maxLoad)
     }
   })
 
-  it('comes down steeply: a fall he can steer, never a long glide', () => {
-    // The owner, 31 December 2026: "He shouldn't be able to glide nearly as far with the hoverboard.
-    // He should be able to steer his descents". Whatever he does with the stick, out of a fast
-    // run-up too, he covers less than two metres of ground for each metre he comes down.
-    expect(reyGliderRatio.value).toBeLessThanOrEqual(1.5)
-    for (const pitch of [0, 1, -1]) {
-      const glide = fly(G, 12, () => ({ pitch }))
-      expect(Math.hypot(glide.x, glide.z) / -glide.y).toBeLessThan(2)
-      // Still a braked fall: well under the speed of an open drop of the same length.
-      expect(glide.peakSink).toBeLessThan(G * 12 * 0.1)
+  it('trades height for speed and spends it on the pull-up without stick thrust', () => {
+    const q: GliderAeroInput = {
+      vx: 0, vy: 0, vz: -reyGliderSpeed.value, fx: 0, fz: -1, pitch: 1, bank: 0, maxBank: .6,
+      gravity: G, clearance: 500, updraft: 0, ratio: reyGliderRatio.value, cruise: reyGliderSpeed.value,
+      diveSink: reyGlideSink.value * 1.5, landSpeed: Infinity, blend: 1, dt: DT, towing: false,
     }
-    // And he can put it where he wants: a held bank brings him round to face the way he came in under five seconds.
-    const turn = fly(G, 5, () => ({ steer: 1 }))
-    expect(Math.abs(turn.heading)).toBeGreaterThan(Math.PI)
+    const out = newGliderAeroOut()
+    const speed = () => Math.hypot(q.vx, q.vy, q.vz)
+    const advance = () => {
+      const before = speed()
+      gliderAero(q, out)
+      q.vx += out.ax * DT
+      q.vy += (out.ay - G) * DT
+      q.vz += out.az * DT
+      // Gravity along the new flight path is the only source of speed.
+      const gain = -FLIGHT.gravityShare * G * q.vy / speed() * DT
+      expect(speed() - before).toBeLessThanOrEqual(gain + 1e-8)
+    }
+    for (let i = 0; i < 3 / DT; i++) advance()
+    const fast = speed()
+    expect(fast).toBeGreaterThan(q.cruise)
+    expect(q.vy).toBeLessThan(0)
+    q.pitch = -1
+    let climbed = false, stalled = false, recovered = false
+    for (let i = 0; i < 7 / DT; i++) {
+      advance()
+      climbed ||= q.vy > 0 && speed() < fast
+      stalled ||= climbed && out.stall > 0 && out.pitchRad < 0
+      recovered ||= stalled && q.vy < 0
+    }
+    expect({ climbed, stalled, recovered }).toEqual({ climbed: true, stalled: true, recovered: true })
   })
 
-  it('dives faster and steeper, and flares slower with less sink', () => {
-    const cruise = fly(G, 10), dive = fly(G, 10, () => ({ pitch: 1 })), flare = fly(G, 10, () => ({ pitch: -1 }))
-    expect(dive.forward).toBeGreaterThan(cruise.forward * 1.3)
-    expect(dive.sink).toBeGreaterThan(cruise.sink * 1.3)
-    expect(dive.pitchRad).toBeLessThan(0)
-    expect(flare.forward).toBeLessThan(cruise.forward * 0.5)
-    expect(flare.sink).toBeLessThan(cruise.sink * 0.7)
-    expect(flare.pitchRad).toBeGreaterThan(0)
-  })
-
-  it('turns toward the bank at a rate set by the bank, and pays for it in sink', () => {
-    const maxBank = reyGliderBank.value * Math.PI / 180
-    // Less than half a turn, so the path is still swinging out to the side.
-    const seconds = 2.2 / (1.6 * Math.sin(maxBank))
-    const right = fly(G, seconds, () => ({ steer: 1 })), left = fly(G, seconds, () => ({ steer: -1 })), level = fly(G, seconds)
-    // Heading 0 faces -Z, and turning right swings it toward +X: by more than half the radius of the turn.
-    const radius = reyGliderSpeed.value / (1.6 * Math.sin(maxBank))
-    expect(right.x).toBeGreaterThan(radius * 0.5)
-    expect(left.x).toBeLessThan(-radius * 0.5)
-    expect(right.heading + left.heading).toBeCloseTo(0, 5)
-    expect(Math.abs(right.heading) / seconds).toBeLessThanOrEqual(1.6 * Math.sin(maxBank) + 1e-6)
-    expect(Math.abs(right.heading) / seconds).toBeGreaterThan(1.6 * Math.sin(maxBank) * 0.8)
-    expect(right.sink).toBeGreaterThan(level.sink)
-    expect(Math.abs(level.heading)).toBe(0)
+  it('banks symmetrically and turns faster at speed until lift reaches its limit', () => {
+    const sample = (speed: number, bank: number, clearance = 100) => gliderAero({
+      vx: 0, vy: -speed / reyGliderRatio.value, vz: -speed, fx: 0, fz: -1, pitch: 0, bank, maxBank: .6,
+      gravity: G, clearance, updraft: 0, ratio: reyGliderRatio.value, cruise: reyGliderSpeed.value,
+      diveSink: reyGlideSink.value * 1.5, landSpeed: Infinity, blend: 1, dt: DT, towing: false,
+    }, newGliderAeroOut())
+    const v = reyGliderSpeed.value
+    const right = sample(v, .6), left = sample(v, -.6)
+    expect(right.ax).toBeGreaterThan(0)
+    expect(right.ax).toBeCloseTo(-left.ax)
+    expect(right.yawRate).toBeLessThan(sample(v * .5, .6).yawRate)
+    expect(-sample(5 * v, .6).yawRate * 5 * v).toBeLessThanOrEqual(FLIGHT.maxLoad * G)
+    // At matching pitch and speed the skim loses less to drag.
+    expect(sample(v, 0, 2.5).az).toBeLessThan(sample(v, 0).az)
   })
 
   it('rounds out above the ground to a gentle touchdown, rides rising air and survives bad numbers', () => {
@@ -611,10 +617,10 @@ describe('overhead board glider: how it flies (#1753)', () => {
     let last = { sink: 0, flare: 0 }
     const q: GliderAeroInput = {
       vx: 0, vy: -6, vz: -20, fx: 0, fz: -1, pitch: 1, bank: 0, maxBank: 0.5, gravity: G, clearance: 60, updraft: 0,
-      ratio: reyGliderRatio.value, cruise: reyGliderSpeed.value, diveSink: reyGlideSink.value * 1.5, landSpeed: reyGliderSpeed.value * 0.8, blend: 1,
+      ratio: reyGliderRatio.value, cruise: reyGliderSpeed.value, diveSink: reyGlideSink.value * 1.5, landSpeed: reyGliderSpeed.value * 0.8, blend: 1, dt: DT, towing: false,
     }
     const out = newGliderAeroOut()
-    while (q.clearance > GLIDER_FOOT_HANDOFF) {
+    for (let i = 0; i < 30 / DT && q.clearance > GLIDER_FOOT_HANDOFF; i++) {
       gliderAero(q, out)
       q.vy += (out.ay - G) * DT; q.vz += out.az * DT
       q.clearance += q.vy * DT
@@ -627,7 +633,11 @@ describe('overhead board glider: how it flies (#1753)', () => {
 
     const still = fly(G, 10).sink
     const q2 = { ...q, vy: -3, vz: -15, pitch: 0, clearance: 300, updraft: 5 }
-    for (let t = 0; t < 8; t += DT) { gliderAero(q2, out); q2.vy += (out.ay - G) * DT }
+    for (let t = 0; t < 8; t += DT) {
+      gliderAero(q2, out)
+      q2.vy += (out.ay - G) * DT
+      q2.vz += out.az * DT
+    }
     expect(-q2.vy).toBeLessThan(still - 3)
 
     expect(ridgeLift(-3, 0, 0.5, 0, 5, G)).toBeGreaterThan(0)
@@ -640,9 +650,126 @@ describe('overhead board glider: how it flies (#1753)', () => {
   })
 })
 
-describe('overhead board glider on the real rider (#1753)', () => {
+describe('hang glider on the real rider (#2017)', () => {
+  it('reveals rising air in flight and clears the last ribbon after leaving it', () => {
+    const { rey, input, tick } = spawn(100)
+    const mesh = rey.object.getObjectByName('rey-lift-streams')
+    input.brakes = true
+    tick(Math.round(1 / DT))
+    expect(mesh?.visible).toBe(false)
+    rey.wind.set(0, G, 0)
+    tick(Math.round(.5 / DT))
+    expect(mesh?.visible).toBe(true)
+    rey.wind.set(0, 0, 0)
+    tick(Math.round(3 / DT))
+    expect(mesh?.visible).toBe(false)
+  })
+
+  it('takes off from level ground under winch tension and carries speed past the anchor', () => {
+    const { rey, input, tick, writes, finite } = spawn()
+    tick(60)
+    const start = rey.body.translation()
+    const release = vi.fn()
+    rey.traversal.hook(start, new Vector3(0, 0, -50), 35, 1, 100, release)
+    input.brakes = true
+    let peak = start.y
+    for (let i = 0; i < 5 / DT && rey.traversal.attached; i++) {
+      tick()
+      peak = Math.max(peak, rey.body.translation().y)
+    }
+    expect(peak - start.y).toBeGreaterThan(GLIDER_MIN_CLEARANCE)
+    expect(release).toHaveBeenCalledOnce()
+    expect(rey.body.linvel().z).toBeLessThan(-reyGliderSpeed.value)
+    expect(rey.gliderDeployed).toBe(true)
+    expect(finite()).toBe(true)
+    for (const write of writes) expect(write).not.toHaveBeenCalled()
+  })
+
+  it('follows a camera orbit and tightens the carve with keys or a fractional stick', () => {
+    const { h, rey, input, tick, writes } = spawn(120)
+    const camera = new PerspectiveCamera()
+    Object.assign(h.game, { camera })
+    input.brakes = true
+    tick(Math.round(2 / DT))
+    const travel = () => new Vector3().copy(rey.body.linvel()).setY(0).normalize()
+    // A camera quarter turn, then a full reversal using the side keys.
+    for (const [yaw, x, dx, dz] of [[Math.PI / 2, 0, -1, 0], [Math.PI / 2, -1, 0, 1],
+      [Math.PI / 2, 1, 0, -1], [0, -.5, -1, -1], [Math.PI, 0, 0, 1]]) {
+      camera.rotation.set(x === -.5 ? -Math.PI / 2 : -.4, yaw, 0, 'YXZ')
+      input.x = x
+      const before = travel()
+      tick()
+      expect(travel().dot(before)).toBeGreaterThan(0)
+      const aim = new Vector3(dx, 0, dz).normalize()
+      const turnTime = Math.PI / (FLIGHT.lift * reyGliderSpeed.value)
+      tick(Math.ceil(turnTime / DT))
+      expect(travel().dot(aim)).toBeGreaterThan(.85)
+      expect(rey.gliderDeployed).toBe(true)
+    }
+    for (const write of writes) expect(write).not.toHaveBeenCalled()
+  })
+
+  it('keeps both wrists locked and every joint continuous through repeated opposite inputs', () => {
+    const { h, rey, input, tick } = spawn(90)
+    Object.assign(h.game, { camera: new PerspectiveCamera() })
+    input.brakes = true
+    input.y = 1
+    tick(Math.round(2 / DT))
+    const rig = rey.rig
+    const joints = [rig.boardAnchor, ...rig.transferJoints]
+    const previous = joints.map(j => j.quaternion.clone())
+    const wrist = new Vector3(), grip = new Vector3()
+    let gap = 0, jump = 0
+    for (const [x, y] of [[0, -1], [-1, 0], [1, 0], [-1, 0], [0, 1], [0, 0]]) {
+      input.x = x
+      input.y = y
+      for (let i = 0; i < .45 / DT; i++) {
+        tick()
+        for (const [arm, side] of [[rig.leftArm, -1], [rig.rightArm, 1]] as const) {
+          rig.boardAnchor.worldToLocal(arm.wrist.getWorldPosition(wrist))
+          gap = Math.max(gap, wrist.distanceTo(gliderGrip(side, grip)))
+        }
+        joints.forEach((joint, index) => {
+          jump = Math.max(jump, previous[index].angleTo(joint.quaternion))
+          previous[index].copy(joint.quaternion)
+        })
+      }
+    }
+    expect(rey.gliderDeployed).toBe(true)
+    expect(gap).toBeLessThan(1e-5)
+    expect(jump).toBeLessThan(Math.PI / 2)
+  })
+
+  it('hands steering straight back to the deck, where left turns with the rider regardless of view', () => {
+    const { h, rey, input, tick } = spawn(30)
+    const camera = new PerspectiveCamera()
+    Object.assign(h.game, { camera })
+    input.special = true
+    tick()
+    expect(rey.isHoverboarding).toBe(true)
+    input.brakes = true
+    tick(Math.round(1 / DT))
+    expect(rey.gliderDeployed).toBe(true)
+    expect(rey.isHoverboarding).toBe(false)
+    for (let i = 0; i < 15 / DT && rey.gliderDeployed; i++) tick()
+    expect(rey.gliderDeployed).toBe(false)
+    expect(rey.isHoverboarding).toBe(true)
+    input.brakes = false
+    tick(30)
+    expect(rey.wheelsGrounded).toBeGreaterThan(0)
+    expect(rey.hoverboard.object.visible).toBe(true)
+    expect(rey.rig.boardAnchor.getObjectByName('rey-hang-glider')?.visible).toBe(false)
+    camera.rotation.y = Math.PI
+    // Camera left points right in world space. The surf carve must turn left.
+    input.x = -1
+    tick(Math.ceil(.45 / DT))
+    expect(rey.body.angvel().y).toBeGreaterThan(0)
+    expect(rey.body.linvel().x).toBeLessThan(0)
+  })
+
   it('opens on held jump from a height, flies at its sink speed, banks into a turn and lands softly on foot', () => {
     const { h, rey, input, tick, upY, finite, writes } = spawn(60)
+    Object.assign(h.game, { camera: new PerspectiveCamera() })
     const hull = rey.body.collider(0)
     tick(20)
     expect(rey.gliderDeployed).toBe(false)
@@ -662,14 +789,20 @@ describe('overhead board glider on the real rider (#1753)', () => {
 
     // Bank right: the body rolls right side down, inside the limit, and the path curves to +X.
     input.x = 1
-    tick(Math.round(1.5 / DT))
-    expect(rey.gliderBankRad).toBeGreaterThan(reyGliderBank.value * Math.PI / 180 * 0.8)
-    expect(rey.gliderBankRad).toBeLessThanOrEqual(reyGliderBank.value * Math.PI / 180 + 1e-6)
+    // With a camera, the wing levels as it reaches screen right.
+    let peakBank = 0
+    for (let i = 0; i < 1.5 / DT; i++) {
+      tick()
+      peakBank = Math.max(peakBank, rey.gliderBankRad)
+    }
+    expect(peakBank).toBeGreaterThan(reyGliderBank.value * Math.PI / 180 * 0.8)
+    expect(peakBank).toBeLessThanOrEqual(reyGliderBank.value * Math.PI / 180 + 1e-6)
+    expect(Math.abs(rey.gliderBankRad)).toBeLessThan(peakBank)
     expect(rey.body.linvel().x).toBeGreaterThan(2)
     expect(upY()).toBeGreaterThan(Math.cos(reyGliderBank.value * Math.PI / 180 + 0.15))
     input.x = 0
 
-    // Let go: the board comes down and he falls. Hold again: it opens again.
+    // Release to fold the wing and press again to reopen it.
     input.brakes = false
     tick(12)
     expect(rey.gliderDeployed).toBe(false)
@@ -739,7 +872,7 @@ describe('overhead board glider on the real rider (#1753)', () => {
     for (const write of writes) expect(write).not.toHaveBeenCalled()
   })
 
-  it('puts both hands on the rails of the board over his head', () => {
+  it('stows the deck and puts both hands on the A-frame control bar', () => {
     const { rey, input, tick } = spawn(60)
     input.brakes = true
     tick(Math.round(2 / DT))
@@ -750,11 +883,13 @@ describe('overhead board glider on the real rider (#1753)', () => {
     const crown = head.getWorldPosition(new Vector3())
     // Overhead means above the head joint, in the rider's own frame.
     expect(rey.object.worldToLocal(board.clone()).y).toBeGreaterThan(rey.object.worldToLocal(crown.clone()).y + 0.2)
-    expect(rey.hoverboard.object.visible).toBe(true)
+    const wing = boardAnchor.getObjectByName('rey-hang-glider')
+    expect(wing?.visible).toBe(true)
+    expect(rey.hoverboard.object.visible).toBe(false)
     for (const [arm, side] of [[leftArm, -1], [rightArm, 1]] as const) {
       const cuff = boardAnchor.worldToLocal(arm.wrist.getWorldPosition(new Vector3()))
       const grip = gliderGrip(side, new Vector3())
-      expect(cuff.distanceTo(grip)).toBeLessThan(0.04)
+      expect(cuff.distanceTo(grip)).toBeLessThan(1e-5)
       // Each hand is on its own side of the span, on the trailing rail of the turned wing.
       expect(cuff.z * side).toBeGreaterThan(0.15)
       expect(cuff.x).toBeLessThan(-0.15)
@@ -772,6 +907,7 @@ describe('overhead board glider on the real rider (#1753)', () => {
     tick(Math.round(0.8 / DT))
     expect(rey.gliderSwing).toBe(0)
     expect(boardAnchor.position.y).toBeLessThan(0)
+    expect(wing?.visible).toBe(false)
   })
 
   it('swings the board round the body on a bare rig and leaves it alone when closed', () => {

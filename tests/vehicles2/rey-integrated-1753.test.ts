@@ -285,7 +285,7 @@ describe('the help rows name the keys as they act (#1753, #1755, #1756)', () => 
     expect(text(false)).not.toMatch(/ollie|power slide|Grab/)
     for (const flight of [true, false]) {
       expect(text(flight)).toMatch(/Hold Space: Overhead glider while falling/)
-      expect(text(flight)).toMatch(/A D W S: Glider: bank, dive, flare/)
+      expect(text(flight)).toMatch(/A D W S: .*view.*dive.*pull up/i)
       expect(rows(flight)[0].text).toMatch(/Grapple.*default/)
       // One row for each thing, in a fixed order.
       const ids = rows(flight).map(row => row.id)

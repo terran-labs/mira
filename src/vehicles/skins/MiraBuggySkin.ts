@@ -407,7 +407,7 @@ const wingHermite = Fn(([x, e0, invSpanArg]: [any, any, any]) => {
 /** Pooled single-pass buggy wing material keyed by `(contact, outlineKey)` so all buggies share 1 pipeline instead of 2 per buggy. */
 const sharedWingMaterialPool = new Map<string, THREE.MeshBasicNodeMaterial>()
 
-function getSharedWingMaterial(
+export function getSharedWingMaterial(
   outlineSegs: readonly { ax: number; ay: number; dx: number; dy: number }[],
   invSpan: number,
   contact: boolean,

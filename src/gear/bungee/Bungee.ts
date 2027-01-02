@@ -595,7 +595,8 @@ export class Bungee implements System {
     const me = this.hooks.vehicleOf(c.owner)
     const move = me?.traversal
     if (why === 'released' && me && move?.attached && !move.cliff.mode && !me.zorbed &&
-      !me.isHoverboarding && me.body.isValid()) {
+      !me.isHoverboarding && !me.gliderDeployed && me.body.isValid()) {
+      move.risingRelease = me.body.linvel().y > 0
       const boost = move.swing.release(me.body.linvel(), this.launchTarget)
       if (boost.lengthSq()) me.body.applyImpulse(boost.multiplyScalar(massOf(me.body)), true)
     }
@@ -1377,7 +1378,7 @@ export class Bungee implements System {
 
     const move = owner.traversal
     if (move && ownsA && c.owner === this.hooks.self() && !this.hooks.control && c.to === null &&
-      !c.mover && c.floraHandle === undefined && !owner.zorbed && !owner.isHoverboarding && !owner.gliderDeployed) {
+      !c.mover && c.floraHandle === undefined && !owner.zorbed && !owner.isHoverboarding) {
       move.hook(owner.body.translation(), e.b, c.reelRate ?? 0, bungeeMinLength.value, bungeeLength.value, this.leaveAnchor)
       c.rest = THREE.MathUtils.clamp(move.swing.length, bungeeMinLength.value, bungeeLength.value)
       c.mass = e.ma
