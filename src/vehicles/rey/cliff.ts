@@ -14,6 +14,7 @@ const fingersUp = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.P
 class Contact {
   readonly point = new Vector3()
   readonly normal = new Vector3()
+  get pad() { return this.hand ? .055 : .116 }
   lift = 0
   supported = false
   constructor(readonly side: number, readonly hand: boolean) {}
@@ -45,40 +46,46 @@ export class Cliff {
     return this.ray.cast(this.world, from, dir, range, true, fixed, WALKER_WALL_GROUPS, body)
   }
 
-  // The capsule stays upright. Measure perpendicular clearance, including
-  // the lower hemisphere on a sloping face, instead of steering into rock.
+  private surface?: RAPIER.Collider
+  private readonly radial = new Vector3()
+
+  // A ray chooses the rock, not which of its two faces owns the climber.
+  // At a ridge the vector from the nearest point to the capsule sweeps
+  // continuously between the face normals, even if the ray changes sides.
   find(body: RAPIER.RigidBody, p: RAPIER.Vector, forward: Vector3, across: number, rope: boolean) {
     const dir = this.rayDir, q = this.origin
     const attached = !!this.mode
-    if (attached) dir.copy(this.normal).negate()
-    else dir.copy(forward)
     const reach = rope ? 1.5 : 1.09
-    let hit = this.cast(body, p, dir, reach)
+    // Keep probing the last supporting feature while the pose catches up.
+    if (attached) dir.copy(this.radial).negate()
+    else dir.copy(forward)
     if (attached && Math.abs(across) > .1) {
-      // Look ahead for an inside corner. At a convex edge reach from
-      // beyond the shoulder so the ray can meet the adjoining face.
-      const sign = Math.sign(across)
-      const inside = this.cast(body, p, this.motion.copy(this.right).multiplyScalar(sign), .58)
-      if (inside && Math.abs(inside.normal.y) < .68) dir.copy(this.motion)
-      else if (!hit) {
-        q.copy(p).addScaledVector(this.right, sign * .42)
-        dir.addScaledVector(this.right, -sign * .42).normalize()
-        hit = this.cast(body, q, dir, 1.55)
-        if (!hit || hit.timeOfImpact < .1 || Math.abs(hit.normal.y) > .7) return false
-        this.face.copy(q).addScaledVector(dir, hit.timeOfImpact)
-        this.normal.lerp(hit.normal, .36).normalize()
-        this.gap = q.copy(p).sub(this.face).dot(this.normal)
-        this.right.crossVectors(up, this.normal).normalize()
-        this.rise.crossVectors(this.normal, this.right)
-        return true
+      // An inside corner must turn us onto the wall ahead.
+      const side = this.motion.copy(this.right).multiplyScalar(Math.sign(across))
+      const inside = this.cast(body, p, side, .58)
+      if (inside && Math.abs(inside.normal.y) < .68) dir.copy(side)
+    }
+    let hit = this.cast(body, p, dir, reach)
+    if (attached && !hit) {
+      // A centre ray can graze past the edge. Check both shoulders
+      // even at rest. Never carry an old hit across a gap or ledge.
+      for (const offset of [-.34, .34]) {
+        q.copy(p).addScaledVector(this.right, offset)
+        hit = this.cast(body, q, dir, reach)
+        if (hit) break
       }
-      hit = this.cast(body, p, dir, reach)
     }
     if (!hit || hit.timeOfImpact < .08 || hit.normal.y < -.15 || hit.normal.y > .706 ||
       (!attached && dir.dot(hit.normal) > -.63)) return false
-    this.face.copy(p).addScaledVector(dir, hit.timeOfImpact)
-    const raw = this.motion.copy(hit.normal).normalize()
-    this.gap = q.copy(p).sub(this.face).dot(raw)
+    const surface = hit.collider
+    const closest = surface.projectPoint(p, true)
+    if (!closest || closest.isInside) return false
+    const raw = this.radial.subVectors(p, closest.point)
+    this.gap = raw.length()
+    if (this.gap < .08 || this.gap > reach) return false
+    raw.divideScalar(this.gap)
+    if (raw.y < -.15 || raw.y > .706 || (attached && raw.dot(this.normal) < -.1)) return false
+    this.face.copy(closest.point)
     if (!attached && !rope) {
       // Leave knee obstacles and a jump to a thin lip to ordinary parkour.
       q.copy(this.face).addScaledVector(raw, .7)
@@ -86,8 +93,16 @@ export class Cliff {
       const high = this.cast(body, q, dir.copy(raw).negate(), 1.65)
       if (!high || high.timeOfImpact < .1 || high.normal.y > .71) return false
     }
-    if (attached && raw.dot(this.normal) > -.1) this.normal.lerp(raw, .42).normalize()
-    else this.normal.copy(raw)
+    this.surface = surface
+    if (!attached) this.normal.copy(raw)
+    else if (this.normal.distanceToSquared(raw) > 1e-6) {
+      // Ignore sub-millimetre contact noise at rest. Bound the turn
+      // when the adjoining wall is a separate collider.
+      this.turn.setFromUnitVectors(this.normal, raw)
+      this.local.identity()
+      this.local.rotateTowards(this.turn, Math.min(.15, this.turn.angleTo(this.local) * .72))
+      this.normal.applyQuaternion(this.local).normalize()
+    }
     this.right.crossVectors(up, this.normal).normalize()
     this.rise.crossVectors(this.normal, this.right)
     return true
@@ -133,11 +148,23 @@ export class Cliff {
       c.lift = t < .5 ? 0 : .085 * Math.sin(2 * Math.PI * (t - .5)) * dir.length() / rate
       const q = this.origin.copy(this.face).addScaledVector(this.right, c.side * (c.hand ? .34 : .21))
         .addScaledVector(this.rise, c.hand ? .62 : rope ? -.2 : -.49)
-        .addScaledVector(dir, stride * span / rate).addScaledVector(n, .84)
-      const hit = this.cast(body, q, this.rayDir.copy(n).negate(), 1.3)
-      if (!hit || hit.timeOfImpact < .1 || n.dot(hit.normal) < .45) continue
-      c.point.copy(q).addScaledVector(n, -hit.timeOfImpact)
-      c.normal.copy(hit.normal).normalize()
+        .addScaledVector(dir, stride * span / rate)
+      // Project from the pad's stand-off. A parallel ray can miss the
+      // other face entirely, dropping the limb back into the air pose.
+      // The offset gives a continuous pad normal across the edge too.
+      q.addScaledVector(n, c.pad)
+      const hold = this.surface?.projectPoint(q, true)
+      if (hold && !hold.isInside && q.distanceToSquared(hold.point) < .46 ** 2) {
+        c.normal.subVectors(q, hold.point).normalize()
+        c.point.copy(hold.point)
+      } else {
+        // Uneven or concave rock may put the pad inside a protrusion.
+        q.addScaledVector(n, .84 - c.pad)
+        const hit = this.cast(body, q, this.rayDir.copy(n).negate(), 1.3)
+        if (!hit || hit.timeOfImpact < .1 || n.dot(hit.normal) < .45) continue
+        c.point.copy(q).addScaledVector(n, -hit.timeOfImpact)
+        c.normal.copy(hit.normal).normalize()
+      }
       c.supported = true
     }
   }
@@ -167,7 +194,7 @@ export class Cliff {
         continue
       }
       if (!c.supported) continue
-      const point = this.target.copy(c.point).addScaledVector(c.normal, (c.hand ? .055 : .116) + c.lift)
+      const point = this.target.copy(c.point).addScaledVector(c.normal, c.pad + c.lift)
       const pole = this.pole.set(side * .95, c.hand ? -.55 : .72, .14)
       const { hip, knee, ankle } = side < 0 ? rig.leftLeg : rig.rightLeg
       const { shoulder, elbow, wrist } = side < 0 ? rig.leftArm : rig.rightArm
