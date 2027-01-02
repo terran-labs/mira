@@ -8,6 +8,28 @@ import { clearActivePoolLight, evalPoolLightAt } from '../../src/vehicles/effect
 import { GroundPools } from '../../src/vehicles/effects/pools'
 
 describe('continuous truck beams', () => {
+  it('spans the lamp to the end of the beam without a solid cap at either end', () => {
+    const mesh = createConeBatch(createConeHaze())
+    const { geometry } = mesh
+    onTestFinished(() => {
+      geometry.dispose()
+      ;(mesh.material as T.Material).dispose()
+    })
+    // The instance scales this unit shell by the actual ground hit distance.
+    // A cap would add a second glowing surface across the beam.
+    geometry.computeBoundingBox()
+    const { min, max } = geometry.boundingBox!
+    expect(min.z).toBeCloseTo(-1)
+    expect(max.z).toBeCloseTo(0)
+    expect(max.x - min.x).toBeCloseTo(2)
+    expect(max.y - min.y).toBeCloseTo(2)
+    const index = geometry.index!, positions = geometry.attributes.position
+    const z = (i: number) => positions.getZ(index.getX(i))
+    for (let i = 0; i < index.count; i += 3) {
+      expect(Math.max(z(i), z(i + 1), z(i + 2)) - Math.min(z(i), z(i + 1), z(i + 2))).toBeCloseTo(1)
+    }
+  })
+
   for (const kind of ['cyber', 'omega'] as const) {
     it.each([0, 1, 2, 3])(`${kind} build %i fills the full strip in air, water and fallback light`, config => {
       const pose = lampPoseFor(kind, config), width = pose.barHalfWidth!

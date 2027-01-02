@@ -213,7 +213,7 @@ function emptyMap(): T.DataTexture {
 function coneGeometry(): T.BufferGeometry {
   // Keep both triangles of each panel so the apex can open into a line.
   // A zero top radius in ConeGeometry deletes one of those triangles.
-  const g = new T.CylinderGeometry(1, 1, 32, 1, true)
+  const g = new T.CylinderGeometry(1, 1, 1, 32, 1, true)
   const p = g.getAttribute('position')
   for (let i = 0; i < p.count; i++) if (p.getY(i) > 0) p.setXYZ(i, 0, .5, 0)
   g.setAttribute('lampBar', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 3), 3).setUsage(T.StreamDrawUsage))
