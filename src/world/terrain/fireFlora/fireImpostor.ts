@@ -4,7 +4,8 @@
  * Kept separate from `conifers/coniferImpostor.ts` so Alpine conifer LOD work (#1109/#1256)
  * stays completely untouched while Fire's distant conifers, tree ferns, and cycads get:
  * - 4x4 supersampled soft bakes (128 texels per view by default) so thin branches and fronds stay crisp on phones
- * - level outer views (rim of the hemi-octahedral map) so drivers see plants from their own height
+ * - below-horizon outer views (`y = 1 - r - FIRE_IMPOSTOR_DROP * r^2`, #2139) with an orthonormal camera
+ *   basis so drivers look up into full conifer crowns instead of edge-on shelves, while aerial views stay intact
  * - premultiplied coverage division so filtered edges keep the plant's own colour and night lamps
  * - matched leaf lighting (`useLeafLighting`) and night hold (`holdPlantAtNight`)
  */
@@ -12,8 +13,8 @@ import * as THREE from 'three/webgpu'
 import { recordStartupPhase } from '../../../core/diagnostics'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import {
-  Fn, If, abs, attribute, cameraPosition, cameraViewMatrix, clamp, cos, float, max,
-  normalize, positionLocal, sin, texture, uniform, uv, vec2, vec3, vec4, vertexColor,
+  Fn, If, abs, attribute, cameraPosition, cameraViewMatrix, clamp, cos, cross, float, max,
+  normalize, positionLocal, sin, sqrt, texture, uniform, uv, vec2, vec3, vec4, vertexColor,
   length, log2, varyingProperty, round, positionPrevious, output,
 } from 'three/tsl'
 import { CONIFER_ALPHA_CUTOFF } from '../conifers/coniferAtlas'
@@ -21,9 +22,6 @@ import {
   IMPOSTOR_FAR_BAND,
   IMPOSTOR_GRID,
   ditherThreshold,
-  frameBasis,
-  impostorBasis,
-  hemiOctDecode,
   type ImpostorAtlas,
   type ImpostorUniforms,
   type ImpostorVariant,
@@ -37,8 +35,52 @@ export const FIRE_SOFT_READS = 4
 const SOFT_ROWS = 2
 const softRowsFor = (frame: number) => (frame > 80 ? 1 : SOFT_ROWS)
 
-/** Outer views lie at the map's rim, level with the plant, so drivers see branches and cones at true height. */
+/** Outer views lie at the map's rim, below horizon, so drivers look up into full crowns (#2139). */
 const viewAt = (i: number) => i / (IMPOSTOR_GRID - 1)
+
+/**
+ * Quadratic dip of the Fire impostor elevation curve (`y = 1 - r - c * r^2`, #2139).
+ * Shifts the 8x8 outer ring from 0° (where parasol conifers collapse into stacked shelves) down to
+ * -14°..-19.5° and places the next ring at +12.5°..+17.3°, keeping overhead rings near 51°..60°
+ * and 80.5°..83.2° for Jet and Rey's wings without adding views, triangles, or textures.
+ */
+export const FIRE_IMPOSTOR_DROP = 0.25
+
+/** Decode a Fire impostor grid coordinate (`cx, cy` in `0..1`) into its unit bake direction. */
+export function fireImpostorDir(cx: number, cy: number): THREE.Vector3 {
+  const u = cx * 2 - 1, v = cy * 2 - 1
+  const px = (u + v) / 2, pz = (u - v) / 2
+  const r = Math.abs(px) + Math.abs(pz)
+  return new THREE.Vector3(px, 1 - r - FIRE_IMPOSTOR_DROP * r * r, pz).normalize()
+}
+
+/** Exact inverse of `fireImpostorDir` (CPU mirror of the shader lookup, clamped at the rim). */
+export function fireImpostorCoord(d: THREE.Vector3): [number, number] {
+  const a = Math.abs(d.x) + Math.abs(d.z)
+  const y = Math.max(d.y, -FIRE_IMPOSTOR_DROP * a)
+  const b = a + y
+  const denom = Math.max(b + Math.sqrt(b * b + 4 * FIRE_IMPOSTOR_DROP * a * a), 1e-6)
+  const inv = 2 / denom
+  const px = d.x * inv, pz = d.z * inv
+  return [(px + pz + 1) * 0.5, (px - pz + 1) * 0.5]
+}
+
+/** True orthonormal camera basis for all directions, including below-horizon views (`d.y < 0`). */
+export function fireFrameBasis(d: THREE.Vector3): { right: THREE.Vector3; up: THREE.Vector3 } {
+  const ref = Math.abs(d.y) > 0.999 ? new THREE.Vector3(0, 0, -1) : new THREE.Vector3(0, 1, 0)
+  const right = new THREE.Vector3().crossVectors(ref, d).normalize()
+  const up = new THREE.Vector3().crossVectors(d, right).normalize()
+  return { right, up }
+}
+
+/** Shader counterpart of `fireFrameBasis`: stays orthonormal above and below the horizon. */
+function fireImpostorBasis(toCam: THREE.Node<'vec3'>) {
+  const view = normalize(toCam)
+  const ref = abs(view.y).greaterThan(0.999).select(vec3(0, 0, -1), vec3(0, 1, 0))
+  const right = normalize(cross(ref, view))
+  const up = normalize(cross(view, right))
+  return { right, up }
+}
 
 /** Octahedral encoding of a unit normal into two channels, y up (bake). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -123,8 +165,8 @@ export function bakeFireImpostors(
     for (let from = 0; from < n; from += softRows) {
       const mesh = new THREE.InstancedMesh(geometry, colour, n * softRows)
       for (let fy = from; fy < from + softRows; fy++) for (let fx = 0; fx < n; fx++) {
-        const d = hemiOctDecode(viewAt(fx), viewAt(fy))
-        const { right, up } = frameBasis(d)
+        const d = fireImpostorDir(viewAt(fx), viewAt(fy))
+        const { right, up } = fireFrameBasis(d)
         basis.set(right.x, right.y, right.z, 0, up.x, up.y, up.z, 0, d.x, d.y, d.z, 0, 0, 0, 0, 1)
         shift.makeTranslation(0, -centerY, 0)
         const cell = frame / (2 * radius)
@@ -283,11 +325,13 @@ export function fireImpostorMaterial(
     const dist = length(cameraPosition.sub(base))
     const c = cos(yaw), s = sin(yaw)
     const local = vec3(c.mul(toCam.x).sub(s.mul(toCam.z)), toCam.y, s.mul(toCam.x).add(c.mul(toCam.z)))
-    const d = normalize(local.div(vec3(girth, height, girth))).toVar()
-    d.y.assign(max(d.y, 0.02))
-    const sum = abs(d.x).add(d.y).add(abs(d.z))
-    const px = d.x.div(sum), pz = d.z.div(sum)
-    // Soft atlas places outer views right on the rim (0..n-1), level with the plant.
+    const d = normalize(local.div(vec3(girth, height, girth)))
+    const a = abs(d.x).add(abs(d.z))
+    const y = max(d.y, a.mul(-FIRE_IMPOSTOR_DROP))
+    const b = a.add(y)
+    const inv = float(2).div(max(b.add(sqrt(b.mul(b).add(a.mul(a).mul(4 * FIRE_IMPOSTOR_DROP)))), 1e-6))
+    const px = d.x.mul(inv), pz = d.z.mul(inv)
+    // Soft atlas places outer views right on the rim (0..n-1), below horizon so drivers look up into full crowns (#2139).
     const place = vec2(px.add(pz).add(1).mul(0.5), px.sub(pz).add(1).mul(0.5))
     const g = clamp(place.mul(n - 1), 0, n - 1).toVar()
     const c0 = clamp(g.floor(), 0, n - 2), f = g.sub(c0).clamp(0, 1)
@@ -298,7 +342,7 @@ export function fireImpostorMaterial(
     const wB = upper.select(float(1).sub(f.y), f.x)
     const wC = upper.select(float(1).sub(f.x), f.y)
 
-    const { right, up } = impostorBasis(toCam)
+    const { right, up } = fireImpostorBasis(toCam)
     const corner = positionLocal.xy
     const shown = dist.greaterThan(near).and(dist.lessThan(far)).select(float(1), float(0))
     const world = center.add(right.mul(corner.x.mul(halfWidth).mul(girth).mul(shown))).add(up.mul(corner.y.mul(radius).mul(height).mul(shown)))
