@@ -52,11 +52,11 @@ const turned = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(b - a), Ma
 
 /** One swim at 60 Hz with the room's own rules. A guest who has gone is undefined; `late` is when a second client joins. */
 function outing({ water, wall, ground }: Lagoon, walk: Walk, late = Infinity) {
-  const { sea, round } = water, trip = { records: [] as CreatureEvent[], refused: [] as string[], swum: 0, together: 0, gap: 0, step: 0, yaw: 0, pitch: 0, roll: 0, apart: 0, sand: Infinity, body: Infinity, walls: 0, ended: NaN }
+  const { sea, round } = water, trip = { records: [] as CreatureEvent[], refused: [] as string[], swum: 0, together: 0, gap: 0, step: 0, yaw: 0, pitch: 0, roll: 0, apart: 0, sand: Infinity, ends: Infinity, body: Infinity, dashed: Infinity, walls: 0, ended: NaN }
   let now = 5000
   const at = podPose(round, sea, 0, now, newSwimPose()), rey: WorldPerson = { id: 1, onFoot: true, x: at.x + 5, z: at.z, y: sea.sea - .28, vx: 0, vy: 0, vz: 0, heading: 0 }
   const sent: { e: CreatureEvent; at: number }[] = [], chain: CreatureEvent[] = []
-  let here = true, since = NaN
+  let here = true, since = NaN, changed = -Infinity
   resetCreatureEvents()
   setCreatureRoom({ active: () => true, companions: () => true, speaksFor: () => here, send: raw => {
     const e = decodeCreatureEvent(JSON.parse(JSON.stringify(encodeCreatureEvent(raw)))), speed = Math.hypot(rey.vx!, rey.vz!)
@@ -75,6 +75,7 @@ function outing({ water, wall, ground }: Lagoon, walk: Walk, late = Infinity) {
     const step = Number.isNaN(since) ? { vx: 0, vz: 0 } : walk(now - since, trip.swum)
     here = !!step
     if (step) {
+      if (step.vx !== rey.vx || step.vz !== rey.vz) changed = now
       rey.vx = step.vx; rey.vz = step.vz; rey.onFoot = step.onFoot ?? true
       if (step.vx || step.vz) rey.heading = Math.atan2(-step.vx, -step.vz)
       rey.x += step.vx * DT; rey.z += step.vz * DT
@@ -94,11 +95,16 @@ function outing({ water, wall, ground }: Lagoon, walk: Walk, late = Infinity) {
     last = p
     if (mine.away) {
       trip.sand = Math.min(trip.sand, p.y - ground.heightAt(p.x, p.z))
+      // Nose and flukes too, a metre either way, the lower half of the tail's stroke with them.
+      for (const r of [-1, 1]) trip.ends = Math.min(trip.ends, p.y + r * Math.sin(p.pitch) - .24 - ground.heightAt(p.x + r * p.hx, p.z + r * p.hz))
       if (wall(p.x, p.z) > -Infinity) trip.walls++
       const dx = nearestImage(rey.x, p.x, sea.size) - p.x, dz = nearestImage(rey.z, p.z, sea.size) - p.z, flat = Math.hypot(dx, dz)
       if (step) {
-        // To Rey's upright body, from two thirds of a metre over their middle to nine tenths under it.
-        trip.body = Math.min(trip.body, Math.hypot(flat, Math.max(0, p.y - (rey.y + .64), rey.y - .92 - p.y)))
+        // To Rey's upright body, from two thirds of a metre over their middle to nine tenths under it. Somebody who turns into
+        // it at full speed can touch it before the room has agreed on an answer: that is their doing and counts apart.
+        const close = Math.hypot(flat, Math.max(0, p.y - (rey.y + .64), rey.y - .92 - p.y))
+        if (now - changed > 1.2) trip.body = Math.min(trip.body, close)
+        else trip.dashed = Math.min(trip.dashed, close)
         const doing = chain.filter(e => e.start <= now).at(-1)
         if (!Number.isNaN(since) && doing && doing.cue !== COMPANY.goodbye && !mine.homeward(now)) { trip.gap = Math.max(trip.gap, flat); trip.together = trip.swum }
       }
@@ -167,7 +173,8 @@ describe('the friendly dolphin', () => {
       expect(trip.together, say).toBeGreaterThan(295)
       expect(trip.apart, `${say}: one dolphin on both screens`).toBeLessThan(.01)
       expect(trip.sand, `${say}: clear of the sand`).toBeGreaterThan(DOLPHIN_COMPANY.sand - .2)
-      expect(trip.body, `${say}: round its guest and not through them`).toBeGreaterThan(.7)
+      expect(trip.body, `${say}: round its guest and not through them`).toBeGreaterThan(.75)
+      expect(trip.ends, `${say}: nose and flukes out of the ground`).toBeGreaterThan(.1)
       expect(trip.walls, `${say}: out of everything built`).toBe(0)
       expect(trip.step, say).toBeLessThan(DOLPHIN_COMPANY.fastest * DT * 1.1)
       expect(trip.yaw, say).toBeLessThan((DOLPHIN_COMPANY.bank + 2) * DT)
@@ -186,6 +193,9 @@ describe('the friendly dolphin', () => {
       expect(trip.refused).toEqual([])
       expect(trip.apart).toBeLessThan(.01)
       expect(trip.sand).toBeGreaterThan(DOLPHIN_COMPANY.sand - .2)
+      expect(trip.ends).toBeGreaterThan(.1)
+      expect(trip.body).toBeGreaterThan(.75)
+      expect(trip.pitch).toBeLessThan(.1)
       expect(trip.walls).toBe(0)
     }
   }, 60_000)

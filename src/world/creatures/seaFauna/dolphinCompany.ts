@@ -37,10 +37,12 @@ export const DOLPHIN_COMPANY = {
   fastest: 13, homeward: 8.5, gather: 9,
   /** The tightest it turns, radians a second, and how fast it goes into a turn. */
   bank: 3.2, lean: 14,
-  /** The least water it enters. Its belly and the stroke of its tail keep this far over the sand, from its middle. */
-  least: 2.4, sand: .85,
+  /** The least water it enters. Its belly and the stroke of its tail keep this far over the sand, from its middle, and by a steep shore its nose and flukes have at least `ends`. */
+  least: 2.4, sand: .95, ends: .95,
   /** How deep its middle swims. Near its guest it goes under their feet, where there is the water for it. */
-  down: 1.2, under: 2.15, passing: 3, sink: 1.1,
+  down: 1.2, under: 2.15, passing: 3, apart: .9, sink: 1.1,
+  /** Its dive or climb for every metre along. */
+  steep: .5,
   /** It keeps this far off the shore and off walls. */
   shore: 7,
   /** How long it circles before it starts home, and the time it leaves itself for that. */
@@ -57,9 +59,15 @@ const MOST = CREATURE_TRIP_LIMITS[CREATURE_COMPANY].most
 const STEP = .2
 /** Half the time a pose reads its heading across, the same as on its round (swim/pose.ts). */
 const READ = .12
+/** Over how many seconds a leg lets the dive or climb of the one before it run out. */
+const RUNOUT = 1
+/** Its depth is the mean over so many steps to either side. */
+const ROUND = 4
+/** How far under the surface the feet of a swimming guest hang. */
+const FEET = 1.2
 
 type Point = { x: number; z: number }
-interface State { x: number; z: number; h: number; speed: number; turn: number; down: number }
+interface State { x: number; z: number; h: number; speed: number; turn: number; down: number; sinks: number }
 
 /** The bay's water and its round: all a leg is built from besides its record. */
 export interface DolphinWater { sea: SwimSea; chart: BayChart; round: PodPlan }
@@ -70,11 +78,17 @@ export interface DolphinLeg {
   at: Float64Array
   /** Its heading, speed and rate of turn there: where the next leg takes over. */
   going: Float32Array
+  /** How fast it goes down as the leg takes over, metres a second. */
+  sinks: number
   /** When it starts home, and whether the end of the leg finds it on its round. */
   leave: number
   home: boolean
   /** Least water between its middle and the bed. */
   sand: number
+  /** The same at its nose and flukes, looked at where a shore is near. */
+  ends: number
+  /** The nearest it comes to its guest's body by its own doing, once it has had time to answer them. */
+  close: number
   since: number
   count: number
   prior?: DolphinLeg
@@ -92,6 +106,14 @@ function breathAt(round: PodPlan, t: number): number {
   return phase < breathFor ? Math.sin(Math.PI * phase / breathFor) ** 2 : 0
 }
 
+/** One of a leg's three curves (x, z and how deep) at `t`, smooth through every step. */
+function trackAt(leg: DolphinLeg, t: number, c: number): number {
+  const { at } = leg, last = at.length / 3 - 1, u = clamp((t - leg.event.start) / STEP, 0, last), i = Math.min(last - 1, Math.floor(u)), f = u - i
+  const b = at[i * 3 + c], e = at[(i + 1) * 3 + c]
+  const a = i ? at[(i - 1) * 3 + c] : b - startPace(leg, c), g = i + 2 <= last ? at[(i + 2) * 3 + c] : 2 * e - b
+  return b + .5 * f * (e - a + f * (2 * a - 5 * b + 4 * e - g + f * (3 * (b - e) + g - a)))
+}
+
 /** Where a leg has the dolphin. Past its ends it reads the leg before, or the round. */
 function placeAt(w: DolphinWater, leg: DolphinLeg | undefined, t: number, out: { x: number; y: number; z: number }): void {
   while (leg && t < leg.event.start) leg = leg.prior
@@ -100,20 +122,14 @@ function placeAt(w: DolphinWater, leg: DolphinLeg | undefined, t: number, out: {
     out.x = body.x; out.y = body.y; out.z = body.z
     return
   }
-  const { at } = leg, last = at.length / 3 - 1, u = clamp((t - leg.event.start) / STEP, 0, last), i = Math.min(last - 1, Math.floor(u)), f = u - i
-  const read = (c: number) => {
-    const b = at[i * 3 + c], e = at[(i + 1) * 3 + c]
-    const a = i ? at[(i - 1) * 3 + c] : b - startPace(leg!, c), g = i + 2 <= last ? at[(i + 2) * 3 + c] : 2 * e - b
-    return b + .5 * f * (e - a + f * (2 * a - 5 * b + 4 * e - g + f * (3 * (b - e) + g - a)))
-  }
-  const top = w.sea.sea - .12, down = read(2)
-  out.x = read(0); out.z = read(1)
+  const top = w.sea.sea - .12, down = trackAt(leg, t, 2)
+  out.x = trackAt(leg, t, 0); out.z = trackAt(leg, t, 1)
   // A dive takes it under its guest. It breathes where its round has it breathe.
   out.y = w.sea.sea - down + (top - (w.sea.sea - down)) * breathAt(w.round, t)
 }
 /** What it moved in the step before the first: its speed as the leg takes over. */
 const startPace = (leg: DolphinLeg, c: number) =>
-  c === 2 ? 0 : (c ? Math.sin(leg.going[0]) : Math.cos(leg.going[0])) * leg.going[1] * STEP
+  c === 2 ? leg.sinks * STEP : (c ? Math.sin(leg.going[0]) : Math.cos(leg.going[0])) * leg.going[1] * STEP
 
 /** The whole pose of a travelling dolphin at `t`, read off its own track as its round's is. */
 function legPose(w: DolphinWater, leg: DolphinLeg, t: number, out: SwimPose): SwimPose {
@@ -145,11 +161,11 @@ function origin(w: DolphinWater, prior: DolphinLeg | undefined, t: number): Stat
     const i = clamp((t - prior.event.start) / STEP, 0, prior.at.length / 3 - 1), k = Math.min(Math.floor(i), prior.at.length / 3 - 2), f = i - k, g = prior.going
     placeAt(w, prior, t, p1)
     return { x: p1.x, z: p1.z, h: g[k * 3] + wrapAngle(g[k * 3 + 3] - g[k * 3]) * f, speed: g[k * 3 + 1] + (g[k * 3 + 4] - g[k * 3 + 1]) * f,
-      turn: g[k * 3 + 2] + (g[k * 3 + 5] - g[k * 3 + 2]) * f, down: prior.at[k * 3 + 2] + (prior.at[k * 3 + 5] - prior.at[k * 3 + 2]) * f }
+      turn: g[k * 3 + 2] + (g[k * 3 + 5] - g[k * 3 + 2]) * f, down: trackAt(prior, t, 2), sinks: (trackAt(prior, t + .02, 2) - trackAt(prior, t - .02, 2)) / .04 }
   }
   podPose(w.round, w.sea, 0, t, body); podPose(w.round, w.sea, 0, t + STEP, later)
   return { x: body.x, z: body.z, h: Math.atan2(body.hz, body.hx), speed: Math.hypot(later.x - body.x, later.z - body.z) / STEP,
-    turn: wrapAngle(Math.atan2(later.hz, later.hx) - Math.atan2(body.hz, body.hx)) / STEP, down: w.round.options.cruiseDepth }
+    turn: wrapAngle(Math.atan2(later.hz, later.hx) - Math.atan2(body.hz, body.hx)) / STEP, down: w.round.options.cruiseDepth, sinks: 0 }
 }
 
 /**
@@ -168,12 +184,12 @@ export function dolphinLeg(w: DolphinWater, e: CreatureEvent, prior?: DolphinLeg
   let side = (s.x - gx) * -uz + (s.z - gz) * ux >= 0 ? 1 : -1
   const wet = (k: number, t: number) => chart.open(gx + ux * (pace * t + C.ahead) - uz * k * C.beside, gz + uz * (pace * t + C.ahead) + ux * k * C.beside)
   if (pace && !(wet(side, 0) && wet(side, 1.5) && wet(side, 3)) && wet(-side, 0) && wet(-side, 1.5) && wet(-side, 3)) side = -side
-  const n = Math.ceil((until - start) / STEP), xs: number[] = [s.x], zs: number[] = [s.z], going: number[] = [s.h, s.speed, s.turn], want: number[] = [s.down]
+  const n = Math.ceil((until - start) / STEP), xs: number[] = [s.x], zs: number[] = [s.z], going: number[] = [s.h, s.speed, s.turn], want: number[] = [s.down], offs: number[] = [Infinity]
   let { x, z, h, speed, turn } = s, leave = Infinity, met = 0, end = seek ? Infinity : e.end, spin = 0
   for (let k = 0; k < n && start + k * STEP < end; k++) {
     const t = start + k * STEP, on = t - start, moving = on < onward
     const px = gx + ux * pace * Math.min(on, onward), pz = gz + uz * pace * Math.min(on, onward), dx = x - px, dz = z - pz, off = Math.hypot(dx, dz)
-    let vx: number, vz: number, deep: number = off < C.passing + 2.5 && !leaving ? C.under : C.down, top: number = C.fastest
+    let vx: number, vz: number, deep: number = leaving ? C.down : C.under + (C.down - C.under) * ease((off - C.passing - 1.5) / 2.5), top: number = C.fastest
     const way = chart.way(x, z), back = way / C.homeward + C.margin + C.settle
     if (leave === Infinity && (leaving ? on >= .4 : on >= onward + C.stay || t + back >= until)) leave = t
     if (t >= leave) {
@@ -222,21 +238,24 @@ export function dolphinLeg(w: DolphinWater, e: CreatureEvent, prior?: DolphinLeg
     const mid = old + turn * STEP / 2, go = (before + speed) / 2 * STEP
     x += Math.cos(mid) * go; z += Math.sin(mid) * go
     if (!chart.open(x, z)) return
-    xs.push(x); zs.push(z); going.push(h, speed, turn); want.push(deep)
+    xs.push(x); zs.push(z); going.push(h, speed, turn); want.push(deep); offs.push(on < 1 || on > C.onward || t >= leave ? Infinity : off)
   }
   const count = xs.length
   if (!Number.isFinite(end) || leave === Infinity && !leaving) return
-  // Never nearer the sand than it may, seen from some way before a shallow place and until well after it.
-  const floor = xs.map((px, i) => sea.oceanDepthAt(px, zs[i]) - C.sand), rate = C.sink * STEP
-  for (let i = 0; i < count; i++) want[i] = i ? Math.min(want[i], floor[i]) : s.down
-  for (let i = count - 2; i > 0; i--) want[i] = Math.min(want[i], want[i + 1] + rate)
-  for (let i = 1; i < count; i++) want[i] = clamp(want[i], want[i - 1] - rate, want[i - 1] + rate)
+  // Never nearer the sand than it may, seen from some way before a shallow place and until well after it. Each step keeps to
+  // the least of those around it, so that their mean below keeps to it too. And no steeper than it swims along.
+  const floor = xs.map((px, i) => sea.oceanDepthAt(px, zs[i]) - C.sand), rate = (i: number) => Math.min(C.sink, going[i * 3 + 1] * C.steep) * STEP
+  for (let i = 1; i < count; i++) for (let q = Math.max(0, i - ROUND); q <= i + ROUND && q < count; q++) want[i] = Math.min(want[i], floor[q])
+  for (let i = count - 2; i > 0; i--) want[i] = Math.min(want[i], want[i + 1] + rate(i))
+  for (let i = 1; i < count; i++) want[i] = clamp(want[i], want[i - 1] - rate(i), want[i - 1] + rate(i))
   const at = new Float64Array(count * 3)
-  let sand = Infinity
+  let sand = Infinity, close = Infinity, ends = Infinity
   for (let i = 0; i < count; i++) {
     let down = want[i]
-    // Rounded over some steps, and never by going deeper than any of them.
-    if (i > 2 && i < count - 3) { let sum = 0; for (let q = -3; q <= 3; q++) sum += Math.min(want[i + q], want[i] + .02); down = sum / 7 }
+    const wide = Math.min(ROUND, i, count - 1 - i)
+    if (wide > 0) { let sum = 0; for (let q = -wide; q <= wide; q++) sum += want[i + q]; down = sum / (2 * wide + 1) }
+    // The dive or climb of the leg before runs out over its first second: its nose does not snap level at a join.
+    down += s.sinks * i * STEP * (1 - ease(i * STEP / RUNOUT))
     at[i * 3] = xs[i]; at[i * 3 + 1] = zs[i]; at[i * 3 + 2] = down
     // Over its last seconds what is left between it and its place on the round goes to nothing.
     const t = start + i * STEP, u = ease(1 - (end - t) / (C.settle - .5))
@@ -247,8 +266,14 @@ export function dolphinLeg(w: DolphinWater, e: CreatureEvent, prior?: DolphinLeg
       at[i * 3] += (ax - xs[i]) * u; at[i * 3 + 1] += (az - zs[i]) * u; at[i * 3 + 2] += (round.options.cruiseDepth - down) * u
     }
     sand = Math.min(sand, sea.oceanDepthAt(at[i * 3], at[i * 3 + 1]) - at[i * 3 + 2])
+    chart.clearance(xs[i], zs[i], near)
+    if (near.room < C.shore) for (const reach of [-1, 1]) {
+      ends = Math.min(ends, sea.oceanDepthAt(at[i * 3] + Math.cos(going[i * 3]) * reach, at[i * 3 + 1] + Math.sin(going[i * 3]) * reach) - at[i * 3 + 2])
+    }
+    // The feet of somebody who swims hang `FEET` metres down. It may pass under them, and not come up there to breathe.
+    if (offs[i] < 2) close = Math.min(close, Math.hypot(offs[i], Math.max(0, at[i * 3 + 2] * (1 - breathAt(round, t)) - FEET)))
   }
-  return { event: seek ? { ...e, end } : e, at, going: Float32Array.from(going), leave, home: true, sand, since, count: (prior?.count ?? 0) + 1, prior }
+  return { event: seek ? { ...e, end } : e, at, going: Float32Array.from(going), sinks: s.sinks, leave, home: true, sand, ends, close, since, count: (prior?.count ?? 0) + 1, prior }
 }
 
 /** Whether the room's record is the one this leg was built from: then nothing is built again. */
@@ -425,7 +450,7 @@ export class DolphinCompany {
     this.draft = undefined
     if (prior !== this.leg || t > event.start - CREATURE_EVENT_LEAD) return
     const leg = dolphinLeg(water, event, prior)
-    if (!leg || leg.sand < C.sand - .15 || event.end - event.start < CREATURE_TRIP_LIMITS[CREATURE_COMPANY].least ||
+    if (!leg || leg.sand < C.sand - .15 || leg.ends < C.ends || leg.close < C.apart || event.end - event.start < CREATURE_TRIP_LIMITS[CREATURE_COMPANY].least ||
       event.cue !== COMPANY.goodbye && (leg.leave < event.start + 1.5 || clear && !clearWay(leg, clear))) {
       // No water that way. It tries again in a moment, and goes home by the way it has if nothing comes of it.
       this.next = t + .25
