@@ -59,7 +59,7 @@ import { LEAD_FILES, crossingPenguinAt, crossingWays, planLeadCrossings, type Le
 import { leadDepthAt, narwhalAt, narwhalBreath, narwhalShoreward, narwhalVisit, NARWHAL_SPEED, nextNarwhalBlow, nextNarwhalMeeting, planNarwhalsSteps, type NarwhalPod } from './narwhals'
 import { currentSeaLeads, seaFrozen, seaLeadRevision } from '../../terrain/seaIce'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
-import { currentFloeHomes, floeHomesSteps, type FloeHomes } from '../../terrain/floes/mount'
+import { currentFloeHomes, floeHomesSteps, floesUnderWay, type FloeHomes } from '../../terrain/floes/mount'
 import { BELUGA_BLOW, BELUGA_CALF, BELUGA_NOTICE, BELUGA_SURFACE, belugaAt, belugaTime, planBelugaSteps, type BelugaHome } from './belugas'
 import { BelugaRings } from './belugaRings'
 import { rippleField } from '../../water/ripples'
@@ -215,11 +215,10 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   let bankGround = new GroundTiles(data.size)
   /** They go round a piece somebody built (ways.ts). */
   let displaced = false
-  type Rounds = { plan: IcePlan; crossings: LeadCrossing[]; pod: NarwhalPod | null }
+  type Rounds = { slabs?: FloeHomes; plan: IcePlan; crossings: LeadCrossing[]; pod: NarwhalPod | null }
   type Shore = { slabs?: FloeHomes; family: BelugaHome | null; bank?: Bank; watched: GroundTiles }
   /** The whales' water and the walruses' bank, by the rounds of the others. `now`: the world, with or without what is built in it. */
-  function* seekShore(now: WorldFaunaContext, ice: IceWorld, { plan, crossings, pod }: Rounds, reshaped: boolean): Generator<SliceStep, Shore> {
-    const slabs = leadsNow?.count ? yield* floeHomesSteps(leadsNow, data.seed, data, pod) : undefined
+  function* seekShore(now: WorldFaunaContext, ice: IceWorld, { slabs, plan, crossings, pod }: Rounds, reshaped: boolean): Generator<SliceStep, Shore> {
     const family = yield* planBelugaSteps(data, ice, leadsNow, pod, slabs?.plan, ctx.arrival), watched = new GroundTiles(data.size)
     if (!leadsNow?.count) return { slabs, family, watched }
     const recipe = walrusRecipe(plan, crossings, pod, slabs?.plan, family)
@@ -262,12 +261,14 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       // Penguins that cross the open leads (leadPenguins.ts), planned from the leads by query.
       const crossings = frozen ? planLeadCrossings(ice, leads) : []
       yield
-      const plan = yield* planIceSteps(ice, crossings, now.arrival, now.plants)
-      yield
       // The narwhal pod: its home found in the plan by query; none when no water is wide and deep enough.
       const pod = frozen ? (yield* planNarwhalsSteps(ice, leads, data.cell)) : null
       yield
-      return { plan, crossings, pod, shore: yield* seekShore(now, ice, { plan, crossings, pod }, reshaped) }
+      const slabs = leadsNow?.count ? yield* floeHomesSteps(leadsNow, data.seed, data, pod) : undefined
+      yield
+      const plan = yield* planIceSteps(ice, crossings, now.arrival, now.plants, slabs?.plan)
+      yield
+      return { plan, crossings, pod, shore: yield* seekShore(now, ice, { slabs, plan, crossings, pod }, reshaped) }
     }, ({ plan, crossings, shore }) => waysIn(plan, crossings, shore.bank))
     // Whoever they meet in play is met on the ground as it is, pieces and all.
     world = iceWorldOf(data, sampler, key, clear, leads, frozen)
@@ -278,13 +279,9 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   /** They planned again by themselves, so the ground their mounting asked about is no longer all of it. */
   let loose = false
   const current = (): IcePlan => {
-    if (settled() !== key || seaLeadRevision() !== leadKey || seaFrozen() !== frozenKey) { drain(replan()); loose = true }
-    else if (slabs && !currentFloeHomes(slabs)) {
-      // Another bank can lie under a piece, or an earlier one come free of it: that is for everybody's rounds together.
-      if (data.built?.length) drain(replan())
-      else takeShore(drain(seekShore(ctx, world, { plan, crossings, pod }, false)), false)
-      loose = true
-    }
+    const moved = settled() !== key || seaLeadRevision() !== leadKey || seaFrozen() !== frozenKey
+    // In play new slabs are planned a little a frame. The animals choose their water by them, and stay where they are till then.
+    if ((moved || (slabs && !currentFloeHomes(slabs))) && !floesUnderWay()) { drain(replan()); loose = true }
     return plan
   }
   yield* replan()
@@ -933,7 +930,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     },
   }
   const walruses = walrusLife(ctx, group, () => haul, mobile, SEAL_LEVELS, syncField, releaseField)
-  const small = smallLife({ ...ctx, get data() { return data } }, group, () => leadsNow, () => pod, () => family)
+  const small = smallLife({ ...ctx, get data() { return data } }, group, () => leadsNow, () => pod, () => family, () => slabs?.plan)
   active = handle
   return handle
 }

@@ -1169,7 +1169,7 @@ export class ChaseCamera implements System {
       // Ctrl or Command with a key is a shortcut (browser zoom, Search), never the camera (#747).
       if (editable(event.target) || this.game.input.suspended || this.game.input.typing || event.ctrlKey || event.metaKey) return
       this.keys.add(event.code)
-      if (event.code === 'KeyC' && !event.repeat) {
+      if (event.code === 'KeyC' && !this.game.input.jumpOnSpace && !event.repeat) {
         const nextMode = nextCameraMode(camMode.value)
         // Release old driving keys before entering roam, then capture its controls below. In every
         // other mode the same keys still drive, so a held one stays held (#951).
@@ -1345,6 +1345,10 @@ export class ChaseCamera implements System {
     if (!behind || this.elapsed - this.passingSince > PASSING_SECONDS) this.passing = false
     return this.passing
   }
+
+  /** The descent and the first orbit share this bearing. Consume it once,
+   * before ordinary steering, without changing the vehicle or a saved pose. */
+  arrivalYaw?: number
 
   /** Snap camera orientation immediately behind a new target rotation (e.g. short portal transit, #37). */
   snapBehind(rotation?: THREE.Quaternion): void {
@@ -2695,7 +2699,8 @@ export class ChaseCamera implements System {
     const handover = target !== this.previousTarget && this.previousTarget !== null && displacementSq <= HANDOVER_METRES * HANDOVER_METRES
     const maxNonVehDist = !vehicle && dt > 0 ? 200 * dt : Infinity
     const sameTargetTeleport = target === this.previousTarget && (displacementSq > 2500 || teleportSeqChanged)
-    const reset = (target !== this.previousTarget && !handover) || displacementSq > 2500 || teleportSeqChanged || (!vehicle && dt > 0 && displacementSq > maxNonVehDist * maxNonVehDist)
+    const reset = this.arrivalYaw !== undefined || (target !== this.previousTarget && !handover) || displacementSq > 2500
+      || teleportSeqChanged || (!vehicle && dt > 0 && displacementSq > maxNonVehDist * maxNonVehDist)
     const skipHistory = reset || snapped
     if (sameTargetTeleport) this.blend = null
     this.velocity.copy(vehicle?.body.linvel() ?? this.direction.copy(target.position).sub(this.previousPosition).multiplyScalar(dt > 0 ? 1 / dt : 0))
@@ -2704,7 +2709,9 @@ export class ChaseCamera implements System {
       this.passing = false
       const tq = target.quaternion
       this.direction.set(-2 * (tq.x * tq.z + tq.w * tq.y), -2 * (tq.y * tq.z - tq.w * tq.x), -(1 - 2 * (tq.x * tq.x + tq.y * tq.y)))
-      this.yaw = Math.atan2(-this.direction.x, -this.direction.z); this.pitch = 0
+      this.yaw = this.arrivalYaw ?? Math.atan2(-this.direction.x, -this.direction.z)
+      this.arrivalYaw = undefined
+      this.pitch = 0
       this.shownYaw = this.yaw; this.shownPitch = 0; this.shownRoll = 0; this.lastRotPitch = NaN
       this.rotation.setFromEuler(this.euler.set(0, this.yaw, 0, 'YXZ')); this.velocity.set(0, 0, 0)
       this.distance = clamp(camDistance.value, ...zoomLimits(vehicle?.kind)); this.speed = 0; this.lastManual = -Infinity

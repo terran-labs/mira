@@ -84,18 +84,29 @@ function worstHover(data: ReturnType<typeof generateTerrain>, ground: HeightSamp
   return { worst, vertices, backwater }
 }
 
-/** An independent ray through the triangles above a glass lip. Omit the
- * falling curtain, which a vehicle can cross without floating on it. */
+/** An independent ray through the approach to a glass lip and the seated
+ * crater spill. A vehicle can cross an airborne curtain without floating on it. */
 function feederRay(ground: HeightSampler, line: NonNullable<ReturnType<typeof waterRiverLines>>[number], width: number) {
   const plan = lavaFeeders.get(line)
   if (!plan) return
   const mesh = buildRiverSurface(ground, plan.ribbon, width + 2.5, () => 0, 2,
     { bankTucked: true, alongSurface: true, lavaBanks: { cell: ground.data.cell } })
   const pos = mesh.getAttribute('position'), time = mesh.getAttribute('confluence'), ix = mesh.index!.array
+  // The fitted spill has no flight time. Identify its rows by their
+  // positions, including full-width rows where the flow has no speedup.
+  const ribbon: Parameters<typeof buildRiverSurface>[1] = plan.ribbon
+  const spill = new Set<string>()
+  for (const { fall } of ribbon) {
+    if (!fall?.spill || !fall.vertices) continue
+    const { xyz } = fall.vertices
+    for (let i = 0; i < xyz.length; i += 3) spill.add(`${xyz[i]},${xyz[i + 2]}`)
+  }
+  const seated = (i: number) => spill.size > 0 && spill.has(`${pos.getX(i)},${pos.getZ(i)}`)
   const triangles: Vector3[] = []
   for (let i = 0; i < ix.length; i += 3) {
     const a = time.getY(ix[i]), b = time.getY(ix[i + 1]), c = time.getY(ix[i + 2])
-    if (Math.max(a, b, c) > 0 || Math.min(a, b, c) >= 0) continue
+    const feeder = Math.max(a, b, c) <= 0 && Math.min(a, b, c) < 0
+    if (!feeder && !(seated(ix[i]) && seated(ix[i + 1]) && seated(ix[i + 2]))) continue
     for (let j = 0; j < 3; j++) triangles.push(new Vector3().fromBufferAttribute(pos, ix[i + j]))
   }
   mesh.dispose()

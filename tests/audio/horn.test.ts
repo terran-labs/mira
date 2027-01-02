@@ -171,8 +171,8 @@ describe('horn', () => {
     expect(said).toHaveLength(2)
   })
   // Bug caught: a vehicle, or a player on the mouse or a screen reader, left without a horn.
-  it('is on every vehicle, held by its row and tooted by a plain click', () => {
-    for (const kind of Object.keys(ACCESSORIES)) expect(accessoriesOf(kind)).toContain(HORN)
+  it('is available on every ride except Rey, held by its row and tooted by a plain click', () => {
+    for (const kind of Object.keys(ACCESSORIES)) expect(accessoriesOf(kind).includes(HORN)).toBe(kind !== 'rey')
     const said: string[] = []
     const input = { pressHorn: () => said.push('press'), releaseHorn: () => said.push('release') } as unknown as import('../../src/core/Input').Input
     HORN.toggle(input)

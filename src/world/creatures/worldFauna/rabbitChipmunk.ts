@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { drain, type SliceStep } from '../../../core/sliced'
 import type { LegSpec } from '../plan'
 import { groom } from './groom'
 import { color, joint, mix, Sculpt, sides, smooth, type Coat, type Paint } from './sculpt'
@@ -196,6 +197,10 @@ function features(ctx: Coat, root: THREE.Group, head: THREE.Group, eye: THREE.Ve
 
 /** A single weighted surface from the haunch to the muzzle and down all four legs. */
 export function valleyHopper(ctx: Coat, root: THREE.Group, kind: Kind, specs: readonly LegSpec[], height: number): SmallAnimal {
+  return drain(valleyHopperSteps(ctx, root, kind, specs, height))
+}
+
+export function* valleyHopperSteps(ctx: Coat, root: THREE.Group, kind: Kind, specs: readonly LegSpec[], height: number): Generator<SliceStep, SmallAnimal> {
   const chip = kind === 'chipmunk', kit = kind === 'kit'
   const trunk = joint(root,'Trunk',0,height)
   const fore = specs.find(s=>s.fore)!, rear = specs.find(s=>!s.fore)!
@@ -240,7 +245,8 @@ export function valleyHopper(ctx: Coat, root: THREE.Group, kind: Kind, specs: re
   body.loft(shape,pelt(kind,eye),{sockets,fixedUp:[0,1,0],steps:2,
     rings:chip ? 47 : 21,nearRings:chip ? (ctx.mobile ? 28 : 30) : (ctx.mobile ? 18 : 22),
     farRings:chip ? undefined : 8,grain:chip ? 3 : 2})
-  for (const leg of legs) paw(body,leg,chip,chip ? russet : kit ? silver : agouti,skin)
+  yield
+  for (const leg of legs) { paw(body,leg,chip,chip ? russet : kit ? silver : agouti,skin); yield }
 
   const ears: ReturnType<typeof rabbitEar>[] = []
   const tail = chip ? brush(body,root,hips) : undefined
@@ -285,7 +291,9 @@ export function valleyHopper(ctx: Coat, root: THREE.Group, kind: Kind, specs: re
       return (brush ? .011 : chip ? .005 : p.x<-.136 ? .012 : .008)*(.6+.7*random())
     },
   })
-  body.finish(false,(surface,level) => { comb(surface,level) })
+  yield
+  yield* body.finishSteps(false,(surface,level) => { comb(surface,level) })
+  yield
   const nose = features(ctx,root,head,eye,kind)
   let earTime = NaN, earPace = 0, lastPace = 0
   return {

@@ -23,6 +23,10 @@ it.each(fleet)('keeps %s quiet on flat Desert ground and compact under overlappi
 })
 
 it('only teaches the current movement or tether', () => {
+  const caps = (state: Partial<HelpState>) => helpEntries({ ...ground, ...state }).flatMap(row => row.caps)
+  expect(caps({})).toContain('Z')
+  expect(caps({ touch: true, locked: false })).toEqual(['BOARD', 'JUMP'])
+  expect(caps({ touch: true, locked: false, movement: 'falling' })).toEqual(['Hold JUMP'])
   const ids = (state: Partial<HelpState>) => helpEntries({ ...ground, ...state }).map(r => r.id)
   expect(ids({ movement: 'air', flight: true })).toEqual(['rey.grab', 'unlock'])
   expect(ids({ movement: 'falling' })).toEqual(['rey.glide', 'unlock'])

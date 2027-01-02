@@ -170,4 +170,4 @@ it("lights the floor in front of the Yeti hall's mouth as open ground, and keeps
   } finally {
     caves.dispose(); clip.dispose(); rock.dispose(); look.dispose(); world.free()
   }
-}, 30_000)
+})
