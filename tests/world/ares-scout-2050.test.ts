@@ -497,7 +497,7 @@ it('never stops in a pocket that only a hairpin leads out of', () => {
 
 it('goes on in the middle of a hop when it has to swerve', () => {
   // The hop was taken for a climb, which used up every frame: it hung in the air and let Rey run away.
-  const drawn = { x: 0, y: SCOUT.hop, z: 0 }, pose = newScoutState()
+  const drawn = { x: 0, y: SCOUT.hop as number, z: 0 }, pose = newScoutState()
   for (let n = 1; n <= 30; n++) {
     pose.x = n * SCOUT.sprint * FRAME; pose.z = 1.5; pose.y = SCOUT.hop
     followRoll(pose, drawn, 0, [], FRAME, () => 0, 1.3 * SCOUT.sprint)
