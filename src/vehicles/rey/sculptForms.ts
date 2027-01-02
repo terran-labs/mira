@@ -135,9 +135,12 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
   panel([[-.092, .446], [0, .446], [.092, .446], [.075, .413], [.036, .402],
     [0, .422], [-.036, .402], [-.075, .413]], .007)
   const collarFront = (x: number, y: number) => frontOf(collar, x, y) - .002
-  trace('gold', [[-.099, .487], [-.089, .486], [-.074, .485], [-.052, .484], [-.040, .474],
-    [-.02, .473], [0, .473], [.02, .473], [.040, .474], [.052, .484], [.074, .485],
-    [.089, .486], [.099, .487]], .004, collarFront)
+  // Only the close view resolves the fine champagne line below the ring.
+  if (level === 0) {
+    trace('gold', [[-.099, .487], [-.089, .486], [-.074, .485], [-.052, .484], [-.040, .474],
+      [-.02, .473], [0, .473], [.02, .473], [.040, .474], [.052, .484], [.074, .485],
+      [.089, .486], [.099, .487]], .004, collarFront)
+  }
   const keel = panel([[-.03, .318], [0, .302], [.03, .318], [.023, .259], [-.023, .259]], .008)
   for (const side of [-1, 1]) {
     const mirror = (path: Path): Path => side === 1 ? path
