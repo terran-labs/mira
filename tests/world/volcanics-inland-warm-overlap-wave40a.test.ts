@@ -214,6 +214,19 @@ describe('Volcanics inland warmCpuDuringBatch overlap (Wave 40A, #151)', () => {
       expect(priv(deferred).meshes.length).toBe(0)
       expect(priv(deferred).bankRocks).toBeNull()
 
+      // The early draw must use the actual eruption meshes, even with a dormant geyser.
+      const early = [...deferred.precompileLongestMeshes()]
+      const banks = early.filter(m => (m.material as THREE.Material).name.startsWith('Lava bank'))
+      expect(banks.length).toBeGreaterThan(0)
+      expect(priv(deferred).pendingInland).not.toBeNull()
+      expect(priv(deferred).bankRocks!.planted).toBeLessThan(priv(eager).bankRocks!.planted)
+      for (const mesh of deferred.precompileMeshes()) {
+        if ((mesh.material as THREE.Material).name.startsWith('Lava bank')) expect(banks).toContain(mesh)
+      }
+      const eruption = [...deferred.precompileMeshes()].filter(mesh => mesh.parent?.name === 'magma-geyser')
+      expect(eruption.length).toBeGreaterThan(0)
+      for (const mesh of eruption) expect(early).toContain(mesh)
+
       // Covered discovery + precompileMeshes match eager signatures without building all 6,000+ bank stones.
       expect(collectCoveredSignatures(deferred, sceneDefer)).toEqual(collectCoveredSignatures(eager, sceneEager))
 

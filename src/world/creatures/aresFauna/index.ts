@@ -1,3 +1,4 @@
+import { GreetingReply } from '../greeting'
 import { FarGroup } from '../../../core/farGroup'
 /**
  * Ares residents (issue #863, #1745): the Rust tumblers, drawn.
@@ -155,6 +156,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   const palette = keepsake('coat', () => aresCoat(mobile))
   const batch = new FaunaBatch()
   const tumblers: Tumbler[] = []
+  const replies = Array.from({ length: TUMBLERS }, (_, i) => new GreetingReply('tumbler', i))
   const triangles: AresFaunaHandle['triangles'] = { tumbler: [] }
   const guarded: { shield: Shielded; root: THREE.Object3D; at: TumblerState }[] = []
   // Eight saddle bones, three per leg, neck, face, eyes and tail.
@@ -229,7 +231,11 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   }
   const warmMeshes = function* (): Iterable<THREE.Mesh> {
     if (disposed) return
-    yield* batch.warmMeshes(camera)
+    for (const mesh of batch.warmMeshes(camera)) {
+      // Discover both skin graphs in one covered draw. The shade and shield can wait (#1130).
+      if (mesh.material === palette.fur || mesh.material === palette.polished) mesh.userData.coveredGraphGroup = top.uuid
+      yield mesh
+    }
     const warmShield = shieldPool[0]
     if (warmShield) {
       warmShield.prepareForWarm(camera)
@@ -248,6 +254,9 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     farGroups: () => [far],
     precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes,
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
+      // A distant coat compiles asynchronously after landing, but Three builds the
+      // mipmap pipeline synchronously on first upload. Do that under cover (#1130).
+      if (game.backend === 'webgpu' && palette.fur.map) game.renderer.initTexture(palette.fur.map)
       const placed = camera.position.x !== 0 || camera.position.z !== 0 || worldPeople().length > 0 || [...game.pendingResumes?.() ?? []].length > 0
       if (!ready && (!placed || nearSite())) await bodies.covered(yieldFrame, 'Building Mars animals', 2)
       if (ready) update(last)
@@ -434,7 +443,8 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
       }
       const distance = dist2W(eye.x, eye.z, state.x, state.z) + (eye.y - state.y) ** 2
       root.visible = distance < (range * reach) ** 2
-      root.userData.level = distance > (mid * reach) ** 2 ? 2 : distance > close ** 2 ? 1 : 0
+      // The shell plates and the feet need the full skin within 25 m, even on Medium.
+      root.userData.level = distance <= 25 ** 2 ? 0 : distance <= Math.max(28, mid * reach) ** 2 ? 1 : 2
       // Placed whether or not it is drawn, so it is in the same place for every player and tool.
       root.position.set(state.x, state.y, state.z)
       root.rotation.set(0, state.yaw, state.slope, 'YZX')
@@ -442,6 +452,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
       if (!frozen) syncShield(animal, state, dt, simTime, moving, mobile || distance > 40 * 40)
       // The body's own numbers are exact; only the glance and the peek are eased, so a look
       // that begins or ends never snaps.
+      drawn.lounge = state.lounge
       drawn.roll = state.roll; drawn.stride = state.stride; drawn.trot = state.trot; drawn.stand = state.stand; drawn.blink = state.blink
       if (!animal.eased) { animal.peek = state.peek; drawn.yaw = state.lookYaw; drawn.pitch = state.lookPitch; animal.eased = true }
       else if (!frozen) {
@@ -450,8 +461,12 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
         drawn.pitch += (state.lookPitch - drawn.pitch) * ease
       }
       // The timetable's curl is exact, so a ball is whole before it spins; the peek only opens one lying still.
-      drawn.curl = Math.min(state.curl, 1 - .45 * animal.peek * state.piled)
+      const peek = replies[i].sample(shown, state, data.size, state.curl > 0 && !state.piled)
+      drawn.curl = Math.min(state.curl, 1 - .45 * Math.max(animal.peek, peek) * state.piled)
+      const pitch = drawn.pitch
+      drawn.pitch += .31 * peek
       animal.model.pose(drawn)
+      drawn.pitch = pitch
     }
     batch.sync()
   }

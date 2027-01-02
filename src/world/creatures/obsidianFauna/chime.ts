@@ -224,7 +224,7 @@ function moveChime(b: ChimeBones, pose: ChimePose, seconds: number, ground: Grou
   const nod = blow ? -.275-1.085*dip
     : -.022 - .013*singing + .267*voice + .131*bell + .041*pulse - .059*pace - .145*tilt
   head.rotation.set(.187*tilt*side + .03*pulse + .12*look, -.18*tilt*side - .52*look,
-    nod - neck.rotation.z - bend.rotation.z - nape.rotation.z - ribs.rotation.z)
+    nod - .29*(motion?.bow ?? 0) - neck.rotation.z - bend.rotation.z - nape.rotation.z - ribs.rotation.z)
   // A wader steadies its gaze while the pelvis rolls over each foot.
   // Let the breast take up the little rise and fall of the stride. Keep
   // the neck's own curve and the rise of the ground under the bird.

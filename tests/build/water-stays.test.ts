@@ -14,6 +14,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { sharedTerrain } from '../world/sharedTerrain'
 import { changedGround } from '../../src/world/terrain/groundTiles'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { type PlayerPaths, traceCourse } from '../../src/world/terrain/playerPaths'
@@ -106,7 +107,9 @@ describe.each([['ice', 6], ['swamp', 5], ['alpine', 6], ['volcanic', 7]] as cons
   const world = ({ sculpt = [], paths }: Edit): TerrainData => {
     const edited = sculpt.length > 0 || !!paths
     if (!edited && made) return made
-    const data = generateTerrain(seed, currentTerrainSettings(), edited ? { sculpt, paths, made: false } : undefined)
+    const data = edited
+      ? generateTerrain(seed, currentTerrainSettings(), { sculpt, paths, made: false })
+      : structuredClone(sharedTerrain(seed, currentTerrainSettings()))
     for (const d of data.made ? [data, data.made] : [data]) { sealSeam(d); applyRealHoleOpenings(d) }
     if (edited) data.made = made
     return data
@@ -115,9 +118,13 @@ describe.each([['ice', 6], ['swamp', 5], ['alpine', 6], ['volcanic', 7]] as cons
     applyPlanet(planet, seed, { fresh: true })
     snapSeaLevel()
     made = world({})
-    const { rivers } = made.lava, spots = rivers.filter(r => r.points.length > 4).slice(0, 2).map(r => r.points[Math.floor(r.points.length / 2)])
+    const { rivers } = made.lava, spots = rivers.filter(r => r.points.length > 4).slice(0, 2).map(r => ({ ...r.points[Math.floor(r.points.length / 2)], width: r.width }))
     expect(spots.length, 'a stream to dig at').toBeGreaterThan(0)
-    const dig = (p: { x: number; z: number }): SculptStamp => ({ t: SCULPT.carve, x: p.x, z: p.z, r: 14, a: 3 })
+    // Fire's 22 m spillway holds its entire bed and another 5 m on either side.
+    // Reach past that protected bank so the quality change interrupts a real stroke.
+    const dig = (p: typeof spots[number]): SculptStamp => ({
+      t: SCULPT.carve, x: p.x, z: p.z, r: Math.max(14, p.width / 2 + 5 + 2 * made.cell), a: 3,
+    })
     const [first, second = first] = spots, one = [dig(first)], two = [...one, { ...dig(second), t: SCULPT.raise }]
     dug = first
     const pond = pondBeside(made)
@@ -157,6 +164,7 @@ describe.each([['ice', 6], ['swamp', 5], ['alpine', 6], ['volcanic', 7]] as cons
       }
       const next = world(edit), changed = changedGround(now, next)!, before = [...view.meshes], leads = view.leadClip
       watch()
+      if (step === 0) expect(changed.lowest, 'the brush reached movable ground').toBeLessThan(Infinity)
       const surfaces = [view.newSea, view.newRiver, view.lavaSea, view.lavaRiver, view.calmLake, view.ascentLake, view.leadWater].filter(w => !!w)
       const beds = surfaces.map(w => vi.spyOn(w, 'setBed'))
       mine.ground.data = now = next

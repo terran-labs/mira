@@ -12,6 +12,7 @@ import {
 } from '../../src/world/water/falls'
 import {
   BubbleField,
+  type PlungePoolSite,
   UnderwaterBubbles,
   bubbleCapacity,
   bubblePlungeCapacity,
@@ -227,7 +228,7 @@ describe('#1657 Stage A plunge-pool bubble entrainment and capillary spheroids',
     }
   })
 
-  it('reuses cached draped rivers for sub-millisecond plunge resolution and resets plungeCarry on clear()', () => {
+  it('finds plunge sites without resampling terrain on the first dive and resets plungeCarry on clear()', () => {
     try {
       for (const planet of ['alpine', 'archipelago'] as const) {
         applyPlanet(planet, 1)
@@ -238,8 +239,12 @@ describe('#1657 Stage A plunge-pool bubble entrainment and capillary spheroids',
         drapedRivers(data.lava, sampler, seaLevel(), !!data.settings.riverSeating)
         const scene = new THREE.Scene()
         const camera = new THREE.PerspectiveCamera()
+        let heightQueries = 0
         const terrain = {
-          heightAt: (x: number, z: number) => sampler.heightAt(x, z),
+          heightAt: (x: number, z: number) => {
+            heightQueries++
+            return sampler.heightAt(x, z)
+          },
           liquidKindAt: () => 'water' as const,
           liquidHeightAt: () => seaLevel(),
           size: data.size,
@@ -247,16 +252,18 @@ describe('#1657 Stage A plunge-pool bubble entrainment and capillary spheroids',
         }
         const bubbles = new UnderwaterBubbles(scene, terrain, camera)
         try {
-          const t0 = performance.now()
-          const sites = (bubbles as unknown as { resolvePlungeSites(): unknown[] }).resolvePlungeSites()
-          const elapsedMs = performance.now() - t0
-          console.log(`[1657-bench] resolvePlungeSites(${planet}.1) sites=${sites.length} ms=${elapsedMs.toFixed(3)}`)
-          expect(sites.length).toBeGreaterThan(0)
-          expect(elapsedMs).toBeLessThan(15)
-          // Verify clear() resets plungeCarry cleanly.
-          ;(bubbles as unknown as { plungeCarry: number }).plungeCarry = 3.7
+          const internal = bubbles as unknown as { resolvePlungeSites(): PlungePoolSite[]; plungeCarry: number }
+          const beforeDive = heightQueries
+          const sites = internal.resolvePlungeSites()
+          expect(sites.length, planet).toBeGreaterThan(0)
+          // Rebuilding the cached river lines would sample the bed along every river.
+          expect(heightQueries - beforeDive, planet).toBe(0)
+          for (const { x, y, z } of sites) {
+            expect([x, y, z].every(Number.isFinite), planet).toBe(true)
+          }
+          internal.plungeCarry = 3.7
           bubbles.clear()
-          expect((bubbles as unknown as { plungeCarry: number }).plungeCarry).toBe(0)
+          expect(internal.plungeCarry).toBe(0)
         } finally {
           bubbles.dispose()
         }

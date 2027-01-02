@@ -6,6 +6,7 @@ import {
   surfaceFoleyVolume,
   voiceDuck,
   voiceVolume,
+  voiceWorld,
   type LobbySettingsGroup,
 } from '../../shared/params'
 export { planetaryAmbienceDensity, planetaryAmbienceVolume, surfaceFoleyVolume }
@@ -164,10 +165,11 @@ export const caveShapeEcho = defineParam({ id: 'audio.caveShape', label: 'Caves 
  */
 export const landmarkAnswer = defineParam({ id: 'audio.landmarkAnswer', label: 'Landmark answer strength', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 
-// Mute music and every volume a player can move survive a reload (#975). A new volume joins this list.
+// Mute music, every volume a player can move, and clear voices under water and in caves (#868) survive a
+// reload (#975). A new volume joins this list.
 rememberSettings([
   musicMuted, masterVolume, musicVolume, effectsVolume, engineVolume, dirtVolume, slipVolume, windVolume,
-  worldVolume, cuesVolume, remoteVolume, voiceVolume, voiceDuck,
+  worldVolume, cuesVolume, remoteVolume, voiceVolume, voiceDuck, voiceWorld,
   surfaceFoleyVolume, planetaryAmbienceVolume, combustionVolume,
   splashVolume, footstepVolume, impactVolume, scrapeVolume, landmarkVolume, baseHumVolume, wildlifeVolume, yetiVolume,
   leadVolume, leadDaylight, leadLobby,

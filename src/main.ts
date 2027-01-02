@@ -53,7 +53,7 @@ import { shareLocation } from './ui/players/shareLocation'
 import { pwaInstall } from './ui/pwa/install'
 import { BotManager } from './bots/BotManager'
 import { resolveVehicleConfig } from './vehicles/configs'
-import { resolveInitialVehicleKind } from './vehicles/available'
+import { needsVehicleModel, resolveInitialVehicleKind } from './vehicles/available'
 import { botCount, botsKeepCount } from './bots/params'
 import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
 import { linkCameraHold, type LinkCameraHold } from './core/linkCamera'
@@ -154,6 +154,8 @@ import { phoneHome } from './world/ufo/phoneHome'
 import { consumeLocalReloadView, consumeUpdateReload, openUpdatesWhenReady } from './ui/updates/updateReload'
 import { airVolumeStats } from './world/weather/airVolume'
 import { resolveVanityAlias, stripVanityPath } from '../shared/vanityAliases'
+import { clearSpaceportClockOffset } from './world/spaceport/schedule'
+import { clearPendingSpaceportReveal } from './world/spaceport/jumpSpawn'
 
 /** People in this room besides this player. Set once the room is joined; build mode is for solo worlds (#542). */
 let roomHumans: () => number = () => 0
@@ -278,13 +280,13 @@ async function main(): Promise<void> {
     history.replaceState(history.state, '', url)
   }
   const { saved, source, freshAlpineSelection } = applyStartWorld(resumeQuery, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
-    navigator.webdriver ? () => 1 : randomSeed, destination.world, Boolean(publicWorldClaim(destination.room)))
+    navigator.webdriver ? () => 1 : randomSeed, destination.world, Boolean(publicWorldClaim(destination.room)), location.pathname)
   if (saved && recoveredRoom && destination.world?.seed === saved.seed) saved.room = recoveredRoom
   // Expand the invitation only in memory. A reload keeps the vehicle the driver switched to.
   const direct = !saved && linkStart.direct
   if (direct) {
     query.set('autoplay', '1')
-    query.set('vehicle', direct.vehicle)
+    if (!query.has('vehicle')) query.set('vehicle', direct.vehicle)
   }
   // ?arch=1 (#993): the arch is part of the first ground built, in a room this visit opens.
   const archLink = new ArchLink(flashSwitches.arch)
@@ -377,6 +379,7 @@ async function main(): Promise<void> {
   const { shell, audio } = lobby
   shell.hasWorldToResume = Boolean(saved)
   shell.linkGuest = recipe => linkStart.says(recipe)
+  shell.linkYeti = linkStart.yetiVisit
   shell.linkCta = recipe => linkStart.cta(recipe)
   // A visit that goes straight into a world has no lobby to open the card in.
   if (!straightIn && !localView && !showUpdates && !query.has('forge')) shell.linkCard = linkStart.card
@@ -485,6 +488,8 @@ async function main(): Promise<void> {
   let worldAttached = false
   let initialChoiceKind: string | undefined
   let linkVehicle: 'buggy' | 'hovercraft' | 'cyber' | undefined
+  const yetiRide = !saved ? linkStart.yetiRide : undefined
+  let deferredVehicle: { kind: VehicleKind; config: number } | undefined
   // Vehicles that stay planted on the seabed at rest by pure physics (#1259): Buggy (water.sink = 0.6),
   // Omega (buoyancy = 0), and Tank (buoyancy = 0). Buoyant saved craft (Cyber, Jet, Hovercraft, Rey)
   // float off the bed unless the visitor explicitly named `?vehicle=`.
@@ -524,7 +529,17 @@ async function main(): Promise<void> {
       return { sculpt: landFor(key), paths: pathsFor(key), scatter: scatterFor(key), keepOut: keepOutFor(key) }
     }
     if (straightIn) firstWorld.hurry()
+    // Physics and the renderer are ready. The galaxy can fly while the new
+    // terrain takes lobby slices. Keep unsliced vehicle setup under the cloud.
+    let cover: Promise<boolean> | undefined
+    if (!straightIn) shell.firstFlight = flight => {
+      // Shell handles a failed descent. The lobby must still finish loading.
+      cover = flight.catch(() => false)
+      firstWorld.flyUntil(cover)
+    }
     terrain = await firstWorld.build(game, terrainSteps)
+    shell.firstFlight = undefined
+    if (cover) await cover
     await firstWorld.gap()
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)
@@ -553,8 +568,16 @@ async function main(): Promise<void> {
       : linkStart.vehicle ? linkStart.vehicle
         : linkStart.underwater && !SEABED_VEHICLES.has(choice.vehicleKind) ? 'buggy'
           : linkStart.afloat && choice.vehicleKind !== 'hovercraft' ? 'hovercraft' : undefined
-    const kind = resolveInitialVehicleKind(query.get('vehicle') ?? linkVehicle, saved?.kind ?? choice.vehicleKind)
-    const initialConfig = resolveVehicleConfig(kind, direct ? direct.config : choice.vehicleConfigs?.[kind] ?? 0)
+    const requested = resolveInitialVehicleKind(query.get('vehicle') ?? linkVehicle, saved?.kind ?? choice.vehicleKind)
+    // GLB-backed trucks start loading at construction. Keep the lobby procedural
+    // even for saved preferences and explicit links. Join swaps under the cloud.
+    const desiredConfig = direct && requested === direct.vehicle ? direct.config : choice.vehicleConfigs?.[requested] ?? 0
+    const requestedConfig = resolveVehicleConfig(requested, desiredConfig)
+    if (needsVehicleModel(requested) || (linkStart.yetiVisit && !saved && yetiRide)) {
+      deferredVehicle = { kind: requested, config: requestedConfig }
+    }
+    const kind = deferredVehicle ? 'buggy' : requested
+    const initialConfig = deferredVehicle ? 0 : requestedConfig
     if (kind === 'buggy' || kind === 'buggy-syn3h') await firstWorld.pieces(buggyTemplateSteps())
     player = createVehicle(game, terrain, kind, spawn.position, spawn.heading, initialConfig)
     player.isLocal = true
@@ -579,7 +602,7 @@ async function main(): Promise<void> {
     game.vehicleKind = () => slot.current.kind
     // Tracks, dust, thrusters and lights, with the real headlight a local vehicle gets. The
     // swapper owns them from here on: it moves them when the vehicle changes.
-    swapper = createVehicleSwapper(game, terrain, slot, undefined, (root, draw) => camera.drawParkedRide(root, draw))
+    swapper = createVehicleSwapper(game, terrain, slot, undefined, (root, draw) => camera.drawParkedRide(root, draw), linkStart.yetiVisit)
     // A new seed or terrain parameter rebuilds the ground in place.
     // Entering a different world (another planet from the galaxy, or the room moving everyone
     // to one) gives the player a fresh vehicle on the spawn pad: modes off, nothing held,
@@ -606,7 +629,11 @@ async function main(): Promise<void> {
       // World arch (#993): a vehicle that drove through the arch keeps its modes and is put at the
       // far arch, held, by the crossing: no fresh vehicle, no pad, no cover and no arrival effect.
       const byArch = archTransit?.arriving === true
-      if (entered && !byArch) freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize })
+      if (entered && !byArch) {
+        clearPendingSpaceportReveal()
+        clearSpaceportClockOffset()
+        freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize })
+      }
       if (byArch) archTransit!.onGround()
       else {
         // One already let go is seated like any other when a room changes the ground under it.
@@ -658,6 +685,7 @@ async function main(): Promise<void> {
     const ddgiVehicles: DdgiVehicleProxy[] = []
     const ddgiHeadlights: DdgiHeadlightProxy[] = []
     const ddgiFwd = new Vector3()
+    const ddgiLens = new Vector3()
     const ddgiSunDir: [number, number, number] = [0, 1, 0]
     const ddgiSunCol: [number, number, number] = [1, 1, 1]
     const ddgiSkyTop: [number, number, number] = [0.3, 0.4, 0.6]
@@ -743,18 +771,20 @@ async function main(): Promise<void> {
       if (slot.current) {
         pushVehicleProxy(slot.current, camPos.x, camPos.z)
         // Active player headlights create warm indirect bounce at dusk/night, respecting brightness and transfer state (#1613).
-        if (night > 0.05 && headlightsEnabled.value && headlightBrightness.value > 0 && !slot.current.zorbed && slot.current.object.userData.transferring !== true) {
+        const beam = slot.current.kind === 'rey' ? slot.current.object.userData.headlightFade?.value ?? 0 : night
+        if (beam > 0.05 && headlightsEnabled.value && headlightBrightness.value > 0 && !slot.current.zorbed && slot.current.object.userData.transferring !== true) {
           const obj = slot.current.object
           ddgiFwd.set(0, 0, -1).applyQuaternion(obj.quaternion)
           // Most Mira vehicles face -Z or +Z in local space; align with forward heading from velocity/chassis.
           const hlScale = headlightBrightness.value * (slot.current.kind === 'rey' ? 0.6 : 4.0)
+          const lens = slot.current.headlightAnchor?.getWorldPosition(ddgiLens)
           const p = obj.position
           const fx = ddgiFwd.x, fy = Math.min(-0.08, ddgiFwd.y - 0.09), fz = ddgiFwd.z
           const invL = 1 / Math.max(1e-4, Math.hypot(fx, fy, fz))
           ddgiHeadlights.push({
-            x: p.x + fx * 1.9,
-            y: p.y + 0.85,
-            z: p.z + fz * 1.9,
+            x: lens?.x ?? p.x + fx * 1.9,
+            y: lens?.y ?? p.y + 0.85,
+            z: lens?.z ?? p.z + fz * 1.9,
             dx: fx * invL,
             dy: fy * invL,
             dz: fz * invL,
@@ -762,7 +792,7 @@ async function main(): Promise<void> {
             g: 0.92,
             b: 0.78,
             // Restrained warm indirect bounce from active headlights (calibrated for night auto-exposure).
-            intensity: 48 * night * hlScale,
+            intensity: 48 * beam * hlScale,
             range: 28,
             cosOuter: 0.72,
             cosInner: 0.92,
@@ -872,6 +902,7 @@ async function main(): Promise<void> {
     return glass?.diagnosticLine() ?? 'Glass: shader unavailable, using Glass'
   }
   const copyDiagnostics = () => {
+    const town = (terrain as ProceduralTerrain).spoketownStatus
     const botKinds = bots.remote && sessionNetwork
       ? Array.from(sessionNetwork.players.values()).filter(player => player.bot).map(player => player.kind)
       : bots.vehicles.map(bot => bot.kind)
@@ -879,6 +910,7 @@ async function main(): Promise<void> {
       sessionNetwork?.diagnosticLine(), game.quality.levelChanges, audio.musicReportLine, game.diagnosticRenderSize()) + '\n' + gpuResourceLine(game.renderer.info) + '\n' + glassDiagnostics() + '\n' + screenEdgesLine() +
       // Refraction copies the frame mid-pass; not yet measured on a phone (world/water/refraction.ts).
       '\nWater refraction: ' + refractionState(game.renderer) +
+      (town ? '\nSpoketown ' + town : '') +
       // Copies taken in the middle of the scene pass (core/midPassCopy.ts), off where not yet proven.
       '\nForce field contact glow: ' + depthEffectsState() + '\nHeadlight beam soft edge: ' + depthEffectsState() +
       (game.blankFrames ? '\n' + game.blankFrames.reportLines().join('\n') : '') + '\n' + sunShadowsLine() + '\n' + fieldSwitchLine() +
@@ -1043,13 +1075,16 @@ async function main(): Promise<void> {
     const createdCode = created && !joined ? twinWorldCode(created.recipeId, worldSeed.value, worldNameSeed.value) : undefined
     lobbyAddress.showPlay(playRoom, newParallelAlpine ? encodeWorld() : claiming && createdCode ? freshAlpineWorldCode(createdCode) : createdCode)
     if (joined) return
-    const player = slot.current
+    // Join runs under the cloud, before the room hello and the covered fleet draws.
+    const ride = currentPlanet().id === 'ice' ? yetiRide : undefined
+    const vehicle = ride ?? deferredVehicle
+    const player = vehicle ? swapper.swap(vehicle.kind, vehicle.config) : slot.current
     const pendingResume = request?.automatic ? saved : null
     // The lobby may have changed the vehicle after this one spawned. Rebuilding every system
     // that holds the player is riskier than a reload this close to the demo, so reload.
     // A pending automatic resume may still match once the room resolves its world.
     const keepLinkVehicle = Boolean(linkVehicle && player.kind === linkVehicle && shell.vehicleKind === initialChoiceKind)
-    if (!query.has('vehicle') && !pendingResume && !keepLinkVehicle && shell.vehicleKind !== player.kind && !(shell.vehicleKind === 'buggy-syn3h' && player.kind === 'buggy')) {
+    if (!ride && !query.has('vehicle') && !pendingResume && !keepLinkVehicle && shell.vehicleKind !== player.kind && !(shell.vehicleKind === 'buggy-syn3h' && player.kind === 'buggy')) {
       // The entry intent, not the cleaned bar: it may hold the world the player was invited to.
       const url = lobbyAddress.vehicleReloadURL(asked, currentPlanet().id)
       if (proposeAlpineCreation) {
@@ -1077,7 +1112,8 @@ async function main(): Promise<void> {
     landingHour.begin({ saved: Boolean(saved) || shell.enteringSavedWorld, animal: linkStart.asks, query })
     const name = shell.playerName
     player.name = name
-    const tint = { ...shell.entryTint(), skin: shell.skinColor }
+    const paint = ride && { body: ride.tint.body, accent: ride.tint.accent, trim: ride.tint.trim, skin: shell.skinColor }
+    const tint = { ...shell.entryTint(paint), skin: shell.skinColor }
     player.setColors?.(tint.body, tint.accent, tint.trim, tint.skin)
     let chat: ChatCard | undefined
     const pendingVoice: { current: { body: HTMLElement; summary: () => string } | null } = { current: null }
@@ -1279,6 +1315,8 @@ async function main(): Promise<void> {
   let preparedRoom: string | undefined
   shell.onLeaveWorld = () => {
     try { sessionStorage.removeItem(RESUME_KEY) } catch {}
+    clearPendingSpaceportReveal()
+    clearSpaceportClockOffset()
     ufoSession?.cancel()
     archTransit?.cancel()
   }
@@ -1307,16 +1345,21 @@ async function main(): Promise<void> {
     }
     // A warm-up without a pipeline batch, or one that timed out, can still settle here. lift() runs once.
     shell.onSettleLandingHour?.()
+    const portrait = game.camera.aspect < 1 && deviceClassSync() === 'phone' && !flashSwitches.riftView0
+      && normalizeCameraMode(camMode.value) === CAMERA_MODE.orbit && useCanyonStart()
     preparedArrival = true
     preparedRoom = sessionNetwork?.room
     const restored = first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)
     const arrival = slot.current.body.translation()
     terrain.prepareArrivalColliders?.(arrival.x, arrival.z)
     if (restored) {
+      clearPendingSpaceportReveal()
       shell.entryTint(saved?.colors)
       return
     }
+    if (first) terrain.reanchorSpaceportLaunch?.()
     sessionResume?.retire()
+    if (portrait) camera.arrivalYaw = terrain.canyonPortraitYaw?.(arrival.x, arrival.z)
     void materialize.begin(slot.current, worldEntryMaterializeOptions())
   }
   shell.onWorldArrival = (lead?: number) => materialize.revealArrival(slot.current, lead)
@@ -1327,7 +1370,7 @@ async function main(): Promise<void> {
     const player = slot.current
     // Vehicle swap reloads in join(); do not preconnect a socket that will be abandoned.
     const keepLinkVehicle = Boolean(linkVehicle && player.kind === linkVehicle && shell.vehicleKind === initialChoiceKind)
-    if (!query.has('vehicle') && !keepLinkVehicle && shell.vehicleKind !== player.kind && !(shell.vehicleKind === 'buggy-syn3h' && player.kind === 'buggy')) return
+    if (!deferredVehicle && !query.has('vehicle') && !keepLinkVehicle && shell.vehicleKind !== player.kind && !(shell.vehicleKind === 'buggy-syn3h' && player.kind === 'buggy')) return
     const planetId = galaxyId.split('~')[0] || currentPlanet().id
     const target = joinRoom(entry.room(false, planetId, seed).asked, planetId)
     preconnectRoom(target.room, linkStart.asks)
@@ -1625,6 +1668,7 @@ async function main(): Promise<void> {
   game.add(iceFloes, 'Ice floes')
   // The Murmur, Mars's flock people (issue 1094): drawn in a Mars world only, the same for every player.
   game.add(mountMurmur(game, {
+    light: environment,
     data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
     heightAt: (x, z) => terrain.heightAt(x, z),
     self: () => ({ id: net?.id ?? 0, vehicle: slot.current }),

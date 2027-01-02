@@ -1,3 +1,4 @@
+import { GreetingReply } from '../../creatures/greeting'
 import { flashSwitches } from '../../../core/flashSwitches'
 import { meetAnimal } from '../../meetLinks'
 import type { Game, System } from '../../../core/Game'
@@ -8,7 +9,7 @@ import { audienceAngle, audienceRadius, bandSeat, bandSize, coat, fanCount } fro
 import { neutral } from './geckoPoses'
 import { danceTime, socialSteps } from './geckoDance'
 import { crowdPlayers, invite, takeSolo } from './geckoCrowd'
-import { geckoResident, geckoWildlife } from './geckoWildlife'
+import { MAX_CROWD, geckoResident, geckoWildlife } from './geckoWildlife'
 import * as T from 'three/webgpu'
 import { GroundShade } from '../../creatures/groundShade'
 import { FaunaBatch } from '../../creatures/worldFauna/batch'
@@ -95,7 +96,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
   function prepareHall() {
     if (!hall || !game || !caves || performance.now()<retryAfter) return
     return loading ??= import('./tidalVenue').then(({createTidalVenue})=>{
-      if (!disposed) venue=createTidalVenue(hall,game,caves,seed,socialSteps())
+      if (!disposed) venue=createTidalVenue(hall,game,caves,seed,socialSteps(),seats,size)
     }).catch(error=>{
       loading=undefined
       retryAfter=performance.now()+5000
@@ -123,11 +124,13 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
   const approach = 100
   const climbs: (typeof pathsByHost[number] & {
     selected: boolean; rank: number; dart: number; reveal: number; matrix: T.Matrix4
+    reply: GreetingReply
     readonly feet?: number[][]; resident: ReturnType<typeof geckoResident>
   })[] = []
   for (const c of pathsByHost) {
     const origin = c.host.p
     climbs.push({ ...c, selected:false, rank:0, dart:0, reveal:1, matrix:new T.Matrix4(),
+      reply: new GreetingReply('gecko', climbs.length),
       get feet() { return contacts.get(c.perch) },
       resident: geckoResident(origin.x, origin.y, origin.z, .68*c.host.p.scale) })
   }
@@ -334,7 +337,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
     }
     const hanging = climbs.find(c=>wrapDistance(c.host.p.x,c.host.p.z,site.x,site.z,size)<5)
     const fans = site.tidal ? [] : invite(site,index,seed,mobile,moss,!!hanging)
-    return { index, site, pads, players, fans, hanging, pools: moss.pools[index], followGround }
+    return { index, site, pads, players, fans, hanging, pools: moss.pools[index], followGround, reply: new GreetingReply('concert') }
   })
   // A moving dancer owns one shield, including while climbing onto the stage.
   // Seat the audience before a saved driver or Meet visitor arrives. Once
@@ -348,7 +351,14 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
     return geckoResident(x,cathedral.ground(x,z),z,.68,cathedral)
   }) : []
   for (const resident of dancers) resident.gone=true
-  const residents = [...stages.flatMap(s => s.site.tidal ? dancers : [...s.players,...s.fans].map(p => p.resident)),
+  // One shared shield pool and cooldown for both rigs and instanced dancers.
+  // The hall has 58 floor and pillar seats plus one per ten roof samples.
+  const seats = hall ? Array.from({length:MAX_CROWD},()=>{
+    const r=geckoResident(hall.x,hall.y,hall.z)
+    r.gone=true
+    return r
+  }) : []
+  const residents = [...seats,...stages.flatMap(s => s.site.tidal ? dancers : [...s.players,...s.fans].map(p => p.resident)),
     ...climbs.map(c => c.resident)]
   let here: readonly Circle[] = sites
   /** Everybody whose bank or plant is gone waits out of sight, and nothing meets them. */
@@ -375,7 +385,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
     }
     yield toes.mesh
   }
-  const bandRange = () => (mobile ? 78 : 69)*faunaRange.value
+  const bandRange = () => hall && faunaRange.value > 0 ? 124 : (mobile ? 78 : 69)*faunaRange.value
   const climbRange = () => (mobile ? 30 : 33)*faunaRange.value
   function untilShown(eye: Vec3Like) {
     let left = Infinity
@@ -500,7 +510,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
         if (site.gone || (site.tidal && !venue?.ready)) continue
         const x = nearestImage(site.x,eye.x,size), z = nearestImage(site.z,eye.z,size)
         const distance = Math.hypot(x-eye.x,z-eye.z,site.y-eye.y)
-        if (distance >= nearest || (frustum && !frustum.intersectsSphere(bounds.set(base.set(x,site.y,z),site.tidal ? 40 : 6)))) continue
+        if (distance >= nearest || (frustum && !frustum.intersectsSphere(bounds.set(base.set(x,site.y,z),site.tidal ? 78 : 6)))) continue
         nearest = distance
         stage = item
         pads.position.set(x,site.y,z)
@@ -527,6 +537,11 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
               resident.gone=false
               resident.root.position.copy(actor.root.position)
               resident.root.quaternion.copy(actor.root.quaternion)
+              const size=actor.root.scale.x
+              resident.bounds.rx=resident.bounds.radius=1.09*size
+              resident.bounds.ry=.64*size
+              resident.bounds.rz=.72*size
+              resident.bounds.offsetY=.24*size
             }
             return actor
           })
@@ -539,6 +554,8 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
         moss.detail(pads,nearest)
         pads.visible = true
         pads.userData.fade = fade
+        stage.reply.sample(seconds, site, size, seconds - concert.lastHorn < 4)
+        if (stage.reply.began) concert.honk()
         const clock = danceTime(seconds,concert.lastHorn,stage.index)
         for (const [i,p] of players.entries()) {
           root.makeRotationY(-p.a-PI/2).premultiply(p.tilt).scale(scale.setScalar(p.size)).setPosition(x+p.x,site.y+p.y,z+p.z)
@@ -621,7 +638,8 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
           c.reveal = span > 0 ? Math.min(1,c.reveal+dt/span) : 1
         }
         const fade = arrival*c.reveal*(1-T.MathUtils.smoothstep(distance,range*.78,range))
-        perform(Math.floor(phase)%roles.length,beat,t,faceVehicle(turn,resident.close),resident.welcome,feet,c.dart,true,eye,fade)
+        const hello = c.reply.sample(seconds, base, size, !!resident.welcome || c.dart > 0 && c.dart < 1)
+        perform(Math.floor(phase)%roles.length,beat,t,faceVehicle(turn,resident.close),Math.max(hello,resident.welcome),feet,c.dart,true,eye,fade)
       }
       if (next && (urgent || game?.landingSettled !== false)) {
         const until = performance.now()+2

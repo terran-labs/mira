@@ -252,6 +252,32 @@ function threeLike() {
 }
 const cyberGlass = 'cyber-glass showroom 2', reyHead = 'rey-sculpt-head showroom 2'
 
+it.each([reyHead, 'rey-drape showroom 2', 'rey-hoverboard-deck', 'rey-hoverboard-wave', 'rey-personal-shield'])(
+  'discovers %s without submitting the parked mesh even in a Sun depth pass (#1130)', name => {
+    // The body can share the head material.
+    const scene = {}, object = { name: 'rey-sculpt-body', material: { name, side: FrontSide } }, other = new Mesh()
+    const colour = { scene, object, material: object.material, pipeline: {} }
+    const depth = { ...colour, material: { name: 'Sun cascade 1 depth' }, pipeline: {} }
+    const backend = { device: {}, createRenderPipeline: vi.fn(), draw: vi.fn() }
+    const batch = CoveredPipelines.forRenderer({ backend, _nodes: { nodeFrame: { frameId: 0 } } } as unknown as WebGPURenderer, scene)!
+    batch.hold = material => isLateVehiclePart(material, new Set(['buggy']))
+    batch.run(true, () => { backend.createRenderPipeline(depth, null); backend.createRenderPipeline(colour, null) })
+    expect(backend.createRenderPipeline.mock.calls.map(([part]) => part)).toEqual([depth])
+    const reports: (boolean | null)[] = []
+    const confirm = () => { backend.draw(depth); backend.draw(colour) }
+    batch.run(false, confirm, (_mesh, material) => material === object.material, (_mesh, sent) => reports.push(sent))
+    expect(reports).toEqual([null])
+    expect(backend.draw).not.toHaveBeenCalled()
+    batch.run(false, () => backend.draw({ ...depth, object: other }))
+    expect(backend.draw).toHaveBeenCalledOnce()
+    // A Rey arriving during discovery needs both passes under cover.
+    expect(askHeld(batch, material => !isLateVehiclePart(material, new Set(['rey'])))).toEqual([])
+    expect(backend.createRenderPipeline.mock.calls.map(([part]) => part)).toEqual([depth, colour])
+    batch.run(false, confirm)
+    expect(backend.draw).toHaveBeenCalledTimes(3)
+  },
+)
+
 it('asks for a held shader whose first wearer three has thrown away, and never ends an entry over it (#1477)', () => {
   const { batch, built, draw } = threeLike(), before = droppedShaders.length
   batch.hold = name => isLateVehiclePart(name, new Set(['buggy']))
@@ -401,6 +427,8 @@ it('counts an Omega, Cyber or Rey near the landing and the player\'s own as seen
   own.position.set(1000, 0, 0); truck.position.set(-1000, 0, 0); cyber.position.set(500, 0, 0)
   scene.add(own, truck, cyber)
   expect([...vehiclesSeen(scene, own, own.position, 2048)].sort()).toEqual(['omega', 'rey'])
+  const distant = vehiclesSeen(scene, cyber, cyber.position, 2048)
+  expect(isLateVehiclePart('rey-hoverboard-wave', distant), 'an attached remote Rey can already ride').toBe(false)
 })
 
 it('shows late scenery only when every hidden pipeline is ready and its owner is still present', async () => {

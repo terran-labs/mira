@@ -1,5 +1,5 @@
 /**
- * The five cut blades, their cradle and mallet share three draws. The fourth
+ * The five cut blades, their cradle and mallets share three draws. The fourth
  * sits on the snow under the runners. A note briefly traces its standing
  * wave in the powder. This small detail can wait at a distant landing (#1477).
  */
@@ -17,7 +17,7 @@ import type { WorldFaunaContext } from '../creatures/worldFauna'
 import { markStaticCurveTree } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { snowGrid } from './fire/warmth'
-import { HARP_MALLET_REST, HARP_SIZE, iceHarpShape } from './iceHarpShape'
+import { HARP_SIZE, iceHarpShape } from './iceHarpShape'
 import { harpTuning } from './life/harpTune'
 
 type N = any // TSL node
@@ -114,8 +114,9 @@ export interface IceHarp {
   readonly triangles: { harp: number; patch: number }
   /** Live emission/frost readout for verification and tests (#1670). */
   readonly glow: IceHarpGlowState
-  /** `answers` are ignored for visual lighting when no Yeti is actively playing (#1670). */
-  update(seconds: number, eye: THREE.Vector3, held: Readonly<HarpHeld>, answers?: readonly HarpNote[]): void
+  /** Both the player and the pair of mallets are drawn. */
+  readonly playing: boolean
+  update(seconds: number, eye: THREE.Vector3, held: Readonly<HarpHeld>): void
   dispose(): void
 }
 
@@ -128,7 +129,11 @@ function harpFrame(mobile: boolean, seed: number, g: THREE.PlaneGeometry, fire?:
   const levels = ([0, 1, 2] as const).map(detail => {
     const shape = iceHarpShape(detail, mobile)
     const part = (geometry: THREE.BufferGeometry, material: THREE.Material, name: string) => {
-      const mesh = new THREE.Mesh(geometry, material)
+      const mesh = name === 'mallet' ? new THREE.InstancedMesh(geometry, material, 2) : new THREE.Mesh(geometry, material)
+      if (mesh instanceof THREE.InstancedMesh) {
+        mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
+        mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1.2, .5), 1.9)
+      }
       mesh.name = `Ice harp ${name} ${detail}`
       mesh.visible = false
       mesh.castShadow = !mobile && detail > 0
@@ -156,7 +161,10 @@ function harpFrame(mobile: boolean, seed: number, g: THREE.PlaneGeometry, fire?:
   return {
     root, meshes, levels, patch, ice, swept, wood: levels.flat().filter(mesh => mesh.material === timber),
     dispose() {
-      for (const mesh of meshes) mesh.geometry.dispose()
+      for (const mesh of meshes) {
+        if (mesh instanceof THREE.InstancedMesh) mesh.dispose()
+        mesh.geometry.dispose()
+      }
       timber.dispose(); ice.material.dispose(); swept.material.dispose()
       root.clear()
     },
@@ -203,7 +211,8 @@ export function createIceHarp({ harp, seed, mobile, size, cell, drawnGround, hei
   root.rotation.y = Math.atan2(-harp.hx, -harp.hz)
   registerAcrossWater(patch, 'above')
   const X = new THREE.Vector3(1, 0, 0), near = mobile ? 7 : 11, far = mobile ? 26 : 42
-  let shown = -1, x = NaN, z = NaN
+  const transform = new THREE.Matrix4(), rotation = new THREE.Quaternion()
+  let shown = -1, x = NaN, z = NaN, playing = false
   // The figure that lies on the ice, how far it has gathered and how much of it there is.
   let figure: HarpNote | undefined, grown = 0, lies = 0, before = NaN
   const light: [number, number, number, number, number] = [0, 0, 0, 0, 0]
@@ -211,7 +220,7 @@ export function createIceHarp({ harp, seed, mobile, size, cell, drawnGround, hei
   const frostFar = new FarGroup('Ice harp frost', () => [patch], away, eye => away(eye) < FADE[1], 'hidden', FADE[1])
   return {
     root, meshes, timber: wood, far: frostFar,
-    triangles: { harp: levels[2].reduce((sum, m) => sum + m.geometry.index!.count / 3, 0), patch: kept.length / 3 },
+    triangles: { harp: levels[2].reduce((sum, m) => sum + m.geometry.index!.count / 3 * (m instanceof THREE.InstancedMesh ? m.count : 1), 0), patch: kept.length / 3 },
     get glow(): IceHarpGlowState {
       return {
         active: ice.active.value,
@@ -219,7 +228,8 @@ export function createIceHarp({ harp, seed, mobile, size, cell, drawnGround, hei
         frost: swept.figure.value.w,
       }
     },
-    update(seconds, eye, held, _answers) {
+    get playing() { return playing },
+    update(seconds, eye, held) {
       const nextX = nearestImage(harp.x, eye.x, size), nextZ = nearestImage(harp.z, eye.z, size)
       const moved = nextX !== x || nextZ !== z
       x = nextX; z = nextZ
@@ -233,13 +243,14 @@ export function createIceHarp({ harp, seed, mobile, size, cell, drawnGround, hei
       swept.fade.value = 1 - smooth(distance, FADE[0], FADE[1])
 
       // Gate ALL crystal blade lighting, resonance glow, and frost shimmer strictly on an active Yeti player (#1670).
-      const activeYeti = Boolean(held.turn.playing && held.held)
+      const activeYeti = playing = Boolean(held.turn.playing && held.held && levels[detail][2]?.visible)
       light.fill(0)
       let note: HarpNote | undefined
       if (activeYeti) {
         for (const one of held.turn.notes) {
           if (one.time > seconds) break
-          light[one.blade] = Math.max(light[one.blade], one.force * Math.exp((one.time - seconds) / RING))
+          const flash = one.force * Math.exp((one.time - seconds) / RING)
+          light[one.blade] = flash
           if (!note || one.time >= note.time) note = one
         }
       }
@@ -251,7 +262,19 @@ export function createIceHarp({ harp, seed, mobile, size, cell, drawnGround, hei
       // One figure at a time. Clear frost immediately when no Yeti is actively playing (#1670).
       const dt = Math.min(1, Math.max(0, seconds - before || 0))
       before = seconds
-      if (!activeYeti) {
+      if (held.turn.scheduled) {
+        // A seek to the contact frame must show the new figure, even on the
+        // first frame of a take, without inheriting the previous note's fade.
+        figure = undefined
+        grown = lies = 0
+        swept.figure.value.w = 0
+        if (note && seconds < note.until) {
+          const { m, n, s } = figures[note.blade]
+          const age = seconds - note.time
+          swept.figure.value.set(m, n, s, note.force * Math.exp(-age / RING) * (1 - smooth(seconds, note.until - LETS_GO, note.until)))
+          swept.front.value = 1 + smooth(age, 0, GATHER)
+        }
+      } else if (!activeYeti) {
         figure = undefined
         grown = lies = 0
         swept.figure.value.w = 0
@@ -273,9 +296,13 @@ export function createIceHarp({ harp, seed, mobile, size, cell, drawnGround, hei
       }
 
       const mallet = levels[detail][2]
-      if (mallet) {
-        mallet.position.copy(held.held ? held.at : HARP_MALLET_REST.at)
-        mallet.quaternion.setFromUnitVectors(X, held.held ? held.along : HARP_MALLET_REST.along)
+      if (mallet instanceof THREE.InstancedMesh) {
+        for (let i = 0; i < held.pair.length; i++) {
+          const hand = held.pair[i], { at, along } = held.held ? hand : hand.rest
+          transform.makeRotationFromQuaternion(rotation.setFromUnitVectors(X, along)).setPosition(at)
+          mallet.setMatrixAt(i, transform)
+        }
+        mallet.instanceMatrix.needsUpdate = true
       }
       if (moved || held.held) root.updateMatrixWorld(true)
     },

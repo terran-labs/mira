@@ -28,6 +28,7 @@ export function stockDraws(base: T.Object3D, node: T.Object3D, key: string, pale
     for (const surface of cached) {
       const materials = surface.roles.map(role => palette[role])
       const mesh = new T.Mesh(retainVehicleGeometry(surface.geometry), surface.packed ? mergedMaterial(materials) : materials[0])
+      if (surface.packed) mesh.material.vertexColors = surface.geometry.hasAttribute('color')
       mesh.name = surface.name
       mesh.castShadow = surface.cast
       mesh.receiveShadow = surface.receive

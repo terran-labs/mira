@@ -5,9 +5,9 @@ import { terrainCaves } from '../../shared/previewParams'
 import '../../src/world/terrain/settings'
 import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { INSET_CARVE_ROAD_CLEAR } from '../../src/world/terrain/terrainInsets'
-import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 import {
   floorAt, hasSpringFan, isBurrow, toWorld,
 } from '../../src/world/terrain/caves/cavernShape'
@@ -25,8 +25,7 @@ afterEach(() => {
 function buildWorld(planet: string, seed: number) {
   applyPlanet(planet, seed, { nameSeed: 1 })
   params.set(terrainCaves.def.id, 1)
-  const data = generateTerrain(seed, currentTerrainSettings())
-  sealSeam(data)
+  const data = structuredClone(sharedTerrain(seed, currentTerrainSettings(), { sealed: true }))
   return { data, ground: new HeightSampler(data) }
 }
 
@@ -116,20 +115,24 @@ describe('Connected mountain caves', () => {
     }
   })
 
-  it('keeps the Fire crossing and leaves the downhill road shoulder intact', () => {
-    const { data } = buildWorld('volcanic', 805284)
-    const c = data.caverns!.find(c => c.through && Math.hypot(
-      c.x + c.dirX * c.length - 409.7, c.z + c.dirZ * c.length + 492.9,
-    ) < c.tunnelHalf)!
-    expect(c.loops?.length).toBeGreaterThan(0)
-    expect(c.branches?.length).toBeGreaterThanOrEqual(2)
-    const { nx, nz, ix0, iz0, heights } = c.ground
+  // The old exit at (409.7, -492.9) moved with the mountain. Check every
+  // road-adjacent cut on the original seed and a through crossing on Fire 6.
+  it.each([805284, 6])('keeps Fire galleries off the downhill road shoulder on %i', seed => {
+    const { data } = buildWorld('volcanic', seed)
     let adjacent = 0
-    for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) {
-      const i = (iz0 + z) * data.resolution + ix0 + x
-      if (data.roadDist[i] >= INSET_CARVE_ROAD_CLEAR) continue
-      adjacent++
-      expect(data.heights[i]).toBe(heights[z * nx + x])
+    for (const c of data.caverns!) {
+      const { nx, nz, ix0, iz0, heights } = c.ground
+      let touches = false
+      for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) {
+        const i = (iz0 + z) * data.resolution + ix0 + x
+        if (data.roadDist[i] >= INSET_CARVE_ROAD_CLEAR) continue
+        touches = true
+        expect(data.heights[i]).toBe(heights[z * nx + x])
+      }
+      if (!touches) continue
+      expect(c.loops?.length).toBeGreaterThan(0)
+      expect(c.branches?.length).toBeGreaterThanOrEqual(2)
+      if (seed !== 6 || c.through) adjacent++
     }
     expect(adjacent).toBeGreaterThan(0)
   })

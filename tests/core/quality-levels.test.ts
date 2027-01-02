@@ -99,6 +99,7 @@ describe('level presets', () => {
     for (const id of PRESET_IDS.filter(id => params.get(id))) {
       const detail = (level: QualityLevel) => {
         const value = Number(at(level, id))
+        if (id === 'gfx.lateShaders') return 1 - value // More coverage means less deferred work.
         if (id === 'terrain.clipmapSpacing') return 1 / value
         if (id === 'terrain.lodMaxStep') return value === 0 ? 0 : 1 / value
         return value

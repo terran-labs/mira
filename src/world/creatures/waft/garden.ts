@@ -1,8 +1,10 @@
+import { GreetingReply } from '../greeting'
 import { AdditiveBlending, Mesh, MeshBasicNodeMaterial, PlaneGeometry, Vector2, Vector3, type Object3D } from 'three/webgpu'
 import { positionGeometry, uniform } from 'three/tsl'
 import { VISIT_FAR, type CreatureEvent } from '../../../../shared/creatureEvents'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
 import { nearestImage, wrapDistance } from '../../../../shared/wrap'
+import { FarGroup } from '../../../core/farGroup'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { drain, orTakenBack, type SliceStep } from '../../../core/sliced'
@@ -18,6 +20,7 @@ import { Arrival } from '../arrival'
 import { homeOf, homeSteps, staysHome } from '../home'
 import { keepsake } from '../keepsakes'
 import { memberOf, type Whereabouts } from '../meet'
+import { nearArrival } from '../residentBuild'
 import type { WorldFaunaContext } from '../worldFauna'
 import { bodySteps, type createBody } from './body'
 import { WAFT_HOME } from './plant'
@@ -190,15 +193,29 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     registerAcrossWater(pool, 'above')
     markStaticCurveTree(body.root)
     scene.add(body.root, pool)
-    return { body, pool, follow, dispose, point: new Vector3(), patch: new Vector3(), light: 0 }
+    return { body, pool, follow, dispose, point: new Vector3(), patch: new Vector3(), light: 0, reply: new GreetingReply('waft', i) }
   })
-  const warm = () => residents.flatMap(({ body, pool }) => [body.inner, body.mantle, pool])
-  // Both gardeners use the same mantle shader. Start one with the terrain
-  // so the phone can compile it alongside the other creature shaders.
-  const warming = {
-    precompileLongestMeshes: () => [first.mantle],
-    precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {},
+  const gardenRange = 130
+  const away = (eye: { x: number; z: number }) => {
+    const site = active?.site
+    return site ? wrapDistance(eye.x, eye.z, site.x, site.z, data.size) : Infinity
   }
+  const sight = () => gardenRange * faunaRange.value
+  // Allow a full second of travel at the entry speed limit, plus 10 m
+  // for the chase camera. Check the whole flight in, including seam copies.
+  const approach = () => sight() + 60
+  const warm = () => residents.flatMap(({ body, pool }) => [body.inner, body.mantle, pool])
+  // The gardeners share two body shaders. Request both on one hidden Waft
+  // before fleet staging, otherwise its eyes and hands hold up entry (#1647).
+  const warming = {
+    precompileLongestMeshes: () => [first.mantle, first.inner],
+    precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {},
+    farGroups: () => [far],
+  }
+  // A distant landing can leave both gardeners and their lights together.
+  // A visit, a fast arrival or a nearby saved position still waits for them.
+  const far = new FarGroup('Waft gardeners', warm, away, eye => away(eye) <= approach(), 'hidden', gardenRange,
+    { inSight: () => nearArrival(game, away, approach()), sight })
   game.add(warming, 'Waft warm-up')
 
   function update(seconds: number) {
@@ -213,8 +230,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     }
     const eye = camera.position
     const range = faunaRange.value
-    const near = route && range > 0 && Math.hypot(nearestImage(route.site.x, eye.x, data.size) - eye.x,
-      nearestImage(route.site.z, eye.z, data.size) - eye.z) < 130 * range
+    const near = route && far.mayDraw(eye) && away(eye) < sight()
     const visitors = near && pending && route ? worldVehicles() : undefined
     if (visitors && route) visit = route.welcome(held, visitors, data.size)
     const poses = visitors && route ? route.follow(held, visitors, data.size, visit) : undefined
@@ -242,8 +258,9 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
         task.dripSide = now.dripSide
         task.approach = now.approach
         task.turnLag = now.turnLag
-        task.greeting = now.greeting
-        task.wave = now.wave
+        const hello = resident.reply.sample(held, point, data.size, !!visit || !!now.greeting || !!now.waiting)
+        task.greeting = Math.max(now.greeting ?? 0, hello)
+        task.wave = Math.max(now.wave ?? 0, hello)
         task.waiting = now.waiting
         root.rotation.y = now.yaw
       }
@@ -298,6 +315,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     unregister()
     unmark()
     garden!.tend([])
+    far.dispose()
     game.remove(warming)
     for (const [i, { body, pool, dispose }] of residents.entries()) {
       garden!.lantern(0, 0, 0, 0, i)

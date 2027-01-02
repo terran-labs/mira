@@ -16,7 +16,8 @@ import { PUFFER_NESTS, TROPIC_LOOK, type TropicSeaPlan } from './world'
 const { lerp } = THREE.MathUtils
 const TAU = Math.PI * 2
 const smooth = (u: number): number => { const c = u < 0 ? 0 : u > 1 ? 1 : u; return c * c * (3 - 2 * c) }
-const PUFFER_NEAR = 5, PUFFER_MID = 12
+export const PUFFER_NEAR = 16
+const PUFFER_MID = 30
 export const PUFFER_FAR = 60
 const NOTICE = 6, PUFFER_NOTICE = 11
 /** The pufferfish's circle: spokes, rim and hub radii (metres), seconds a spoke takes. */

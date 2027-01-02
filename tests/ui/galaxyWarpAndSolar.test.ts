@@ -13,14 +13,16 @@ describe('galaxy dive warp colours', () => {
     const swamp = diveWarpColours(lobbyLook('swamp'))
     const moon = diveWarpColours(lobbyLook('moon'))
 
-    // Blue-dominant alpine atmosphere vs warm red/amber volcanic atmosphere vs green mire.
+    // Blue-dominant alpine atmosphere vs cosmic violet volcanic atmosphere (#1695) vs green mire.
     expect(alpine.veil[2]).toBeGreaterThan(alpine.veil[0])
-    expect(volcanic.veil[0]).toBeGreaterThan(volcanic.veil[2])
+    expect(volcanic.veil[2]).toBeGreaterThan(volcanic.veil[0])
+    expect(volcanic.veil[0]).toBeGreaterThan(volcanic.veil[1])
     expect(swamp.veil[1]).toBeGreaterThan(swamp.veil[2])
 
-    // Luminance peak normalized near 0.96, streaks brighter toward white while keeping hue.
+    // Luminance peak normalized near 0.96, streaks brighter toward white while keeping violet hue.
     expect(Math.max(...volcanic.veil)).toBeCloseTo(0.96, 2)
-    expect(volcanic.streak[0]).toBeGreaterThan(volcanic.streak[2])
+    expect(volcanic.streak[2]).toBeGreaterThan(volcanic.streak[0])
+    expect(volcanic.streak[0]).toBeGreaterThan(volcanic.streak[1])
 
     // Airless worlds (Moon: airDepth === 0) blend cleanly to neutral silver instead of Rayleigh blue.
     expect(moon.veil[2] - moon.veil[0]).toBeLessThan(0.09)

@@ -230,9 +230,9 @@ export const CYBER_CRAB: Accessory = {
 const REY_BOARD: Accessory = {
   id: 'hoverboard',
   name: 'Board',
-  cap: 'Space',
-  code: 'Space',
-  title: 'Energy hoverboard: toggle gliding hoverboard mode (auto-deploys for maglev cliff landings).',
+  cap: 'Z',
+  code: 'KeyZ',
+  title: 'Press Z to mount or step off the hoverboard, even in midair.',
   read(_vehicle, input, out) {
     out.on = input.special && !input.zorb
     out.value = input.zorb ? 'Stowed' : input.special ? 'Active' : 'On foot'
@@ -267,7 +267,7 @@ const DEFAULT_ACCESSORIES: readonly Accessory[] = [ZORB, HORN, FLIP, LIFT]
 const BUGGY_ACCESSORIES: readonly Accessory[] = [WINGS, ZORB, HORN, FLIP, LIFT]
 const CYBER_ACCESSORIES: readonly Accessory[] = [COLD_GAS, CYBER_CRAB, ZORB, HORN, FLIP, LIFT]
 const OMEGA_ACCESSORIES: readonly Accessory[] = [OMEGA_ROOF, OMEGA_CRAB, ZORB, HORN, FLIP, LIFT]
-const REY_ACCESSORIES: readonly Accessory[] = [REY_BOARD, REY_WAVE, ZORB, HORN, FLIP, LIFT]
+const REY_ACCESSORIES: readonly Accessory[] = [REY_BOARD, REY_WAVE, HORN, FLIP, LIFT]
 
 /**
  * The registry: each vehicle kind's accessories, in the order the HUD lists them. Kinds not

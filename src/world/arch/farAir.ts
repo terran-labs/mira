@@ -24,8 +24,9 @@ import type { PlanetRecipe } from '../planetRecipes'
 import { aerialLive, aerialPerspective, createAerialResult, updateAerialLive, type AerialAir } from '../sky/aerialPerspective'
 import { ATMO_EYE_HEIGHT, RAYLEIGH_SCALE_SHARE } from '../sky/planetaryAtmo'
 import { IBL_GROUND_BOUNCE_GAIN } from '../sky/SkyEnvironmentMap'
-import { lowSunGrade, luminance, nightAmount, type RGB, type Vec3 } from '../sky/skyMath'
-import { alpineValleyMistFactorCpu, hazeDepth } from '../weather/fog'
+import { lowSunGrade, luminance, moonAmount, nightAmount, type RGB, type Vec3 } from '../sky/skyMath'
+import { MOON_MIST, MOON_MIST_THICKER, alpineValleyMistFactorCpu, hazeDepth, valleyCompression } from '../weather/fog'
+import { moonlightHere, moonlitHaze } from '../sky/starlightNight'
 import { SKY_HAZE_TOP, skyHazeDepthCpu } from '../weather/haze'
 import { HORIZON_BALANCED_A, evalHorizonAerialVeil, horizonBlendWeight, veilGrazing } from '../weather/horizonBlend'
 import { own } from './farLight'
@@ -67,6 +68,8 @@ export interface FarAir {
   aerial: AerialAir | null
   rayleigh: number
   mist: number
+  /** The moon's light in that mist. */
+  moonMist: RGB
   /** The horizon's colours, night mist in them, and the haze's hue at the brightness of one. */
   toward: RGB; away: RGB; side: RGB; mid: RGB
   tint: RGB; tinted: number
@@ -91,8 +94,12 @@ export function farAir(recipe: PlanetRecipe, sky: FarWorld['sky'], eye: number, 
   const tint: RGB = [num('weather.hazeTintR', 0.72), num('weather.hazeTintG', 0.62), num('weather.hazeTintB', 0.56)]
   // Night mist: the tint's own hue to the fourth power, as bright as its brightest channel says.
   const fourth = tint.map(v => v ** 4), top = Math.max(...fourth, 1e-6)
-  const level = 1 + (own('sky.starlightBrightness', 0.25) - 1) * night
+  const level = (1 + (own('sky.starlightBrightness', 0.25) - 1) * night)
+    * moonlitHaze(moonlightHere(own('sky.moonlight', 3.5), clamp01(num('world.atmosphere', 1))), moonAmount(sun[1]), Number(recipe.values['terrain.look'] ?? 2))
+  // And what the moon adds to a valley's mist (`fog.ts` `lightValleyMist`).
+  const moonUp = light.sunUp ? 0 : light.casts, moonlit = MOON_MIST * moonUp
   const glow = night * std(fogNightLight) * Math.max(0, level) * clamp01(Math.max(...tint)) / top
+  const compression = valleyCompression(moonAmount(sun[1]))
   const misted = (c: RGB): RGB => [c[0] + fourth[0] * glow, c[1] + fourth[1] * glow, c[2] + fourth[2] * glow]
   const lum = Math.max(luminance(tint), 0.05)
   const round = farPlanetRadius(recipe), radius = Number.isFinite(round) ? round : Infinity
@@ -107,10 +114,10 @@ export function farAir(recipe: PlanetRecipe, sky: FarWorld['sky'], eye: number, 
   const flat = Math.hypot(sun[0], sun[2])
   return {
     on: air > 0, eye, sea, radius, aerial, rayleigh, strength: Math.max(0, strength),
-    haze: { density: num('weather.hazeDensity', 0.00075) * dense, height: Math.max(1, num('weather.hazeHeight', 80)), sea },
+    haze: { density: num('weather.hazeDensity', 0.00075) * dense * compression, height: Math.max(1, num('weather.hazeHeight', 80)) / compression, sea },
     // The even fog thins with the planet's air, a sixth of the shell's height to a third.
     even: { density: num('weather.fogDensity', 0.0002) * dense, height: atmo ? atmo.shape.height * RAYLEIGH_SCALE_SHARE : 1e9, sea },
-    mist: num('weather.alpineValleyMist', 0),
+    mist: num('weather.alpineValleyMist', 0) * (1 + MOON_MIST_THICKER * moonUp), moonMist: [light.keyLight[0] * moonlit, light.keyLight[1] * moonlit, light.keyLight[2] * moonlit],
     toward: misted(fog.toward), away: misted(fog.away), side: misted(fog.side), mid: misted(fog.mid),
     tint: [tint[0] / lum, tint[1] / lum, tint[2] / lum], tinted: clamp01(num('weather.hazeTintAmount', 0.35)),
     lobe: LOBE_DAY + (LOBE_LOW_SUN - LOBE_DAY) * lowSunGrade(sun[1]),
@@ -166,7 +173,7 @@ export function farAirAt(a: FarAir, turn: number, dist: number, y: number, out: 
       let light = keep * (hazed[i] * (1 - clear) + (a.aerial ? seen.light[i] * (0.5 + 0.5 * clear) : 0))
       through *= 1 - veil; light += (bare[i] - light) * veil
       if (mist > 0) {
-        const pale = (mistLight * MIST_HUE[i] * 0.68 + bare[i] * 0.32) * 0.76
+        const pale = (mistLight * MIST_HUE[i] * 0.68 + bare[i] * 0.32) * 0.76 + a.moonMist[i]
         through *= 1 - mist; light += (pale - light) * mist
       }
       if (a.strength !== 1) {

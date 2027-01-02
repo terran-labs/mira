@@ -130,6 +130,12 @@ function* cavitySteps(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>
 
 const CAVITY_CACHE = new WeakMap<object, CavityField>()
 
+/** A wheel contact may arrive before the new clipmap is ready. Never start a bake here. */
+export function bakedCavityAt(data: Pick<TerrainData, 'heights' | 'size' | 'cell'>, x: number, z: number): number {
+  const field = CAVITY_CACHE.get(data.heights)
+  return field ? sampleCavity(field, data.size, data.cell, x, z) : 0
+}
+
 /** Bake once per height array and reuse across the clipmap atlas and CPU surface queries (#727). */
 export function cachedCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>): CavityField {
   return drain(cachedCavitySteps(data))

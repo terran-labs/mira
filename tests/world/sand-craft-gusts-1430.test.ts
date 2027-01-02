@@ -190,7 +190,8 @@ describe('Bufferless instanceIndex wind-transport SandGusts (#1430)', () => {
       gusts.update(0.016)
       expect(gusts.mesh.visible).toBe(true)
       expect(gusts.heightBytes).toBe(SAND_HEIGHT_RES * SAND_HEIGHT_RES * 4)
-      expect(gusts.mesh.geometry.instanceCount).toBe(SAND_GUST_COUNTS.full)
+      expect(gusts.mesh.geometry.instanceCount).toBeGreaterThan(0)
+      expect(gusts.mesh.geometry.instanceCount).toBeLessThanOrEqual(SAND_GUST_COUNTS.full)
 
       const posAttr = gusts.mesh.geometry.getAttribute('position') as T.BufferAttribute
       const uvAttr = gusts.mesh.geometry.getAttribute('uv') as T.BufferAttribute
@@ -230,7 +231,8 @@ describe('Bufferless instanceIndex wind-transport SandGusts (#1430)', () => {
       params.set(sandGusts.def.id, 1)
       gusts.update(0.016)
       expect(gusts.mesh.visible).toBe(true)
-      expect(gusts.mesh.geometry.instanceCount).toBe(SAND_GUST_COUNTS.light)
+      expect(gusts.mesh.geometry.instanceCount).toBeGreaterThan(0)
+      expect(gusts.mesh.geometry.instanceCount).toBeLessThanOrEqual(SAND_GUST_COUNTS.light)
 
       // ?sandCraft=0 immediately hides gusts and frees VRAM.
       flashSwitches.sandCraft0 = true

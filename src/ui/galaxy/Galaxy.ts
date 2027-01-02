@@ -60,7 +60,7 @@ import { lobbyLook, type LobbyLook } from '../../world/lobbyLook'
 import { qualityFrame, qualityScale, qualityShed, setQualityFloor } from '../quality/ladder'
 import { LOBBY_QUALITY_PARAM_IDS, lobbyReliefExaggeration, type LobbyQualityPolicy } from './lobbyQuality'
 import { chooseRelief, mipCount, NO_RELIEF, reliefGlsl, reliefMips, type ReliefCandidate, type ReliefFrame } from './planetRelief'
-import { glacialRingState, glacialRingsGlsl } from './glacialRings'
+import { glacialLobbyScale, glacialRingState, glacialRingsGlsl } from './glacialRings'
 import type { PlanetRelief } from '../../world/planetMap'
 import { primarySite } from '../../world/planetMapSite'
 import { pickTwin, projectTwins, type TwinAction, type TwinPlace } from './twinProjection'
@@ -1089,7 +1089,7 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
   const display = view === 'lobby-display'
   const radiusAt = (i: number) => {
     if (!lobby) return worldRadius(bodies[i].size)
-    return isMoon(i) ? Math.min(worldRadius(bodies[i].size), PLANET * 0.6) : PLANET
+    return isMoon(i) ? Math.min(worldRadius(bodies[i].size), PLANET * 0.6) : PLANET * glacialLobbyScale(bodies[i].id)
   }
   // A planet's reach: its own radius, or its farthest moon's swing round it.
   const span = (i: number) => {
@@ -3103,6 +3103,7 @@ export class Galaxy {
   private trail: { t: number; yaw: number; pitch: number }[] = []
   private chosen = -1
   private diving = false
+  private warpHold = false
   private dive = 0
   /** The share of lobby.diveNight in force (cameraRest.ts diveNightShare) and the world it lights. */
   private diveNightNow = 0
@@ -3112,7 +3113,7 @@ export class Galaxy {
   private shownScale = 0
   private arriving = 0
   private arrived = false
-  private drag: { id: number; x: number; y: number; moved: boolean; caption?: string; target?: string } | null = null
+  private drag: { id: number; x: number; y: number; moved: boolean; caption?: string; target?: string; action?: TwinAction } | null = null
   private readonly pointers = new Map<number, { x: number; y: number }>()
   private pinch = 0
   private readonly abort = new AbortController()
@@ -3147,6 +3148,7 @@ export class Galaxy {
       this.abort.signal.addEventListener('abort', subscribeMotionStudy(() => { this.wake = 2 }), { once: true })
     }
     this.reduced.addEventListener('change', () => {
+      if (this.reduced.matches && this.warpHold) this.clearWarp()
       this.portraitBannerFit = undefined
       this.wake = 2
     }, { signal: this.abort.signal })
@@ -3196,6 +3198,8 @@ export class Galaxy {
   /** A finger or the mouse holds the galaxy: it is being turned or pinched. */
   get held(): boolean { return this.drag !== null || this.pointers.size > 0 }
   get live(): boolean { return this.gl !== null && !this.gl.isContextLost() }
+  /** True while holding the falling-glow star-zoom warp background for a direct world entry (#1736). */
+  get warping(): boolean { return this.warpHold }
   /** Worlds whose painted maps have arrived. */
   get painted(): number { return this.options.worlds.filter(world => this.maps.has(this.mapKey(world, SMALL))).length }
 
@@ -3511,6 +3515,7 @@ export class Galaxy {
     // A dive that ends in the lobby after all.
     if (this.diving) this.resumeMaps()
     const keepDive = fadeDive && !this.reduced?.matches && this.dive > 0
+    this.warpHold = false
     this.leaving = null; this.arriving = 0; this.arrived = false; this.diving = false; if (!keepDive) { this.dive = 0; this.diveLook = null }; this.flight = undefined; this.flightDone = false; this.blur = 0
     if (this.away) this.startReturn() }
   private surfaceBodies(withColor = true) {
@@ -3538,6 +3543,7 @@ export class Galaxy {
     if (!this.active || !this.live || !targetWorld) return Promise.resolve(false)
     // Closing a biome card right before diving queues a return-to-overview ease; cancel it so the
     // dive flies smoothly straight from the current view without stepReturn fighting the flight (#1275).
+    this.warpHold = false
     this.returnTo = null; this.pendingEase = undefined; this.selectionPose = undefined
     this.diveLook = this.lookOf(targetWorld)
     this.choose(id); this.arrived = true; this.diving = true; this.wake = 2; this.away = true
@@ -3608,10 +3614,79 @@ export class Galaxy {
    * the galaxy in over the game first). Then it climbs out of the air, back across the system
    * to the whole view at the resting tilt, and lets go there. `done` resolves when it has.
    */
+  /**
+   * Hold the galaxy directly inside the target planet's falling-glow star-zoom warp view while
+   * a direct planet/seed link prepares its world (#1736). Respects reduced motion (no-op), skips
+   * the Big Bang lobby opening, suppresses lobby map painting, and resets cleanly on clearWarp()/home().
+   */
+  holdWarp(id: string, look?: Pick<LobbyLook, 'air' | 'airDepth'>): void {
+    if (this.reduced?.matches) return
+    this.drawAgain()
+    this.finishDivePresentation(false)
+    this.finishAscend()
+    this.opening = null; this.openingBannerReady = false; this.chrome(null)
+    this.returning = null; this.returnTo = null; this.pendingEase = undefined; this.selectionPose = undefined
+    this.warpHold = true; this.diving = true; this.dive = 1; this.away = true; this.wake = 2
+    this.flight = undefined; this.flightDone = false; this.blur = 0
+    this.stopMaps()
+    const recipe = id.split('~')[0]
+    const exact = this.options.worlds.findIndex(w => w.id === id)
+    const resolved = exact >= 0 ? exact : this.options.worlds.findIndex(w => (w.recipe ?? w.id.split('~')[0]) === recipe)
+    this.diveLook = look ?? (resolved >= 0 ? this.lookOf(this.options.worlds[resolved]) : lobbyLook(recipe))
+    if (resolved >= 0) {
+      this.chosen = resolved; this.arrived = true
+      this.applyWarpPose()
+    } else {
+      this.chosen = -1; this.arrived = false
+    }
+  }
+  /** Exit warp-hold and reset camera/dive state cleanly for the next time the lobby opens (#1736). */
+  clearWarp(): void {
+    if (!this.warpHold) return
+    this.warpHold = false
+    this.diving = false
+    this.dive = 0
+    this.diveLook = null
+    this.chosen = -1
+    this.arrived = false
+    this.away = false
+    this.returnTo = null
+    this.blur = 0
+    if (this.framed) {
+      const pose = this.freshPose()
+      this.applyPose(pose)
+      this.target = [0, 0, 0]
+      this.reach = pose.distance
+      this.targetSpring = [c2Rest(0), c2Rest(0), c2Rest(0)]
+      this.reachLogSpring = c2Rest(Math.log(Math.max(1e-3, pose.distance)))
+      this.faceYawSpring = c2Rest(pose.yaw)
+      this.facePitchSpring = c2Rest(pose.pitch)
+      this.markRig.pose = null
+      this.squeezeShare = 1
+    }
+  }
+  private applyWarpPose(): void {
+    if (!this.warpHold || this.chosen < 0 || !this.lobbySpin) return
+    const places = this.places()
+    const place = places[this.chosen]
+    if (!place) return
+    const at = place.position
+    const spin = this.spin(this.chosen, at)
+    const { facing, latitude, side } = approach(Math.atan2(-at[0], -at[2]), spin, this.yaw, this.facingSide)
+    this.facing = facing; this.facingSide = side; this.facingSettled = true
+    this.yaw = facing; this.pitch = latitude
+    this.target = [...at]
+    this.reach = place.radius * 1.03
+    this.targetSpring = [c2Rest(this.target[0]), c2Rest(this.target[1]), c2Rest(this.target[2])]
+    this.reachLogSpring = c2Rest(Math.log(Math.max(1e-3, this.reach)))
+    this.faceYawSpring = c2Rest(this.yaw)
+    this.facePitchSpring = c2Rest(this.pitch)
+  }
   ascend(id: string, quick = false, look?: Pick<LobbyLook, 'air' | 'airDepth'>): { launch(): void; done: Promise<void> } {
     this.drawAgain()
     this.finishDivePresentation(false)
     this.finishAscend()
+    this.warpHold = false
     const index = this.options.worlds.findIndex(world => world.id === id)
     if (!this.gl || index < 0 || index >= MAX) { this.home(); return { launch() {}, done: Promise.resolve() } }
     this.returnTo = null; this.pendingEase = undefined; this.selectionPose = undefined
@@ -3870,6 +3945,7 @@ export class Galaxy {
         this.overviewZoomScale = pose.distance / home.distance
         this.applyPose(pose); this.reach = this.distance
       }
+      if (this.warpHold) this.applyWarpPose()
       this.options.onRecovery?.()
       this.show()
       if (this.live) {
@@ -3901,8 +3977,10 @@ export class Galaxy {
     // click, wheel or key goes straight to the settled lobby.
     const intro = Math.round(introMode.value)
     // Every load plays the Big Bang in full. Coming back from a world is not a load: only the
-    // name fades in again (returningMark).
-    if (intro > 0 && !openingPlayed && !this.reduced.matches) { this.opening = { start: null, mode: intro as OpeningMode }; openingPlayed = true }
+    // name fades in again (returningMark). A direct-link warp skips the lobby opening completely
+    // and marks it played so leaving the world back to the lobby shows the lit system at once (#1736).
+    if (this.warpHold) { this.opening = null; this.openingBannerReady = false; this.chrome(null); this.returning = null; openingPlayed = true }
+    else if (intro > 0 && !openingPlayed && !this.reduced.matches) { this.opening = { start: null, mode: intro as OpeningMode }; openingPlayed = true }
     else if (openingPlayed && !this.reduced.matches) this.returning = this.present.now
     this.paintMaps(); this.resize()
     this.refreshGlass()
@@ -3932,6 +4010,7 @@ export class Galaxy {
     if (this.opening) { clearOpeningCue(); this.opening = null }
     this.chrome(null)
     // A finished or abandoned drop does not outlive the context: the next showing starts clean.
+    if (this.warpHold) this.clearWarp()
     this.home(); this.diveNightNow = 0
     this.logo?.dispose(); this.logo = null; this.options.onLogo?.(false)
     this.markOverlay?.remove(); this.markOverlay = null
@@ -4204,8 +4283,8 @@ export class Galaxy {
     const carried = this.returnTo !== null
     const wantDistance = this.chosen >= 0 ? places[this.chosen].radius * (this.diving ? 1.03 : 3.1) : this.distance
     const dt = Math.min(0.25, Math.max(0, this.step))
-    if (carried || this.flight || this.reduced.matches) {
-      if (!carried && !this.flight && this.reduced.matches) {
+    if (carried || this.flight || this.warpHold || this.reduced.matches) {
+      if (!carried && !this.flight && (this.warpHold || this.reduced.matches)) {
         this.target = [goal[0], goal[1], goal[2]]
         this.reach = wantDistance
       }
@@ -4267,7 +4346,9 @@ export class Galaxy {
       this.targetSpring = [c2Rest(goal[0]), c2Rest(goal[1]), c2Rest(goal[2])]
       this.reachLogSpring = c2Rest(Math.log(Math.max(1e-3, wantDistance)))
     }
-    if (!this.flight) {
+    if (this.warpHold) {
+      this.dive = 1
+    } else if (!this.flight) {
       this.dive = Math.max(0, this.dive - 1.5 * this.step)
       // With no flight to carry it the dive's night light fades at the dive's own rate. A flight cut
       // short zeroes the dive's light at once (home), and the world is still large on screen then.
@@ -4428,7 +4509,7 @@ export class Galaxy {
     const { facing, latitude } = approach(Math.atan2(-at[0], -at[2]), spin, this.yaw, this.facingSide)
     this.facing = facing
     if (!this.drag) {
-      if (this.reduced.matches) {
+      if (this.reduced.matches || this.warpHold) {
         this.yaw = this.facing; this.pitch = latitude
         this.faceYawSpring = c2Rest(this.yaw); this.facePitchSpring = c2Rest(this.pitch)
         this.facingSettled = true
@@ -4464,7 +4545,7 @@ export class Galaxy {
     if (!stillNow || this.drag !== null || !this.swingResting) qualityFrame(now)
     // The return home (returnHome, frameName) swings the whole view in 1.6 s: at thirty frames a
     // second on a 120 Hz screen the worlds crossed it in steps of up to 170 px (issue 89).
-    const busy = this.opening !== null || !!this.flight || this.returnTo !== null || this.framingMoving || !this.settled || this.drag !== null || this.pointers.size > 0 || !this.swingResting || this.motionEasing || (this.chosen >= 0 && !this.arrived)
+    const busy = this.opening !== null || !!this.flight || this.warpHold || this.returnTo !== null || this.framingMoving || !this.settled || this.drag !== null || this.pointers.size > 0 || !this.swingResting || this.motionEasing || (this.chosen >= 0 && !this.arrived)
     if (!force && !frameDue(now - this.last, busy, policy?.idleMs ?? 33, frameCapMs())) return
     // Eases and springs step by the presentation clock too: a late frame is one ordinary step.
     const elapsed = this.present.advance(performance.now()) / 1000
@@ -4499,7 +4580,7 @@ export class Galaxy {
     // The view keeps a little of the last drag's swing, and drifts very slowly when left alone.
     // Not during the opening: it lands on the fresh-load pose (freshPose), the pose a return
     // from a world eases to, and the drift and the resting tilt take over only once it has.
-    this.swing(elapsed, !this.drag && this.chosen < 0 && !still && !this.clockHold && this.opening === null)
+    this.swing(elapsed, !this.drag && this.chosen < 0 && !this.warpHold && !still && !this.clockHold && this.opening === null)
     // Use the same central anchor on both sides of the loading veil.
     const behindVeil = veiled()
     const baseFrameY = lobbyFrameY(this.hostWidth, this.hostHeight)
@@ -4955,11 +5036,9 @@ export class Galaxy {
       if (mark.placement) {
         const p = mark.placement
         gl.uniform3f(u.uMarkCentre, p.centre[0], p.centre[1], p.centre[2]); gl.uniform3f(u.uMarkRight, p.right[0], p.right[1], p.right[2]); gl.uniform3f(u.uMarkUp, p.up[0], p.up[1], p.up[2])
-        // Back from a world the name returns by its dissolve, not a plain fade (issue 446): the return's own
-        // 0 to 1 drives the wipe, and the opacity stays whole. The opening keeps its fade.
-        const backFromWorld = (this.returnTo !== null && !this.returnTo.framing) || this.returning !== null
-        gl.uniform1f(u.uMarkOpacity, mark.opacity * (backFromWorld ? 1 : reveal.mark) * (1 - this.dive)); gl.uniform1f(u.uMarkSun, p.sunDistance)
-        gl.uniform1f(u.uMarkWipe, (backFromWorld ? reveal.mark : 1) * visibleWipe)
+        // Automatic camera moves can fade the whole name, but only a drag sweeps through it.
+        gl.uniform1f(u.uMarkOpacity, mark.opacity * reveal.mark * (1 - this.dive)); gl.uniform1f(u.uMarkSun, p.sunDistance)
+        gl.uniform1f(u.uMarkWipe, visibleWipe)
         if (import.meta.env.DEV) {
           const pitch = p.pitch ?? 0
           gl.uniform2f(u.uMarkStudyPitch, Math.sin(pitch), Math.cos(pitch))
@@ -5162,8 +5241,9 @@ export class Galaxy {
    * shows them at once.
    */
   private chrome(state: 'playing' | 'settling' | null): void {
-    const root = document.documentElement
+    const root = typeof document === 'undefined' ? undefined : document.documentElement
     clearTimeout(this.chromeTimer)
+    if (!root?.dataset) return
     if (state) { if (root.dataset.opening !== state) root.dataset.opening = state }
     else delete root.dataset.opening
   }
@@ -5436,13 +5516,9 @@ export class Galaxy {
     const lift = this.liftShown * this.liftShown * (3 - 2 * this.liftShown)
     const markView = poseView(this.markRig.pose!, VIEW_TAN)
     const correction = mode === 7 && outer ? this.restMarkRise(system, outer) : 0
-    // The name stands at its resting height whatever the view's side of the plane (issue 446): it no longer
-    // slides down to the plane and back up. It goes and comes by its dissolve alone (the wipe below).
     const base = raisePlacement(placeWordmark(mode, markView, screen, system), correction)
-    // The name stands at a height above the sun found at the overview's rest view, and keeps it
-    // in the world elsewhere (#747, the owner: "positioning the logo in actual world place relative
-    // to the central Sun"): tilting down carries it up and out with the planets, and a selected
-    // world's flatter view sees it where it stands. Only at rest is the height solved again.
+    // Follow the same eased midpoint through automatic selection and back. Hold the height
+    // in world space while the player moves the camera, so the name still has parallax.
     // Kept current while a sheet lifts the name too: frameName can change the tilt under a sheet,
     // and a rise left from before it made the name jump when the sheet closed (#758).
     // After a rotation with a world's card open, the height is solved once for the new layout, as at
@@ -5479,13 +5555,15 @@ export class Galaxy {
     }
     const atRest = !dragging && this.selectedBiome === undefined && !this.returnTo &&
       Math.abs(this.pitch - (this.overviewHome?.pitch ?? REST.pitch)) < 0.02
+    const automaticFrame = !dragging && !this.selectionManual && !this.markRiseLayoutStale &&
+      (this.returnTo?.framing || (this.selectedBiome !== undefined && this.landscapeLens < 1))
     const landscapeShifting = lensChanged && !dragging && !this.selectionManual && !this.markRiseLayoutStale
     if (overview && halfShort > 0) {
       if (this.returningHome) {
         // Solve the resting rise at the return destination pose rather than holding a stale
         // pre-exit rise, so the fading-in wordmark never snaps when returningHome settles (#791).
         this.overviewMarkRise = this.layoutRestRise(mode, layout.box, system, correction, usableTop, orbits, arrival, this.returnTo!.to)
-      } else if (atRest || landscapeShifting || this.overviewMarkRise === 0 || lift > 0) {
+      } else if (atRest || automaticFrame || landscapeShifting || this.overviewMarkRise === 0 || lift > 0) {
         const target = (frameY - anchor) / halfShort * view.tan
         this.overviewMarkRise = wordmarkRiseToViewY(base, view, target, ASPECT, this.markSamples)
       }
@@ -5501,16 +5579,16 @@ export class Galaxy {
     const projectedBox = mode >= 4 ? this.projectMarkBox(placement, view) : undefined
     // Unify tilt and full-box globe triggers into one monotonic eased sweep (#1320), with no
     // wordmarkDrawnShare feedback loop and no mid-descent rebound if a planet clears underneath.
-    const tiltWipe = projectedBox ? lobbyWordmarkWipe(placement, view, sunScreenY) : 1
-    const globeWipe = projectedBox ? wordmarkGlobeWipe(projectedBox, discs) : 1
+    const manualDrag = this.drag?.moved === true
+    const tiltWipe = manualDrag && projectedBox ? lobbyWordmarkWipe(placement, view, sunScreenY) : 1
+    const globeWipe = manualDrag && projectedBox ? wordmarkGlobeWipe(projectedBox, discs) : 1
     const eyeLen = Math.hypot(view.eye[0], view.eye[1], view.eye[2])
     const elevation = eyeLen > 1e-6 ? view.eye[1] / eyeLen : 1
     const prevWipeState = Number.isFinite(this.markWipe)
       ? (this.markWipeState ?? { shown: this.markWipe, prevElevation: elevation, lowElevation: elevation, downCeiling: 1, downLocked: false, stallSeconds: 0 })
       : undefined
-    const resetLock = Boolean(this.opening) || this.returning !== null || (this.returnTo !== null && !this.returnTo.framing)
     const wipeStep = stepWordmarkWipe(prevWipeState, {
-      tiltWipe, globeWipe, elevation, elapsed, dragging, snap: held, resetLock,
+      tiltWipe, globeWipe, elevation, elapsed, dragging: manualDrag, snap: held || !manualDrag, resetLock: !manualDrag,
     }, chaseWipe)
     this.markWipeState = wipeStep.state
     this.markWipe = wipeStep.wipe
@@ -5683,7 +5761,7 @@ export class Galaxy {
   private padButtons: boolean[] = []
   private focusIndex = -1
   /** The view controls are active only on the unobstructed galaxy. */
-  private get controllable(): boolean { return this.active && this.backdrop === 1 && !this.flight && this.chosen < 0 }
+  private get controllable(): boolean { return this.active && this.backdrop === 1 && !this.flight && !this.warpHold && this.chosen < 0 }
   /** The lobby is ready for choice or an automatic link card: opening is over or past chrome (#1273). */
   get awaitsChoice(): boolean {
     // A press ends the opening on its way down: until it lifts, the visitor is choosing.
@@ -6068,7 +6146,7 @@ export class Galaxy {
     // A mouse hovers; a finger only points while it is down. A drag is not pointing.
     if (event.pointerType !== 'mouse' && event.type !== 'pointerdown' && !this.pointers.has(event.pointerId)) return
     if (this.drag?.moved) { this.pointAt(undefined); return }
-    if (this.drag?.caption) { this.pointAt(this.drag.target); return }
+    if (this.drag) { this.pointAt(this.drag.target); return }
     const margin = event.pointerType === 'mouse' ? 6 : 16
     this.pointAt((caption ? undefined : this.twinTarget(event, margin))?.id ?? this.pointerTarget(event, margin, caption))
   }
@@ -6095,12 +6173,17 @@ export class Galaxy {
   activate(id: string, pointer = false): void { if (!this.options.onTap?.(id, pointer)) this.choose(id) }
   private down(event: PointerEvent, caption?: string): void {
     this.handled = performance.now()
-    this.point(event, caption)
     try { this.canvas.setPointerCapture(event.pointerId) } catch {}
     this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
     if (this.pointers.size === 1) {
+      // The view can keep settling under a still finger. Pick the visible target and
+      // its public/private action together, but wait for a confirmed tap to open it.
+      const twin = caption ? undefined : this.twinTarget(event, 22)
+      const target = twin?.id ?? this.pointerTarget(event, caption ? 0 : 22, caption)
+      this.drag = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false, caption, target, action: twin?.action }
+      this.pointAt(target)
       // A finger stops a coast where it is, and picks up a stretched tilt where it shows.
-      this.drag = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false, caption, target: caption ? this.pointerTarget(event, 0, caption) : undefined }; this.adopt()
+      this.adopt()
       const pitch = this.swingPitch; pitch.aim = pitch.view; pitch.aimSpeed = 0; this.swingYaw.aim = this.swingYaw.view; this.swingYaw.aimSpeed = 0
       const edge = pitch.aim > PITCH_HIGH ? PITCH_HIGH : pitch.aim < PITCH_LOW ? PITCH_LOW : pitch.aim
       this.pull = { pitch: edge + rubberPull(pitch.aim - edge), yaw: 0 }
@@ -6154,15 +6237,14 @@ export class Galaxy {
       this.skipped = null
       return
     }
-    const twin = drag.caption ? undefined : this.twinTarget(event, 22)
-    const found = drag.caption ? drag.target : twin?.id ?? this.pointerTarget(event, 22)
+    const found = drag.target
     this.skipped = null
     if (drag.caption) {
       const hit = document.elementFromPoint(event.clientX, event.clientY)
       if (hit !== this.canvas && !hit?.closest('.galaxy-label')) return
     }
     if (found) {
-      if (twin && twin.action !== 'public') this.options.onTwinAction?.(found, twin.action)
+      if (drag.action && drag.action !== 'public') this.options.onTwinAction?.(found, drag.action)
       else this.activate(found, true)
     }
     else if (!drag.caption) {

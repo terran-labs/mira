@@ -42,6 +42,7 @@ import { PeriluneMachinery } from './periluneMachinery'
 import { periluneDetail, periluneSite } from './perilune'
 import { LodField, lodViewFactor, registerLodKind } from '../lod/lodTransitions'
 import { lodDitherKeep, lodFadeValue } from '../lod/lodFadeNode'
+import { glacialDetailMask } from '../sky/glacialOrbitNodes'
 import {
   applySpaceBaseHolidayPalette,
   createSpaceBaseHolidayUniforms,
@@ -325,6 +326,9 @@ export class SpaceBaseSystem implements System {
     this.glassMaterial = createGeodesicGlassMaterial(this.glassTint, this.clock, this.night, this.holiday, arrival)
     this.mistMaterial = createBiosphereMistMaterial(this.clock)
     this.butterflyMaterial = createBiosphereButterflyMaterial(this.clock)
+    for (const layer of [this.solidMaterial, this.glassMaterial, this.mistMaterial, this.butterflyMaterial]) {
+      layer.maskNode = glacialDetailMask()
+    }
     this.syncCelebration()
     this.scene.add(this.group)
     if (!deferBuild) this.rebuild()

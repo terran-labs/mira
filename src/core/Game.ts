@@ -17,7 +17,6 @@ import { FrameCanary } from './frameCanary'
 import { FrameProbe } from './frameProbe'
 import { refractionState } from '../world/water/refraction'
 import { curveParam } from '../world/curve'
-import { groundGeneratedForVisit } from '../world/terrain/pbrTerrainPacks'
 import { installLongFrameRenderer } from './longFrameRenderer'
 import { installShaderModuleCache } from './shaderModuleCache'
 import { skyOwnVariables } from './skyVariables'
@@ -58,7 +57,7 @@ import { disposeSharedRideHullFallback, renderRideHullDirectFallback, warmRideHu
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
-import { qualityProfile, entryLateShaders, entryTapPipelines, thermalGuard, GOVERNOR, QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
+import { qualityProfile, useLateShaders, entryTapPipelines, thermalGuard, GOVERNOR, QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
 import { deviceClassSync } from './device'
 import { clearRetired, freeRetired, type RetireRenderer } from './retire'
 import { drawCoveredShowroomVariant, syncShowroomEnvironment } from '../vehicles/skins/showroom'
@@ -212,6 +211,8 @@ export function stepPhysicsWorld(world: RAPIER.World): void {
 
 /** A normal frame through the production post chain, drawn with the entry overlay opaque. */
 export interface CoveredWarm {
+  /** Idle lobby passes can only prepare vehicles that need no model files. */
+  readonly lobby?: boolean
   draw(vehicleKind?: string, vehicleRoot?: THREE.Object3D, look?: string, parts?: readonly THREE.Object3D[]): void
   /** Covered entry can attach independent actual models together before a single draw. */
   stage?: StageCoveredPose
@@ -232,8 +233,8 @@ export interface System {
   prepareEntryMaterials?(): void
   /** Fetch the entry fleet's files and make its shapes in the spare time of the dive's frames. No vehicle yet (#866). */
   shapeEntryFleet?(): void
-  /** Prepare the nearest real body of each available kind before the remaining distance poses. */
-  prefetchEntryFleet?(): void
+  /** Fetch truck bodies during the join. The other parked vehicles can start after priority discovery. */
+  prefetchEntryFleet?(phase?: 'join' | 'world'): void
   /** Pure CPU warm-up (such as alternate tread convex hulls) that can overlap async GPU pipeline compilation. */
   warmCpuDuringBatch?(yieldFrame: (label: string) => Promise<void>): Promise<void>
   /**
@@ -352,8 +353,10 @@ recordStartupPhase('fetch and run modules up to Game.ts', 0)
 const ENTRY_SHARES = 6
 /** Milliseconds the end of an entry waits at most for a late shader that is still being built (#1477). */
 const LATE_FINISH_MS = 150
-/** Milliseconds a phone builds at most at a short late shader: gear takes 50 to 290. A redwood's hollow takes 800, and no wait at the end would catch it. */
-const SHORT_LATE_MS = 300
+// Gear usually finishes in 50 to 290 ms. On Rift the scorch mark took 313 to
+// 316 ms and crossed the reveal (#1647). Allow two more 60 Hz frames for a
+// short build without raising the 150 ms cap or waiting on long scenery builds.
+const SHORT_LATE_MS = 350
 /** Seconds in which a late shader is there, with those before it: what the driver covers in them at a landing cannot wait for it to settle (#1477). */
 const LATE_BUILD_SECONDS = 2
 /** #1477, m/s. From `entryFarAway`, 224 m, to where a solid far thing has to be drawn, 120 m, this takes two seconds: as long as their shaders may need. */
@@ -1230,7 +1233,7 @@ export class Game {
     }
   }
 
-  private get lateShaders(): boolean { return this.backend === 'webgpu' && (flashSwitches.lateShaders === null ? entryLateShaders.value : flashSwitches.lateShaders === 1) }
+  private get lateShaders(): boolean { return this.backend === 'webgpu' && useLateShaders() }
   /** For browser checks: what was asked for unseen, and whether it was. */
   get unseenShaders(): readonly UnseenShader[] { return unseenShaders }
   /** Held shaders whose wearers were replaced before they were asked for. Each name should be among those above as well. */
@@ -1255,6 +1258,8 @@ export class Game {
     const systems = pending?.size ? [...pending] : this.systems
     pending?.clear()
     const eyes = this.eyes()
+    // Include any planned arrival lens/destination (e.g., ?meet= links or dive end) so nearby far groups warm under cover (#1738).
+    if (this.arrivalView) eyes.push(this.arrivalView.top, this.arrivalView.end)
     // A reload gives a jet its speed back, and a new level can be prepared at full speed: far is then a second away. The entry waits for all of it.
     if (this.ownSpeed() > FAST_LANDING) return left
     // Offline, the vehicle still stands on the pad. Keep both possible landings
@@ -1326,8 +1331,8 @@ export class Game {
    * Build the graph of everything in that queue under the entry's cover, after all shaders the entry waits for (#1477),
    * and hand its pipelines to the late list, which asks for them one after another. What joins the queue later is warmed
    * in play, as below. Three writes a shader's text at once and the dive is on screen meanwhile, so each mesh gets a turn
-   * of its own, with those that wear the same shader. The entry never waits for this list: once everything it does wait
-   * for is there (a fast computer, a second visit), what is left stays in the queue for play.
+   * of its own, with those that wear the same shader. Only explicit graph groups still need discovery once the batch
+   * answers. Their GPU requests stay on the late list, spaced like the rest (#1130).
    * `far` (leaveFar) is kept out of these draws as well: its owner may not have hidden it yet, and what a draw meets by
    * itself counts as needed. That made Glacial wait two seconds for ice floes nobody could see.
    */
@@ -1352,9 +1357,11 @@ export class Game {
     for (const { mesh } of pending) {
       if (!this.distantMeshes.has(mesh)) continue // Asked for with one before it: no turn is spent on it.
       if (!batch.answered) await turn()
-      if (batch.answered) return
+      const group = mesh.userData.coveredGraphGroup
+      if (batch.answered && !group) continue
       if (!this.distantMeshes.has(mesh)) continue // Let go of meanwhile.
-      const same = [...this.distantMeshes.keys()].filter(other => other === mesh || wearsSame(other, mesh))
+      const same = [...this.distantMeshes.keys()].filter(other => other === mesh || wearsSame(other, mesh) ||
+        (group && other.userData.coveredGraphGroup === group))
       const leftOut = [...far].filter(o => o.visible)
       this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
       try {
@@ -2259,7 +2266,7 @@ export class Game {
   stopTapPipelines(): void { this.kept?.stop() }
   /** The entry's pipelines are all built. Keep its requests for the next one, unless it was cut short or changed level. */
   keepEntryPipelines(planet: string, seed: number): void {
-    if (this.incompleteEntryLevel === undefined && this.entryQualityLevel === this.quality?.governor.level) this.kept?.entered(this.keptLevel(), planet, String(seed), !groundGeneratedForVisit())
+    if (this.incompleteEntryLevel === undefined && this.entryQualityLevel === this.quality?.governor.level) this.kept?.entered(this.keptLevel(), planet, String(seed))
   }
 
   /** At the tap: the files and shapes of the entry fleet, and no vehicle built while the dive is on screen (#866). */
@@ -2267,9 +2274,9 @@ export class Game {
     for (const system of this.systems) system.shapeEntryFleet?.()
   }
 
-  /** Under the cover: build the parked Cyber and Omega, and fetch what is not here yet. */
-  prefetchEntryFleet(): void {
-    for (const system of this.systems) system.prefetchEntryFleet?.()
+  /** Both phases run under cover. Never put parked constructors in the dive. */
+  prefetchEntryFleet(phase: 'join' | 'world' = 'join'): void {
+    for (const system of this.systems) system.prefetchEntryFleet?.(phase)
   }
 
   private async warmEntry(signal: AbortSignal, deadline: () => number, progress?: (label?: string) => void, beginScenery?: () => void,
@@ -2732,7 +2739,7 @@ export class Game {
     // alternates, and distant fleet poses behind ONE batch.ready() barrier (#151).
     if (batch) {
       discover = true
-      this.prefetchEntryFleet()
+      this.prefetchEntryFleet('world')
       const worldStart = performance.now()
       recordEntryStep('fleet prefetch', worldStart)
       // Pre-dispatch every distinct shed and relief PostChain graph right after drawPriority()

@@ -16,8 +16,10 @@
  * joining a room that already runs changes nothing: the hour is the room's.
  */
 import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
+import { cleanKind } from '../../shared/protocol'
+import { SIGNATURE_TINTS } from '../vehicles/tints'
 import type { ResolvedVanityAlias } from '../../shared/vanityAliases'
-import { CYBER_MEET, directMeet, MEET, MEET_LINKS, meetAnimal, type MeetEntry } from './meetLinks'
+import { CYBER_MEET, directMeet, MEET, MEET_LINKS, meetAnimal, SPACEPORT_MEET, type MeetEntry } from './meetLinks'
 import { runSliced, type SliceStep } from '../core/sliced'
 import { currentHour, dayNow } from './sky/dayCycle'
 import { hourWhere } from './sky/hourWhere'
@@ -62,7 +64,7 @@ export function planetHourFor(x: number, size: number, wanted: number, now: numb
 
 /** What the start asks of the game at the moment of the first arrival. */
 export interface LinkWorld {
-  terrain: Pick<Terrain, 'meetStart' | 'meetSteps' | 'meetPlain' | 'meetAsked' | 'wrapSize' | 'size'>
+  terrain: Pick<Terrain, 'meetStart' | 'meetSteps' | 'meetPlain' | 'meetAsked' | 'wrapSize' | 'size' | 'cueSpaceportLaunch'>
   /** This visitor opened the room, or plays alone, and may set its hour. */
   opens: boolean
   /** Set the planet's hour, as the sky card's slider does. */
@@ -85,8 +87,11 @@ export interface LinkStart {
   /** The link names a start of its own. */
   readonly asks: boolean
   readonly geckoVisit: boolean
+  /** Yeti invitations use the family’s public world and a visit-only Behemoth. */
+  readonly yetiVisit: boolean
+  readonly yetiRide?: typeof YETI_RIDE
   /** A vehicle invitation enters without opening a lobby card. */
-  readonly direct?: ReturnType<typeof directMeet> | { planet: 'moon'; vehicle: 'buggy'; config: 0 }
+  readonly direct?: ReturnType<typeof directMeet>
   /** The planet whose card the lobby opens by itself. Undefined for a link that names a room or a world of its own, or no animal of its planet. */
   readonly card?: RecipeId
   /** True when the link begins on the seabed, where buoyant saved craft would float away (#1259). */
@@ -123,6 +128,8 @@ export interface LinkStart {
   look(world: LinkWorld, again: boolean): Promise<void> | undefined
 }
 
+const YETI_RIDE = { kind: 'omega', config: 1, tint: SIGNATURE_TINTS.omega } as const
+
 /** Those who stand somewhere, to the metre, since they settle on their wheels meanwhile. */
 const whom = (others: LinkWorld['others'] = []): string => others.map(one => `${Math.round(one.x)} ${Math.round(one.z)}`).sort().join()
 
@@ -147,7 +154,7 @@ export function readLinkStart(
   clock: () => number = () => performance.now(),
   vanity: ResolvedVanityAlias | null = null,
 ): LinkStart {
-  const raw = query.get('meet'), invite = directMeet(query), asked = linkHour(query.get('time'))
+  const raw = query.get('meet'), invite = directMeet(query, vanity?.canonicalPath), asked = linkHour(query.get('time'))
   // A room, a seed or a world in the link is the world it means, whichever that is. Else it is its planet's public one.
   const own = ['room', 'seed', 'world'].some(key => query.has(key))
   const activeVanity = !raw && !invite && !own && !query.has('forge') ? vanity : null
@@ -158,7 +165,7 @@ export function readLinkStart(
   const animal = meetAnimal(raw) ?? (activeVanity?.meet && !vanityCyber ? meetAnimal(activeVanity.meet) : undefined)
   // The aerodrome uses first-entry placement only. Reloads still restore the saved pose.
   const runway = query.get('planet') === 'moon' && raw && /^perilune(?:-low|-medium|-steep|-bank)?$/.test(raw)
-  const destination = raceway ? 'perilune-access' : animal ?? invite?.vehicle ?? (vanityCyber ? CYBER_MEET.vehicle : undefined) ?? (runway ? raw : undefined)
+  const destination = raceway ? 'perilune-access' : animal ?? invite?.meet ?? invite?.vehicle ?? (vanityCyber ? CYBER_MEET.vehicle : undefined) ?? (runway ? raw : undefined)
   if (raw && !destination) log(`[meet] "${raw}" is not a destination this link knows (${MEET_LINKS.join(', ')}); starting at the pad`)
   let taken = false, restored = false, used = false, left = LINK_WAIT
   // A different ledge may be half a world away. Keep the requested local hour with the
@@ -179,6 +186,10 @@ export function readLinkStart(
   )
   const underwater = its?.underwater && (!queriedPlanet || queriedPlanet === its.planet) ? true : undefined
   const afloat = its?.afloat && (!queriedPlanet || queriedPlanet === its.planet) ? true : undefined
+  const yetiVisit = animal === 'yeti' && (!queriedPlanet || queriedPlanet === its?.planet)
+  // The Worker normalizes the short vehicle spelling. Dev links can arrive directly.
+  const shortVehicle = yetiVisit && query.getAll('v').length === 1 && cleanKind(query.get('v'))
+  if (shortVehicle && !query.has('vehicle')) query.set('vehicle', shortVehicle)
   const vehicle = vanityCyber && card === CYBER_MEET.planet ? CYBER_MEET.vehicle : undefined
   const cardLine = activeVanity ? activeVanity.guestLine : its ? `${its.lives} here.` : undefined
   const cardCta = activeVanity?.ctaLabel
@@ -199,6 +210,7 @@ export function readLinkStart(
   const taking = function* (world: LinkWorld, look: Pick<Look, 'soFar' | 'lit' | 'found'>): Generator<SliceStep, Found | undefined> {
     const { terrain, opens, setHour, slot } = world, soFar = (one: MeetSoFar) => { look.soFar = one }
     if (elsewhere(world)) { log(`[meet] the link's ${destination} is on another planet; starting at the pad`); return undefined }
+    if (destination === SPACEPORT_MEET.id) terrain.cueSpaceportLaunch?.(opens)
     // Where it is depends on nobody's number: the visitor's own place is looked for once, when the hour is set.
     // Whoever sets the hour needs only its home and its hour for that. Those are told at once, and the whole look is made in that light.
     // Not where another band may be met: only a whole look says whose home it is.
@@ -332,6 +344,7 @@ export function readLinkStart(
   return {
     asks: destination !== undefined,
     geckoVisit: destination === 'mire-gecko',
+    yetiVisit, yetiRide: yetiVisit && !query.has('vehicle') ? YETI_RIDE : undefined,
     direct, card, underwater, afloat, vehicle,
     says: on => cardLine && on === card && !taken ? cardLine : undefined,
     cta: on => cardCta && on === card && !taken ? cardCta : undefined,

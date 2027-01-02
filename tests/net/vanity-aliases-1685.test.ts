@@ -11,6 +11,7 @@ import {
 } from '../../shared/vanityAliases'
 import { MEET_LINKS } from '../../src/world/meetLinks'
 import { readLinkStart } from '../../src/world/linkStart'
+import { readFlashSwitches } from '../../src/core/flashSwitches'
 import { inviteAddress, LobbyAddress, visiblePlayURL } from '../../src/ui/LobbyAddress'
 import { mountShareableLinks } from '../../src/dev/theLab/shareableLinks'
 import { forgeRoute } from '../../src/dev/theLab/forgeRoute'
@@ -224,6 +225,13 @@ describe('lobby-card-first readLinkStart & clean LobbyAddress handling (#1685)',
     const explicit = readLinkStart(new URLSearchParams('room=party&world=alpine.42'), () => {}, false, undefined, resolveVanityAlias('/yeti'))
     expect(explicit.asks).toBe(false)
     expect(explicit.card).toBeUndefined()
+
+    // flashSwitches.meet mirrors vanity meets so creature shaders warm under cover (#1685).
+    expect(readFlashSwitches('', '/Yeti').meet).toBe('yeti')
+    expect(readFlashSwitches('', '/cathedral').meet).toBe('mire-gecko')
+    expect(readFlashSwitches('', '/volcano').meet).toBeUndefined()
+    expect(readFlashSwitches('?room=party', '/yeti').meet).toBeUndefined()
+    expect(readFlashSwitches('?meet=polar-bear', '/yeti').meet).toBe('polar-bear')
   })
 
   it('keeps vanity URL in bar on lobby arrival, normalizes to / in play and on return, and emits clean invites', () => {
@@ -277,6 +285,29 @@ describe('Lunar Raceway invitations (#1808)', () => {
 })
 
 describe('Cloudflare Worker vanity routing & Open Graph metadata (#1685)', () => {
+  it.each(['/yeti', '/Yeti', '/?meet=yeti', '/yeti?v=26.12.3105'])('offers the signature Behemoth on %s', path => {
+    const url = new URL(path, 'https://mira.cc')
+    const link = readLinkStart(url.searchParams, undefined, false, undefined, resolveVanityAlias(url.pathname))
+    expect(link.yetiVisit).toBe(true)
+    expect(link.yetiRide).toMatchObject({ kind: 'omega', config: 1, tint: { body: '#4a6378', accent: '#0c0e11' } })
+  })
+
+  it('keeps explicit Yeti vehicle requests distinct from frozen release pins', async () => {
+    const env = makeWorkerEnv()
+    expect(readLinkStart(new URLSearchParams('meet=yeti-harp')).yetiRide).toBeUndefined()
+    expect(readLinkStart(new URLSearchParams('meet=yeti&v=jet')).yetiRide).toBeUndefined()
+    for (const path of ['/Yeti?v=jet', '/?meet=yeti&v=jet']) {
+      const response = await worker.fetch(new Request('https://mira.cc' + path), env)
+      expect(response.status).toBe(302)
+      const url = new URL(response.headers.get('location')!)
+      expect(url.searchParams.get('vehicle')).toBe('jet')
+      const link = readLinkStart(url.searchParams, undefined, false, undefined, resolveVanityAlias(url.pathname))
+      expect(link.yetiVisit).toBe(true)
+      expect(link.yetiRide).toBeUndefined()
+    }
+    expect((await worker.fetch(new Request('https://mira.cc/yeti?v=26.12.3100'), env)).status).toBe(200)
+  })
+
   it('serves 200 HTML for vanity aliases, injects bespoke OG tags for crawlers, and rewrites beta origins', async () => {
     const env = makeWorkerEnv()
     const human = await worker.fetch(new Request('https://mira.cc/Yeti', { headers: { 'user-agent': 'Mozilla/5.0' } }), env)

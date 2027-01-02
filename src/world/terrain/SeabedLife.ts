@@ -16,7 +16,8 @@ import { deferTextureDispose } from '../../core/textureLifecycle'
  */
 import { headlightFadeIn, headlightFadeOut, headlightsEnabled } from '../../vehicles/effects/headlights'
 import { Chimneys, placeThermalVents, ventBed, ventLift, type ThermalVent } from './thermalVents'
-import { VentFauna } from './ventFauna'
+import { VentFauna, VENT_ENTER_DIST_DESKTOP, VENT_HYSTERESIS } from './ventFauna'
+import { FarGroup } from '../../core/farGroup'
 import type { SpringFlora } from './springFlora'
 import { fishLamp, fishSeparation, shoalTraffic } from '../water/fishLamp'
 import { reactiveFauna, thermalVents, waterKelpMorph, waterPlantWake, waterRootedContact, waterShaftContact } from '../../../shared/previewParams'
@@ -35,7 +36,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { System } from '../../core/Game'
 import { retire } from '../../core/retire'
 import { drain, type SliceStep } from '../../core/sliced'
-import { wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { wrapCoord, wrapDelta, wrapDistance } from '../../../shared/wrap'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { registerPrePassSkip } from '../../core/prePassSkip'
 import { seaLevel, seaSettled } from '../seaLevel'
@@ -2508,6 +2509,24 @@ export class SeabedLife implements System {
   sites: ThermalVent[] = []
   private readonly chimneys: Chimneys
   private readonly ventFauna: VentFauna
+  // The solid chimneys and their lift stay live. Only their four decorative
+  // meshes can wait, outside even the desktop exit radius (#1647).
+  private ventDistance(eye: { x: number; z: number }): number {
+    let metres = Infinity
+    for (const site of this.sites) {
+      metres = Math.min(metres, wrapDistance(eye.x, eye.z, site.x, site.z, this.sampler.data.size))
+    }
+    return metres
+  }
+
+  private readonly farVents = new FarGroup('Vent fauna', () => this.ventFauna.precompileMeshes(),
+    eye => this.ventDistance(eye), eye => this.ventDistance(eye) <= VENT_ENTER_DIST_DESKTOP + VENT_HYSTERESIS,
+    'hidden', VENT_ENTER_DIST_DESKTOP + VENT_HYSTERESIS)
+
+  farGroups(): FarGroup[] {
+    return this.built && this.sites.length && thermalVents.value > 0 ? [this.farVents] : []
+  }
+
   private fishSpeed = 0
   private swimClock = 0
   private readonly schoolBeam = new THREE.Vector4()
@@ -4047,7 +4066,7 @@ export class SeabedLife implements System {
     if (this.camera) {
       const ventsOn = thermalVents.value > 0
       this.chimneys.update(this.sites, this.camera.position, this.sampler, ventsOn)
-      this.ventFauna.update(this.sites, this.camera.position, this.sampler, sea, ventsOn)
+      this.ventFauna.update(this.sites, this.camera.position, this.sampler, sea, ventsOn && this.farVents.mayDraw(this.camera.position))
     }
     if (!(density > 0) || !this.patches.length) {
       this.group.visible = false
@@ -4471,6 +4490,7 @@ export class SeabedLife implements System {
     this.unregisterPrePassSkip()
     this.scene.remove(this.group)
     this.chimneys.dispose()
+    this.farVents.dispose()
     this.ventFauna.dispose()
     this.cobbleGeo?.dispose()
     this.cobbleMat.dispose()

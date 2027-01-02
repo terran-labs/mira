@@ -5,17 +5,18 @@ import type { InstancedMesh, Object3D } from 'three/webgpu'
 const INSTANCED = 'instanced vehicle surface'
 
 /**
- * Shaders that only one kind of vehicle wears, and that no player sees at the landing unless such a vehicle stands there
- * (#1477): its rider's head and cloth, and its panes. With gfx.lateShaders on, a covered entry asks for them last and
- * does not wait for them. Everything else on those vehicles shares shaders with the player's own.
+ * With gfx.lateShaders on, entry can defer parts whose owners are absent (#1477).
+ * Omega's rider shares Rey's head and cloth. Only standalone Rey wears the board and shield (#1130).
  */
 const PARTS: Record<string, readonly string[]> = {
-  'rey-sculpt-head': ['omega', 'rey'], 'rey-drape': ['omega', 'rey'], glass: ['omega'], 'cyber-glass': ['cyber'], [INSTANCED]: ['omega', 'cyber'],
+  'rey-sculpt-head': ['omega', 'rey'], 'rey-drape': ['omega', 'rey'],
+  'rey-hoverboard-deck': ['rey'], 'rey-hoverboard-wave': ['rey'], 'rey-personal-shield': ['rey'],
+  glass: ['omega'], 'cyber-glass': ['cyber'], [INSTANCED]: ['omega', 'cyber'],
 }
 /**
  * Metres: a vehicle nearer than this at the landing is seen, so its parts belong under the cover. None drives further than this in the second they take.
- * Known and on purpose (#1477): another player's Cyber, Omega or Rey that already stands further off at the landing is not hidden, and lacks its panes,
- * arms or head for the second or two until they are built. Its parts go first of all vehicles (Game.leaveHeldBack). At that distance nobody makes them
+ * Known and on purpose (#1477): another player's Cyber or Omega that already stands further off at the landing is not hidden, and lacks its panes,
+ * arms or rider for the second or two until they are built. Its parts go first of all vehicles (Game.leaveHeldBack). At that distance nobody makes them
  * out, and hiding a vehicle people can meet would be the worse fault.
  */
 const SEEN = 300
@@ -53,7 +54,8 @@ export function vehiclesSeen(scene: Object3D, own: Object3D | undefined, at: { x
     // materials separately and asks for running gear as the flight settles.
     if (object.userData.vehicleFleet) continue
     const kind = seenVehicleKind(object)
-    if (kind && (object === own || Math.hypot(away(object.position.x - at.x), away(object.position.z - at.z)) < within)) seen.add(kind)
+    // A standalone Rey already in the scene can deploy the board or shield at any distance.
+    if (kind && (kind === 'rey' || object === own || Math.hypot(away(object.position.x - at.x), away(object.position.z - at.z)) < within)) seen.add(kind)
   }
   return seen
 }

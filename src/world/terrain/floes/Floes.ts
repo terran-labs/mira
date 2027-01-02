@@ -31,6 +31,10 @@
  *    distance and the graphics level's two distances. Opaque, so the real water surface covers the
  *    low rim of a leaning floe by depth alone and the water's draw order is untouched.
  *
+ *  - Moorings. A moored slab is a slab like any other that stays where it is. Its tongue takes its lie from
+ *    the slab's (tilt.ts tongueRide) and hands its load to it, so the two are one floe to whoever works them
+ *    out: `leadOf` says which floe's six numbers count.
+ *
  * Which client integrates a loaded floe, and how the others follow, is `FloeAuthority`
  * (the room's part is src/net). Offline, this client integrates them all.
  */
@@ -44,13 +48,14 @@ import { curveFactor, overHorizon, overHorizonFrom } from '../../curve'
 import { CAP_RADII, FLOE_LODS, floeBuilds, floeSolid, type FloeMeshData } from './geometry'
 import { floeMaterial } from './material'
 import { fromIce, iceMotion, newIceFrame, toIce, type IceFrame, type IcePlace, type IcePose, type IceSeat, type IceSeen, type Quat, type Vec3 } from './place'
-import { MAX_FLOES, emptyFloePlan, floePoseAt, floeSwellAt, type FloePlan, type FloePose } from './plan'
+import { MAX_FLOES, emptyFloePlan, floePoseAt, floeSwellAt, type FloeMooring, type FloePlan, type FloePose } from './plan'
 import { FLOE_SHAPES } from './shape'
+import { bendTongue } from './tongue'
 import { ICE_EDGE_FAR, type LampIce } from '../lampIce'
 import { seaLeadSlabs } from '../seaIce'
 import { SLABS, clearSlab, setSlab } from '../sunkIce'
 import {
-  FLOE_RIM, FLOE_STATE, addFloeLoad, clearFloeLoad, floeAtRest, floeLoadMass, floeMiddleY, floeRide, floeRotation, levelFloe, floeSprings, floeTopAt, insideFloe, newFloeLoad, overFloe, stepFloe,
+  FLOE_RIM, FLOE_STATE, addFloeLoad, clearFloeLoad, floeAtRest, floeLoadMass, floeMiddleY, floeRide, floeRotation, levelFloe, floeSprings, floeTopAt, insideFloe, newFloeLoad, overFloe, passToSlab, stepFloe, tongueRide,
   type FloeLoad, type FloeSprings, type FloeTuning,
 } from './tilt'
 
@@ -58,6 +63,9 @@ import {
 export const FLOE_BODIES = 12
 /** A floe gets a body when a simulated vehicle is within this of its rim, metres, and keeps it a little further. */
 const BODY_NEAR = 70, BODY_KEEP = 110
+// At the end of the 1.5 m bend, both slopes drifting this far in
+// opposite directions changes the height by about 1.5 mm.
+const BEND_SLOPE_EPS = 0.0005
 /** A contact this near a floe's top, metres, is on the floe. */
 const ON_TOP = 1.2
 /** A wheel's bottom or a hull's underside within this of the top is standing on it, metres. */
@@ -131,10 +139,18 @@ export interface FloeView {
   radius: Float32Array
   heading: Float32Array
   shape: Uint8Array
+  /** What holds each (plan.ts HELD). */
+  held: Uint8Array
 }
 
 /** `frame`: how the body moves in the step it was last sent on, in full precision. */
-interface Slot { body: RAPIER.RigidBody; colliders: RAPIER.Collider[]; floe: number; frame: IceFrame }
+interface Slot {
+  body: RAPIER.RigidBody
+  colliders: RAPIER.Collider[]
+  floe: number
+  frame: IceFrame
+  tongue?: { top: Float32Array; topIndices: Uint32Array; ramp: number; slab: number }
+}
 
 /** Shortest wrapped offset on a tile of side `size`. */
 const wrapDelta = (d: number, size: number): number => wrapCoord(d, size)
@@ -191,6 +207,8 @@ export class Floes {
   private closing = new Float64Array(0)
   authority: FloeAuthority = ALL_MINE
   private plan: FloePlan = emptyFloePlan()
+  /** The mooring each tongue belongs to, by its place in the plan. */
+  private tongues: (FloeMooring | undefined)[] = []
   private springs: FloeSprings = floeSprings(this.plan, { tipGiant: 0, tipSmall: 0, refMass: 1, period: 3, damping: 0.5, giantRadius: 1, gravity: 9.81 })
   private seen = Number.NaN
   private tuning: FloeTuning = { tipGiant: 0, tipSmall: 0, refMass: 1, period: 3, damping: 0.5, giantRadius: 1, gravity: 9.81 }
@@ -209,7 +227,7 @@ export class Floes {
   private readonly standing: Vehicle[] = []
   private readonly standingOn: number[] = []
   private readonly slots: Slot[] = []
-  private readonly viewData: FloeView = { revision: 0, count: 0, x: new Float32Array(MAX_FLOES), z: new Float32Array(MAX_FLOES), radius: new Float32Array(MAX_FLOES), heading: new Float32Array(MAX_FLOES), shape: new Uint8Array(MAX_FLOES) }
+  private readonly viewData: FloeView = { revision: 0, count: 0, x: new Float32Array(MAX_FLOES), z: new Float32Array(MAX_FLOES), radius: new Float32Array(MAX_FLOES), heading: new Float32Array(MAX_FLOES), shape: new Uint8Array(MAX_FLOES), held: new Uint8Array(MAX_FLOES) }
   private material?: THREE.MeshStandardNodeMaterial
 
   /** `builds`: what `floeBuildSteps` gives, when it was made ahead of time. Without it the slabs are shaped for the first plan that has any (#1113). */
@@ -274,8 +292,13 @@ export class Floes {
     const v = this.viewData
     v.revision++
     v.count = this.plan.count
-    for (let i = 0; i < v.count; i++) { v.radius[i] = this.plan.radius[i]; v.shape[i] = this.plan.shape[i] }
+    for (let i = 0; i < v.count; i++) { v.radius[i] = this.plan.radius[i]; v.shape[i] = this.plan.shape[i]; v.held[i] = this.plan.held?.[i] ?? 0 }
+    this.tongues = []
+    for (const m of this.plan.moorings ?? []) this.tongues[m.tongue] = m
   }
+
+  /** The floe whose lean floe `i` lies by: its own, or for a tongue its slab's. */
+  private leadOf(i: number): number { return this.tongues[i]?.slab ?? i }
 
   /** The time the floes stand at: their own clock, or the room's before the first step. */
   private now(): number { return Number.isNaN(this.clock) ? this.hooks.roomTime() : this.clock }
@@ -304,7 +327,12 @@ export class Floes {
   }
 
   /** How floe `i` lies at time `t`, swell and all, under the lean it has or one given. */
-  private rideAt(i: number, t: number, glide = true, lean = this.state): Float64Array { return floeRide(lean, i, this.swellAt(i, t, _swell, glide), this.ride) }
+  private rideAt(i: number, t: number, glide = true, lean = this.state): Float64Array {
+    const tongue = this.tongues[i], on = this.leadOf(i)
+    floeRide(lean, on, this.swellAt(on, t, _swell, glide), this.ride, this.springs)
+    if (tongue) tongueRide(this.plan, this.ride, tongue)
+    return this.ride
+  }
 
   /**
    * The clock went from `from` to `to` without the steps between.
@@ -324,10 +352,10 @@ export class Floes {
       if (floe >= 0) along.push({ vehicle: rider.vehicle, floe, place: this.placeIn(floe, from, rider.vehicle.getState()) })
     }
     // Somebody else may have tipped a slab meanwhile: it lies as they have it, not as it did when we left.
-    for (const a of along) if (!this.authority.mine(a.floe)) this.authority.follow?.(a.floe, this.state, a.floe * FLOE_STATE, true)
+    for (const a of along) { const on = this.leadOf(a.floe); if (!this.authority.mine(on)) this.authority.follow?.(on, this.state, on * FLOE_STATE, true) }
     for (let i = 0; i < plan.count; i++) {
       const g = i * GLIDE, slot = this.slotOf(i)
-      if (!slot || along.some(a => a.floe === i)) {
+      if (!slot || along.some(a => this.leadOf(a.floe) === this.leadOf(i))) {
         this.glide.fill(0, g, g + GLIDE)
         if (slot) this.seat(slot, to)
         continue
@@ -370,7 +398,7 @@ export class Floes {
    * it and no glide, the one way it lies that every client works out alike. The returned frame is reused.
    */
   private frameAt(i: number, t: number, bare = false, now = bare ? this.level : this.state): IceFrame {
-    const k = i * FLOE_STATE
+    const k = this.leadOf(i) * FLOE_STATE
     for (let n = 0; n < 3; n++) { this.ahead[k + n] = now[k + n] + now[k + 3 + n] * _frame.h; this.ahead[k + 3 + n] = now[k + 3 + n] }
     this.poseOf(i, t, _frame.p, _frame.q, !bare, now)
     this.poseOf(i, t + _frame.h, _frame.pNext, _frame.qNext, !bare, this.ahead)
@@ -454,8 +482,8 @@ export class Floes {
    * struck is a while behind there, and no fixed delay says by how much. While it catches up it moves at another
    * rate than the one it is told of; the rates given are how it moved, which is what their vehicle rode.
    */
-  private asSeenBy(i: number, who: number, t: number, seen: IceSeen) {
-    const { s, was } = seen, dt = this.stride, out = this.asSeen, k = i * FLOE_STATE
+  private asSeenBy(floe: number, who: number, t: number, seen: IceSeen) {
+    const i = this.leadOf(floe), { s, was } = seen, dt = this.stride, out = this.asSeen, k = i * FLOE_STATE
     if (!(t > seen.t - dt && t < seen.t + SEEN_OVER * dt)) { seen.t = t - SEEN_OVER * dt; seen.how = 'none' }
     while (seen.t < t) {
       const had = seen.how !== 'none'
@@ -483,8 +511,8 @@ export class Floes {
     const plan = this.plan, { floe, place } = seat
     if (plan.homeX[floe] !== place.home[0] || plan.homeZ[floe] !== place.home[1]) return null
     // As it lies, and as it moves: one that is followed goes at another rate than its simulator's while it catches up.
-    const lean = this.asSeen, k = floe * FLOE_STATE
-    for (let n = 0; n < 3; n++) { lean[k + n] = this.state[k + n]; lean[k + 3 + n] = this.going[floe * 3 + n] }
+    const lean = this.asSeen, on = this.leadOf(floe), k = on * FLOE_STATE
+    for (let n = 0; n < 3; n++) { lean[k + n] = this.state[k + n]; lean[k + 3 + n] = this.going[on * 3 + n] }
     const now = fromIce(this.frameAt(floe, this.now(), false, lean), { ...place, p: place.p.map((p, k) => p + place.v[k] * carried) as Vec3 })
     const inside = Math.min(seat.inside, insideFloe(plan, floe, this.poseAt(floe, this.now(), _pose), now.p[0], now.p[2]))
     const share = smooth((inside + RIM_SLACK) / (2 * RIM_SLACK)) * (1 - smooth((Math.abs(seat.off) - COMPANY_NEAR) / COMPANY_FADE))
@@ -573,7 +601,9 @@ export class Floes {
     let riderIndex = 0
     for (const rider of this.hooks.riders()) this.gather(rider.vehicle, rider.simulated, riderIndex++, t)
     const swap = this.touching; this.touching = this.touchingNow; this.touchingNow = swap
+    for (const m of plan.moorings ?? []) passToSlab(m, this.loads[m.tongue], this.loads[m.slab])
     for (let i = 0; i < n; i++) {
+      if (this.tongues[i]) continue
       const at = i * FLOE_STATE
       // Another client simulates it: show what it has, and integrate nothing here.
       if (!this.authority.mine(i)) { this.follow(i, dt); this.moving[i] = 1; continue }
@@ -600,7 +630,7 @@ export class Floes {
     const plan = this.plan, size = plan.size
     // Nothing far above or below the sea's surface can be standing on a floe.
     if (p.y > plan.sea + DOWNWASH_REACH + 6 || p.y < plan.sea - 6) return
-    let air: ReturnType<Vehicle['liquidAir']> = null
+    let air: ReturnType<Vehicle['liquidAir']> = null, counted = -1
     _feet.length = 0
     for (let i = 0; i < plan.count; i++) {
       if (!this.inReach(i, p.x, p.z)) continue
@@ -611,13 +641,15 @@ export class Floes {
       if (!(mass > 0) || !Number.isFinite(mass)) return
       if (_feet.length === 0) air = this.findFeet(vehicle)
       const lin = body.linvel()
-      const key = riderIndex * MAX_FLOES + i
+      const lead = this.leadOf(i), key = riderIndex * MAX_FLOES + lead
       const arriving = !this.touching.has(key) && air === null
       const reachUp = air === 'cushion' ? CUSHION_REACH : air === 'downwash' ? DOWNWASH_REACH : CONTACT_REACH
       const feet = _feet.length / 3, share = mass * this.gravity / feet, part = mass / feet
       let on = false, stands = false
       for (let f = 0; f < _feet.length; f += 3) {
         const x = _feet[f], y = _feet[f + 1], z = _feet[f + 2]
+        // Where a tongue runs on under its slab's top, the slab carries.
+        if (lead !== i && overFloe(plan, lead, this.poseAt(lead, t, _was), x, z)) continue
         // A downwash presses less the higher the craft hangs; a wheel, a cushion or a hull, its whole share.
         const fade = air === 'downwash' ? Math.max(0, 1 - Math.max(0, y - floeTopAt(plan, ride, i, _pose, x, z)) / DOWNWASH_REACH) : 1
         if (addFloeLoad(this.loads[i], plan, ride, i, _pose, x, y, z, share * fade, reachUp, arriving, part, -lin.y)) {
@@ -627,7 +659,10 @@ export class Floes {
         }
       }
       if (stands && simulated && this.standing[this.standing.length - 1] !== vehicle) { this.standing.push(vehicle); this.standingOn.push(i) }
-      if (on) { this.touchingNow.add(key); if (simulated) this.own[i] = 1; else this.others[i]++ }
+      if (!on) continue
+      this.touchingNow.add(key)
+      if (simulated) this.own[lead] = 1
+      else if (counted !== lead) { this.others[lead]++; counted = lead }
     }
   }
 
@@ -679,18 +714,19 @@ export class Floes {
         slot = loser
       }
       const solid = floeSolid(plan.shape[i], plan.radius[i])
-      const slab = RAPIER.ColliderDesc.convexHull(solid.slab), keel = RAPIER.ColliderDesc.convexHull(solid.keel)
-      if (!slab || !keel) continue
+      const slabs = solid.slab.flatMap(points => RAPIER.ColliderDesc.convexHull(points) ?? []), keel = RAPIER.ColliderDesc.convexHull(solid.keel)
+      if (slabs.length < solid.slab.length || !keel) continue
       const ice = groups(GROUP_TERRAIN, GROUP_ALL)
       // The top's triangles act as one face: without the flag their seams stop whatever slides over them.
       const top = RAPIER.ColliderDesc.trimesh(solid.top, solid.topIndices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
       slot.colliders.push(
         world.createCollider(top.setCollisionGroups(ice).setFriction(surfaceIceSlabFriction.value).setRestitution(0), slot.body),
-        world.createCollider(slab.setCollisionGroups(ice).setFriction(surfaceIceSlabFriction.value).setRestitution(0), slot.body),
+        ...slabs.map(slab => world.createCollider(slab.setCollisionGroups(ice).setFriction(surfaceIceSlabFriction.value).setRestitution(0), slot.body)),
         // The underside grips nothing, and takes the lesser friction of any pair: see floeSolid.
         world.createCollider(keel.setCollisionGroups(ice).setFriction(0).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min).setRestitution(0), slot.body),
       )
       slot.floe = i
+      if (this.tongues[i]) slot.tongue = { top: solid.top, topIndices: solid.topIndices, ramp: Infinity, slab: Infinity }
       // A new body starts where its floe is: no sweep from wherever the slot last was.
       this.seat(slot, next)
     }
@@ -699,6 +735,22 @@ export class Floes {
       const { p, q, pNext, qNext } = s.frame
       p.copy(pNext); q.copy(qNext); s.frame.h = dt
       this.poseOf(s.floe, next, pNext, qNext)
+      // poseOf has just filled both rides, including the swell. The slab and
+      // tongue turn about parallel axes, so only their slopes along the way matter.
+      const m = this.tongues[s.floe]
+      if (m && s.tongue) {
+        const { top, topIndices } = s.tongue
+        const t = m.tongue * FLOE_STATE, f = m.slab * FLOE_STATE
+        const ramp = this.ride[t + 1] * m.x + this.ride[t + 2] * m.z
+        const slab = this.ride[f + 1] * m.x + this.ride[f + 2] * m.z
+        // Compare with the last shape installed, so slow changes accumulate.
+        if (Math.abs(ramp - s.tongue.ramp) > BEND_SLOPE_EPS || Math.abs(slab - s.tongue.slab) > BEND_SLOPE_EPS) {
+          bendTongue(top, ramp, slab)
+          s.colliders[0].setShape(new RAPIER.TriMesh(top, topIndices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES))
+          s.tongue.ramp = ramp
+          s.tongue.slab = slab
+        }
+      }
       // The world wraps and a slab may lie across its edge: its body stands on the side its nearest vehicle is on.
       // One side is enough. The bots this client drives are kept on their player's side of the edge
       // (ProceduralTerrain.keepSeam), and other players' vehicles stand on their own game's slab.
@@ -711,15 +763,12 @@ export class Floes {
       if (dx || dz) { p.x += dx; p.z += dz; s.body.setTranslation(p, false) }
       s.body.setNextKinematicTranslation(pNext)
       s.body.setNextKinematicRotation(qNext)
-      // Apply the same tilt curve to both solid faces. The keel stays frictionless.
+      // Apply the same tilt curve to the top and the body. The keel, the last of them, stays frictionless.
       const lean = Math.acos(Math.max(-1, 1 - 2 * (qNext.x * qNext.x + qNext.z * qNext.z))) * 180 / Math.PI
-      const hold = floeHold(lean), [top, slab] = s.colliders
+      const hold = floeHold(lean)
       // Skip small changes while tipping, but always return to full grip at Rapier's float precision.
       const friction = Math.fround(surfaceIceSlabFriction.value * hold)
-      if (Math.abs(top.friction() - friction) > (hold === 1 ? 0 : 0.002)) {
-        top.setFriction(friction)
-        slab.setFriction(friction)
-      }
+      if (Math.abs(s.colliders[0].friction() - friction) > (hold === 1 ? 0 : 0.002)) for (let c = 0; c < s.colliders.length - 1; c++) s.colliders[c].setFriction(friction)
     }
   }
 
@@ -745,6 +794,7 @@ export class Floes {
   private release(s: Slot): void {
     if (this.world) for (const c of s.colliders) this.world.removeCollider(c, false)
     s.colliders.length = 0
+    s.tongue = undefined
     s.floe = -1
     // Park the empty body far below, so a stale kinematic target can never sweep through play.
     s.body.setTranslation({ x: 0, y: -1e4, z: 0 }, false)

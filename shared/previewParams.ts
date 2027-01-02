@@ -158,6 +158,17 @@ export const monumentPhenomena = defineParam<number>({
   id: 'world.monumentPhenomena', label: 'Monument sanctuary phenomena', group: 'World',
   scope: 'world', default: 1, min: 0, max: 1, step: 1,
 })
+/**
+ * Chorus at the landmark (#939). On: each extra person gathered at the world's landmark adds
+ * struck notes to one shared tune and a step of light to its inlay, which pulses with every note,
+ * the same for everyone in the room, worked out on each client from positions it already holds and
+ * the room's clock. Off: the landmark is exactly as before.
+ * World scoped so a whole room has it or does not.
+ */
+export const landmarkChorus = defineParam<number>({
+  id: 'world.landmarkChorus', label: 'Landmark chorus: more people, more notes and light', group: 'World',
+  scope: 'world', default: 0, min: 0, max: 1, step: 1,
+})
 export const phenomenaDelay = defineParam<number>({
   id: 'monument.phenomenaDelay', label: 'Sanctuary charge time (s)', group: 'World',
   scope: 'world', default: 6, min: 0.25, max: 60, step: 0.25,
@@ -1141,6 +1152,15 @@ export const skyStarlightBrightness = defineParam<number>({
   id: 'sky.starlightBrightness', label: 'Night level (starlight night brightness)', group: 'Sky', scope: 'client',
   // The owner, 15 December 2026, on the night level card (#715): "0.25, moody".
   default: 0.25, min: 0.05, max: 3, step: 0.01,
+})
+/**
+ * Moonlight (#1844): how many times the plain starlight key the night's directional light is. The sky's own fill
+ * stays as dark as `sky.starlightBrightness` sets it, so this is how hard the night is lit, not how bright its shade is.
+ */
+export const skyMoonlight = defineParam<number>({
+  id: 'sky.moonlight', label: 'Moonlight: how strongly it lights the land and casts shadows', group: 'Sky', scope: 'client',
+  // The owner, 31 December 2026, on the moonlight card (#1844): "Soft".
+  default: 3.5, min: 1, max: 14, step: 0.5,
 })
 /** The share of the air's height at which sky.terminatorScale starts easing back to 1 (issue 640). */
 export const skyTerminatorScaleFrom = defineParam<number>({

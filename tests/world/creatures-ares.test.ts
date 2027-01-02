@@ -169,6 +169,11 @@ it('finds all five tumblers in public Mars before drawing, omits dust skimmers (
       expect(fauna.whereabouts!('dust-skimmer', START)).toBeUndefined()
       const meshes = () => (scene.getObjectsByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh[]).filter(m => m.name !== 'Wildlife warm-up')
       expect(meshes()).toHaveLength(0)
+      // Only the coat and gloss need a joint discovery draw before entry ends (#1130).
+      const warmers = systems.flatMap(s => [...s.precompileMeshes?.() ?? []])
+      const paired = warmers.filter(mesh => mesh.userData.coveredGraphGroup)
+      expect(paired.map(mesh => (mesh.material as THREE.Material).name)).toEqual(['Ares wildlife coat', 'Ares wildlife gloss'])
+      expect(paired[0].userData.coveredGraphGroup).toBe(paired[1].userData.coveredGraphGroup)
       const start = performance.now()
       let split = start, piece = 0
       const measure = async () => {

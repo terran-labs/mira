@@ -19,11 +19,13 @@
  * cone of 48.6 degrees round straight up (the critical angle for water, asin(1 / 1.333)),
  * and dark total internal reflection outside it.
  */
+import { glacialShoreDetail, glacialSurface } from '../sky/glacialOrbitNodes'
 import * as THREE from 'three/webgpu'
 import {
   abs, array, attribute, Break, cameraNear, cameraPosition, select, cameraViewMatrix, cameraWorldMatrix, color, cos, dFdx, dFdy, dot, exp, faceDirection, float, floor, pow, inverseSqrt, Loop, mat3, max, min, mix, modelWorldMatrix,
   Fn, If, normalize, positionGeometry, positionView, positionLocal, positionWorld, property, sin, smoothstep, step, texture, time, uniform, uniformArray, uv, vec2, vec3, vec4, renderGroup, wgslFn,
 } from 'three/tsl'
+import { connectFallRows, type FallSection } from '../terrain/obsidianBlades/falls'
 import { SEA_COMPONENTS as WAVE_COUNT, waterTime, waveScale } from './seaWaves'
 import { rippleField } from './ripples'
 import { waterMeniscus, worldGravity } from '../../../shared/params'
@@ -47,8 +49,9 @@ import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { cameraInPocketNode, cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwater'
 import { mediumHere, seaUnderAtLensVar, undersideVisibility, undersideVisibilityCpu, useLensSeaVertex, waterlineProbe } from './drawnSurface'
+import { useInlandVertex } from './inlandLens'
 import { REFRACT_DEPTH, refractThrough, sceneCopyNodes, waterSceneCopy } from './refraction'
-import { traceReflection, waterSsr } from './ssr'
+import { seaReflectionWeight, traceReflection, waterSsr } from './ssr'
 import { capillarySlope, waterCapillary } from './capillary'
 import { CONTACT_DEPTH, CONTACT_FLOOR } from './caustics'
 import { directWaterDistance } from './directOptics'
@@ -1167,6 +1170,9 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
       If(inlandIce.x.greaterThan(0.5).and(uIsSea.not()), () => {
         lift.mulAssign(smoothstep(0, ICE_WAVE_BLEND, inlandIce.y.sub(baseY)))
       })
+      If(uIsSea.not(), () => {
+        useInlandVertex(w, height => lift.assign(height.sub(baseY)))
+      })
       return basePos.add(vec3(0, lift, 0))
     })()
   } else {
@@ -1862,7 +1868,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     return vec3(outClear, outFoam, outRiverFade)
   })().toVar()
   const shoreClear = shoreFoamState.x
-  const foam: Sum = shoreFoamState.y
+  const foam: Sum = shoreFoamState.y.mul(glacialShoreDetail())
   const riverFade: THREE.Node<'float'> = shoreFoamState.z
   // A running stream, 0 at sea, in a lake and where a river has settled into one.
   const running: THREE.Node<'float'> = waterModeU.y.mul(settle.oneMinus())
@@ -2241,7 +2247,9 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
                 ? calm.fresnel(cosine, depth, float(1))
                 : float(0.02).add(float(1).sub(cosine).pow(5).mul(0.98))
               const gain = ssrStrength.mul(fresnel).mul(float(1).sub(foamOpacity))
-              indirectSpecular.assign(mix(indirectSpecular, hit.rgb.mul(gain), hit.w))
+              // A single dark bank hit must not cut a hole in the whole sea lobe.
+              const weight = calm ? hit.w : seaReflectionWeight(hit.w, waveCov.x.add(waveCov.y).mul(waterModeU.x))
+              indirectSpecular.assign(mix(indirectSpecular, hit.rgb.mul(gain), weight))
             })
           })
         })
@@ -2411,7 +2419,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   const matOut = material as unknown as { setupOutput: OutputSetup }
   const prevOutput = matOut.setupOutput ?? Object.getPrototypeOf(material).setupOutput
   matOut.setupOutput = function probeOutput(builder, output) {
-    const colour = prevOutput.call(this, builder, output) as THREE.Node<'vec4'>
+    const colour = prevOutput.call(this, builder, glacialSurface(output, faceDirection.greaterThan(0))) as THREE.Node<'vec4'>
     const out = variant === 'singing-sea' || variant === 'singing-river' ? songLight(colour, uIsSea) : colour
     // Last of all, the dry inside of the player's cockpit: those fragments are not drawn (vehicleCutout.ts).
     return cutCockpit(select(probeCut, vec4(0, 2.2, 0, 1), out), positionWorld)
@@ -2583,7 +2591,7 @@ function tuckRiverEdge(
  * Returns, for each vertex, the row whose height and pattern it takes; the row itself off a loop.
  */
 function trimRiverLoops(
-  path: readonly { x: number; z: number; dx: number; dz: number }[], cols: number, reach: number,
+  path: readonly { x: number; z: number; dx: number; dz: number; fall?: FallSection }[], cols: number, reach: number,
   xs: Float64Array, zs: Float64Array,
 ): Int32Array {
   const n = path.length, rows = new Int32Array(n * cols)
@@ -2593,17 +2601,19 @@ function trimRiverLoops(
     const backwards = (i: number) => (xs[at(i + 1)] - xs[at(i)]) * (path[i + 1].x - path[i].x)
       + (zs[at(i + 1)] - zs[at(i)]) * (path[i + 1].z - path[i].z) < -1e-9
     for (let i = 0; i < n - 1; i++) {
-      if (!backwards(i)) continue
+      // A split curtain has its own columns. A downstream bend must
+      // never borrow a flight sample for the tucked edge of the pool.
+      if (path[i].fall || path[i + 1].fall || !backwards(i)) continue
       let end = i + 1
       // One loop may turn at several joints: take in every backward step within its reach.
-      for (let k = end, run = 0; k < n - 1 && run < reach; k++) {
+      for (let k = end, run = 0; k < n - 1 && !path[k + 1].fall && run < reach; k++) {
         run += Math.hypot(path[k + 1].x - path[k].x, path[k + 1].z - path[k].z)
         if (backwards(k)) { end = k + 1; run = 0 }
       }
       let first = i
-      for (let run = 0; first > 0 && run < reach; first--) run += Math.hypot(path[first].x - path[first - 1].x, path[first].z - path[first - 1].z)
+      for (let run = 0; first > 0 && !path[first - 1].fall && run < reach; first--) run += Math.hypot(path[first].x - path[first - 1].x, path[first].z - path[first - 1].z)
       let last = end
-      for (let run = 0; last < n - 1 && run < reach; last++) run += Math.hypot(path[last + 1].x - path[last].x, path[last + 1].z - path[last].z)
+      for (let run = 0; last < n - 1 && !path[last + 1].fall && run < reach; last++) run += Math.hypot(path[last + 1].x - path[last].x, path[last + 1].z - path[last].z)
       let trimmed = false
       // The outermost crossing of the line before the loop with the line after it. It must close round
       // this very step: a loop further on is met in its turn.
@@ -2633,7 +2643,7 @@ function trimRiverLoops(
       // until it runs forward again.
       const x = xs[at(i)], z = zs[at(i)], row = rows[at(i)]
       let k = i + 1
-      for (; k < n && (xs[at(k)] - x) * (path[k].x - path[i].x) + (zs[at(k)] - z) * (path[k].z - path[i].z) < 0; k++) {
+      for (; k < n && !path[k].fall && (xs[at(k)] - x) * (path[k].x - path[i].x) + (zs[at(k)] - z) * (path[k].z - path[i].z) < 0; k++) {
         xs[at(k)] = x; zs[at(k)] = z; rows[at(k)] = row
       }
       i = Math.max(i, k - 2)
@@ -2659,7 +2669,11 @@ const RIBBON_PIECE = 1000
 export function* riverSurfaceSteps(
   ground: { heightAt(x: number, z: number): number },
   /** `blend` and `fade` are the confluence weights (falls.ts confluenceLine): 0 and 1 if absent. */
-  points: readonly { x: number; y: number; z: number; blend?: number; fade?: number }[],
+  points: readonly {
+    x: number; y: number; z: number; blend?: number; fade?: number
+    /** A checked, airborne lava section between solid glass banks. */
+    fall?: FallSection
+  }[],
   width: number,
   speedAt: (slope: number) => number,
   /** Metres between cross sections; the columns across are about as far apart. */
@@ -2726,6 +2740,7 @@ export function* riverSurfaceSteps(
   const path: {
     x: number; y: number; z: number; slope: number; dx: number; dz: number; blend: number; fade: number
     leftHalf: number; rightHalf: number
+    fall?: typeof points[number]['fall']
     /** At a joint, how much longer its bisector is than the river is wide; 0 between joints. */
     mitre: number
   }[] = []
@@ -2751,13 +2766,14 @@ export function* riverSurfaceSteps(
     const lb = hwSrc ? hwSrc[i + 1].left : inner
     const ra = hwSrc ? hwSrc[i].right : inner
     const rb = hwSrc ? hwSrc[i + 1].right : inner
-    const segs = Math.max(1, Math.ceil(run / step))
+    const segs = a.fall && b.fall ? 1 : Math.max(1, Math.ceil(run / step))
     for (let k = 0; k < segs; k++) {
       const t = k / segs
       path.push({
         x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t, slope, dx: k === 0 ? jx : here[0], dz: k === 0 ? jz : here[1],
         blend: (a.blend ?? 0) + ((b.blend ?? 0) - (a.blend ?? 0)) * t, fade: (a.fade ?? 1) + ((b.fade ?? 1) - (a.fade ?? 1)) * t,
         leftHalf: la + (lb - la) * t, rightHalf: ra + (rb - ra) * t, mitre: k === 0 ? mitre : 0,
+        fall: k === 0 || b.fall ? a.fall : undefined,
       })
     }
     before = here
@@ -2805,7 +2821,10 @@ export function* riverSurfaceSteps(
     }
   }
 
-  const vertCount = pathLen * cols
+  // Only the feeder and fall have a fixed resolution. The rest of the
+  // river keeps the sampling density of the current quality level.
+  let vertCount = 0
+  for (const row of path) vertCount += row.fall?.vertices?.offsets.length ?? cols
   const positions = new Float32Array(vertCount * 3)
   const uvs = new Float32Array(vertCount * 2)
   const bed = new Float32Array(vertCount)
@@ -2814,14 +2833,14 @@ export function* riverSurfaceSteps(
   const churn = new Float32Array(vertCount)
   const edge = new Float32Array(vertCount)
   const confluence = new Float32Array(vertCount * 2)
-  const triCount = pathLen > 1 ? (pathLen - 1) * (cols - 1) * 6 : 0
+  const triCount = 6 * (vertCount - pathLen)
   const index = vertCount > 65535 ? new Uint32Array(triCount) : new Uint16Array(triCount)
   let vi = 0, ii = 0
   const invWidth = 1 / width
   // What each cross section carries, whichever vertices take it.
   const distances = new Float64Array(pathLen), rowSlope = new Float64Array(pathLen)
   const rowSpeed = new Float64Array(pathLen), rowChurn = new Float64Array(pathLen)
-  const xs = new Float64Array(vertCount), zs = new Float64Array(vertCount)
+  const xs = new Float64Array(pathLen * cols), zs = new Float64Array(pathLen * cols)
   /** The offset of column `ci` where the river has the half widths of `p`, negative on the left. */
   const offsetAt = (p: { leftHalf: number; rightHalf: number }, ci: number): number => {
     if (!bankTucked) return across[ci]
@@ -2834,7 +2853,10 @@ export function* riverSurfaceSteps(
     const p = path[i]
     if (i) {
       const prev = path[i - 1], pdx = p.x - prev.x, pdy = options.alongSurface ? p.y - prev.y : 0, pdz = p.z - prev.z
-      distances[i] = distances[i - 1] + Math.sqrt(pdx * pdx + pdy * pdy + pdz * pdz)
+      // Compress the distance coordinate, never the clock. A crest of
+      // molten glass speeds up through the throat without a phase jump.
+      const squeeze = ((p.fall?.spill?.squeeze ?? 0) + (prev.fall?.spill?.squeeze ?? 0)) * .5
+      distances[i] = distances[i - 1] + Math.sqrt(pdx * pdx + pdy * pdy + pdz * pdz) * (1 - .2 * squeeze)
     }
     // Smooth the slope over neighbours so white water does not flicker segment to segment.
     const slope = (path[i > 0 ? i - 1 : 0].slope + p.slope * 2 + path[i + 1 < pathLen ? i + 1 : pathLen - 1].slope) * 0.25
@@ -2879,9 +2901,49 @@ export function* riverSurfaceSteps(
   const seatFn = options.seat
   const floorY = options.minY ?? -Infinity
   const rows = Math.ceil(RIBBON_PIECE / cols)
+  // On coarser lava strips two short spans often describe one plane.
+  // Test the whole cross section, including both skirts. Never bridge
+  // a bend, a confluence or the measured sections of a glass fall.
+  let lastJoin = -1
+  function straightLavaSpan(i: number, first: number): boolean {
+    if (i < 2 || i - 1 === lastJoin) return false
+    for (let j = i - 2; j <= i; j++) {
+      const p = path[j]
+      if (p.fall || p.blend || p.fade !== 1) return false
+    }
+    // Bound the deviation in metres, even on the wider outer bank.
+    const stride = cols * 3
+    for (let k = first * 3 - stride; k < first * 3; k += 3) {
+      const dx = positions[k] - (positions[k - stride] + positions[k + stride]) * .5
+      const dz = positions[k + 2] - (positions[k + 2 - stride] + positions[k + 2 + stride]) * .5
+      if (dx * dx + dz * dz > .15 * .15
+        || Math.abs(positions[k + 1] - (positions[k + 1 - stride] + positions[k + 1 + stride]) * .5) > .15) return false
+    }
+    return true
+  }
+  let lip = -1
   for (let i = 0; i < pathLen; i++) {
     if (i % rows === 0) yield
     const prev = path[i > 0 ? i - 1 : 0]
+    // Reserve one interval for the split. Keep both waterlines at their
+    // measured positions even when the number of columns changes with LOD.
+    const section = path[i].fall
+    // Measure back along the surface. Five metres on the map can be
+    // most of a steep hillside. Cool the shoulders before the split so
+    // the molten centre narrows into the lip without moving the banks.
+    let upstream = 0, inset = 0
+    if (section && !section.spill && section.t < 0) {
+      if (i > lip) {
+        lip = i
+        while (lip < pathLen - 1 && (path[lip].fall?.t ?? 0) < 0) lip++
+      }
+      upstream = distances[lip] - distances[i]
+      const taper = Math.max(0, 1 - upstream / 9)
+      inset = Math.max(0, section.half - (path[lip].fall?.half ?? section.half)) * taper * taper
+    }
+    const fitted = section?.vertices
+    const count = fitted?.offsets.length ?? cols
+    const first = vi
     // A loop can collapse several outside vertices onto one joint. Compare
     // each shoulder with the actual centre of this row, once per side.
     let leftBank = 0, rightBank = 0
@@ -2893,20 +2955,26 @@ export function* riverSurfaceSteps(
       leftBank = riverBankWeight(ground.heightAt(Math.fround(xs[left]), Math.fround(zs[left])), centre)
       rightBank = riverBankWeight(ground.heightAt(Math.fround(xs[right]), Math.fround(zs[right])), centre)
     }
-    for (let ci = 0; ci < cols; ci++) {
-      const row = from ? from[vi] : i
+    for (let ci = 0; ci < count; ci++) {
+      const grid = i * cols + ci
+      const row = from && !path[i].fall ? from[grid] : i
       const p = path[row]
       const slope = rowSlope[row]
-      const offset = offsetAt(p, ci)
-      const isSkirt = bankTucked ? ci === 0 || ci === cols - 1 : Math.abs(offset) > inner + 1e-6
-      const x = Math.fround(xs[vi])
-      const z = Math.fround(zs[vi])
+      const fall = p.fall
+      const offset = fitted ? fitted.offsets[ci] : offsetAt(p, ci)
+      const isSkirt = bankTucked ? ci === 0 || ci === count - 1 : Math.abs(offset) > inner + 1e-6
+      const x = fitted ? fitted.xyz[3 * ci] : Math.fround(xs[grid])
+      const z = fitted ? fitted.xyz[3 * ci + 2] : Math.fround(zs[grid])
       const g = ground.heightAt(x, z)
       const absOff = Math.abs(offset)
       const seatY = seatFn ? seatFn(x, z) : -Infinity
       let vy: number
       let edgeVal: number
-      if (bankTucked) {
+      if (fall && fitted) {
+        vy = fitted.xyz[3 * ci + 1]
+        const bank = fall.spill ? (offset < 0 ? fall.spill.left : fall.spill.right) : fall.half
+        edgeVal = fall.t < 0 && vy <= g ? 0 : Math.max(0, bank - absOff)
+      } else if (bankTucked) {
         if (!isSkirt) {
           // Flat hydraulic water plane across the recessed channel (matching physics).
           vy = p.y
@@ -2968,7 +3036,7 @@ export function* riverSurfaceSteps(
         }
       }
       const onLavaLand = Boolean(lavaBanks) && seatY < p.y - 0.15
-      if (lavaBanks) {
+      if (lavaBanks && !fall) {
         // Conform opaque lava cross-sections to their volcanic gully (#1319): keep the core at p.y,
         // roll outer margins smoothly onto low cross-sloped flanks instead of hovering as flat shelves,
         // and bury outer skirt vertices strictly below terrain with edge = 0 for dark cooled-crust blend.
@@ -3001,7 +3069,7 @@ export function* riverSurfaceSteps(
       positions[v3 + 2] = z
       uvs[v2] = offset
       uvs[v2 + 1] = distances[row]
-      if ((banks || lavaBanks) && isSkirt && (onLand || onLavaLand) && i > 0) {
+      if ((banks || lavaBanks) && isSkirt && (onLand || onLavaLand) && i > 0 && !fall && !prev.fall) {
         const prior = v3 - cols * 3
         if (!seatFn || seatFn(positions[prior], positions[prior + 2]) < prev.y - 0.15) {
           tuckRiverEdge(ground, positions, prior, v3, (banks ?? lavaBanks)!.cell, floorY)
@@ -3011,21 +3079,59 @@ export function* riverSurfaceSteps(
       speed[vi] = rowSpeed[row]
       slopes[vi] = slope
       churn[vi] = rowChurn[row]
-      edge[vi] = edgeVal
-      confluence[v2] = row >= flowingFrom ? 0 : p.blend
-      confluence[v2 + 1] = p.fade
+      edge[vi] = inset ? Math.max(0, edgeVal - inset) : edgeVal
+      // Negative blend marks the fitted lava strip. Its second component
+      // carries negative metres upstream, then flight time from 0 to 1.
+      confluence[v2] = fall ? -Math.min(1, 2 * (1 + fall.t)) : row >= flowingFrom ? 0 : p.blend
+      // Above one, the same narrowing warms the molten surface.
+      confluence[v2 + 1] = fall?.spill ? 1 + .12 * fall.spill.squeeze : upstream ? -upstream : fall ? fall.t : p.fade
       vi++
     }
     if (i) {
-      const a = (i - 1) * cols
+      const prior = prev.fall?.vertices?.offsets.length ?? cols
+      const a = first - prior
+      if (prev.fall && section) {
+        ii = connectFallRows(index, ii, a, count, prev.fall, section)
+        continue
+      }
+      if (prior !== count) {
+        // Join unlike sample counts at the two ends of the fitted strip.
+        let j = 0, k = 0
+        while (j < prior - 1 || k < count - 1) {
+          if (k === count - 1 || (j < prior - 1 && (j + 1) * (count - 1) <= (k + 1) * (prior - 1))) {
+            index[ii++] = a + j
+            index[ii++] = a + j + 1
+            j++
+            index[ii++] = first + k
+          } else {
+            index[ii++] = a + j
+            index[ii++] = first + k + 1
+            index[ii++] = first + k
+            k++
+          }
+        }
+        continue
+      }
+      let stride = cols
+      if (lavaBanks && bankTucked && step >= 2.5 && straightLavaSpan(i, first)) {
+        // Replace the preceding strip. Recheck the longer edges against
+        // the terrain grid so the outer skirt still ends underground.
+        ii -= 6 * (cols - 1)
+        stride *= 2
+        lastJoin = i
+        for (let j = 0; j < cols; j += cols - 1) {
+          const end = (first + j) * 3
+          tuckRiverEdge(ground, positions, end - stride * 3, end, lavaBanks.cell, floorY)
+        }
+      }
       for (let j = 0; j < cols - 1; j++) {
-        const aj = a + j
+        const aj = first - stride + j
         index[ii++] = aj
         index[ii++] = aj + 1
-        index[ii++] = aj + cols
+        index[ii++] = aj + stride
         index[ii++] = aj + 1
-        index[ii++] = aj + cols + 1
-        index[ii++] = aj + cols
+        index[ii++] = aj + stride + 1
+        index[ii++] = aj + stride
       }
     }
   }
@@ -3039,7 +3145,7 @@ export function* riverSurfaceSteps(
   geometry.setAttribute('churn', new THREE.BufferAttribute(churn, 1))
   geometry.setAttribute('edge', new THREE.BufferAttribute(edge, 1))
   geometry.setAttribute('confluence', new THREE.BufferAttribute(confluence, 2))
-  geometry.setIndex(new THREE.BufferAttribute(index, 1))
+  geometry.setIndex(new THREE.BufferAttribute(index.subarray(0, ii), 1))
   geometry.computeBoundingSphere()
   return geometry
 }

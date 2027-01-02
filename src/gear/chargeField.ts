@@ -177,10 +177,9 @@ export class ChargeField {
   private readonly unwarm: () => void
   private warming = 0
 
-  private readonly scene: T.Scene
+  private capturing = false
 
-  constructor(game: Game) {
-    this.scene = game.scene
+  constructor(private readonly game: Game) {
     const quad = new T.PlaneGeometry(1, 1)
     const g = new T.InstancedBufferGeometry().copy(quad as unknown as T.InstancedBufferGeometry)
     quad.dispose()
@@ -423,6 +422,9 @@ export class ChargeField {
 
   /** Once per drawn frame: a warm-up draw ends, and the draw covers the slots charging now. */
   update(): void {
+    // Gear clips can leave world markers enabled. Hide the aiming preview
+    // even if capture starts halfway through an uninterrupted charge.
+    if (this.capturing !== !!this.game.capturing) this.sync()
     if (this.warming > 0) {
       this.warming--
       if (this.warming === 0) this.sync()
@@ -464,7 +466,7 @@ export class ChargeField {
       this.clock.value = time % 4096
       this.detail.value = thunderChargeDetail.value
       // Additive light is weak against a bright sky: by day the funnel burns harder to hold its red.
-      this.glow.value = thunderChargeGlow.value * (1 + 1.6 * (1 - vehicleNightAmount(this.scene)))
+      this.glow.value = thunderChargeGlow.value * (1 + 1.6 * (1 - vehicleNightAmount(this.game.scene)))
       this.reach.value = thunderChargeLength.value
       const focusDeg = thunderChargeFocus.value
       if (focusDeg !== this.lastFocusDeg) {
@@ -480,7 +482,8 @@ export class ChargeField {
     let last = -1
     for (let i = 0; i < CHARGE_SLOTS; i++) if (this.slots[i]?.active) last = i
     this.mesh.geometry.instanceCount = (Math.max(0, last) + 1) * PER_SLOT
-    this.mesh.visible = last >= 0 || this.warming > 0
+    this.capturing = !!this.game.capturing
+    this.mesh.visible = !this.capturing && (last >= 0 || this.warming > 0)
   }
 
   /** How many vehicles' charges are drawn now. */

@@ -484,7 +484,8 @@ describe('lobby portrait framing and subtle orbital traces', () => {
       expect(box.y + box.height).toBeLessThan(195)
       expect(wordmarkGlobeWipe(box, rail)).toBe(1)
     }
-    // Then held in the world: the formation's turn and a small tilt do not solve it again.
+    // A manual turn and tilt hold the newly solved height in the world.
+    galaxy['selectionManual'] = true
     for (let frame = 0; frame < 30; frame++) { galaxy['yaw'] = 0.25 - 0.002 * frame; galaxy['pitch'] = 0.16 + 0.001 * frame; creep(); step() }
     expect(galaxy['overviewMarkRise']).toBe(solved)
   })
@@ -563,11 +564,11 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     const rig = (drag: object) => Object.assign(Object.create(Galaxy.prototype), {
       options: { onTap: (id: string, pointer?: boolean) => { taps.push([id, pointer]); return true } },
       pointers: new Map([[1, { x: 100, y: 100 }]]), drag: { id: 1, x: 100, y: 100, moved: false, ...drag }, skipped: null,
-      reduced: { matches: false }, pointAt: () => {}, twinTarget: () => undefined, pointerTarget: () => 'ice',
+      reduced: { matches: false }, pointAt: () => {},
     }) as Galaxy
     const up = { pointerType: 'touch', pointerId: 1, clientX: 101, clientY: 101, timeStamp: 0 } as PointerEvent
     // A tap on the globe, and one that began on a caption: pointer picks.
-    rig({})['up'](up, true)
+    rig({ target: 'ice' })['up'](up, true)
     const canvas = {}
     const caption = Object.assign(rig({ caption: true, target: 'ice' }), { canvas })
     const doc = globalThis.document

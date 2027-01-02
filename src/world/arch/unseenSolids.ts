@@ -116,6 +116,10 @@ export class UnseenSolids {
     for (const [c, on] of this.asleep) {
       // One no longer valid its system has replaced meanwhile, as all of the old world's are.
       if (c.isValid()) {
+        // Some scenery stages disabled hulls over several frames. Keep
+        // watching until its builder enables them so an early reveal can't
+        // make a new hull solid around a moving car.
+        if (!on && !built) continue
         if (on && at && this.holds(c, at, radius)) continue
         delete (c as { setEnabled?: unknown }).setEnabled
         c.setEnabled(on)

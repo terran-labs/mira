@@ -95,6 +95,10 @@ export interface MeetStart extends MeetAnswer, SpawnPoint {
   /** Surface at this start only, when a raised deck spans the ground. */
   deckY?: number
   look: number
+  /** Optional camera vertical tilt (radians, negative tilts up toward tall structures such as Starship). */
+  tip?: number
+  /** Optional chase camera arm distance (metres) held until the player looks, zooms, or drives. */
+  arm?: number
   pose?: MeetPose
   follow?: string
   /** Where others who open the same link are put while somebody stands at the start, nearest first. */
@@ -194,6 +198,14 @@ export interface RailLine {
   readonly closed: boolean
 }
 
+/** Fixed social sites whose centres are separate from map markers. */
+export interface GatheringSite {
+  kind: 'hearth' | 'town' | 'port' | 'choir'
+  x: number
+  y: number
+  z: number
+}
+
 export interface Terrain {
   /**
    * Candidates whose horizontal bounds overlap the search, in a reused read-only list. A rail
@@ -258,6 +270,8 @@ export interface Terrain {
   materializationPoint?(): SpawnPoint
   /** First arrivals share the same centre and nearby places, even before other cars report positions. */
   canyonStart?(): (SpawnPoint & { beside: readonly { x: number; z: number }[] }) | undefined
+  /** Optional first camera bearing from this driver's seat on Rift. */
+  canyonPortraitYaw?(x: number, z: number): number | undefined
   /** The clear places round that point, nearest first, where a base stands beside it. */
   arrivalPlaces?(): readonly { readonly x: number; readonly z: number }[] | undefined
   /** Brightest active arrival on the deck, zero when the deck is idle. */
@@ -281,6 +295,10 @@ export interface Terrain {
   meetSteps?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }, soFar?: (one: MeetSoFar) => void): Iterator<SliceStep, MeetStart | (MeetAnswer & { position?: undefined }) | undefined>
   /** A plain start beside it, at once: for a visitor whose time was up before the look had begun. */
   meetPlain?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number): MeetStart | undefined
+  /** Cue imminent solo/room-opener Spaceport launch countdown, or clear any local cue when joining an occupied room (#2154). */
+  cueSpaceportLaunch?(opens: boolean): void
+  /** Re-anchor a solo `/spaceport` countdown right as the cover lifts so shader warm-up never consumes liftoff (#2154). */
+  reanchorSpaceportLaunch?(): void
   /** How many questions the looks have asked the ground so far, for the console. */
   readonly meetAsked?: number
   /** Where that animal is now, by the plan that draws it: for a lens that goes with it. Moves nothing. */
@@ -354,6 +372,8 @@ export interface Terrain {
    * summit tarns, oases, rivers, and spring pools ('inland'), or null on dry ground.
    */
   liquidBodyAt?(x: number, z: number): LiquidBody | null
+  /** Visible inland sheets in their current wrapped image, for the near-plane cut. */
+  visitLensWater?(visit: (mesh: THREE.Mesh, iceLine: number) => void): void
   /** A lake can use the ocean wave surface without supporting marine life. */
   isFreshwaterSea?(): boolean
   /**
@@ -454,10 +474,7 @@ export interface Terrain {
    * parameters), built or not: downloads kept out of the lobby start now, alongside the build.
    */
   beginEntry?(settings?: TerrainSettings): void
-  /**
-   * Resolves when nothing more will change the ground in view. The entry's cover asks last, once the
-   * world is built and the room has answered: a file still on its way gets a moment more, not a minute.
-   */
+  /** Let the photographs catch up for at most a second. A later file fades in during play. */
   entryGround?(): Promise<void>
   /**
    * Road centrelines of the current world, identical on every client. The arrays are
@@ -486,6 +503,7 @@ export interface Terrain {
   geography?(): readonly GeographyPlace[]
   prepareGeckoVisit?(): Promise<void>
   showGeckoVisit?(): void
+  gatheringSites?(): readonly GatheringSite[]
   readonly geckoRaves?: readonly { x: number; y: number; z: number; kind: 'reef' | 'cave' }[]
   /** Exact chamber landmark, queried only for a room-confirmed creator. */
   mapSanctum?(cave: CavernPlacement): { x: number; z: number } | null

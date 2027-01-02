@@ -34,7 +34,10 @@ import {
   type TerrainData, type TerrainPass, SPAWN_BLEND_RADIUS, randomDirection, volcanoT,
 } from './generate'
 import { RIVER_WIDEN } from './riverConstants'
-import { perlin, rng, smoothstep, subSeed } from './noise'
+import { fireRegionAt, raiseFireTerraces } from './fireRegions'
+import { cutFireLips, meetFireRiver } from './fireLava'
+import { fitFireSpill, type SpillRow } from './fireSpill'
+import { length2D, perlin, rng, smoothstep, subSeed } from './noise'
 import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from './settings'
 import { LOOK_GLACIAL } from './glacialFields'
 import { isHotSpringExposed, resolveBiomeContext } from '../biomeCanon'
@@ -55,6 +58,8 @@ export interface LavaLake {
 }
 
 export interface LavaPool {
+  /** A Fire tributary meets moving lava here. There is no pool to back up into it. */
+  flowingMouth?: true
   /** A landing basin that a continuous Archipelago cascade passes through on its way downhill (#571). */
   cascadeShelf?: true
   hotSpring?: boolean
@@ -139,10 +144,14 @@ export interface LavaRiver {
   drops: RiverDrop[]
   /** True for a river that overflows directly out of the summit crater lake through a rim breach. */
   overflow?: boolean
+  /** Fixed seated section of the main Fire breach, shared by contact and drawing. */
+  spill?: SpillRow[]
   /** True when this river drains directly into ocean sea water (no terminal inland pool disc, #569). */
   seaMouth?: boolean
   /** True when this river joins a primary river as a tributary confluence (#569). */
   tributary?: boolean
+  /** Indices in points of the last high sample over exposed glass. */
+  glassLips?: number[]
   /** Laid by the player's river brush (#542): laid again at every edit, so nothing keeps its ground for it. */
   player?: true
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number }
@@ -889,6 +898,7 @@ function carveRiverChannelV2(
   const alpineBanks = data.settings.kind === KIND_ALPINE && (data.settings.alpineRevision ?? 0) >= 2 && data.settings.alpineRiverBanks === 1
   // Volcanic lava chutes incise into steep flanks and build natural containment levees (#1319).
   const volcanicBanks = data.settings.kind === KIND_VOLCANIC
+  const fire = volcanicBanks && data.settings.look === 0 && data.layout.massif === 1
   const steepBanks = alpineBanks || volcanicBanks
   const snowBanks = !volcanicBanks && data.settings.look === LOOK_GLACIAL
   const bankCrestOuter = wetHalf + Math.max(5.5, cell * 1.45)
@@ -983,7 +993,14 @@ function carveRiverChannelV2(
     const steepExtra = Math.min(0.7, slopeShoulder * Math.min(1.2, slope) * 0.24) * (1 - onRoad) * headMask
     // Leave room for the crossfall between the sampled bed and the two banks.
     const incision = steepBanks ? steepExtra * (volcanicBanks ? 0.75 : 0.65) * roadProtect : 0
-    const bedTarget = surface - floor - steepExtra - incision + CHANNEL_DEPTH * out * out
+    // At the foot of a plunge the uphill corners of a cell can bury
+    // the first low sample. Start cutting the drop half a cell earlier.
+    const lip = r.glassLips?.includes(seg)
+    const plunge = fire && d < localWetHalf ? Math.min(surface - b.y, slope * cell * .65) : 0
+    // The lower sample can straddle the uphill triangle. Start the
+    // incision half a cell upstream to leave room under the toe.
+    const drop = lip ? Math.max(b.y - 1, surface - slope * cell * .5) : surface - steepExtra - incision - plunge
+    const bedTarget = drop - floor + CHANNEL_DEPTH * out * out
     // A bed cut and a crest less than a metre apart leave an entire four metre
     // grid cell on one side or the other. Give the ice a continuous crossing
     // instead. Use the same grade for cutting and filling, including the flare
@@ -1003,7 +1020,10 @@ function carveRiverChannelV2(
       }
     } else if (h[i] > surface + 1.6 || (snow && h[i] > graded)) {
       // Natural ~30 deg V-canyon slope when breaching a hillside saddle.
-      let canyonTarget = surface + 0.25 + margin * 0.58
+      // Lava undercuts the tables. Leave a low towpath, then expose
+      // the flow ends except at the longer, climbable breaks in the wall.
+      const climb = fire ? smoothstep(.53, .26, Math.abs(perlin(vx * .008, vz * .008, bankSeed))) : 1
+      let canyonTarget = surface + .25 + margin * .58 + (1 - climb) * Math.max(0, margin - 4) * 1.55
       if (snow) canyonTarget += (graded - canyonTarget) * snow * (1 - smoothstep(cell, cell * 2, margin))
       if (canyonTarget < h[i]) {
         const wCut = roadProtect * (1 - smoothstep(localCrestOuter, maxReach, d))
@@ -1044,7 +1064,7 @@ function carveRiverChannelV2(
     if (containMask <= 0) { finishSeam(); continue }
 
     const bankNoise = 0.5 + 0.5 * perlin(vx * 0.045, vz * 0.045, bankSeed)
-    let bankCrest = surface + 1.2 + 0.35 * bankNoise
+    let bankCrest = (lip ? a.y : surface) + 1.2 + 0.35 * bankNoise
     if (snow) bankCrest += (Math.min(graded, bankCrest) - bankCrest) * snow
     const deficit = steepBanks ? Math.min(2 * cell, bankCrest - h[i]) : bankCrest - h[i]
     if (deficit <= 0) { finishSeam(); continue }
@@ -1081,6 +1101,7 @@ export const lavaPass: TerrainPass = {
     const h = data.heights
     let outflow: LavaRiver | undefined
     const v2 = Boolean(data.settings.waterwaysV2)
+    const fire = v2 && data.settings.kind === KIND_VOLCANIC && data.settings.look === 0 && data.layout.massif === 1
 
     const fording = fordsOn(data)
     const fordableRoadBoxes: { minX: number; maxX: number; minZ: number; maxZ: number; points: Road['points'] }[] = []
@@ -1098,7 +1119,9 @@ export const lavaPass: TerrainPass = {
       }
     }
 
-    for (const plan of v2 ? planRiversV2(data, s, lake) : planRivers(data, s)) {
+    const plans = v2 ? planRiversV2(data, s, lake) : planRivers(data, s)
+    if (fire) raiseFireTerraces(data, plans)
+    for (const plan of plans) {
       // Pool at the river mouth, backing up the river if the pool would touch a road.
       let pts = plan.pts
       const end = pts[pts.length - 1]
@@ -1154,7 +1177,7 @@ export const lavaPass: TerrainPass = {
           target = Math.max(minimum, ground) - RIVER_LAVA_DEPTH
         } else if (plan.overflow && Math.hypot(p.x - v.x, p.z - v.z) < ringR + 24) {
           // The spillway bed descends gently from the lake through the rim.
-          const fall = data.settings.macroShapes && data.settings.kind !== KIND_VOLCANIC
+          const fall = fire || (data.settings.macroShapes && data.settings.kind !== KIND_VOLCANIC)
             ? Math.min(0.45, pi * 0.05)
             : pi * 0.05
           target = lake.surface - RIVER_LAVA_DEPTH - fall
@@ -1162,6 +1185,11 @@ export const lavaPass: TerrainPass = {
           // Toward a road the channel shallows, so the water arrives level with the road and
           // crosses it as a ford instead of in a trench.
           target = s.heightAt(p.x, p.z) - CHANNEL_DEPTH
+          if (fire) {
+            const run = Math.min(pi, pts.length - 1 - pi)
+            target -= (4 + 3.4 * fireRegionAt(data, p.x, p.z).canyon) * smoothstep(0, 6, run) * smoothstep(3, 17, target)
+            if (!noPoolDisc) target = Math.max(target, .5 + .05 * (pts.length - pi) - RIVER_LAVA_DEPTH)
+          }
           if (fording) {
             // The nearest point of any fordable road, and the road's height there.
             // Smoothstep saturates at FORD_HALF + 20, so roads farther than FORD_HALF + 20 cannot change target.
@@ -1185,13 +1213,17 @@ export const lavaPass: TerrainPass = {
             else target = s.heightAt(p.x, p.z) - (RIVER_LAVA_DEPTH + (CHANNEL_DEPTH - RIVER_LAVA_DEPTH) * smoothstep(FORD_HALF, FORD_HALF + 20, near))
           }
         }
-        bed = Math.min(target, bed - (plan.seaMouth ? 0.012 : 0.05))
+        // The wide Fire spillway can span several samples. Keep the
+        // sill level once its designed fall ends, up to the rim road.
+        const sill = fire && plan.overflow && length2D(p.x - v.x, p.z - v.z) < ringR + 24
+        bed = Math.min(target, bed - (sill ? 0 : plan.seaMouth ? 0.012 : 0.05))
         points.push({ x: p.x, y: bed + RIVER_LAVA_DEPTH, z: p.z })
       }
       if (!plan.seaMouth && !plan.tributary && plan.endSurface !== undefined) {
         pool.surface = Math.min(pool.surface, plan.endSurface)
       }
       pool.surface = Math.min(pool.surface, points[points.length - 1].y)
+      if (fire && !noPoolDisc) pool.surface = Math.max(0, pool.surface)
       // Bring the last stretch smoothly down to the receiving basin or sub-sea estuary.
       const runout = Math.max(0, points.length - (v2 && plan.seaMouth ? 8 : 4))
       for (let i = runout + 1; i < points.length - 1; i++) {
@@ -1199,6 +1231,20 @@ export const lavaPass: TerrainPass = {
         points[i].y += (pool.surface - points[i].y) * t
       }
       points[points.length - 1].y = pool.surface
+      if (fire && plan.tributary) {
+        pool.flowingMouth = true
+        meetFireRiver(points, pool, rivers)
+      }
+      if (fire && !noPoolDisc) {
+        // The ribbon has a rounded end. Its last cross sections inside
+        // the receiving pool must be level with the pool itself.
+        const half = plan.overflow ? 11 : 7
+        for (let i = points.length - 2; i > 0; i--) {
+          const p = points[i]
+          if (length2D(p.x - pool.x, p.z - pool.z) > Math.min(half, pool.radius)) break
+          p.y = pool.surface
+        }
+      }
       let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
       for (const p of points) {
         minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x)
@@ -1206,8 +1252,9 @@ export const lavaPass: TerrainPass = {
       }
       rivers.push({
         points,
-        // Where the parabolic channel crosses the lava surface.
-        width: 2 * CHANNEL_HALF * Math.sqrt(RIVER_LAVA_DEPTH / CHANNEL_DEPTH),
+        // The breach spills over a wider sill than the side vents.
+        width: fire
+          ? (plan.overflow ? 22 : 14) : 2 * CHANNEL_HALF * Math.sqrt(RIVER_LAVA_DEPTH / CHANNEL_DEPTH),
         pool,
         drops: findDrops(points),
         overflow: plan.overflow,
@@ -1221,6 +1268,9 @@ export const lavaPass: TerrainPass = {
     }
 
     // Carve after planning, so every river was traced on the same ground.
+    if (fire) {
+      for (const r of cutFireLips(data, rivers)) r.drops = findDrops(r.points)
+    }
     const rimBreachOuter = rimRoadRadius(data) + 32
     const carveScratch = rivers.length > 0 && (v2 || outflow) ? makeCarveScratch(data.heights.length) : null
     for (const r of rivers) {
@@ -1326,6 +1376,21 @@ export const lavaPass: TerrainPass = {
     // Ensure every inland lake and pool above sea level sits inside a containing terrain basin
     // rim outside genuine river channels, preventing open-air vertical water walls (#521).
     containBasins(data)
+    if (fire && data.settings.riverSeating) for (const r of rivers) {
+      if (r.overflow) r.spill = fitFireSpill(data, s, r, RIVER_DRAPE_DEPTH)
+    }
+    // A tributary meets a moving channel, not a still pool. Carving the other
+    // channels can lower the receiving bed after we planned this outlet.
+    // Seat both the final segment and its recorded level on that same bed.
+    if (fire) for (const river of rivers) {
+      if (!river.pool.flowingMouth) continue
+      const end = river.points[river.points.length - 1]
+      const level = s.heightAt(end.x, end.z) + RIVER_DRAPE_DEPTH
+      if (end.y <= level) continue
+      end.y = level
+      river.pool.surface = level
+      river.drops = findDrops(river.points)
+    }
     // Record where roads now run under water, so drivers and bots know a ford from a river.
     if (fording) {
       const after = new HeightSampler(data)
@@ -1575,6 +1640,20 @@ export let riverSurfaceRevision = 0
 export function* indexRiverSurface(points: readonly RiverPoint[], positions: Float32Array, indices: Uint16Array | Uint32Array): Generator<void> {
   const strip = waterStrips.get(points)
   if (!strip) return
+  strip.drawn = yield* riverTriangleProbe(positions, indices)
+  riverSurfaceRevision++
+}
+
+/** The installed drape identifies one immutable plan. Only the feeder
+ * stands clear of the bed. A falling curtain has no liquid floor. */
+export const lavaFeeders = new WeakMap<readonly RiverPoint[], {
+  ribbon: readonly RiverPoint[]
+  surface?: (x: number, z: number) => number
+  spill?: (x: number, z: number) => number | undefined
+  banks?: readonly SpillRow[]
+}>()
+
+export function* riverTriangleProbe(positions: Float32Array, indices: Uint16Array | Uint32Array) {
   const cells = new Map<number, number[]>()
   const cell = 2, stride = 65536
   // A quality change may rebuild the ribbon during play. Keep the previous
@@ -1595,8 +1674,7 @@ export function* indexRiverSurface(points: readonly RiverPoint[], positions: Flo
       }
     }
   }
-  riverSurfaceRevision++
-  strip.drawn = (x, z) => {
+  return (x: number, z: number) => {
     const list = cells.get(Math.floor(z / cell) * stride + Math.floor(x / cell))
     if (!list) return -Infinity
     let y = -Infinity
@@ -1934,7 +2012,7 @@ export function lavaSurfaceAt(
     const w = r.width * 0.5
     // A river whose line runs past the tile's edge is also looked for one tile over, where the
     // query's image lies; a river inside the tile is looked at once, as before.
-    const reach = w + (rivers && waterStrips.has(rivers[ri]) ? RIVER_WIDEN : 0)
+    const reach = w + (rivers && (r.spill || r.glassLips?.length || waterStrips.has(rivers[ri])) ? RIVER_WIDEN : 0)
     const reachX = size > 0 && (b.minX - reach < -half || b.maxX + reach > half) ? 1 : 0
     const reachZ = size > 0 && (b.minZ - reach < -half || b.maxZ + reach > half) ? 1 : 0
     for (let ix = -reachX; ix <= reachX; ix++) for (let iz = -reachZ; iz <= reachZ; iz++) {
@@ -1952,14 +2030,25 @@ function riverSurfaceAt(r: LavaRiver, ri: number, x: number, z: number, w: numbe
   let y = -Infinity
   const b = r.bounds
   const water = rivers && waterStrips.has(rivers[ri])
-  const reach = water ? w + RIVER_WIDEN : w
+  // A fitted feeder reaches into the bank skirt beyond the raw width.
+  const reach = water || r.spill || r.glassLips?.length ? w + RIVER_WIDEN : w
   if (x < b.minX - reach || x > b.maxX + reach || z < b.minZ - reach || z > b.maxZ + reach) return y
   {
     if (rivers) {
+      if (r.spill) {
+        const spill = lavaFeeders.get(rivers[ri])?.spill?.(x, z)
+        if (spill !== undefined) return spill
+      }
+      if (r.glassLips?.length) {
+        const feeder = lavaFeeders.get(rivers[ri])?.surface?.(x, z)
+        if (feeder !== undefined && feeder > -Infinity) return feeder
+      }
       let sy = readStrip(rivers[ri], w, x, z, seatGround)
       if (water) return sy
       // (Never below the pool it feeds, which backs up into its mouth: falls.ts seatLevel.)
-      if (seatGround !== undefined && sy > seatGround + RIVER_DRAPE_DEPTH) sy = Math.max(seatGround + RIVER_DRAPE_DEPTH, Math.min(sy, r.pool.surface))
+      if (seatGround !== undefined && sy > seatGround + RIVER_DRAPE_DEPTH) {
+        sy = r.pool.flowingMouth ? seatGround + RIVER_DRAPE_DEPTH : Math.max(seatGround + RIVER_DRAPE_DEPTH, Math.min(sy, r.pool.surface))
+      }
       return sy
     }
     const index = compileRiverPoints(r.points)
