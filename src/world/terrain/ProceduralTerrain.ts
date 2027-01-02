@@ -67,7 +67,7 @@ import { type BaseDisc, spaceBaseOverhangs, spaceBaseSolids, spaceBaseSteerSolid
 import { SpaceBaseSystem, type BaseArrivalCue, type Occupant } from '../architecture/SpaceBaseSystem'
 import { jumps, loopRows } from '../architecture/lunarCircuit'
 import { periluneSite } from '../architecture/perilune'
-import { cueSpaceportJump, spaceportJumpStart } from '../spaceport/jumpSpawn'
+import { cueSpaceportJump, reanchorSpaceportJump, spaceportJumpStart } from '../spaceport/jumpSpawn'
 import { builtSolidAt } from '../../build/builtSolid'
 import { builtPassage, type Passage } from '../../build/builtPassage'
 import type { SpaceBasePlacement } from '../architecture/spaceBaseLayout'
@@ -4163,6 +4163,11 @@ export class ProceduralTerrain implements Terrain {
   /** Cue imminent solo/room-opener Spaceport launch countdown, or clear any local cue when joining an occupied room (#2154). */
   cueSpaceportLaunch(opens: boolean): void {
     cueSpaceportJump(this.data.seed, dayNow(), opens)
+  }
+
+  /** Re-anchor a solo `/spaceport` countdown once when the arrival cover lifts so liftoff happens right in front of the player (#2154). */
+  reanchorSpaceportLaunch(): void {
+    reanchorSpaceportJump(this.data.seed, dayNow())
   }
 
   /** Safe viewing-apron start beside the Rift Spaceport active launch mount, before or after colony meshes build (#2154). */

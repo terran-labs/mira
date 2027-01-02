@@ -155,6 +155,7 @@ import { consumeLocalReloadView, consumeUpdateReload, openUpdatesWhenReady } fro
 import { airVolumeStats } from './world/weather/airVolume'
 import { resolveVanityAlias, stripVanityPath } from '../shared/vanityAliases'
 import { clearSpaceportClockOffset } from './world/spaceport/schedule'
+import { clearPendingSpaceportReveal } from './world/spaceport/jumpSpawn'
 
 /** People in this room besides this player. Set once the room is joined; build mode is for solo worlds (#542). */
 let roomHumans: () => number = () => 0
@@ -628,6 +629,7 @@ async function main(): Promise<void> {
       // far arch, held, by the crossing: no fresh vehicle, no pad, no cover and no arrival effect.
       const byArch = archTransit?.arriving === true
       if (entered && !byArch) {
+        clearPendingSpaceportReveal()
         clearSpaceportClockOffset()
         freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize })
       }
@@ -1312,6 +1314,7 @@ async function main(): Promise<void> {
   let preparedRoom: string | undefined
   shell.onLeaveWorld = () => {
     try { sessionStorage.removeItem(RESUME_KEY) } catch {}
+    clearPendingSpaceportReveal()
     clearSpaceportClockOffset()
     ufoSession?.cancel()
     archTransit?.cancel()
@@ -1349,9 +1352,11 @@ async function main(): Promise<void> {
     const arrival = slot.current.body.translation()
     terrain.prepareArrivalColliders?.(arrival.x, arrival.z)
     if (restored) {
+      clearPendingSpaceportReveal()
       shell.entryTint(saved?.colors)
       return
     }
+    if (first) terrain.reanchorSpaceportLaunch?.()
     sessionResume?.retire()
     if (portrait) camera.arrivalYaw = terrain.canyonPortraitYaw?.(arrival.x, arrival.z)
     void materialize.begin(slot.current, worldEntryMaterializeOptions())

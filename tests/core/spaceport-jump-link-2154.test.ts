@@ -17,9 +17,11 @@ import { currentPlanet } from '../../src/world/planets'
 import { portCollision } from '../../src/world/spaceport/collision'
 import { STAND } from '../../src/world/spaceport/flight'
 import {
+  clearPendingSpaceportReveal,
   cueSpaceportJump,
   isClearOfSpaceportCauseway,
   isSafeSpaceportViewingSpot,
+  reanchorSpaceportJump,
   SPACEPORT_APRON_RADIUS,
   SPACEPORT_CAMERA_ARM,
   SPACEPORT_CAMERA_TIP,
@@ -102,6 +104,7 @@ function makeWorkerEnv(ownVersion = 'v27.1.105') {
 }
 
 afterEach(() => {
+  clearPendingSpaceportReveal()
   clearSpaceportClockOffset()
   forgetOwnVersion()
   vi.unstubAllGlobals()
@@ -182,7 +185,8 @@ describe('/spaceport server routing & Open Graph metadata (#2154)', () => {
     const conflict = await worker.fetch(new Request('https://mira.cc/v/27.1.105/spaceport?v=27.1.104'), env)
     expect(conflict.status).toBe(404)
 
-    for (const unsafe of ['//spaceport', '/%2fspaceport', '/spaceport/..', '/spaceport/%00']) {
+    expect(hasUnsafePath('/spaceport/..')).toBe(true)
+    for (const unsafe of ['//spaceport', '/%2fspaceport', '/spaceport/%2e%2e', '/spaceport/%00']) {
       expect(hasUnsafePath(unsafe), unsafe).toBe(true)
       const res = await worker.fetch(new Request(`https://mira.cc${unsafe}`), env)
       expect(res.status, unsafe).toBe(400)
@@ -261,10 +265,18 @@ describe('/spaceport launch timing & safe viewing-apron spawn (#2154)', () => {
     expect(atLiftoff.y).toBeGreaterThan(STAND + 10)
     expect(atLiftoff.thrust).toBeGreaterThan(0.8)
 
+    // Re-anchoring at cover lift keeps the exact same tower at T-13 s even after a 12 s shader warm-up.
+    const afterCover = reanchorSpaceportJump(seed, roomNow + 12)
+    expect(afterCover).toBeDefined()
+    expect(afterCover!.tower).toBe(solo.tower)
+    expect(afterCover!.secondsToLaunch).toBeCloseTo(SPACEPORT_JUMP_COUNTDOWN_S, 4)
+    expect(reanchorSpaceportJump(seed, roomNow + 20)).toBeUndefined()
+
     // Joining an occupied multiplayer room clears any local cue and picks whichever pad is nearest liftoff.
     const guest = cueSpaceportJump(seed, roomNow, false)
     expect(guest.offset).toBe(0)
     expect(spaceportClockOffset()).toBe(0)
+    expect(reanchorSpaceportJump(seed, roomNow + 5)).toBeUndefined()
     expect(effectivePortTime(roomNow, seed)).toBe(rawClock)
     expect(guest.tower).toBe(nearestLaunchTower(rawClock).tower)
 

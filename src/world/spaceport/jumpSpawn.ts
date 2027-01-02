@@ -74,6 +74,13 @@ export interface SpaceportJumpResult extends MeetStart {
   readonly secondsToLaunch: number
 }
 
+/** Active solo-jump tower waiting for cover lift so slow shader warm-ups do not eat the T-13 s countdown. */
+let pendingRevealTower: Tower | null = null
+
+export function clearPendingSpaceportReveal(): void {
+  pendingRevealTower = null
+}
+
 /**
  * Cue an imminent ~10 to 15 s Starship launch countdown on solo / fresh-room `/spaceport` entry
  * without mutating the synchronized room clock. Joining an occupied multiplayer room (`opens === false`)
@@ -87,6 +94,7 @@ export function cueSpaceportJump(
 ): { tower: Tower; secondsToLaunch: number; offset: number } {
   const rawClock = portTime(now, seed)
   if (!opens) {
+    pendingRevealTower = null
     clearSpaceportClockOffset()
     const live = nearestLaunchTower(rawClock)
     return { tower: live.tower, secondsToLaunch: live.secondsToLaunch, offset: 0 }
@@ -94,9 +102,11 @@ export function cueSpaceportJump(
   const existing = spaceportClockOffset()
   if (existing !== 0) {
     const cued = nearestLaunchTower(effectivePortTime(now, seed))
+    pendingRevealTower ??= cued.tower
     return { tower: cued.tower, secondsToLaunch: cued.secondsToLaunch, offset: existing }
   }
   const live = nearestLaunchTower(rawClock)
+  pendingRevealTower = live.tower
   // Already inside the dramatic 10..15 s pre-launch window: no nudge needed.
   if (live.secondsToLaunch >= 10 && live.secondsToLaunch <= 15) {
     return { tower: live.tower, secondsToLaunch: live.secondsToLaunch, offset: 0 }
@@ -105,6 +115,26 @@ export function cueSpaceportJump(
   setSpaceportClockOffset(offset)
   const cued = nearestLaunchTower(effectivePortTime(now, seed))
   return { tower: cued.tower, secondsToLaunch: cued.secondsToLaunch, offset }
+}
+
+/**
+ * Re-anchor the one-shot solo `/spaceport` launch countdown right as the arrival cover lifts,
+ * keeping the exact same active launch tower regardless of how many seconds shader warm-up took.
+ * No-op for occupied multiplayer joins (`pendingRevealTower === null`) and after its first reveal.
+ */
+export function reanchorSpaceportJump(
+  seed: number,
+  now: number,
+  countdownSeconds = SPACEPORT_JUMP_COUNTDOWN_S,
+): { tower: Tower; secondsToLaunch: number; offset: number } | undefined {
+  const tower = pendingRevealTower
+  if (tower === null) return undefined
+  pendingRevealTower = null
+  const rawClock = portTime(now, seed)
+  const offset = launchCueOffset(rawClock, tower, countdownSeconds)
+  setSpaceportClockOffset(offset)
+  const cued = nearestLaunchTower(effectivePortTime(now, seed))
+  return { tower, secondsToLaunch: cued.secondsToLaunch, offset }
 }
 
 /** Reconstruct the Spaceport local frame from `TrafficPlan` (shared by #1409 and #2086 Lane 5). */

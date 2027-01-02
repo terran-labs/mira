@@ -70,7 +70,7 @@ async function readTelemetry(page) {
       boot: document.documentElement.dataset.boot ?? null,
       playing: Boolean(m?.shell?.playing),
       transitioning: Boolean(m?.shell?.transitioning),
-      lobbyOpen: Boolean(document.querySelector('.mira-shell.galaxy-open')),
+      lobbyOpen: Boolean(document.querySelector('.mira-shell:not(.playing)')),
       planet: p?.id ?? null,
       seed: m?.params?.get?.('world.seed')?.value ?? null,
       vehicle: vehicle?.kind ?? null,
@@ -114,8 +114,8 @@ try {
       window.mira.game.input.external.brakes = true
     })
 
-    // Preroll briefly so suspension settles and the arrival cloud clears before Shot 1 (~T-10 s).
-    await waitTicks(page, 90)
+    // Preroll ~3.5 s so the materialize beam finishes and the Behemoth settles firmly on all 4 tires (~T-9.5 s).
+    await waitTicks(page, 210)
     const arrivalState = await readTelemetry(page)
     const arrivalFile = `spaceport-${view}-arrival.png`
     await page.screenshot({ path: `${out}/${arrivalFile}` })
@@ -123,8 +123,8 @@ try {
     report.push(arrivalRow)
     console.log(JSON.stringify(arrivalRow))
 
-    // Wait ~12 seconds into Raptor ignition & liftoff for Shot 2 (T-13 s -> ~T+1..3 s climb).
-    await page.waitForTimeout(12500)
+    // Wait ~10.5 seconds into Raptor ignition & liftoff for Shot 2 (~T+1..2 s roaring climb above the Behemoth).
+    await page.waitForTimeout(10500)
     const launchState = await readTelemetry(page)
     const launchFile = `spaceport-${view}-launch.png`
     await page.screenshot({ path: `${out}/${launchFile}` })
@@ -134,7 +134,7 @@ try {
 
     await context.close()
     // Allow room WebSocket disconnect to settle so the next viewport also opens cleanly.
-    await new Promise(resolve => setTimeout(resolve, 1000))
+    await new Promise(resolve => setTimeout(resolve, 2500))
   }
 } finally {
   await browser.close()

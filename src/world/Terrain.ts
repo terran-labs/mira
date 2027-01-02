@@ -297,6 +297,8 @@ export interface Terrain {
   meetPlain?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number): MeetStart | undefined
   /** Cue imminent solo/room-opener Spaceport launch countdown, or clear any local cue when joining an occupied room (#2154). */
   cueSpaceportLaunch?(opens: boolean): void
+  /** Re-anchor a solo `/spaceport` countdown right as the cover lifts so shader warm-up never consumes liftoff (#2154). */
+  reanchorSpaceportLaunch?(): void
   /** How many questions the looks have asked the ground so far, for the console. */
   readonly meetAsked?: number
   /** Where that animal is now, by the plan that draws it: for a lens that goes with it. Moves nothing. */
