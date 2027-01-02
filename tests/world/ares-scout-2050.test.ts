@@ -292,7 +292,7 @@ it('is one scout for the picture, the map, Search and the link, near its ground 
     tumblerPose(plan, 0, clock.now, ground, state)
     const from = [0, 1, 2, 3, 4, 5, 6, 7].map(k => ({ x: state.x + 3 * Math.cos(k * .785), z: state.z + 3 * Math.sin(k * .785) })).find(p => clear(p.x, p.z, .8))!
     const way = outing(world, from, 140, 20)!, walk = walker(world, from.x, from.z), { rey } = walk
-    const friends = creatureFinds([forEachWildlife], { x: state.x, y: state.y, z: state.z }, data.size).filter(f => f.friend)
+    const friends = creatureFinds([forEachWildlife], { x: state.x, z: state.z }, data.size).filter(f => f.friend)
     expect(friends.map(f => [f.name, f.live])).toEqual([['Rust Tumbler Scout', 'rust-tumbler-scout']])
     let pushed = 0
     setWorldVehicles(() => [rey])

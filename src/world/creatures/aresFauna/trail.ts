@@ -36,7 +36,9 @@ const ROOM = .6
 const DRY = .25
 /** How far it steps aside round something, metres, nearest first. */
 const ASIDE = [1.6, 3, 5, 8, 12] as const
-const MOST_STEPS = 1400, MOST_DETOURS = 6
+const MOST_STEPS = 1400
+/** Steps aside on one way, and one more for every place it has to pass. */
+const MOST_DETOURS = 6
 
 const { hypot, max, min } = Math
 
@@ -90,7 +92,8 @@ function steer(from: Spot, way: Spot | undefined, places: readonly Spot[]): { x:
  */
 export function trail(world: TrailWorld, from: Spot, way: Spot | undefined, places: readonly Spot[], steep: number, need = places.length): Trail | undefined {
   let list = places.map((p, i) => ({ x: p.x, z: p.z, asked: i }))
-  for (let round = 0; round <= MOST_DETOURS; round++) {
+  const most = MOST_DETOURS + places.length
+  for (let round = 0; round <= most; round++) {
     const curve = steer(from, way, list)
     if (!curve) return
     const { x, z } = curve, s = [0]
@@ -110,7 +113,7 @@ export function trail(world: TrailWorld, from: Spot, way: Spot | undefined, plac
     const a = max(0, stop - 1), dx = x[stop] - x[a], dz = z[stop] - z[a], d = hypot(dx, dz) || 1
     const here = world.ground(x[a], z[a])
     let aside: Spot | undefined
-    if (round < MOST_DETOURS) search: for (const off of ASIDE) for (const side of round % 2 ? [-1, 1] : [1, -1]) {
+    if (round < most) search: for (const off of ASIDE) for (const side of round % 2 ? [-1, 1] : [1, -1]) {
       const px = x[stop] - dz / d * off * side, pz = z[stop] + dx / d * off * side
       if (!crosses(world, px, pz, world.ground(px, pz), here, hypot(px - x[a], pz - z[a]), steep)) continue
       aside = { x: px, z: pz }
