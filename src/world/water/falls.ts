@@ -897,14 +897,15 @@ export function suppressFallRibbonSpans(
     if (footIdx <= lipIdx) continue
     const lipS = baseArc[lipIdx]
     const footS = baseArc[footIdx]
+    const totalS = baseArc[baseArc.length - 1]
     const dropLen = footS - lipS
     if (dropLen < 0.8) continue
-    // Fade the ribbon out upstream BEFORE the lip (where the fall sheet's rounded lead-in takes over)
-    // and hold strict 0 across the entire drop face [lipS, footS], resuming downstream past the plunge foot.
-    const fadeInStart = Math.max(0, lipS - 1.5)
-    const zeroStart = lipS
-    const zeroEnd = footS
-    const fadeOutEnd = Math.min(baseArc[baseArc.length - 1], footS + 1.5)
+    // Fade the ribbon out upstream BEFORE the lip shoulder (inside the fall sheet's 1.4 m rounded lead-in)
+    // and hold strict 0 across the entire drop face [lipS - 0.5, footS + 0.5], resuming past the plunge foot.
+    const zeroStart = Math.max(0, lipS - 0.5)
+    const zeroEnd = Math.min(totalS, footS + 0.5)
+    const fadeInStart = Math.max(0, zeroStart - 1.2)
+    const fadeOutEnd = Math.min(totalS, zeroEnd + 1.2)
     intervals.push({ lipS, footS, fadeInStart, zeroStart, zeroEnd, fadeOutEnd })
     splitTargets.push(fadeInStart, zeroStart, zeroEnd, fadeOutEnd)
   }
