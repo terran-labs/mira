@@ -126,11 +126,11 @@ export function whaleFace(ctx: Coat, root: THREE.Group, skull: THREE.Group, skul
       iris.position.z = -eye.inset - .064 * smooth(blink, .38, .97)
       iris.rotation.set(-pitch, yaw, 0, 'YXZ')
     }
-    // Both rolls meet below the centre of the eye. Leave a fine crease
-    // rather than crushing the vertices into a single row.
+    // The corners move less than the centre. Share the closing stroke
+    // between both lids so the upper roll cannot fold over at the corners.
     const lift = .055 * Math.min(1, attention) * (1 - blink)
     const gaze = .038 * follow / Math.max(1, attention) * (1 - blink)
-    lids.position.y = eye.y + gaze + eye.lower * (.9 * lift - .46 * blink)
-    lids.scale.set(1, 1 + lift - .93 * blink, 1 + .004 * blink)
+    lids.position.y = eye.y + gaze + eye.lower * (.9 * lift - .24 * blink)
+    lids.scale.set(1, 1 + lift - .78 * blink, 1 + .004 * blink)
   }
 }
