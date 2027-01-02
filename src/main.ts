@@ -84,6 +84,7 @@ import { mountSkyFloor } from './world/seabed/skyFloor/mount'
 import { setVehicleDeflector, setWorldPeople, setWorldVehicles, worldPeople, type WorldPerson } from './world/people'
 import { setActiveShots } from './world/disturbance'
 import { setCreatureRoom } from './world/creatures/events'
+import { setDewRoom } from './world/creatures/dewCarriers/sync'
 import type { TerrainData } from './world/terrain/generate'
 import type { ProceduralTerrain } from './world/terrain/ProceduralTerrain'
 import { BOT_ID_BASE, DEFAULT_TRIM, isBotId } from '../shared/protocol'
@@ -1742,6 +1743,11 @@ async function main(): Promise<void> {
     active: () => Boolean(net?.creaturesAgreed),
     speaksFor: id => Boolean(net?.speaksFor(id)),
     send: e => net?.sendCreature(e),
+  })
+  setDewRoom({
+    active: () => Boolean(net?.dewShiftsAgreed),
+    speaksFor: id => Boolean(net?.speaksFor(id)),
+    send: s => net?.sendDewShifts(s),
   })
   const bounceVel = { x: 0, y: 0, z: 0 }
   const bounceSpin = { x: 0, y: 0, z: 0 }

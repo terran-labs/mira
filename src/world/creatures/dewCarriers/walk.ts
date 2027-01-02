@@ -95,7 +95,17 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
 
     let shiftX = 0, shiftZ = 0, vx = 0, vz = 0, sidestep = 0
     let parkedX = 0, parkedZ = 0, distance = NOTICE, turn = 0
+    let seeded = false, carry = 0
     const member = { x:0, y:0, z:0, angle:0, scale, phase, raised:0, look:0, lift:0, rest:0, path, hands:playing.hands,
+      seed(x: number, z: number, age: number) {
+        shiftX = x
+        shiftZ = z
+        seeded = true
+        carry = max(0, min(1, age))
+      },
+      shift() {
+        return { x:shiftX, z:shiftZ, active:hypot(shiftX-parkedX,shiftZ-parkedZ)>.005 || hypot(vx,vz)>.005 }
+      },
       update(dt: number, cars: readonly WorldPerson[]) {
         route(elapsed,member)
         const { x:baseX,z:baseZ } = member
@@ -139,12 +149,18 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
         }
         // A moving visitor may change course. Walk into the new gap.
         // First placement, including a late join beside a parked car,
-        // already accounts for the space it occupies.
+        // already accounts for the space it occupies. When a late joiner
+        // carries the room's current sidesteps (#1968), start from those
+        // and advance by the short age of the snapshot instead of jumping
+        // straight to the far side of the gap.
         const mx = sx-shiftX, mz = sz-shiftZ
-        const k = dt<0 ? 1 : min(1,.44*dt/max(.001,hypot(mx,mz)))
+        const dist = hypot(mx,mz)
+        const step = dt<0 ? (seeded ? carry : -1) : dt
+        seeded = false
+        const k = step<0 ? 1 : step===0 ? 0 : min(1,.44*step/max(.001,dist))
         shiftX += mx*k
         shiftZ += mz*k
-        const pace = dt>0 && k<1 ? k/dt : 0
+        const pace = step>0 && k<1 ? k/step : (step===0 && dist>.001 ? .44/dist : 0)
         vx = mx*pace
         vz = mz*pace
         // Count the distance actually walked into the gap, including
@@ -205,6 +221,31 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
     return member
   })
   return { line,
+    adopt(shifts: readonly number[], age = 0) {
+      if (shifts.length < COUNT * 2) return
+      for (let i = 0; i < COUNT; i++) line[i].seed(shifts[i * 2], shifts[i * 2 + 1], age)
+    },
+    sidesteps(out: number[] = new Array<number>(COUNT * 2)) {
+      let active = false
+      for (let i = 0; i < COUNT; i++) {
+        const s = line[i].shift()
+        out[i * 2] = s.x
+        out[i * 2 + 1] = s.z
+        if (s.active) active = true
+      }
+      return { active, shifts: out }
+    },
+    hasMovingVehicle(cars: readonly WorldPerson[], owns: (id: number) => boolean) {
+      for (const car of cars) {
+        if (!owns(car.id)) continue
+        if (hypot(car.vx ?? 0, car.vz ?? 0) <= .6) continue
+        const radius = clearance(car)
+        if (abs(car.y - crestHeight) > radius + 6) continue
+        const x = wrapDelta(site.x, car.x, size), z = wrapDelta(site.z, car.z, size)
+        if (hypot(x, z) <= radius + 32) return true
+      }
+      return false
+    },
     update(now: number, morning: Morning, dt: number, cars: readonly WorldPerson[], start = -Infinity) {
       downbeat = start
       elapsed = morning.since
