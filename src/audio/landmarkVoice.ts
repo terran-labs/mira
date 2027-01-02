@@ -17,6 +17,14 @@
  *   4 tones x 2 sines -> tone weights -> lowpass -> body ---------------+- stereo pan -> output
  *   3 overtone sines  -> weights ----------------------> shimmer -------+
  *   flutter sine (4.3 Hz) -> depth -> shimmer.gain
+ *   struck notes, a short buffer each -> force -> lowpass -> tune ------+   (#939, none when alone)
+ *
+ * The chorus (`world.landmarkChorus`): each extra person gathered at the landmark adds struck
+ * notes of one shared tune (src/world/terrain/landmarkTune.ts) on the chord's own pitches, high
+ * enough for a phone speaker. A note is a knock on stone that opens into a ring and dies away. It
+ * starts only in a frame where the landmark's light has started it too. The tune sits beside the
+ * chord's gain and not under it, so the sanctuary's pillar does not multiply it, and it is silent
+ * in a vacuum.
  *
  * The chord and thunder follow World volume, master volume, mute and the underwater lowpass.
  * Silent when `world.monumentEffect` is 0, outside the game (the
@@ -24,6 +32,7 @@
  */
 import { nearestImage } from '../../shared/wrap'
 import { BREATH_RATE, type LandmarkResonance } from '../world/terrain/landmarkResonance'
+import { landmarkTune, TUNE_TOP } from '../world/terrain/landmarkTune'
 import { monumentPhenomena } from '../../shared/previewParams'
 import { sanctuaryVisit } from '../world/terrain/sanctuaryVisit'
 import { IdlePlug, unit } from './Engine'
@@ -60,6 +69,13 @@ const BASE = 0.15
 /** dB the chord is down at the edge of its range before the last fade. */
 const EDGE_DB = 22
 const EDGE_DECAY = (-EDGE_DB / 20) * Math.LN10
+/** The octave the tune is folded into, and the pitch none of its notes passes: higher ones sound like a telephone. */
+const TUNE_LOW = 261
+const TUNE_HIGH = 1050
+/** Seconds between a note's place in the room's time and its sound: a slow frame is made up within it, so the rhythm stays even. */
+const TUNE_LEAD = 0.035
+/** Samples a second in a note's buffer. */
+const NOTE_RATE = 24000
 const INV_FADE_BAND = 1 / 0.3
 const INV_PAN_SPAN = 1 / 26
 
@@ -76,6 +92,63 @@ export interface LandmarkChord {
   beats: number[]
   /** The overtone shimmer (Hz). */
   shimmer: number[]
+  /** The tune's pitches (Hz), by degree from 0 to TUNE_TOP. */
+  tune: number[]
+}
+
+/** The chord's own notes laid out upwards from TUNE_LOW: any two of them belong together. */
+function tunePitches(tones: readonly number[]): number[] {
+  const scale: number[] = []
+  for (const tone of tones) {
+    let hz = tone
+    while (hz >= TUNE_LOW * 2) hz /= 2
+    while (hz < TUNE_LOW) hz *= 2
+    if (!scale.some(known => Math.abs(known / hz - 1) < 0.01)) scale.push(hz)
+  }
+  scale.sort((a, b) => a - b)
+  return Array.from({ length: TUNE_TOP + 1 }, (_, degree) => {
+    let hz = scale[degree % scale.length] * 2 ** Math.floor(degree / scale.length)
+    while (hz > TUNE_HIGH) hz /= 2
+    return hz
+  })
+}
+
+/**
+ * One struck note: a soft knock of stone first, then the ring opening out of it over some 20 ms and
+ * dying completely. Each partial is turned and shrunk a little per sample, which costs no sine per
+ * sample, so a phone makes one between two frames.
+ */
+export function stoneImpulse(hz: number): Float32Array<ArrayBuffer> {
+  const pcm = new Float32Array(Math.round(NOTE_RATE * 1.7))
+  // High notes ring shorter and softer, as on a real stone.
+  const high = Math.min(1, Math.sqrt(420 / hz))
+  const partial = (ratio: number, level: number, tail: number, rise: number) => {
+    const turn = 2 * Math.PI * hz * ratio / NOTE_RATE, fade = Math.exp(-1 / (NOTE_RATE * tail)), open = Math.exp(-1 / (NOTE_RATE * rise))
+    const c = Math.cos(turn) * fade, s = Math.sin(turn) * fade
+    let x = level, y = 0, shut = 1
+    for (let i = 0; i < pcm.length; i++) {
+      pcm[i] += y * (1 - shut)
+      const next = x * c - y * s
+      y = x * s + y * c; x = next; shut *= open
+    }
+  }
+  // They open more slowly too: a high note that starts at once sounds like a message arriving.
+  const ease = 1 / (high * high)
+  partial(1, 0.8 * high, 0.45 * high, 0.014 * ease)
+  partial(2, 0.2 * high, 0.2 * high, 0.01 * ease)
+  partial(3.93, 0.05 * high, 0.05, 0.004)
+  // The knock: two tones of the block itself and a puff of grit, gone in a few hundredths of a second.
+  partial(Math.max(1, 540 / hz) * 1.37, 0.17, 0.014, 0.0012)
+  let seed = Math.round(hz * 97) | 0, grit = 0, loud = 0.5
+  const gone = Math.exp(-1 / (NOTE_RATE * 0.009))
+  for (let i = 0; i < NOTE_RATE * 0.07; i++) {
+    seed = (Math.imul(1664525, seed) + 1013904223) | 0
+    grit += 0.3 * (seed / 2147483648 - grit)
+    pcm[i] += grit * loud * Math.min(1, i / 24)
+    loud *= gone
+  }
+  for (let i = 0; i < 480; i++) pcm[pcm.length - 1 - i] *= i / 480
+  return pcm
 }
 
 /** The chord of a landmark of biome `kind` with seed `seed`. Always finite and audible. */
@@ -97,7 +170,7 @@ export function landmarkChord(kind: number, seed: number): LandmarkChord {
     0.12 + 0.3 * hash(s + 5),
   ]
   const shimmer = [t1 * 4, t2 * 4, t3 * 3]
-  return { tones, beats, shimmer }
+  return { tones, beats, shimmer, tune: tunePitches(tones) }
 }
 
 /**
@@ -174,6 +247,17 @@ export function landmarkMix(
   return out
 }
 
+/**
+ * How loud the tune is. `baseGain` is the chord's own gain from `landmarkMix`, before the sanctuary;
+ * `finalGain` is the chord's gain after the pillar has multiplied it, and the tune makes room for
+ * that. `transmission` is the air's (0 in a vacuum, where the chorus is light only). Pure and finite.
+ */
+export function landmarkTuneGain(baseGain: number, finalGain: number, transmission: number): number {
+  const base = Number.isFinite(baseGain) && baseGain > 0 ? baseGain : 0
+  const air = Number.isFinite(transmission) ? Math.max(0, Math.min(1, transmission)) : 0
+  return base * air * (Number.isFinite(finalGain) && finalGain > base ? base / finalGain : 1)
+}
+
 /** The sharp attack dies away before the lower, slower second peak. */
 export function scheduleSanctuaryThunder(gain: AudioParam, now: number) {
   gain.cancelScheduledValues(now)
@@ -190,6 +274,13 @@ export class LandmarkVoice {
   private readonly sources: OscillatorNode[] = []
   private readonly tones: OscillatorNode[] = []
   private readonly sparkles: OscillatorNode[] = []
+  /** The tune (#939): its level, its lowpass, a buffer for each pitch and the notes still ringing. */
+  private readonly tuneGain: GainNode
+  private readonly tuneFilter: BiquadFilterNode
+  private readonly stones = new Map<number, AudioBuffer>()
+  private readonly ringing = new Set<AudioBufferSourceNode>()
+  private pitches: readonly number[] = []
+  private lastTune = 0
   private readonly filter: BiquadFilterNode
   private readonly body: GainNode
   private readonly shimmer: GainNode
@@ -247,12 +338,16 @@ export class LandmarkVoice {
     wobble.connect(this.flutter).connect(this.shimmer.gain)
     this.filter.connect(this.body).connect(this.pan)
     this.shimmer.connect(this.pan)
+    // The tune (#939): its notes are made when somebody gathers.
+    this.tuneFilter = own(context.createBiquadFilter()); this.tuneFilter.type = 'lowpass'; this.tuneFilter.Q.value = 0.5; this.tuneFilter.frequency.value = 420
+    this.tuneGain = own(context.createGain()); this.tuneGain.gain.value = 0
+    this.tuneFilter.connect(this.tuneGain).connect(this.pan)
     this.outputPlug = new IdlePlug(this.pan, output, 2.6)
     this.tune(chord, true)
     for (const o of this.sources) o.start()
   }
 
-  get nodeCount(): number { return this.disposed ? 0 : this.nodes.length }
+  get nodeCount(): number { return this.disposed ? 0 : this.nodes.length + 2 * this.ringing.size }
 
   /** Retune to a chord: on a new world, never per frame. */
   private tune(chord: LandmarkChord, now: boolean): void {
@@ -263,6 +358,8 @@ export class LandmarkVoice {
       set(this.tones[i * 2 + 1].frequency, chord.tones[i] - chord.beats[i] / 2)
     }
     for (let i = 0; i < 3; i++) set(this.sparkles[i].frequency, chord.shimmer[i] * (1 + (i - 1) * 0.0015))
+    this.pitches = chord.tune
+    this.stones.clear()
   }
 
   /**
@@ -293,6 +390,7 @@ export class LandmarkVoice {
     this.right.y = 2 * (q.x * q.y + q.w * q.z)
     this.right.z = 2 * (q.x * q.z - q.w * q.y)
     const mix = landmarkMix(s, position.x, position.y, position.z, this.right, enabled, undefined, undefined, undefined, this.last, worldSize)
+    const soloGain = mix.gain
     const strike = Boolean(enabled && phenomena && visit.effect === 3 && visit.elapsed < 0.5)
     if (strike && !this.striking && this.thunder) {
       if (!this.thunderLevel) {
@@ -319,12 +417,15 @@ export class LandmarkVoice {
       mix.gain *= 1 + strength
       mix.shimmer *= 1 + 3 * strength
     }
+    // The tune makes room for the sanctuary's pillar, and is silent in a vacuum.
+    const tuneLevel = s.chorus > 1 || this.ringing.size ? landmarkTuneGain(soloGain, mix.gain, safeTransmission) * safeWorldLevel : 0
     mix.gain *= safeWorldLevel
     mix.shimmer *= safeWorldLevel
     const cutoffHz = clampAudioHz(this.context, mix.cutoff, 1)
     mix.cutoff = cutoffHz
     const audible = mix.gain > 1e-4 || this.lastGain > 1e-4 || mix.shimmer > 1e-4 || this.lastShimmer > 1e-4 || this.striking
-    this.outputPlug.step(mix.gain + mix.shimmer + (this.striking ? 1 : 0), now)
+    this.outputPlug.step(mix.gain + mix.shimmer + tuneLevel + (this.striking ? 1 : 0), now)
+    this.play(s, tuneLevel, now)
     if (!(Math.abs(mix.gain - this.lastGain) <= 1e-4)) { this.lastGain = mix.gain; this.body.gain.setTargetAtTime(mix.gain, now, 0.25) }
     if (!(Math.abs(mix.shimmer - this.lastShimmer) <= 1e-4)) {
       this.lastShimmer = mix.shimmer
@@ -332,10 +433,43 @@ export class LandmarkVoice {
       this.flutter.gain.setTargetAtTime(mix.shimmer * 0.35, now, 0.2)
     }
     if (audible) {
-      if (!(Math.abs(cutoffHz - this.lastCutoff) <= 0.5)) { this.lastCutoff = cutoffHz; this.filter.frequency.setTargetAtTime(cutoffHz, now, 0.3) }
+      if (!(Math.abs(cutoffHz - this.lastCutoff) <= 0.5)) {
+        this.lastCutoff = cutoffHz
+        this.filter.frequency.setTargetAtTime(cutoffHz, now, 0.3)
+        this.tuneFilter.frequency.setTargetAtTime(cutoffHz, now, 0.3)
+      }
       if (!(Math.abs(mix.pan - this.lastPan) <= 1e-3)) { this.lastPan = mix.pan; this.pan.pan.setTargetAtTime(mix.pan, now, 0.3) }
     }
     return mix
+  }
+
+  /** Follow the tune's level and strike what the landmark's light has struck in this frame (landmarkTune.ts). */
+  private play(s: LandmarkResonance, level: number, now: number): void {
+    if (Math.abs(level - this.lastTune) > 1e-4 || (level === 0 && this.lastTune !== 0)) {
+      this.lastTune = level
+      this.tuneGain.gain.setTargetAtTime(level, now, 0.12)
+    }
+    if (!(level > 0) || !(s.chorus > 1)) return
+    // One pitch a frame is made ahead of its note, from the moment somebody has company.
+    for (let i = 0; i < this.pitches.length; i++) {
+      const hz = this.pitches[i]
+      if (this.stones.has(hz)) continue
+      const pcm = stoneImpulse(hz), stone = this.context.createBuffer(1, pcm.length, NOTE_RATE)
+      stone.getChannelData(0).set(pcm)
+      this.stones.set(hz, stone)
+      break
+    }
+    const tune = landmarkTune
+    for (let i = 0; i < tune.struck; i++) {
+      const { degree, force } = tune.notes[i], buffer = this.stones.get(this.pitches[degree])
+      if (!buffer || !(force > 0)) continue
+      const note = this.context.createBufferSource(), strength = this.context.createGain()
+      note.buffer = buffer; strength.gain.value = force
+      note.connect(strength).connect(this.tuneFilter)
+      note.onended = () => { this.ringing.delete(note); note.disconnect(); strength.disconnect() }
+      this.ringing.add(note)
+      note.start(now + Math.max(0, TUNE_LEAD - tune.late))
+    }
   }
 
   private disconnectThunder(): void {
@@ -350,6 +484,8 @@ export class LandmarkVoice {
     this.disposed = true
     this.disconnectThunder()
     for (let i = 0; i < this.sources.length; i++) { try { this.sources[i].stop() } catch { /* never started */ } }
+    for (const stone of this.ringing) stone.stop()
+    this.ringing.clear()
     for (let i = 0; i < this.nodes.length; i++) this.nodes[i].disconnect()
     this.nodes.length = 0
   }

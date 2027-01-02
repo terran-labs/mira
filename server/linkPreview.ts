@@ -58,7 +58,7 @@ export async function invitePreview(
     : undefined
   const image = shot?.files.find(file => file.width === 1280)
   const pageTitle = vanity && !world
-    ? `${vanity.ogTitle} | Mira`
+    ? (/\bMira\b/.test(vanity.ogTitle) ? vanity.ogTitle : `${vanity.ogTitle} | Mira`)
     : world
       ? `${world.name} | Mira`
       : undefined

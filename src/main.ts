@@ -154,6 +154,8 @@ import { phoneHome } from './world/ufo/phoneHome'
 import { consumeLocalReloadView, consumeUpdateReload, openUpdatesWhenReady } from './ui/updates/updateReload'
 import { airVolumeStats } from './world/weather/airVolume'
 import { resolveVanityAlias, stripVanityPath } from '../shared/vanityAliases'
+import { clearSpaceportClockOffset } from './world/spaceport/schedule'
+import { clearPendingSpaceportReveal } from './world/spaceport/jumpSpawn'
 
 /** People in this room besides this player. Set once the room is joined; build mode is for solo worlds (#542). */
 let roomHumans: () => number = () => 0
@@ -277,13 +279,13 @@ async function main(): Promise<void> {
     history.replaceState(history.state, '', url)
   }
   const { saved, source, freshAlpineSelection } = applyStartWorld(resumeQuery, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
-    navigator.webdriver ? () => 1 : randomSeed, destination.world, Boolean(publicWorldClaim(destination.room)))
+    navigator.webdriver ? () => 1 : randomSeed, destination.world, Boolean(publicWorldClaim(destination.room)), location.pathname)
   if (saved && recoveredRoom && destination.world?.seed === saved.seed) saved.room = recoveredRoom
   // Expand the invitation only in memory. A reload keeps the vehicle the driver switched to.
   const direct = !saved && linkStart.direct
   if (direct) {
     query.set('autoplay', '1')
-    query.set('vehicle', direct.vehicle)
+    if (!query.has('vehicle')) query.set('vehicle', direct.vehicle)
   }
   // ?arch=1 (#993): the arch is part of the first ground built, in a room this visit opens.
   const archLink = new ArchLink(flashSwitches.arch)
@@ -568,7 +570,8 @@ async function main(): Promise<void> {
     const requested = resolveInitialVehicleKind(query.get('vehicle') ?? linkVehicle, saved?.kind ?? choice.vehicleKind)
     // GLB-backed trucks start loading at construction. Keep the lobby procedural
     // even for saved preferences and explicit links. Join swaps under the cloud.
-    const requestedConfig = resolveVehicleConfig(requested, direct ? direct.config : choice.vehicleConfigs?.[requested] ?? 0)
+    const desiredConfig = direct && requested === direct.vehicle ? direct.config : choice.vehicleConfigs?.[requested] ?? 0
+    const requestedConfig = resolveVehicleConfig(requested, desiredConfig)
     if (needsVehicleModel(requested) || (linkStart.yetiVisit && !saved && yetiRide)) {
       deferredVehicle = { kind: requested, config: requestedConfig }
     }
@@ -625,7 +628,11 @@ async function main(): Promise<void> {
       // World arch (#993): a vehicle that drove through the arch keeps its modes and is put at the
       // far arch, held, by the crossing: no fresh vehicle, no pad, no cover and no arrival effect.
       const byArch = archTransit?.arriving === true
-      if (entered && !byArch) freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize })
+      if (entered && !byArch) {
+        clearPendingSpaceportReveal()
+        clearSpaceportClockOffset()
+        freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize })
+      }
       if (byArch) archTransit!.onGround()
       else {
         // One already let go is seated like any other when a room changes the ground under it.
@@ -1307,6 +1314,8 @@ async function main(): Promise<void> {
   let preparedRoom: string | undefined
   shell.onLeaveWorld = () => {
     try { sessionStorage.removeItem(RESUME_KEY) } catch {}
+    clearPendingSpaceportReveal()
+    clearSpaceportClockOffset()
     ufoSession?.cancel()
     archTransit?.cancel()
   }
@@ -1343,9 +1352,11 @@ async function main(): Promise<void> {
     const arrival = slot.current.body.translation()
     terrain.prepareArrivalColliders?.(arrival.x, arrival.z)
     if (restored) {
+      clearPendingSpaceportReveal()
       shell.entryTint(saved?.colors)
       return
     }
+    if (first) terrain.reanchorSpaceportLaunch?.()
     sessionResume?.retire()
     if (portrait) camera.arrivalYaw = terrain.canyonPortraitYaw?.(arrival.x, arrival.z)
     void materialize.begin(slot.current, worldEntryMaterializeOptions())

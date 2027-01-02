@@ -165,7 +165,7 @@ describe('world facade, recipes, and scenery helpers audit', () => {
 
     const s: LandmarkResonance = {
       active: true, x: 0, y: 0, z: 0, kind: 0, seed: 1, radius: 15,
-      distance: Infinity, speed: 0, swell: 0, clock: 0, effect: 1,
+      distance: Infinity, speed: 0, swell: 0, clock: 0, effect: 1, gathered: 0, chorus: 1,
     }
     const last = { x: 0, y: 0, z: 0, set: false }
 

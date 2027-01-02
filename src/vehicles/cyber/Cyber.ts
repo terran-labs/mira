@@ -24,6 +24,7 @@ import { ContactNormalSmoother, DEFAULT_GROUND_MIN, castWheelVolume, createWheel
 import { OMNI_SUSPENSION_HANDOFF, createOmniTireResult, createOmniTireWheels, omniSuspensionGroundMin, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from '../chassis/OmniTireContact'
 import { gripAt } from '../surfaceGrip'
 import { inHullBand } from '../lava'
+import { BrakeSpinState, type SpinTyreOut } from '../chassis/BrakeSpin'
 import { DriftTrialState, driftForceProbe, type DriftBuild } from '../chassis/DriftTrial'
 import { LAUNCH_UPRIGHT, LaunchState, launchSpringOffset, stepLaunch, type LaunchInput } from '../chassis/LaunchControl'
 import { TRACK_POD_LIFT, TRACK_POD_MAX_STEER_DEG, TRACK_POD_TARGET_LENGTH } from '../trackPod'
@@ -53,8 +54,10 @@ import {
 } from './params'
 import {
   BAJA_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, LEVIATHAN_SHAPE, OFFROAD_SHAPE, CYBER_FRONT, CYBER_REAR, CYBER_HALF_LENGTH,
+  BAJA_LIFT, BAJA_LIP, BAJA_TYRE_SCALE, TRACK_CHASSIS_LIFT, TRACK_WHEEL_OUTSET, LEVIATHAN_WHEEL_OUTSET,
   cyberArches, cyberHullPoints, cyberMaxHubY, cyberShapeFor, levelRun, type ArchOutline, type CyberShape,
 } from './shape'
+import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { coverFrame, cyberSolarArray, cyberSolarDelay, solarReach } from './solarTonneau'
 import { mountSkin } from '../skins/mountSkin'
 import type { CyberSkin } from './CyberSkin'
@@ -71,8 +74,13 @@ function cyberAxlePair(axle: number, front: boolean, steerShare = 1): [WheelSpec
  * enclosed vault in Boat Mode while leaving the exterior body and fenders meeting the waterline.
  */
 export const CYBER_COCKPIT: CockpitVolume = { centre: [0, 0.38, -0.26], half: [0.83, 0.52, 1.16], radius: 0.20 }
-export const OFFROAD_COCKPIT: CockpitVolume = { centre: [0, 0.40, -0.10], half: [0.75, 0.50, 1.18], radius: 0.28 }
-export const LEVIATHAN_COCKPIT: CockpitVolume = { centre: [0, 0.44, 0.35], half: [0.88, 0.54, 1.55], radius: 0.32 }
+export const OFFROAD_COCKPIT: CockpitVolume = { ...CYBER_COCKPIT }
+const carry = LEVIATHAN_CARRY.elements
+export const LEVIATHAN_COCKPIT: CockpitVolume = {
+  centre: [0, (CYBER_COCKPIT.centre[1] + CYBER_SHAPE.ground) * carry[5] - LEVIATHAN_SHAPE.ground,
+    carry[14] + CYBER_COCKPIT.centre[2] * carry[10]],
+  half: [CYBER_COCKPIT.half[0] * carry[0], CYBER_COCKPIT.half[1] * carry[5], CYBER_COCKPIT.half[2] * carry[10]], radius: 0.24,
+}
 
 export const CYBER_WHEELS: readonly WheelSpec[] = [
   ...cyberAxlePair(CYBER_FRONT / CYBER_SHAPE.hub.z, true),
@@ -81,7 +89,7 @@ export const CYBER_WHEELS: readonly WheelSpec[] = [
 export const OFFROAD_WHEELS: readonly WheelSpec[] = [...cyberAxlePair(1.04, true), ...cyberAxlePair(-0.96, false)]
 
 /**
- * 6x6 Leviathan layout matching cyber-leviathan.glb v4.3 shared rear well: front steering axle
+ * 6x6 Leviathan layout with a shared rear well: front steering axle
  * (+0.866 -> z = -2.061), mid rear tandem (-0.6859 -> z = +1.6325, 45% rear steer share), and
  * trailing rear tandem (-1.1901 -> z = +2.8325, full rear steer share) centered in the rear well.
  */
@@ -172,20 +180,20 @@ export const CYBER_CHASSIS: ChassisSpec = buildChassis(
   { wheelMountY: 0.10, liftOffset: 0, speedRideHeight: 0.32, comY: -0.20, rollRelief: 0.74, shockScale: 1.15, reboundScale: 1.25 },
 )
 
-const CYBER_BAJA_REST_HEIGHT = CYBER_REST_HEIGHT + 0.14
+const CYBER_BAJA_REST_HEIGHT = CYBER_REST_HEIGHT + BAJA_LIFT
 
 export const CYBER_KNOBBY_CHASSIS: ChassisSpec = buildChassis(
-  OFFROAD_SHAPE, CYBER_MASS, 0.34, 0.54, -0.06, 1.14, 0.24,
-  { x: 2.38, y: 0.85, z: 5.95 }, 1.17, 1.24, 1.10, 0.88, CYBER_BAJA_REST_HEIGHT,
+  cyberShapeFor(CYBER_CONFIG.knobby), CYBER_MASS, 0.34, 0.54, -0.06, 1.14, 0.24,
+  { x: 2 * BAJA_LIP, y: 0.85, z: 5.95 }, BAJA_TYRE_SCALE, 1.24, 1.10, 0.88, CYBER_BAJA_REST_HEIGHT,
   { wheelMountY: -0.054, wheelOutset: BAJA_WHEEL_OUTSET, liftOffset: 0, speedRideHeight: 0.40, comY: -0.22, rollRelief: 0.76, springScale: 0.84, shockScale: 1.48, reboundScale: 1.75, bumpScale: 1.1 },
 )
 
 export const CYBER_TRACKS_CHASSIS: ChassisSpec = buildChassis(
   OFFROAD_SHAPE, CYBER_MASS + 4, 0.34, 0.54, 0.0, 1.14, 0.24,
-  { x: 2.30, y: 0.85, z: 5.70 }, 1.0, 1.35, 1.1, 0.78, CYBER_REST_HEIGHT + 0.125,
+  { x: 2.30, y: 0.85, z: 5.70 }, 1.0, 1.35, 1.1, 0.78, CYBER_REST_HEIGHT + TRACK_CHASSIS_LIFT,
   {
     wheelMountY: -0.09,
-    wheelOutset: 0.05,
+    wheelOutset: TRACK_WHEEL_OUTSET,
     liftOffset: TRACK_POD_LIFT,
     speedRideHeight: 0.36,
     comY: -0.22,
@@ -202,7 +210,7 @@ export const CYBER_TRACKS_CHASSIS: ChassisSpec = buildChassis(
 export const LEVIATHAN_CHASSIS: ChassisSpec = buildChassis(
   LEVIATHAN_SHAPE, LEVIATHAN_MASS, 0.42, 0.68, 0.72, 1.28, 0.30,
   { x: 2.68, y: 0.95, z: 7.20 }, 1, 1.25, 1.15, 0.85, LEVIATHAN_REST_HEIGHT,
-  { wheelMountY: 0.057, wheelOutset: 0.04, liftOffset: 0, speedRideHeight: 0.28, comY: -0.24, rollRelief: 0.76, springScale: 0.95, shockScale: 1.25, reboundScale: 1.35, maxSteerDeg: 27 },
+  { wheelMountY: 0.057, wheelOutset: LEVIATHAN_WHEEL_OUTSET, liftOffset: 0, speedRideHeight: 0.28, comY: -0.24, rollRelief: 0.76, springScale: 0.95, shockScale: 1.25, reboundScale: 1.35, maxSteerDeg: 27 },
 )
 
 export { CYBER_THRUSTER_SPEC } from './shape'
@@ -236,7 +244,7 @@ export function cyberBuildFor(rawConfig: number): CyberConfigBuild {
   switch (config) {
     case CYBER_CONFIG.knobby: {
       const shape = cyberShapeFor(config)
-      const tyreMul = 1.17
+      const tyreMul = BAJA_TYRE_SCALE
       const baseRadius = shape.wheelRadius * tyreMul
       // Drawing stance: Baja stands on 0.527 m tyres with 0.31 m hub offset over standard ground (0.8615 m).
       const baseRest = CYBER_BAJA_REST_HEIGHT + (baseRadius - shape.wheelRadius)
@@ -251,7 +259,7 @@ export function cyberBuildFor(rawConfig: number): CyberConfigBuild {
     case CYBER_CONFIG.tracks: {
       const shape = cyberShapeFor(config)
       const baseRadius = shape.wheelRadius
-      const baseRest = CYBER_REST_HEIGHT + 0.125 + TRACK_POD_LIFT
+      const baseRest = CYBER_REST_HEIGHT + TRACK_CHASSIS_LIFT + TRACK_POD_LIFT
       return {
         config, wheels: OFFROAD_WHEELS, chassis: CYBER_TRACKS_CHASSIS, shape, hasThrusters: false,
         tyreMul: 1, baseRadius, baseRest, restHubY: baseRadius - baseRest,
@@ -357,6 +365,7 @@ const FORCE = new THREE.Vector3()
 const TORQUE = new THREE.Vector3()
 const ARM = { x: 0, y: 0, z: 0 }
 const BRAKE_OUT: BrakeSteerOut = { side: 0, along: 0, sideKeep: 1, alongKeep: 1 }
+const SPIN_OUT: SpinTyreOut = { side: 0, along: 0, drive: 0 }
 const RATES: SpringRates = { spring: 0, damper: 0 }
 const STEER_LIMITS: SteerLimits = {
   steerAngle: 32, rearSteer: 10, crabAngle: 15, grip: 1.6,
@@ -434,7 +443,9 @@ export class Cyber extends Vehicle {
   lift = 0
   /** High-speed Shift + throttle rear handbrake drift (issue 463). */
   handbrake = false
-  get handbraking(): boolean { return this.handbrake }
+  get handbraking(): boolean { return this.handbrake || this.brakeSpin.active }
+  /** Brake and steer spins on ice and snow (#2059). */
+  private readonly brakeSpin = new BrakeSpinState()
   /** The powered drift trial's per-pull state (#550; stock unless vehicle.ebrakeDriftTrial is on). */
   private readonly driftTrial = new DriftTrialState()
   /** Launch mode (#922): the squat and the surge of a standing start. */
@@ -588,14 +599,14 @@ export class Cyber extends Vehicle {
     return Math.max(-stations[0].z, stations[stations.length - 1].z)
   }
 
-  /** Physical front bumper nose tip (issue 474), synced to cyber-standard.glb and cyber-leviathan.glb. */
+  /** Front cord origin on the centre crease of the flush stainless nose. */
   override noseLocal(out: THREE.Vector3): THREE.Vector3 {
     const is6x6 = this.build?.is6x6 ?? this.config === CYBER_CONFIG.leviathan
     if (this.config === CYBER_CONFIG.standard) return out.set(0, 0.535 - CYBER_SHAPE.ground, -CYBER_HALF_LENGTH)
     return is6x6 ? out.set(0, 0.14, -3.02) : out.set(0, 0.14, -2.80)
   }
 
-  /** Rear tow-hitch receiver under the tailgate bumper (issue 475), synced to cyber-standard.glb and cyber-leviathan.glb. */
+  /** Rear tow-hitch receiver under the tailgate bumper (issue 475), at the rear socket. */
   override towHitchLocal(out: THREE.Vector3): THREE.Vector3 {
     const is6x6 = this.build?.is6x6 ?? this.config === CYBER_CONFIG.leviathan
     if (this.config === CYBER_CONFIG.standard) return out.set(0, 0.4125 - CYBER_SHAPE.ground, CYBER_HALF_LENGTH - 0.012)
@@ -707,11 +718,9 @@ export class Cyber extends Vehicle {
     // Ride camera sits at the driver's eye in the left front seat; CyberSkin tags glass/driver seat hideInRide.
     this.object.userData.cockpit = false
     const six = build.is6x6
-    this.ridePosition.position.set(
-      six ? -0.517 : -0.42,
-      (six ? CYBER_EYE_Y * 1.145 : CYBER_EYE_Y) - build.shape.ground,
-      six ? 0.017 : build.hasThrusters ? -0.54 : -0.36,
-    )
+    this.ridePosition.position.set(-0.42, CYBER_EYE_Y, -0.54)
+    if (six) this.ridePosition.position.applyMatrix4(LEVIATHAN_CARRY)
+    this.ridePosition.position.y -= build.shape.ground
     this.object.add(this.ridePosition)
 
     this.fbBody = new THREE.MeshBasicMaterial()
@@ -876,7 +885,8 @@ export class Cyber extends Vehicle {
     const handbrakeGate = this.creep ? Math.max(HANDBRAKE_STOP, CYBER_CREEP_SPEED + 1) : HANDBRAKE_STOP
     this.handbrake = brakes && human && Math.abs(rawThrottle) > DEADZONE && horizSpeedSq > handbrakeGate * handbrakeGate
     this.creep = brakes && !this.handbrake && !this.launch.holding && human && Math.abs(rawThrottle) > DEADZONE
-    const handbrakeEase = this.handbrake ? 1 - HANDBRAKE_EASE : 1
+    this.brakeSpin.step(brakes && human && !this.creep && !this.launch.holding, this.input.x, horizSpeed, yawRate, dt)
+    const handbrakeEase = (this.handbrake ? 1 - HANDBRAKE_EASE : 1) * this.brakeSpin.assist
     this.driftTrial.step(CYBER_DRIFT_BUILD[build.config] ?? null, this.handbrake, brakes && !this.handbrake && !this.creep, dt)
     const driftLock = this.driftTrial.lock()
     const driftFront = this.driftTrial.frontSteer()
@@ -1120,9 +1130,11 @@ export class Cyber extends Vehicle {
       const hbBase = n > 4
         ? HANDBRAKE_GRIP + (1 - HANDBRAKE_GRIP) * (wheel.steerShare < 1 ? 0.5 : 0.35)
         : HANDBRAKE_GRIP
-      const hbFloor = rearLoose ? this.driftTrial.rearGrip(hbBase) : hbBase
+      const hbFloor = rearLoose ? this.driftTrial.rearGrip(this.brakeSpin.rearGrip(hbBase)) : hbBase
       const wheelGrip = rearLoose ? grip * (hbFloor + (1 - hbFloor) * recovery) : wheel.front ? grip : grip * this.driftTrial.releaseGrip(hbBase)
-      const cap = wheelGrip * this.launch.gripScale * gripAt(this.terrain, POINT.x, POINT.z, POINT.y) * support
+      const ground = gripAt(this.terrain, POINT.x, POINT.z, POINT.y)
+      this.brakeSpin.feel(ground)
+      const cap = wheelGrip * this.launch.gripScale * ground * support
       if (serviceBrake) {
         const brakeShare = wheel.front ? cyberFrontBrakeBias.value : 1
         const sideCap = wheel.front ? 0.72 : 0.58
@@ -1142,6 +1154,12 @@ export class Cyber extends Vehicle {
         }
       }
 
+      if (this.brakeSpin.weight > 0) {
+        SPIN_OUT.side = side; SPIN_OUT.along = along; SPIN_OUT.drive = 0
+        const pull = rawThrottle !== 0 ? motorForce(rawThrottle, vF, share, G0, top, power, MOTOR) : 0
+        this.brakeSpin.tyre(SPIN_OUT, lx - c.x, lz - c.z, cy, sy, vS, vF, share, dt, pull, grip * this.launch.gripScale * ground * support)
+        side = SPIN_OUT.side; along = SPIN_OUT.along
+      }
       const sx = NORMAL.x * support, syF = NORMAL.y * support, sz = NORMAL.z * support
       fx += sx; fy += syF; fz += sz
       tx += ry * sz - rz * syF; ty += rz * sx - rx * sz; tz += rx * syF - ry * sx
@@ -1653,6 +1671,7 @@ export class Cyber extends Vehicle {
     this.thrusterFuel = 1
     this.handbrake = false
     this.driftTrial.reset()
+    this.brakeSpin.reset()
     this.creep = false
     this.launch.reset()
     this.airReach = 0
