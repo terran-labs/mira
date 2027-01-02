@@ -13,7 +13,7 @@ import { ZONE_BANDS } from './elevationZones'
 import type { TerrainData } from './generate'
 import { smoothstep } from './noise'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
-import { kalraithObsidianZone, ROOT_SOIL, volcanicSoilShare } from './regionalGeology'
+import { FLOW_EXPOSURE_START, kalraithObsidianZone, ROOT_SOIL, volcanicSoilShare } from './regionalGeology'
 import { ROCK_NOISE, terrainTriangle } from './rockCover'
 import type { HeightSampler } from './sampler'
 import { shaderNoise3, SNOW_SURFACE_THRESHOLD } from './snowCover'
@@ -169,7 +169,10 @@ export function volcanicSoilShareAt(sampler: HeightSampler, x: number, z: number
     triangles.set(data, read)
   }
   const { slope, basalt } = read(x, z)
-  return volcanicSoilShare(y, 1 - slope, basalt, zone(x, z, data.size))
+  // Root checks sample the low shelves repeatedly. The province has
+  // zero weight here, so skip its harmonic field entirely.
+  const flow = y <= FLOW_EXPOSURE_START ? 0 : zone(x, z, data.size)
+  return volcanicSoilShare(y, 1 - slope, basalt, flow)
 }
 
 /** Minimum drawn Fire loam share (matching material.ts applyBank `soil`) required for roots under both f32 and f16 noise (#1396, #1700). */

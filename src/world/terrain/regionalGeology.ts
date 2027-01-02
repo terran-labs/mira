@@ -40,6 +40,9 @@ export const KALRAITH_OBSIDIAN_COLORS = {
   roadLight: 0x564c68,
 } as const
 
+/** Below this height the flow province contributes nothing to the soil mask. */
+export const FLOW_EXPOSURE_START = 12
+
 /** Ash settles on low, gentle ground. Inside a flow province only the lowest shelves
  * retain it. The volcanic grid already includes lava banks and cone flanks (lava.ts).
  * Build the same expression with numbers for roots and TSL nodes for the terrain. */
@@ -52,7 +55,7 @@ export function soilClassifier<T>(
     const basin = invert(ramp(34, 62, y))
     const deposit = ramp(0.91, 0.985, up)
     const weathered = invert(ramp(0.16, 0.62, volcanic))
-    const exposedFlow = mul(flow, ramp(12, 21, y))
+    const exposedFlow = mul(flow, ramp(FLOW_EXPOSURE_START, 21, y))
     return mul(mul(basin, deposit), mul(weathered, invert(exposedFlow)))
   }
 }

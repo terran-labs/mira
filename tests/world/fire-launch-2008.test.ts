@@ -120,9 +120,12 @@ it.each([255104, 982014, 151831, 397952, 3, 7])('leaves the jump clear and drive
       }
     }
   }
+  const plants = fireSites(ground, base.liquid, base.banks)
+  // A trunk beside a graded lane must still sit on the finished ground.
+  expect(plants.filter(p => p.y !== ground.heightAt(p.x, p.z))).toEqual([])
   const obstacles = [
     ...(d.bladeClusters ?? []), ...sillSites(d.lava.rivers), ...chimeObstacles(d, 'route'),
-    ...fireSites(ground, base.liquid, base.banks).map(fireFootprint).filter(p => p.trunkRadius > 0).map(p => ({ ...p, radius: p.reach })),
+    ...plants.map(fireFootprint).filter(p => p.trunkRadius > 0).map(p => ({ ...p, radius: p.reach })),
     ...obsidianSites(ground, [], base).filter(p => p.trunkRadius > 0),
     ...plantBankStones(base.banks, { world: d, size: d.size, heightAt: ground.heightAt.bind(ground),
       roadDistanceAt: () => Infinity }, seed).map(p => ({ ...p, radius: Math.max(p.sx, p.sz) })),

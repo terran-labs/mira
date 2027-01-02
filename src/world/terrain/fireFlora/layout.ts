@@ -2,6 +2,8 @@ import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { adoptChimePlan, chimePlan, clearOfPlates, singerClearings } from '../../chime/sites'
 import { clipRiverAboveLevel, waterRiverLines } from '../../water/falls'
+import { cavityRadiiFor } from '../cavity'
+import { GroundTiles } from '../groundTiles'
 import { nearCavern } from '../caves/cavernLayout'
 import { cavernMagmaPoolSurfaceAt } from '../caves/cavernShape'
 import { SEA_LEVEL, type TerrainData } from '../generate'
@@ -10,9 +12,9 @@ import { bankAt, bankMarginNow, clearOfBanks, type BankSources } from '../lavaBa
 import { keepPlants, laidOnceSteps, madeGround, roundStands, standing } from '../madeGround'
 import { length2D, rng, subSeed } from '../noise'
 import { ROAD_FLAT_HALF } from '../roadConstants'
-import { inLaunch, launchHalfWidth, touchesLaunch } from '../launchCorridor'
+import { launchHalfWidth, touchesLaunch, type LaunchCorridor } from '../launchCorridor'
 import { glassWave } from '../obsidianBlades/direction'
-import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
+import { SceneryOccupancy, structuralOccupancy, type Footprint } from '../sceneryOccupancy'
 import { HeightSampler } from '../sampler'
 import { permitsRoot } from '../surface'
 import { materializationPointOf } from '../spawn'
@@ -109,6 +111,7 @@ export function fireBaseGround({ data }: Pick<HeightSampler, 'data'>, sea = SEA_
   return ground
 }
 
+const TALL_FOOT = .35
 const tallPlant = (kind: Species) => kind === 'araucaria' || kind === 'fern'
 export const fireRadius = (kind: Species, scale: number) => scale * (tallPlant(kind) ? 3 : kind === 'cycad' ? 1.65 : 1)
 
@@ -216,15 +219,45 @@ export function* fireSiteSteps(now: HeightSampler, _liquid: (x: number, z: numbe
   })))
 }
 
+/** A tree can reach beyond either end and either side of a lane. Bucket
+ * that padded rectangle first, leaving the exact taper to touchesLaunch. */
+function laneIndex(data: TerrainData, plants: readonly FireSite[]) {
+  const lanes = new SceneryOccupancy<Footprint & { lane: LaunchCorridor }>(data.size)
+  let spread = 0
+  for (const p of plants) spread = Math.max(spread, fireFootprint(p).reach)
+  for (const { corridor: lane } of data.fireShelves ?? []) {
+    if (!lane) continue
+    const { dirX, dirZ, run, end } = lane
+    const mid = (end - run) * .5
+    const radius = length2D((end + run) * .5 + spread, launchHalfWidth(lane, -run) + spread)
+    lanes.register({
+      x: lane.x + mid * dirX, z: lane.z + mid * dirZ,
+      radius, clearance: .01, category: 'launch', lane,
+    })
+  }
+  return (p: FireSite, x: number, z: number) => {
+    const near = lanes.candidates(x, z)
+    if (!near.length) return
+    const reach = fireFootprint(p).reach
+    for (const { lane } of near) if (touchesLaunch(lane, x, z, reach, data.size)) return lane
+  }
+}
+
 /** Reservations are local to this layout. These plants never enter the physics forest. */
 function* layFire(sampler: HeightSampler, options: FireOptions): Generator<SliceStep, FireSite[]> {
   // Consume the original seeded sequence before clearing the new portals.
   const live = sampler, actual = live.data, bed = actual.firePlantingBed
   // Read the grove pattern on undisturbed ledges, including the ones
   // that became landings. Never change the live collider or its sampler.
+  const graded = new GroundTiles(actual.size)
   if (bed?.cells.length) {
     const heights = actual.heights.slice()
-    for (let i = 0; i < bed.cells.length; i += 2) heights[bed.cells[i]] = bed.cells[i + 1]
+    const { resolution, cell, size } = actual
+    for (let i = 0; i < bed.cells.length; i += 2) {
+      const k = bed.cells[i]
+      heights[k] = bed.cells[i + 1]
+      graded.mark((k % resolution) * cell - size / 2, Math.floor(k / resolution) * cell - size / 2)
+    }
     sampler = new HeightSampler({ ...actual, heights })
   }
   const data = actual.firePlantingSites ? { ...actual, caverns: actual.firePlantingSites } : actual
@@ -282,13 +315,13 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   const normal = { x: 0, y: 1, z: 0 },
     hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
   function rooted(x: number, z: number, tall: boolean, radius: number) {
-    const y = sampler.heightAt(x, z)
-    if (!Number.isFinite(y) || sampler.normalAt(x, z, normal).y < (tall ? 0.85 : 0.86)) return null
+    const y = sampler.heightAndNormalAt(x, z, normal)
+    if (!Number.isFinite(y) || normal.y < (tall ? 0.85 : 0.86)) return null
     if (occupied.overlaps(x, z, radius, Math.max(3, data.cell * 0.75)) || nearCavern(data, x, z, 8 + radius))
       return null
     if (!permitsRoot(sampler, x, z, y)) return null
     // Verify the actual trunk/cycad stem foot stays on drawn Fire soil so no root straddles an obsidian plate edge (#1396, #1700).
-    const footR = tall ? 0.35 : 0.24
+    const footR = tall ? TALL_FOOT : 0.24
     if (
       !permitsRoot(sampler, x + footR, z) ||
       !permitsRoot(sampler, x - footR, z) ||
@@ -538,15 +571,25 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   }
   const wild = paths.length ? clear.filter(besidePaths) : clear
   sampler = live
-  const launches = data.fireShelves ?? []
+  const launchAt = laneIndex(data, wild)
+  // The two finer box means set the signed cavity. Normals read one
+  // neighbour. Add a cell for interpolation and the widest trunk foot.
+  const radii = cavityRadiiFor(data.cell)
+  const soilReach = (1 + Math.max(1, radii[0][0], radii[1][0])) * data.cell + TALL_FOOT
   const displaced: FireSite[] = []
   // The tree fern and cycad have rigid timber cores. Rosettes bend
   // without a trunk and can stay on the landing.
   const blocks = (p: FireSite, x: number, z: number) =>
-    p.kind !== 'rosette' && inLaunch(data, x, z, fireFootprint(p).reach)
-  const outside = bed || launches.length ? wild.filter(p => {
+    p.kind !== 'rosette' && launchAt(p, x, z)
+  const outside = bed || data.fireShelves?.length ? wild.filter(p => {
     if (!blocks(p, p.x, p.z)) {
-      // Grading a neighbouring sample can change slope or soil at an unchanged height.
+      // This tree already passed rooted on the old heights. Preserve the
+      // live sampler's record of which ground a later stroke can affect.
+      const reach = Math.max(soilReach, FIRE_BANK_MARGIN + wide(p) + data.cell)
+      if (!graded.touches(p.x, p.z, reach)) {
+        live.note(p.x, p.z, reach)
+        return true
+      }
       const y = rooted(p.x, p.z, tallPlant(p.kind), wide(p))
       if (y !== null) {
         p.y = y
@@ -578,7 +621,7 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   for (const site of displaced) {
     yield
     const radius = fireFootprint(site).reach
-    const c = launches.find(s => s.corridor && touchesLaunch(s.corridor, site.x, site.z, radius, size))?.corridor
+    const c = launchAt(site, site.x, site.z)
     const settle = (x: number, z: number) => {
       const next = slide.moved(site, wrapCoord(x, size), wrapCoord(z, size))
       if (!next) return false
