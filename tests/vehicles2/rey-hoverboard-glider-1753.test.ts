@@ -768,6 +768,7 @@ describe('hang glider on the real rider (#2017)', () => {
 
   it('opens on held jump from a height, flies at its sink speed, banks into a turn and lands softly on foot', () => {
     const { h, rey, input, tick, upY, finite, writes } = spawn(60)
+    Object.assign(h.game, { camera: new PerspectiveCamera() })
     const hull = rey.body.collider(0)
     tick(20)
     expect(rey.gliderDeployed).toBe(false)
@@ -787,14 +788,20 @@ describe('hang glider on the real rider (#2017)', () => {
 
     // Bank right: the body rolls right side down, inside the limit, and the path curves to +X.
     input.x = 1
-    tick(Math.round(1.5 / DT))
-    expect(rey.gliderBankRad).toBeGreaterThan(reyGliderBank.value * Math.PI / 180 * 0.8)
-    expect(rey.gliderBankRad).toBeLessThanOrEqual(reyGliderBank.value * Math.PI / 180 + 1e-6)
+    // With a camera, the wing levels as it reaches screen right.
+    let peakBank = 0
+    for (let i = 0; i < 1.5 / DT; i++) {
+      tick()
+      peakBank = Math.max(peakBank, rey.gliderBankRad)
+    }
+    expect(peakBank).toBeGreaterThan(reyGliderBank.value * Math.PI / 180 * 0.8)
+    expect(peakBank).toBeLessThanOrEqual(reyGliderBank.value * Math.PI / 180 + 1e-6)
+    expect(Math.abs(rey.gliderBankRad)).toBeLessThan(peakBank)
     expect(rey.body.linvel().x).toBeGreaterThan(2)
     expect(upY()).toBeGreaterThan(Math.cos(reyGliderBank.value * Math.PI / 180 + 0.15))
     input.x = 0
 
-    // Let go: the board comes down and he falls. Hold again: it opens again.
+    // Release to fold the wing and press again to reopen it.
     input.brakes = false
     tick(12)
     expect(rey.gliderDeployed).toBe(false)

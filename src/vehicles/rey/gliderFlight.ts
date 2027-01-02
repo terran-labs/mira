@@ -83,7 +83,9 @@ export function gliderAero(q: GliderAeroInput, out: GliderAeroOut): GliderAeroOu
   // Match the hands-off descent at trim. Streamlining the wing cuts drag
   // in dives and climbs. Ground effect reduces it further, never below zero.
   const ratioSq = (speed * Math.cos(trim) / cruise) ** 2
-  const resistance = 2 * ratioSq / (1 + ratioSq)
+  // Quadratic up to the load limit. Saturating below cruise would brake
+  // the initial drop too early and let excess speed linger on low-g worlds.
+  const resistance = Math.min(2, ratioSq)
   const clean = mix(1, .16, Math.abs(pitch))
   const drag = -Math.sin(trim) * resistance * clean * (1 - .72 * skim) * (1 + .16 * bank ** 2)
   let airspeed = Math.max(0, speed - FLIGHT.gravityShare * g * (Math.sin(elevation) + drag) * dt)
