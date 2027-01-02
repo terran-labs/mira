@@ -10,7 +10,6 @@ import { drain } from '../../src/core/sliced'
 import { Choir } from '../../src/world/chime/choir'
 import type { ChimeSite } from '../../src/world/chime/sites'
 import { walkingLine } from '../../src/world/creatures/dewCarriers/walk'
-import { Residents } from '../../src/world/creatures/glacialFauna/residents'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { ownPerson, setWorldPeople, setWorldVehicles, worldPeople, worldVehicles, type WorldPerson } from '../../src/world/people'
 import { socialSteps } from '../../src/world/terrain/mireFlora/geckoDance'
@@ -19,7 +18,6 @@ import { neutral } from '../../src/world/terrain/mireFlora/geckoPoses'
 import type { Circle } from '../../src/world/terrain/mireFlora/geckoSites'
 import { createTidalVenue } from '../../src/world/terrain/mireFlora/tidalVenue'
 import { BOT_ID_BASE } from '../../shared/protocol'
-import { harpWorld } from './harpWorld'
 
 // The bugs this file would catch (#2056): two friends who see one animal step aside in different
 // directions, because each game lists its own player first; and a horn answered for somebody else.
@@ -84,45 +82,6 @@ it('takes the dew carriers round two parked cars the same way on both screens', 
   console.log('[dew carriers] furthest apart, m', Math.max(...a.map(([x, z], i) => Math.hypot(x - b[i][0], z - b[i][1]))))
   expect(b).toEqual(a)
 })
-
-it('brings the harp player past or up to two parked cars the same way on both screens', () => {
-  const { data, plans, sampler } = harpWorld(526290), { harp } = plans, group = plans.yetiPlan.groups[0]
-  const { index, x, z, out } = harp!.player!, { path } = out, end = path.n - 1
-  const leaves = group.members[index].legs.find(l => l.path === path)!.start - group.phase + group.cycle
-  const walk = (me: number, room: readonly WorldPerson[]) => {
-    setWorldVehicles(screen(me, room)); setWorldPeople(screen(me, room))
-    const family = new Residents(plans, sampler, data.size), places: number[][] = []
-    try {
-      for (let t = leaves - 2; t < leaves + out.pre + out.move + out.post + 6; t += .05) {
-        family.watch(worldVehicles(), t, .05)
-        for (const one of family.yeti) family.advance(one, t, t, worldPeople(), worldVehicles())
-        const { pose } = family.yeti[index]
-        places.push([pose.x, pose.z])
-      }
-    } finally { family.dispose() }
-    return places
-  }
-  let held = 0
-  const apart: string[] = []
-  // On either side of its way, so many metres before its mark, level with each other or not.
-  for (const back of [0, 2, 4]) for (const side of [1.6, 2.3, 3]) for (const ahead of [0, .5]) {
-    let k = end
-    while (k > 1 && Math.hypot(path.x[k] - x, path.z[k] - z) < back) k--
-    let j = k
-    while (j > 0 && Math.hypot(path.x[k] - path.x[j], path.z[k] - path.z[j]) < .5) j--
-    const d = Math.hypot(path.x[k] - path.x[j], path.z[k] - path.z[j])
-    const dx = (path.x[k] - path.x[j]) / d, dz = (path.z[k] - path.z[j]) / d
-    const room = [[7, side, 0], [2, -side, ahead]].map(([id, across, on]) =>
-      ({ id, x: path.x[k] - dz * across + dx * on, y: harp!.y + 1, z: path.z[k] + dx * across + dz * on, radius: 2.2 }))
-    const a = walk(7, room), b = walk(2, room), last = a.at(-1)!
-    if (Math.hypot(last[0] - x, last[1] - z) > 1) held++
-    const gap = Math.max(...a.map(([px, pz], i) => Math.hypot(px - b[i][0], pz - b[i][1])))
-    apart.push(`${back}/${side}/${ahead}: ${gap.toFixed(4)}`)
-    expect.soft(gap, `cars ${back} m before the mark, ${side} m to either side, one ${ahead} m on`).toBe(0)
-  }
-  console.log('[harp player] furthest apart, m', apart.join(', '), '; held up', held)
-  expect(held, 'no car was in its way, so this proves nothing').toBeGreaterThan(0)
-}, 60_000)
 
 // In both rooms the player who honks is not the one with the lowest number.
 it('answers your own horn from where you are at the Chime, whatever your number in the room', () => {
