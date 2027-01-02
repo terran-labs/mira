@@ -20,16 +20,6 @@ export interface CategoryArtSpec {
  * midground terrain/silhouette, foreground highlights) stay crisp at any DPI and in forced-colors.
  */
 export const CATEGORY_ART: Record<string, CategoryArtSpec> = {
-  friends: {
-    accent: '#ffbd89',
-    emptySubtitle: 'No companions nearby',
-    svg: `<svg class="finder-silhouette" viewBox="0 0 64 44" aria-hidden="true" fill="currentColor">
-      <circle cx="32" cy="21" r="19" opacity=".14"/>
-      <path d="M7 13l10 6q5-2 9 0l8-6-2 13-11 10L9 26Z" opacity=".9"/>
-      <path d="M32 17l9 5q4-2 8 0l8-5-2 11-10 9-11-9Z" opacity=".62"/>
-      <path d="M32 15C15 5 32 0 32 7c1-7 17-2 0 8Z"/>
-    </svg>`,
-  },
   creatures: {
     accent: '#6be6bc',
     emptySubtitle: 'Quiet out here right now',
@@ -41,6 +31,16 @@ export const CATEGORY_ART: Record<string, CategoryArtSpec> = {
       <path d="M12.5 36.5 15.8 27c.5-1.5 1.7-2.6 3.3-3l2.6-.7-.8-4.4c-.3-1.4.4-2.8 1.7-3.4l2.7-1.2c.8-.4 1.7.1 1.8 1 .1.7-.3 1.4-1 1.7l-1.9.9.6 3.9 4.5 1.3c2.4.7 4.4 2.3 5.5 4.5l3.6 7.3c.3.6-.1 1.3-.8 1.3h-1.4c-.5 0-.9-.3-1.1-.7l-2.6-5.2-5.4-1.1-2.5 5.9c-.2.5-.7.8-1.2.8h-1.3c-.6 0-1-.6-.8-1.2l2-5.9-3.9-.3-2.4 6.5c-.2.5-.7.9-1.3.9h-1.2c-.6 0-1-.6-.8-1.2Z" fill="currentColor" fill-opacity=".95"/>
       <circle cx="33" cy="9.5" r="1.2" fill="currentColor" fill-opacity=".75"/>
       <circle cx="55.5" cy="23.5" r="1" fill="currentColor" fill-opacity=".6"/>
+    </svg>`,
+  },
+  friends: {
+    accent: '#ffbd89',
+    emptySubtitle: 'No companions nearby',
+    svg: `<svg class="finder-silhouette" viewBox="0 0 64 44" aria-hidden="true" fill="currentColor">
+      <circle cx="32" cy="21" r="19" opacity=".14"/>
+      <path d="M7 13l10 6q5-2 9 0l8-6-2 13-11 10L9 26Z" opacity=".9"/>
+      <path d="M32 17l9 5q4-2 8 0l8-5-2 11-10 9-11-9Z" opacity=".62"/>
+      <path d="M32 15C15 5 32 0 32 7c1-7 17-2 0 8Z"/>
     </svg>`,
   },
   caves: {
