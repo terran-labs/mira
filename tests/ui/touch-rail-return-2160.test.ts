@@ -83,6 +83,11 @@ class FakeElement {
   hidden = false
   inert = false
   scrollTop = 0
+  clientHeight = 200
+  scrollHeight = 200
+  offsetHeight = 48
+  clientWidth = 320
+  scrollWidth = 320
   dataset: Record<string, string> = {}
   style: Record<string, unknown> = {
     removeProperty(prop: string) { delete this[prop] },
@@ -352,6 +357,38 @@ class FakeElement {
 
   querySelector(selector: string): FakeElement | null {
     return this.querySelectorAll(selector)[0] ?? null
+  }
+
+  contains(target: FakeElement | null): boolean {
+    for (let cur: FakeElement | null = target; cur; cur = cur.parentElement) {
+      if (cur === this) return true
+    }
+    return false
+  }
+
+  getElementsByClassName(names: string): ArrayLike<FakeElement> & Iterable<FakeElement> {
+    const classes = names.trim().split(/\s+/).filter(Boolean)
+    const snapshot = () => {
+      if (!classes.length) return [] as FakeElement[]
+      const out: FakeElement[] = []
+      const walk = (node: FakeElement) => {
+        for (const child of node.children) {
+          if (classes.every(cls => child.classList.contains(cls))) out.push(child)
+          walk(child)
+        }
+      }
+      walk(this)
+      return out
+    }
+    return new Proxy([] as FakeElement[], {
+      get(_target, prop) {
+        const list = snapshot()
+        if (prop === 'length') return list.length
+        if (prop === Symbol.iterator) return () => list[Symbol.iterator]()
+        if (typeof prop === 'string' && /^\d+$/.test(prop)) return list[Number(prop)]
+        return Reflect.get(list, prop)
+      },
+    })
   }
 }
 
