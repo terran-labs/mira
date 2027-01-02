@@ -15,7 +15,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { nearWeldedRock } from '../../src/world/terrain/caves/cavernLayout'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { BORDER_STRIP_DEPTH, BORDER_STRIP_WIDTH, applyRealHoleOpenings, borderStrip, terrainSurfaceAt } from '../../src/world/terrain/caves/realHoles'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
 const WORLDS: Record<string, readonly number[]> = {
@@ -31,7 +31,7 @@ describe('the ground and a cave\'s piece of hill leave no slit between them (#13
   for (const [id, seeds] of Object.entries(WORLDS)) for (const seed of [canonicalSeed(id), ...seeds]) {
     it(`${id} ${seed}`, () => {
       applyPlanet(id, seed, { fresh: true, resetWorld: true })
-      const data = generateTerrain(seed, currentTerrainSettings()), state = applyRealHoleOpenings(data)
+      const data = structuredClone(sharedTerrain(seed, currentTerrainSettings())), state = applyRealHoleOpenings(data)
       if (!state) return
       const { cell, size, resolution: n } = data, half = size / 2, wrap = (p: number) => p < -half ? p + size : p > half ? p - size : p
       const reach = Math.min(BORDER_STRIP_WIDTH, cell / 2), R = curveRadius(size, Math.max(1, Number(curveParam.value)))
@@ -79,7 +79,7 @@ describe('the ground and a cave\'s piece of hill leave no slit between them (#13
   it('is in the mesh that is drawn, at both details, and not in the one that is driven on', () => {
     const seed = canonicalSeed('swamp')
     applyPlanet('swamp', seed, { fresh: true, resetWorld: true })
-    const data = generateTerrain(seed, currentTerrainSettings()), state = applyRealHoleOpenings(data)!
+    const data = structuredClone(sharedTerrain(seed, currentTerrainSettings())), state = applyRealHoleOpenings(data)!
     const [index, skin] = [...state.skins][0], first = skin.positions.length / 3, strip = borderStrip(data, skin), triangles = strip.indices.length
     expect(triangles).toBeGreaterThan(0)
     for (const voxel of [1, 2]) {

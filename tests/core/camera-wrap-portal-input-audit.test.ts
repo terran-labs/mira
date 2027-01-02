@@ -57,6 +57,28 @@ describe('ChaseCamera portal transit snap, toroidal seam continuity, and non-fin
     vi.unstubAllGlobals()
   })
 
+  it('keeps a landing view through the descent and follows the driver again on departure (#1725)', () => {
+    const { camera, chase } = makeHarness()
+    const { vehicle, object, velocity } = makeVehicle(new Vector3(0, 1, 0), 0, new Vector3())
+    chase.setVehicle(vehicle)
+    chase.arrivalYaw = 0.2
+    chase.setCinematicPose(new Vector3(0, 40, 20), object.position)
+    chase.update(DT)
+    chase.clearCinematicPose()
+    chase.update(DT)
+    const yaw = () => Math.atan2(camera.position.x - object.position.x, camera.position.z - object.position.z)
+    expect(yaw()).toBeCloseTo(0.2)
+    expect(object.rotation.y).toBe(0)
+    velocity.z = -12
+    for (let i = 0; i < 180; i++) {
+      object.position.addScaledVector(velocity, DT)
+      object.updateMatrixWorld(true)
+      chase.update(DT)
+    }
+    expect(yaw()).toBeCloseTo(0)
+    chase.dispose()
+  })
+
   it('snapBehind clears stale pre-portal velocity, rockAhead angular rates, and active blends on 180-degree short portal transit', () => {
     const { camera, chase } = makeHarness()
     const { vehicle, object, velocity } = makeVehicle(new Vector3(0, 1, 0), -Math.PI / 2, new Vector3(30, 0, 0))

@@ -2,7 +2,13 @@
 import * as T from 'three/webgpu'
 import { abs, faceDirection, float, Fn, If, max, mix, renderGroup, smoothstep, texture, uniform } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
-import { qualityLevel } from '../../core/quality'
+import { swashPulse, swashCrest } from './swash'
+import { liquidWaves } from './liquidWaves'
+import { INLAND_BODY, SEA_BODY } from './localSurface'
+import { waterSeaFrozen } from './params'
+import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
+import { alpineIceLine } from '../terrain/alpineIce'
+import type { TerrainData } from '../terrain/generate'
 import { isLandlocked } from '../terrain/settings'
 import { seaWake, WAKE_CELL, WAKE_N } from '../terrain/seaWake'
 import type { WaterBed } from './bed'
@@ -53,6 +59,10 @@ export class ShorelineTile {
   private level = NaN
   private lastBuild = -Infinity
   private breaking = false
+  // The scanline crossings are scratch once the distance pass finishes.
+  private readonly bank = new Uint16Array(this.crossings.buffer)
+  private bankCount = 0
+  private draining = false
   private live = false
 
   private segment(x: number, z: number, u: number, v: number, solid: boolean) {
@@ -180,14 +190,25 @@ export class ShorelineTile {
       winding += this.crossings[k]
       const wet = this.depth[k] > 0 && !winding
       this.distance[k] = Math.sqrt(this.distance[k]) * (wet ? 1 : -1)
-      if (!wet || k < N || k >= CELLS - N || k % N === 0 || k % N === N - 1) this.previous[k] = 0
+      // The dry half of the history never carries foam. Negative values
+      // store wet sand there and travel with the same whole-cell recenter.
+      if (wet !== (this.previous[k] > 0) || k < N || k >= CELLS - N || k % N === 0 || k % N === N - 1) this.previous[k] = 0
       this.pixels[2 * k + 1] = Math.round((.5 + this.distance[k] / (2 * BAND)) * 255)
     }
     this.breaking = false
+    this.bankCount = 0
     for (let k = N; k < CELLS - N; k++) {
       const d = this.distance[k], h = this.depth[k]
       this.source[k] = 0
-      if (d <= 0) continue
+      if (d <= 0) {
+        // Leave a texel diagonal plus the foam mask feather clear. Otherwise
+        // bilinear filtering can draw a white line of sand in the water.
+        if (d < -.45 && h <= 0 && h > -1.65 && !this.rock[k]) {
+          this.bank[this.bankCount++] = k
+          this.phase[k] = .92 + .08 * Math.sin((x + (k % N) / RATE) * .7 + (z + (k >> 8) / RATE) * .5)
+        }
+        continue
+      }
       this.normalX[k] = (this.distance[k + 1] - this.distance[k - 1]) * RATE * .5
       this.normalZ[k] = (this.distance[k + N] - this.distance[k - N]) * RATE * .5
       if (h >= 1.5 && !this.rock[k]) {
@@ -288,10 +309,21 @@ export class ShorelineTile {
   }
 
   /** One 60 Hz semi-Lagrangian step. Each backtrace stays within one cell. */
-  step(t: number, wx: number, wz: number) {
+  step(t: number, wx: number, wz: number, runup = 0) {
     const old = this.previous, out = this.next
     this.live = false
     out.fill(0)
+    // No advection on land. An advancing sheet soaks the bank quickly.
+    // After the crest passes, drain with a 1.3 second time constant.
+    const cells = runup > 0 || this.draining ? this.bankCount : 0
+    this.draining = false
+    for (let i = 0; i < cells; i++) {
+      const k = this.bank[i]
+      const reach = runup * this.phase[k]
+      const wash = clamp((reach + this.depth[k]) * 4)
+      const wet = Math.max(-old[k] * .987, wash * wash * (3 - 2 * wash))
+      if (wet > .002) { out[k] = -wet; this.draining = true }
+    }
     for (let j = 1; j < N - 1; j++) {
       for (let k = j * N + 1; k < j * N + N - 1; k++) {
         if (this.distance[k] <= 0) continue
@@ -304,8 +336,8 @@ export class ShorelineTile {
         const dx = (wx * .55 - nx) * push, dz = (wz * .55 - nz) * push
         const ix = dx > 0 ? -1 : 1, iz = dz > 0 ? -N : N
         const a = Math.abs(dx), b = Math.abs(dz)
-        const h = old[k] + (old[k + ix] - old[k]) * a
-        const v = old[k + iz] + (old[k + iz + ix] - old[k + iz]) * a
+        const h = old[k] + (Math.max(0, old[k + ix]) - old[k]) * a
+        const v = Math.max(0, old[k + iz]) * (1 - a) + Math.max(0, old[k + iz + ix]) * a
         const retained = (h + (v - h) * b) * this.decay[k]
         const f = Math.max(retained, src * pulse * pulse * (1 - .85 * lee))
         if (f > .002) { out[k] = f; this.live = true }
@@ -314,9 +346,9 @@ export class ShorelineTile {
     this.swap()
   }
 
-  density(i: number, j: number) { return this.previous[j * N + i] }
+  density(i: number, j: number) { return Math.max(0, this.previous[j * N + i]) }
 
-  update(cx: number, cz: number, level: number, time: number, bed: WaterBed, scene: T.Scene) {
+  update(cx: number, cz: number, level: number, time: number, bed: WaterBed, scene: T.Scene, runup = 0) {
     const target = Math.floor(time * 60)
     if (!Number.isFinite(cx + cz + level + target)) return false
     const moved = Math.max(Math.abs(cx - this.x - 32), Math.abs(cz - this.z - 32)) > 1
@@ -334,8 +366,8 @@ export class ShorelineTile {
     const dirty = this.live || this.breaking
     if (dirty) {
       const wind = currentSeaDetailSnapshot()
-      while (this.tick < target) this.step(++this.tick / 60, wind.windCos, wind.windSin)
-      for (let k = 0; k < CELLS; k++) this.pixels[2 * k] = this.previous[k] * 255 + .5
+      while (this.tick < target) this.step(++this.tick / 60, wind.windCos, wind.windSin, runup)
+      for (let k = 0; k < CELLS; k++) this.pixels[2 * k] = Math.abs(this.previous[k]) * 255 + .5
     } else this.tick = target
     return dirty
   }
@@ -343,38 +375,96 @@ export class ShorelineTile {
   get active() { return this.live || this.breaking }
 }
 
-/** Null level binds an inert texel for rivers. The zero window skips the sample. */
+// The terrain draws before the water. Both passes ask the same window to
+// advance the active world's tile and the simulation rejects duplicate ticks.
+const state = new T.Vector4()
+let refresh: ((p: T.Vector3, scene: T.Scene, gpu: boolean) => void) | undefined
+let sharedMap: T.DataTexture | undefined
+// Keep the river placeholder and sea bindings identical so the two water
+// materials share one WebGPU pipeline during entry.
+function foamTexture(size: number) {
+  const map = new T.DataTexture(new Uint8Array(size * size * 2), size, size, T.RGFormat)
+  map.magFilter = map.minFilter = T.LinearFilter
+  map.name = 'Shoreline foam'
+  map.needsUpdate = true
+  return map
+}
+
+export function shorelineMap() {
+  return sharedMap ??= foamTexture(N)
+}
+
+// The terrain and ocean read the same state through separate uniform nodes.
+// Allocate the ocean node alongside the river placeholder in createShoreFoam.
+// Three orders the render block by node ID, so reusing the terrain node there
+// would change the ocean layout and compile a second water pipeline.
+const activeWindow = () => uniform(state).setGroup(renderGroup).onRenderUpdate(({ camera, scene, renderer }) => {
+  state.z = state.w = 0
+  if (camera && scene && waterShoreFoamTile.value && qualityLevel.value >= 3 && !waterSeaFrozen.value) {
+    refresh?.(camera.position, scene, (renderer?.backend as { isWebGPUBackend?: boolean } | undefined)?.isWebGPUBackend === true)
+  }
+  return state
+})
+
+export const shoreWindow = activeWindow()
+
 export function createShoreFoam(level: { readonly value: number } | null) {
   let bed: WaterBed | undefined, coast = false, tile: ShorelineTile | undefined
-  let map: T.DataTexture | undefined
-  const state = new T.Vector4()
-  const window = uniform(state).setGroup(renderGroup)
-  if (level) window.onRenderUpdate(({ camera, scene }) => {
-    state.z = 0
-    if (!map || !coast || !bed || !camera || !scene || !waterShoreFoamTile.value || qualityLevel.value < 3) return state
-    const p = camera.position
-    if (Math.abs(p.y - level.value) > 80) return state
-    if (!tile) {
-      tile = new ShorelineTile()
-      map.image.data = tile.pixels
-      map.needsUpdate = true
-    }
-    if (tile.update(p.x, p.z, level.value, waterTime(), bed, scene)) map.needsUpdate = true
-    return state.set(tile.x + 32, tile.z + 32, Number(tile.active), 0)
-  })
-  return {
-    setBed(value: WaterBed) { bed = value; coast = false; tile = undefined },
-    setWorld(world: CanopyWorld) { coast = hasCoast(world.settings) },
-    dispose() { map?.dispose(); tile = undefined; bed = undefined },
-    foam(at: T.Node<'vec2'>, lace: () => T.Node<'float'>, streak?: () => T.Node<'float'>) {
-      if (!map) {
-        const size = level ? N : 1
-        map = new T.DataTexture(new Uint8Array(size * size * 2), size, size, T.RGFormat)
-        map.magFilter = map.minFilter = T.LinearFilter
-        map.name = 'Shoreline foam'
-        map.needsUpdate = true
+  let lakes: CanopyWorld['inlandLakes']
+  let oldLevel = NaN, iceLine = Infinity
+  const update = (p: T.Vector3, scene: T.Scene, gpu: boolean) => {
+    if (!bed || !level || !sharedMap) return
+    const swash = gpu && resolvedQualityProfile() === 'desktop'
+    let y = level.value
+    if (!coast) {
+      if (!swash || !lakes) return
+      let best = Infinity
+      for (const lake of lakes) {
+        if (lake.surface >= iceLine) continue
+        const dx = lake.x - p.x, dz = lake.z - p.z
+        const d = Math.hypot(dx - Math.round(dx / bed.size) * bed.size, dz - Math.round(dz / bed.size) * bed.size)
+        if (d <= lake.radius + 32 && d < best) { best = d; y = lake.surface }
       }
-      const sampler = texture(map)
+      if (!Number.isFinite(best)) return
+    }
+    if (Math.abs(p.y - y) > 80) return
+    if (!tile || Math.abs(oldLevel - y) > 2) {
+      tile = new ShorelineTile()
+      sharedMap.image.data = tile.pixels
+      sharedMap.needsUpdate = true
+    }
+    oldLevel = y
+    const time = waterTime()
+    let runup = 0
+    if (swash) {
+      const field = liquidWaves(coast ? SEA_BODY : INLAND_BODY)
+      const crest = swashCrest(field, p.x, p.z)
+      let amplitude = 0
+      for (const c of field.components) amplitude += c.amplitude
+      const strength = Math.min(1, amplitude * (coast ? 6 : 40))
+      runup = strength * (.08 + (coast ? 1.38 : 1.08) * swashPulse(time, crest))
+    }
+    if (tile.update(p.x, p.z, y, time, bed, scene, runup)) sharedMap.needsUpdate = true
+    state.set(tile.x + 32, tile.z + 32, Number(tile.active && coast), Number(tile.active && swash))
+  }
+  let inert: T.DataTexture | undefined
+  const window = level ? activeWindow() : uniform(new T.Vector4()).setGroup(renderGroup)
+  return {
+    setBed(value: WaterBed) { bed = value; coast = false; tile = undefined; lakes = undefined },
+    setWorld(world: CanopyWorld & Partial<Pick<TerrainData, 'layout'>>) {
+      iceLine = world.layout ? alpineIceLine({ settings: world.settings, layout: world.layout }) : Infinity
+      coast = hasCoast(world.settings)
+      lakes = world.settings.dry ? undefined : world.inlandLakes
+      if (level) refresh = update
+    },
+    dispose() {
+      if (refresh === update) refresh = undefined
+      inert?.dispose()
+      tile = undefined
+      bed = undefined
+    },
+    foam(at: T.Node<'vec2'>, lace: () => T.Node<'float'>, streak?: () => T.Node<'float'>) {
+      const sampler = texture(level ? shorelineMap() : (inert ??= foamTexture(1)))
       return Fn(() => {
         const result = float(0).toVar()
         const delta = at.sub(window.xy).toVar()

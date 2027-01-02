@@ -217,6 +217,91 @@ describe('the Omega\'s steering', () => {
   })
 })
 
+describe('Rey at the wheel (#1832)', () => {
+  function seated() {
+    const camera = new THREE.PerspectiveCamera()
+    const { h, v, input } = truck(0, 2, h => Object.assign(h.game, { camera }))
+    v.craft.mountDriver()
+    const driver = v.craft.driver
+    // Read the visible head through the actual shoulders in the drawn truck's frame.
+    function look(yaw: number, pitch = 0, frames = 60) {
+      const aim = new THREE.Euler(THREE.MathUtils.degToRad(pitch), THREE.MathUtils.degToRad(yaw), 0, 'YXZ')
+      camera.quaternion.setFromEuler(aim).premultiply(v.object.quaternion)
+      for (let i = 0; i < frames; i++) v.update(1 / 60, 1)
+      const head = driver.head.getWorldQuaternion(new THREE.Quaternion())
+      return new THREE.Vector3(0, 0, -1).applyQuaternion(head).applyQuaternion(v.object.quaternion.clone().invert())
+    }
+    return { h, v, input, driver, look, dispose() { v.dispose(); h.world.free() } }
+  }
+
+  it('holds his sight line as the wheel turns either way on a banked truck', () => {
+    const { h, v, input, driver, look, dispose } = seated()
+    try {
+      for (const side of [-1, 1]) {
+        input.state.x = side
+        h.step(v, 20)
+        v.snapPose(new THREE.Vector3(0, 2, 0), new THREE.Quaternion().setFromEuler(new THREE.Euler(.25, 1, -.4)))
+        v.update(0, 1)
+        const forward = look(0)
+        expect(driver.pose.wheel * side).toBeLessThan(0)
+        expect(forward.z).toBeCloseTo(-1, 6)
+      }
+    } finally { dispose() }
+  })
+
+  it('follows both camera axes gradually and stops short of looking sideways or vertically', () => {
+    const { look, dispose } = seated()
+    try {
+      for (const side of [-1, 1]) {
+        look(0)
+        const first = look(90 * side, 0, 1)
+        const turned = look(90 * side)
+        expect(-side * first.x).toBeGreaterThan(0)
+        expect(-side * first.x).toBeLessThan(-side * turned.x)
+        expect(-side * turned.x).toBeGreaterThan(Math.sin(Math.PI / 4))
+        expect(-turned.z).toBeGreaterThan(Math.cos(THREE.MathUtils.degToRad(70)))
+        look(0)
+        const start = look(0, 90 * side, 1)
+        const tilted = look(0, 90 * side)
+        expect(side * start.y).toBeGreaterThan(0)
+        expect(side * tilted.y).toBeGreaterThan(side * start.y)
+        expect(-tilted.z).toBeGreaterThan(Math.cos(Math.PI / 4))
+      }
+    } finally { dispose() }
+  })
+
+  it('settles through a rear orbit without a jump or a poisoned pose', () => {
+    const { look, dispose } = seated()
+    try {
+      let last = look(90)
+      for (let yaw = 91; yaw <= 270; yaw++) {
+        const next = look(yaw, 0, 1)
+        expect(next.dot(last)).toBeGreaterThan(Math.cos(THREE.MathUtils.degToRad(5)))
+        if (yaw === 180) expect(-next.z).toBeGreaterThan(.98)
+        last = next
+      }
+      expect(last.x).toBeGreaterThan(0)
+      expect(look(NaN).z).toBeCloseTo(-1, 4)
+      expect(look(45).x).toBeLessThan(0)
+    } finally { dispose() }
+  })
+
+  it('keeps a remote driver independent of the viewing camera', () => {
+    const { h, v, driver, look, dispose } = seated()
+    try {
+      v.isLocal = false
+      v.input.x = 1
+      h.step(v, 20)
+      v.update(0, 1)
+      const left = look(75, 30)
+      const right = look(-75, -30)
+      expect(driver.pose.wheel).toBeLessThan(0)
+      expect(left.x).toBeGreaterThan(0)
+      expect(right.dot(left)).toBeGreaterThan(.999)
+    } finally { dispose() }
+  })
+})
+
 describe('the Omega\'s sky roof', () => {
   it('Space takes all four panels off and puts them back, the driver stays at the wheel, and it never reads as flight', () => {
     const { h, v, input } = truck(0)

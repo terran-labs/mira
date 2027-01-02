@@ -23,7 +23,7 @@ import { TROPIC_SHORE_BIRDS } from '../../src/world/creatures/tropicBirds'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
-import { floeStartSteps, mountFloes, planWorldFloes } from '../../src/world/terrain/floes/mount'
+import { floeStartSteps, floesUnderWay, mountFloes, planWorldFloes } from '../../src/world/terrain/floes/mount'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import type { LeadPlan } from '../../src/world/terrain/seaLeads'
@@ -278,10 +278,16 @@ describe('floating ice', () => {
     system.dispose!()
   })
 
-  it('waits for the settings veil when the sea freezes in play', () => {
+  it('waits for the settings veil when the sea freezes in play', async () => {
     const { system, veils, freeze, drawn } = mounted()
     system.precompileMeshes!()
     freeze()
+    // In play the slabs are planned a little a frame first.
+    while (floesUnderWay()) {
+      system.renderUpdate!(0, 0)
+      expect(drawn()).toBe(0)
+      await new Promise(done => setTimeout(done, 1))
+    }
     for (let i = 0; i < 3; i++) system.renderUpdate!(0, 0)
     expect(drawn()).toBe(0)
     expect(veils).toHaveLength(1)
