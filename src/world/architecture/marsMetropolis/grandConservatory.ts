@@ -57,6 +57,7 @@ import {
   SolidBuilder,
   VortexBuilder,
   type ConservatoryLod,
+  type PaintSpec,
   type RampSlopeSpec,
   type Vec3Tuple,
 } from './forestVortex'
