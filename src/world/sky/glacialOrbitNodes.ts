@@ -1,6 +1,6 @@
 import { Vector4, type Node } from 'three/webgpu'
 import {
-  Fn, If, abs, asin, cameraWorldMatrix, clamp, cos, dot, exp, float, fract, length, max, min, mix, mx_noise_float,
+  Fn, If, abs, asin, cameraWorldMatrix, clamp, cos, dot, exp, float, fract, length, max, mix, mx_noise_float,
   positionViewDirection, positionWorld, renderGroup, sin, smoothstep, sqrt, vec2, vec3, vec4, uniform,
 } from 'three/tsl'
 import { directionIn, orbitalFrame, terminatorU } from './terminatorNodes'
@@ -157,19 +157,94 @@ export function glacialSurface(output: N, waterGate?: N, relief?: { normal: N; h
     // A grazing view foreshortens the pool of light along the line of sight.
     // Spread that axis only, anchored to the nearest real camp in the world.
     If(iceHearth.w.greaterThan(0), () => {
-      const delta = positionWorld.xz.sub(iceHearth.xy).mul(iceHearth.z)
+      const delta = positionWorld.xz.sub(iceHearth.xy).mul(iceHearth.z).toVar()
       const radial = iceHearth.xy.sub(terminatorU.frame.xy)
       const distance = length(radial).max(1)
-      const along = dot(delta, radial.div(distance))
-      const spread = smoothstep(0.34, 1.08, distance.mul(atmoU.derived3.z)).mul(0.91)
+      const radialDir = radial.div(distance).toVar()
+      const along = dot(delta, radialDir).toVar()
+      const spread = smoothstep(0.34, 1.08, distance.mul(atmoU.derived3.z)).mul(0.91).toVar()
       const d2 = max(0, dot(delta, delta).sub(along.mul(along).mul(spread))).toVar()
-      If(d2.lessThan(0.8), () => {
-        const falloff = d2.div(icePulse).toVar()
-        const centre = exp(falloff.mul(-75))
-        const halo = exp(falloff.mul(-12))
-        const coverage = min(1, centre.add(halo.mul(1.08))).mul(iceHearth.w)
-        const amber = vec3(2.7, 0.14, 0.002).add(vec3(5, 1.38, 0.034).mul(centre)).mul(icePulse)
-        out.rgb.assign(mix(out.rgb, amber.div(max(iceLight.y, 0.01)), coverage))
+      If(d2.lessThan(2.25), () => {
+        // Un-foreshortened 2D hearth coordinates whose squared length equals d2.
+        const compress = float(1).sub(sqrt(max(0.04, float(1).sub(spread))))
+        const p = delta.sub(radialDir.mul(along.mul(compress))).toVar()
+        const r = sqrt(d2).toVar()
+        const dir = p.div(max(r, 1e-4)).toVar()
+        const exposure = max(iceLight.y, 0.01).toVar()
+
+        // Seamless multi-frequency orbital flicker driven by iceWeather.y (exact 2pi wrap
+        // every 600 s) paired with CPU icePulse, quiet near the ground.
+        const orbitFlicker = smoothstep(0.22, 0.70, iceLight.x).toVar()
+        const aSlow = iceWeather.y.mul(59).toVar()
+        const aMid = iceWeather.y.mul(151).toVar()
+        const aFast = iceWeather.y.mul(337).toVar()
+
+        // Dancing flame center sway + animated Cartesian noise lobes (angle-seam-free).
+        const sway = vec2(
+          sin(aMid).mul(0.55).add(cos(aFast).mul(0.45)),
+          cos(aMid.mul(0.97).add(1.3)).mul(0.55).add(sin(aFast.mul(1.03)).mul(0.45)),
+        ).mul(0.028).mul(orbitFlicker)
+        const pCore = p.sub(sway).toVar()
+        const rCore2 = dot(pCore, pCore).toVar()
+
+        const flowSlow = vec3(cos(aSlow).mul(2.6), sin(aSlow).mul(2.6), cos(aMid).mul(1.7))
+        const flowFast = vec3(cos(aFast).mul(2.1), sin(aFast).mul(2.1), sin(aMid).mul(1.5))
+        // Irregular flickering firelight lobes across the snow valley (never a circular bullseye).
+        const uBroad = dir.mul(2.2).add(p.mul(1.25)).toVar()
+        const uCrackle = dir.mul(4.6).add(pCore.mul(3.4)).toVar()
+        const lobeBroad = mx_noise_float(vec3(uBroad.x, uBroad.y, float(0.4)).add(flowSlow.mul(orbitFlicker))).toVar()
+        const flameCrackle = mx_noise_float(vec3(uCrackle.x, uCrackle.y, float(2.1)).add(flowFast.mul(orbitFlicker))).toVar()
+        const tongueShape = lobeBroad.mul(0.58).add(flameCrackle.mul(0.68)).toVar()
+
+        // Topography-aware firelight distribution: slopes facing the hearth catch warm golden
+        // bounce while far sides of ridges drop into cool glacier-blue fire-shadow.
+        const topoLight = float(0.68).toVar()
+        if (relief) {
+          const tileRange = length(positionWorld.xz.sub(terminatorU.frame.xy)).mul(iceWeather.x)
+          const tileReach = float(1).sub(smoothstep(0.33, 0.49, tileRange))
+          const n = relief.normal.normalize().toVar()
+          const toHearth = iceHearth.xy.sub(positionWorld.xz)
+          const toDir = toHearth.div(length(toHearth).max(1)).toVar()
+          const loft = mix(float(0.52), float(0.20), smoothstep(0.08, 0.78, r))
+          const lightDir = vec3(toDir.x, loft, toDir.y).normalize()
+          const ndotl = dot(n, lightDir)
+          const slopeFacing = smoothstep(-0.24, 0.58, ndotl)
+          const ridgeCatch = smoothstep(14, 115, relief.height)
+            .mul(smoothstep(0.04, 0.52, dot(n.xz, toDir))).mul(0.62)
+          const reliefBowl = mix(float(0.14), float(1.24), slopeFacing).add(ridgeCatch)
+          topoLight.assign(mix(float(0.75), reliefBowl, tileReach))
+        }
+        // Right beneath the bonfire, immediate radiant bounce fills small surface variations.
+        const bowlTopo = mix(float(1), topoLight, smoothstep(0.06, 0.28, r)).toVar()
+
+        // Smooth radial window guarantees zero cutoff ring well before d2 = 2.25.
+        const window = float(1).sub(smoothstep(0.95, 2.15, d2)).toVar()
+        const pulse = max(0.55, icePulse).toVar()
+        const coreEnergy = pulse.mul(float(1).add(flameCrackle.mul(0.42).add(lobeBroad.mul(0.22)).mul(orbitFlicker))).toVar()
+        const coreReach = max(0.45, pulse.mul(float(1).add(tongueShape.mul(0.46)))).toVar()
+
+        // True blackbody flame structure: incandescent yellow-white dancing core ->
+        // ragged golden-amber flame tongues -> topography-lit snow-valley firelight wash.
+        const core = exp(rCore2.div(coreReach).mul(-108)).toVar()
+        const flameBody = exp(rCore2.div(coreReach).mul(-26)).mul(clamp(tongueShape.mul(0.55).add(0.82), 0.35, 1.38)).toVar()
+        const lobeMod = clamp(lobeBroad.mul(0.65).add(flameCrackle.mul(0.28)).add(0.88), 0.38, 1.48).toVar()
+        const corona = exp(d2.div(pulse.mul(0.95)).mul(-9.5)).mul(lobeMod).mul(bowlTopo).toVar()
+        const spill = exp(d2.div(pulse.mul(1.08)).mul(-2.9)).mul(window).mul(lobeMod).mul(bowlTopo).toVar()
+
+        // Snow-valley wash: warm golden firelight illuminates underlying snow & ridges additively
+        // with gentle cool-shadow warm shift so the outer feather never turns magenta or opaque.
+        const spillPower = spill.mul(0.72).add(corona.mul(0.85)).mul(pulse).mul(iceHearth.w).toVar()
+        const warmCarry = clamp(spillPower.mul(0.42), 0, 0.38)
+        const snowWash = mix(vec3(1.18, 0.62, 0.09), vec3(2.15, 0.86, 0.085), clamp(corona.mul(1.35), 0, 1))
+          .mul(spillPower).div(exposure)
+        const litSnow = out.rgb.mul(float(1).sub(warmCarry)).add(snowWash).toVar()
+
+        // Self-luminous bonfire heart: pale-gold/yellow-white hot core over rich golden-amber flames.
+        const flameRgb = vec3(4.4, 1.68, 0.14).mul(flameBody)
+          .add(vec3(6.8, 5.4, 2.75).mul(core))
+          .mul(coreEnergy).div(exposure)
+        const flameOpaque = clamp(core.mul(0.96).add(flameBody.mul(0.52)), 0, 1).mul(iceHearth.w)
+        out.rgb.assign(mix(litSnow, flameRgb, flameOpaque).add(flameRgb.mul(core.mul(0.35).mul(iceHearth.w))))
       })
     })
     return out

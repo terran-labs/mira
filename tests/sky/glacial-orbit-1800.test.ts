@@ -85,17 +85,19 @@ describe('Glacial pullback', () => {
       expect(hearthVisibility(distance, distance)).toBe(1)
   })
 
-  it('replays a continuous hearth pulse at film cadence without flickering on the ground', () => {
+  it('replays a lively multi-frequency hearth flicker at film cadence without flickering on the ground', () => {
     for (const start of [0, 1_800_000_000]) {
       const frames = Array.from({ length: 144 }, (_, i) => hearthPulse(start + i / 24, 1))
-      expect(Math.min(...frames)).toBeGreaterThan(0)
-      expect(Math.min(...frames)).toBeLessThan(1)
-      expect(Math.max(...frames)).toBeGreaterThan(1)
+      expect(Math.min(...frames)).toBeGreaterThan(0.55)
+      expect(Math.min(...frames)).toBeLessThan(0.88)
+      expect(Math.max(...frames)).toBeGreaterThan(1.18)
+      const quarterSteps = Array.from({ length: 6 }, (_, i) => hearthPulse(start + i * 0.25, 1))
+      expect(Math.max(...quarterSteps) - Math.min(...quarterSteps)).toBeGreaterThan(0.18)
       for (let i = frames.length - 1; i > 0; i--) {
         const time = start + i / 24
         expect(hearthPulse(time, 0)).toBe(1)
         expect(hearthPulse(time, 1)).toBe(frames[i])
-        expect(Math.abs(frames[i] - frames[i - 1])).toBeLessThan(0.05)
+        expect(Math.abs(frames[i] - frames[i - 1])).toBeLessThan(0.20)
       }
     }
   })

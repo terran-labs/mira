@@ -33,12 +33,18 @@ export function hearthVisibility(height: number, distance: number) {
   return smoothstep(40, 145, height) * smoothstep(0.20, 0.65, height / Math.max(distance, 1))
 }
 
-/** Reduce room seconds to a phase before sending a float to the shader. The
- * slow swell and smaller shimmer drift independently, even on a replay. */
+/** Reduce room seconds to a phase before sending a float to the shader. Multi-harmonic
+ * convective swell, flame-lick oscillation, and fast crackle with asymmetric upward
+ * flares give a lively 24 fps bonfire pulse that replays deterministically at any epoch. */
 export function hearthPulse(seconds: number, orbit: number): number {
   if (!(orbit > 0.58) || !Number.isFinite(seconds)) return 1
   const phase = (period: number) => 2 * Math.PI * ((seconds % period) / period)
-  const breath = Math.sin(phase(2.1) + 0.13 * Math.sin(phase(5.7)))
-  const shimmer = Math.sin(phase(0.63) + 0.37 * Math.sin(phase(1.4)))
-  return 1 + smoothstep(0.58, 1, orbit) * (0.17 * breath + 0.03 * shimmer)
+  const swell = Math.sin(phase(1.51) + 0.29 * Math.sin(phase(3.73)))
+  const dance = Math.sin(phase(0.57) + 0.41 * Math.sin(phase(1.29)))
+  const crackle = Math.sin(phase(0.31) + 0.37 * Math.sin(phase(0.73)))
+  // Real bonfires flare upward more sharply than they dip.
+  const raw = 0.5 + 0.5 * (0.44 * swell + 0.38 * dance + 0.18 * crackle)
+  const flare = raw * raw * 0.24 - 0.065
+  const wave = 0.14 * swell + 0.14 * dance + 0.08 * crackle + flare
+  return Math.max(0.62, 1 + smoothstep(0.58, 1, orbit) * wave)
 }
