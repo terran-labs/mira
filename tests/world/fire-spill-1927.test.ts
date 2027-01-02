@@ -8,6 +8,21 @@ import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { computeContainedHalfWidths, receivingWater, seatLevel, waterRiverLines } from '../../src/world/water/falls'
 import { buildRiverSurface } from '../../src/world/water/surface'
+import { spillRibbon } from '../../src/world/terrain/obsidianBlades/falls'
+
+it('keeps wheel contact at both rounded spill joints without wetting the banks', () => {
+  // Each end rounds inward when written to the mesh, leaving the exact
+  // planned cross section just outside the last row of triangles.
+  const rows = [-204.000005, -201, -197.999995].map(z => ({
+    x: 0, y: 12, z, dx: 0, dz: 1, left: 3, right: 3,
+  }))
+  const { surface } = spillRibbon({ heightAt: () => 10 }, rows, rows, 22)!
+  for (const { z } of rows) {
+    expect(surface(0, z)).toBeCloseTo(12)
+    expect(surface(2, z)).toBeCloseTo(12)
+    expect(surface(6, z)).toBe(-Infinity)
+  }
+})
 
 it('keeps solid rock below the Fire spill and wheels on the visible lava at both mesh densities', () => {
   const seed = 151831
