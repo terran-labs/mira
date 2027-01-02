@@ -21,8 +21,8 @@ export type FindGroup = 'creature' | 'driver' | 'cave' | 'peak' | 'base' | 'wate
 
 /** Live wildlife IDs whose members can leave their round and travel with Rey. */
 const FRIENDS = new Map([
-  ['arctic-foxes', { name: 'Arctic Foxes', hint: 'Walk up slowly as Rey and wave' }],
-  ['rust-tumbler-scout', { name: 'Rust Tumbler Scout', hint: 'Walk up slowly as Rey and wave' }],
+  ['arctic-foxes', { name: 'Arctic Foxes', hint: 'Wave or sit as Rey' }],
+  ['rust-tumbler-scout', { name: 'Rust Tumbler Scout', hint: 'Wave or sit as Rey' }],
 ])
 
 export interface WorldFind {
