@@ -1238,9 +1238,9 @@ function shadeEnvironment(material: T.MeshStandardNodeMaterial, slotMetalMask?: 
       const sky = vec3(0).toVar()
       b.context.irradiance = sky
       try { baseSetup(b) } finally { b.context.irradiance = ambient }
-      const envGain = slotMetalMask
+      const envGain = (slotMetalMask
         ? float(1).add(slotMetalMask.mul(+(METALLIC_ENV_GAIN - 1).toFixed(4))).mul(showroomSkyVisibility)
-        : showroomSkyVisibility
+        : showroomSkyVisibility).mul(showroomLights.envLift)
       b.context.radiance.mulAssign(envGain)
       ambient.addAssign(sky.mul(envGain))
       const cc = b.context.lightingModel?.clearcoatRadiance
