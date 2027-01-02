@@ -181,6 +181,9 @@ export function groundTones(look: number): { soil: T.Color; sand: T.Color } {
 /** A colour as a shader constant, to four places. */
 const tone = (c: T.Color): T.Vector3 => new T.Vector3(+c.r.toFixed(4), +c.g.toFixed(4), +c.b.toFixed(4))
 
+/** How light bark is between its grooves and its ribs, as `barkForm`: the middle of a Sunscroll's trunk. Lighter than this is a rib. */
+const BARK_MIDDLE = 0.85
+
 /** The shore's sand goes from nine tenths of the ground to none of it between these heights over the water (material.ts, at the default `terrain.blendWidth`). */
 const SAND = 0.9
 const SAND_LOW = 1.4
@@ -217,6 +220,8 @@ const footSkyAt: N = property('float', 'FootSky')
 export class BarkMaterial extends T.MeshStandardNodeMaterial {
   /** The colour of the ground it stands in, and how much of that its bark takes. */
   private barkGround: N = null
+  /** How far a groove or a rib moves the edge of that colour. */
+  private barkRagged = 0
   /** Per vertex: the first two numbers of `barkPlace`. */
   private barkVertex: N = null
   /** Where `rootInGround` puts how far up the foot's climb a point is, in place of an input of its own. */
@@ -234,9 +239,12 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
    * `wood` is 1 on bark and 0 elsewhere, from the mesh. `look` is the world. `dusk` is 0 by day.
    * `upright` is what has its far side lit, where that is more than the bark. `top` is the share of
    * its ground's colour a trunk keeps above its foot, and `fade` how many metres up that is reached.
+   * `soil` is the ground's colour where the world's own, which is made for a face turned up to the sky, comes out as
+   * another on an upright trunk. `ragged` lets that colour climb higher in the grooves than on the ribs and rings, so
+   * it does not end in a straight edge: at 5 by about half a metre of the fade's four.
    */
-  bark(wood: N, look: number, dusk: N, { upright = wood, top = BARK_TOP, fade = BARK_FADE }: { upright?: N; top?: number; fade?: N } = {}): void {
-    const { soil, sand } = groundTones(look)
+  bark(wood: N, look: number, dusk: N, { upright = wood, top = BARK_TOP, fade = BARK_FADE, soil: own, ragged = 0 }: { upright?: N; top?: number; fade?: N; soil?: T.Color; ragged?: number } = {}): void {
+    const { soil: mean, sand } = groundTones(look), soil = own ?? mean
     const up = positionGeometry.y
     // The ground is taken to pass through the plant's own foot.
     const base = modelWorldMatrix.mul(vec4(positionLocal, 1)).y.sub(up)
@@ -246,6 +254,7 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
     this.barkVertex = vec2(sandy, barkGroundShare(up, top, fade).mul(stateU.x).mul(wood))
     this.barkGround = vec4(plain ? vec3(tone(soil)) : mix(vec3(tone(soil)), vec3(tone(sand)), barkPlace.x), barkPlace.y)
     this.barkNight = upright.mul(dusk)
+    this.barkRagged = ragged
   }
 
   /**
@@ -272,7 +281,10 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
     if (!this.barkGround) return
     // Its own light and dark places, drawn in the ground's colour.
     barkForm.assign(paintForm())
-    ;(diffuseColor as N).rgb.assign(mix(diffuseColor.rgb, this.barkGround.rgb.mul(barkForm), this.barkGround.a))
+    const share = this.barkGround.a
+    // Most half way through the fade, and nothing on a leaf, which takes none of the ground.
+    const taken = this.barkRagged ? share.sub(share.mul(share.oneMinus()).mul(barkForm.sub(BARK_MIDDLE)).mul(this.barkRagged)).clamp(0, 1) : share
+    ;(diffuseColor as N).rgb.assign(mix(diffuseColor.rgb, this.barkGround.rgb.mul(barkForm), taken))
   }
 
   override setupLightingModel(): T.PhysicalLightingModel {

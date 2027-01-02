@@ -97,6 +97,11 @@ const GRASS_BOUNCE = 0.6
 /** The same for a leaf seen from its unlit side at night: a crown over the driver was a black lid. Its colour stays its own. */
 const LEAF_BOUNCE = 0.85
 const TROPIC_BOUNCE = vec3(1.0, 0.88, 0.56)
+/**
+ * The turf's colour as an upright trunk has to be painted to look like it. Lying under the open sky, turf shows more blue
+ * than its paint has. In the same paint a Sunscroll stood lime green on it for two metres above its foot (#1067).
+ */
+const TURF_ON_BARK = new THREE.Color(0.22, 0.38, 0.15)
 const TROPIC_SSS_TINT: readonly [number, number, number] = [1.18, 1.05, 0.44]
 
 class TropicBotanicalLighting extends SubsurfaceLighting {
@@ -170,7 +175,7 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
   const wood = float(1).sub(leaf)
   const leafAt = botanics.x.max(0), woodAt = float(1).sub(leafAt)
   // Its ground is grass: moss at the foot, and brown wood above. A fig's trunk is short and wide, and its mesh ends the moss sooner.
-  material.bark(woodAt, ARCHIPELAGO_LOOK, TROPIC_UNIFORMS.dusk, { upright: wood, top: 0.15, fade: botanics.x.min(0).add(BARK_FADE) })
+  material.bark(woodAt, ARCHIPELAGO_LOOK, TROPIC_UNIFORMS.dusk, { upright: wood, top: 0.15, fade: botanics.x.min(0).add(BARK_FADE), soil: TURF_ON_BARK, ragged: 5 })
   material.emissiveNode = diffuseColor.rgb.mul(seen.y).mul(TROPIC_UNIFORMS.dusk.mul(0.9).add(0.2))
   const t = TROPIC_UNIFORMS.time
 
