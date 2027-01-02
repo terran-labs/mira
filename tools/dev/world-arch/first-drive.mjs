@@ -130,6 +130,9 @@ const room = `archdrive${Date.now().toString(36)}`
 const SITE_LIMIT_MS = 5000
 const clip = process.argv.includes('--clip')
 const driveOn = process.argv.includes('--drive-on')
+const crossingLook = Math.max(0, Math.min(3, Math.round(Number(process.env.ARCH_CROSSING_LOOK) || 0)))
+const phoneStills = process.env.ARCH_PHONE_STILLS === '1'
+const holdStepClip = process.env.ARCH_HOLD_STEP_CLIP === '1' || phoneStills
 // A driver who looks aside and down a second before the plane, and has not let the view swing back by the far side.
 const lookAside = process.argv.includes('--look') ? { at: 16, round: 50, up: -14 } : null
 const night = process.argv.includes('--night')
@@ -142,7 +145,10 @@ const speedLimit = Number(process.env.ARCH_SPEED) || 16
 const SEATS_M = clip || speedLimit > 18 ? [100, 90, 80, 70] : [70]
 /** Kept clear on either side of the line it drives, metres: half a buggy and what its steering strays. */
 const WAY_HALF_M = 2.3
-const CLIP_FPS = 30, CLIP_FROM_M = 60, CLIP_TO_M = 40
+const CLIP_FPS = Number(process.env.ARCH_CLIP_FPS) || 30
+const CLIP_BEFORE_S = Number(process.env.ARCH_CLIP_BEFORE_S) || 0
+const CLIP_AFTER_S = Number(process.env.ARCH_CLIP_AFTER_S) || 0
+const CLIP_FROM_M = CLIP_BEFORE_S > 0 ? speedLimit * CLIP_BEFORE_S : 60, CLIP_TO_M = 40
 const SETTLE_SECONDS = 10
 const STUCK_MS = 5000
 const STUCK_SPEED = 0.5
@@ -219,26 +225,27 @@ function tick(command) {
   return report
 }
 
-/** One frame of the clip, run in the page: the drive's tick, the game one step on, and the picture as a JPEG. */
-async function filmStep({ command, grab, ms }) {
+/** One frame of the clip, run in the page: the drive's tick, the game one step on, and the picture as a JPEG or PNG. */
+async function filmStep({ command, grab, ms, format = 'jpeg' }) {
   const probe = window.__archProbe, { capture } = window.mira
   const now = probe.now(), length = ms ?? Math.max(1, now - window.__archStepped)
   window.__archStepped = now
   window.__archTick(command)
   const drawn = capture.step(length, { grab })
-  let jpg = null
+  let img = null
   if (grab && drawn) {
     const picture = await capture.frame('rgba')
     const canvas = new OffscreenCanvas(picture.width, picture.height)
     canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(picture.pixels), picture.width, picture.height), 0, 0)
-    const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.93 })).arrayBuffer())
+    const blob = format === 'png' ? await canvas.convertToBlob({ type: 'image/png' }) : await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.93 })
+    const bytes = new Uint8Array(await blob.arrayBuffer())
     let text = ''
     for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-    jpg = btoa(text)
+    img = btoa(text)
   }
   // The room's messages, the workers and the browser's own frame get their turn.
   await new Promise(resolve => { const timer = setTimeout(resolve, 60); requestAnimationFrame(() => { clearTimeout(timer); resolve() }) })
-  return { ...window.__archTick('look'), ms: length, jpg }
+  return { ...window.__archTick('look'), ms: length, jpg: img }
 }
 
 /** Save the pictures a page took of itself, and say what is in them. */
@@ -355,6 +362,14 @@ try {
   if (to) {
     const shown = await page.evaluate(() => window.mira.worldArch.destination(true)?.recipe)
     if (shown !== to) throw new Error(`the front of ${from} leads to ${shown}, expected ${to}`)
+  }
+
+  if (crossingLook > 0) {
+    const unveiled = () => page.waitForFunction(() => !window.mira.shell.qualityVeil && !window.mira.shell.queuedPost, null, { timeout: ENTER_LIMIT_MS })
+    await unveiled()
+    await page.evaluate(look => { window.mira.params.set('arch.crossingLook', look) }, crossingLook)
+    await unveiled()
+    console.log(`CROSSING LOOK ${crossingLook} prepared behind veil`)
   }
 
   if (driveOn) {
@@ -718,7 +733,7 @@ try {
       await capture.begin({ epochMs: Date.now(), seed: 'world arch' })
       window.__archStepped = window.__archProbe.now()
     })
-    const step = (command, grab, ms) => page.evaluate(filmStep, { command, grab, ms })
+    const step = (command, grab, ms, format = 'jpeg') => page.evaluate(filmStep, { command, grab, ms, format })
     const drawn = 1000 / CLIP_FPS
     let still = 0
     const moving = at => { still = at.speed < STUCK_SPEED ? still + 1 : 0; if (still > STUCK_MS / drawn) throw new Error(`STUCK in the clip ${at.front?.toFixed(1)} m in front, speed ${at.speed.toFixed(2)}`) }
@@ -726,15 +741,34 @@ try {
     do { last = await step('drive', false, drawn); moving(last); if (last.arriving) throw new Error('crossed before the clip began') } while (last.front > CLIP_FROM_M)
     result.sunBefore = await sunUp()
     result.clipTrace = []
-    let part = 'in', late = 0
-    for (let i = 0; i < 3000; i++) {
-      // The hold is filmed as it passes: each frame is as far on as the clock on the wall.
-      const at = await step(part === 'in' ? 'drive' : part === 'out' || driveOn ? 'away' : 'release', true, part === 'hold' ? null : drawn)
-      if (shots.length) shots.at(-1).seconds += at.ms / 1000
-      if (at.jpg) {
-        const file = `${String(shots.length).padStart(5, '0')}.jpg`
-        await writeFile(path.join(dir, file), Buffer.from(at.jpg, 'base64'))
-        shots.push({ file, seconds: 0, part })
+    let part = 'in', late = 0, holdCount = 0, outCount = 0
+    const phoneHoldBuf = []
+    const outLimit = CLIP_AFTER_S > 0 ? Math.round(CLIP_AFTER_S * CLIP_FPS) : 0
+    for (let i = 0; i < 4500; i++) {
+      // The hold is filmed as it passes unless fixed-step hold capture was requested for smooth crossing-look playback.
+      const wantGrab = !phoneStills || (part === 'hold' && (holdCount === 4 || (holdCount >= 8 && holdCount % 6 === 0))) || (part === 'out' && outCount === Math.max(4, Math.round(CLIP_FPS * 0.27)))
+      const at = await step(part === 'in' ? 'drive' : part === 'out' || driveOn ? 'away' : 'release', wantGrab, part === 'hold' && !holdStepClip ? null : drawn, phoneStills ? 'png' : 'jpeg')
+      if (!phoneStills) {
+        if (shots.length) shots.at(-1).seconds += at.ms / 1000
+        if (at.jpg) {
+          const file = `${String(shots.length).padStart(5, '0')}.jpg`
+          await writeFile(path.join(dir, file), Buffer.from(at.jpg, 'base64'))
+          shots.push({ file, seconds: 0, part })
+        }
+      } else if (at.jpg) {
+        if (part === 'hold') {
+          if (holdCount === 4) {
+            const file = path.join(out, 'phone-01-crossing.png')
+            await writeFile(file, Buffer.from(at.jpg, 'base64'))
+            result.frames.push(file)
+          } else {
+            phoneHoldBuf.push(Buffer.from(at.jpg, 'base64'))
+          }
+        } else if (part === 'out') {
+          const file = path.join(out, 'phone-03-release.png')
+          await writeFile(file, Buffer.from(at.jpg, 'base64'))
+          result.frames.push(file)
+        }
       }
       delete at.jpg
       last = at
@@ -743,16 +777,32 @@ try {
         if (at.arriving) part = 'hold'
         else if (at.lastHold) part = 'out'
         else { speedIn = at.speed; moving(at); if (at.front < -5) throw new Error(`went past the opening without crossing: front ${at.front.toFixed(1)}, side ${at.side.toFixed(2)}`) }
-      } else if (part === 'hold') { if (!at.arriving) { part = 'out'; still = 0; result.speedOut = at.speed } } else if (driveOn) {
+      } else if (part === 'hold') {
+        holdCount++
+        if (!at.arriving) { part = 'out'; still = 0; result.speedOut = at.speed }
+      } else if (driveOn) {
         // What stopped it, if anything did, is for the verdict to say. Lava may keep it short of the last mark: then four seconds more.
         if (at.on.done && (Math.abs(at.front) >= CLIP_TO_M || ++late > 4 * CLIP_FPS)) break
       } else {
+        outCount++
         moving(at)
-        if (Math.abs(at.front) >= CLIP_TO_M) break
+        if (phoneStills && outCount > Math.round(CLIP_FPS * 0.7)) break
+        if (outLimit > 0 ? outCount >= outLimit : Math.abs(at.front) >= CLIP_TO_M) break
       }
     }
     if (!last.lastHold) throw new Error('the clip ran out of frames before control returned')
     await page.evaluate(() => window.mira.capture.end())
+    if (phoneStills) {
+      if (phoneHoldBuf.length) {
+        const mid = phoneHoldBuf[Math.floor(phoneHoldBuf.length / 2)]
+        const file = path.join(out, 'phone-02-hold.png')
+        await writeFile(file, mid)
+        result.frames.push(file)
+      }
+      await rm(dir, { recursive: true }).catch(() => {})
+      console.log(`CLIP phone stills saved: ${result.frames.map(f => path.basename(f)).join(', ')} (${holdCount} hold frames)`)
+      return
+    }
     if (!shots.length) throw new Error('the film capture drew no frame')
     shots.at(-1).seconds = 1 / CLIP_FPS
     // The first second must already be the shot: steady speed, no settling, no throttle opening.
@@ -760,11 +810,16 @@ try {
     console.log(`CLIP first second: speed ${range('speed')} m/s, up and down ${range('vy', 2)} m/s, throttle ${range('throttle', 2)}`)
     const keep = (name, shot) => (shot ? copyFile(path.join(dir, shot.file), path.join(out, `${name}.jpg`)).then(() => result.frames.push(path.join(out, `${name}.jpg`))) : null)
     const of = name => shots.filter(s => s.part === name)
+    const holds = of('hold'), outs = of('out')
     await keep('clip-first', shots[0])
     await keep('clip-before', of('in').at(-1))
-    await keep('clip-hold', of('hold')[Math.floor(of('hold').length / 2)])
-    await keep('clip-hold-end', of('hold').at(-1))
-    await keep('clip-after', of('out')[0])
+    await keep('clip-hold-first', holds[0])
+    await keep('clip-hold-early', holds[Math.min(holds.length - 1, Math.round(CLIP_FPS * 0.35))])
+    await keep('clip-hold', holds[Math.floor(holds.length / 2)])
+    await keep('clip-hold-end', holds.at(-1))
+    await keep('clip-after', outs[0])
+    await keep('clip-release-mid', outs[Math.min(outs.length - 1, Math.round(CLIP_FPS * 0.3))])
+    await keep('clip-release-end', outs[Math.min(outs.length - 1, Math.round(CLIP_FPS * 0.65))])
     await keep('clip-last', shots.at(-1))
     const total = shots.reduce((a, s) => a + s.seconds, 0), held = of('hold').reduce((a, s) => a + s.seconds, 0)
     const listed = path.join(dir, 'frames.txt'), film = path.join(out, 'clip.mp4')

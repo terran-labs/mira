@@ -56,6 +56,7 @@ import { seatOnStone } from './archStanding'
 import { CarShadow } from './carShadow'
 import { ARCH_OPENING_HEIGHT, ARCH_RING_OUTER_RADIUS, type ArchDestination, archFacePose, type ArchLook, type ArchSite, type PortalPose } from './contract'
 import { StoneTurn, turnOn, turnShown } from './crossingTurn'
+import { CrossingLook, archCrossingLook } from './crossingLook'
 import { DrawnOver } from './drawnOver'
 import { HeldScene } from './heldScene'
 import { type HoldBackend, HoldPipelines } from './holdPipelines'
@@ -170,6 +171,8 @@ export class WorldArch implements System {
   /** The shade under the vehicle over the far view, for as long, and how much of it is left as that dissolves. */
   private shadow: CarShadow | null = null
   private shade = 0
+  /** Optional crossing visual look (development switch `arch.crossingLook`, 0 by default). */
+  private crossing: CrossingLook | null = null
   /** The arch was built since the last physics step: a vehicle may be inside it. */
   private built = false
   /** The far sun the picture was last drawn with, and the far site it was found for. */
@@ -198,6 +201,7 @@ export class WorldArch implements System {
     const groundFollows = typeof this.terrain.onRegenerate === 'function'
     this.unsubscribe.push(params.onChange((id) => {
       if (id === qualityProfile.def.id && this.view && !this.filling && !this.handingBack) this.game.quality.preparePostChange('Updating the world arch', () => {})
+      if (id === archCrossingLook.def.id && this.view && !this.filling && !this.handingBack) this.game.quality.preparePostChange('Updating the crossing look', () => {})
       if (id === archLook.def.id || (id === worldArch.def.id && !groundFollows)) this.dirty = true
     }))
     const off = this.terrain.onRegenerate?.(() => {
@@ -291,7 +295,7 @@ export class WorldArch implements System {
         this.view.prepare()
       }
       this.hold?.stop()
-      const onScreen = (object: object) => this.view?.owns(object as THREE.Object3D) === true || this.onVehicle(object as THREE.Object3D)
+      const onScreen = (object: object) => this.view?.owns(object as THREE.Object3D) === true || this.crossing?.owns(object) === true || this.onVehicle(object as THREE.Object3D)
       // What waits for its shader is left out of the picture meanwhile. That is only unseen behind the
       // far view: with nothing over the screen it would be a black frame, so then nothing waits.
       const covered = () => this.covers
@@ -299,9 +303,15 @@ export class WorldArch implements System {
       this.stage = new HeldScene(this.game.scene, object => onScreen(object) || object instanceof AlienSkyMesh || object === this.shadow?.mesh || (this.letDriveOn && object === this.arch?.group))
       this.over?.restore()
       this.over = new DrawnOver(ARCH_SHEET_ORDER)
+      this.crossing?.begin({
+        fromRecipe: this.options?.world?.().recipe ?? '',
+        toRecipe: destination?.recipe ?? this.destination(front)?.recipe ?? '',
+        fromLook: this.terrain?.lookIndex?.() ?? 0,
+      })
       return
     }
     this.hold?.arrive()
+    this.crossing?.release(atOnce)
     this.late = LATE_SECONDS
     this.stage = null
     this.filling = false
@@ -352,6 +362,7 @@ export class WorldArch implements System {
     this.over?.restore()
     this.over = null
     this.ring?.hide()
+    this.crossing?.hide()
     if (this.shadow) this.shadow.mesh.visible = false
   }
 
@@ -517,6 +528,14 @@ export class WorldArch implements System {
       // Ground that comes only now brings its arch's place with it, and the sun is still the middle of the map's.
       if (view.farSite && view.farSite !== this.light.site) this.followSun(step)
       view.update(camera, this.heldPose(), step)
+      this.crossing?.update(
+        camera,
+        step,
+        view.sheetDistance,
+        this.game.renderer.toneMappingExposure,
+        this.filling ? 0 : view.dissolve,
+        this.options.vehicle?.()?.object.position,
+      )
       if (this.filling || view.isReleasing) {
         // In at the front, out at the back. Prepare the way home under the held picture.
         if (!this.awaitingGround && this.other && this.face) {
@@ -658,6 +677,7 @@ export class WorldArch implements System {
       try { this.view.warm() } catch (error) { console.warn('World arch: far view warm failed', error) }
       yield* this.view.precompileMeshes()
       if (this.other) yield* this.other.precompileMeshes()
+      if (this.crossing) yield* this.crossing.precompileMeshes()
       yield* this.overPicture()
     }
   }
@@ -728,6 +748,7 @@ export class WorldArch implements System {
     if (this.arch) yield* this.arch.lods
     if (view) yield* view.precompileQualityMeshes()
     if (this.other) yield* this.other.precompileQualityMeshes()
+    if (this.crossing) yield* this.crossing.precompileMeshes()
     if (view) yield* this.overPicture()
   }
 
@@ -877,6 +898,7 @@ export class WorldArch implements System {
       const options = { renderer: this.game.renderer, post: this.options.post, graded: () => this.game.postConnected, queue: this.queue, mobile: () => resolvedQualityProfile() === 'mobile' }
       this.view = new FarView(options)
       this.other = new FarView(options)
+      this.crossing = new CrossingLook(this.game.scene, options.mobile)
       this.other.apertureMesh.visible = false
       this.game.scene.add(this.other.apertureMesh)
       this.tellSide()
@@ -955,6 +977,8 @@ export class WorldArch implements System {
     this.otherLight = new FaceLight()
     this.shadow?.dispose()
     this.shadow = null
+    this.crossing?.dispose()
+    this.crossing = null
     this.material?.material.dispose()
     this.material = null
     this.turn = null

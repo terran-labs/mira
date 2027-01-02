@@ -48,7 +48,7 @@ total=${OWN_SECONDS:-5200}
 export ARCH_BUILD_S="${ARCH_BUILD_S:-480}"
 groups=${*:-sky drives pair wet film entry}
 serve=no
-for group in $groups; do case $group in entry | shaders) ;; circle-desktop | circle-phone | ways | faces | faces-phone | approach | sky | into | drives | pair | ground-fire-desktop | ground-fire-phone | ground-ice-desktop | ground-ice-phone | wet | wet-day | film | worlds) serve=yes ;; *) echo "no such group: $group"; exit 2 ;; esac; done
+for group in $groups; do case $group in entry | shaders) ;; circle-desktop | circle-phone | ways | faces | faces-phone | approach | sky | into | drives | pair | ground-fire-desktop | ground-fire-phone | ground-ice-desktop | ground-ice-phone | wet | wet-day | film | film-look | worlds) serve=yes ;; *) echo "no such group: $group"; exit 2 ;; esac; done
 mkdir -p "$out" || exit 2
 trap arch_stop EXIT
 trap 'limit_stop; exit 130' INT TERM
@@ -102,6 +102,12 @@ for group in $groups; do
       run 600 film volcanic held desktop
       run 600 film volcanic held phone
       run 600 film volcanic on desktop
+      ;;
+    film-look)
+      for look in ${OWN_LOOKS:-1 2 3}; do
+        run 720 film moon held desktop "look$look"
+        run 420 film moon held phone "look$look"
+      done
       ;;
     entry) for world in alpine volcanic; do run 2400 entry "$before" "$after" $world; done ;;
     shaders) run 5000 shaders "${OWN_BEFORE:-52d336b1af18554234b7eba69cad23d0ae02debe}" "${OWN_AFTER:-cd99447e58bd3bdd33ef35e20a2eec8db13141f1}" "${OWN_WORLDS:-alpine,volcanic}" "${OWN_BACKENDS:-webgpu}" ;;
