@@ -64,10 +64,8 @@ const SPREAD = Math.PI / 6
  *   - omega: the squared lamp each side of the lit bar on its nose (omega/omegaBody.ts
  *     headlamps), on the standard build's 0.95 m stance. A lifted build's lamps sit higher by
  *     its lift, and its beam lands that much further out.
- *   - rey: the glowing hexagonal chest core on Rey's breastplate (rey/ReyRig.ts core at
- *     y 0.40, front z -0.171, snout tip -0.201, shoulders ±0.315), with ownLamps = true and
- *     hasCone('rey') === false so local night spots and remote ground pools originate on
- *     Rey's torso rather than inheriting Buggy's z -1.74 (#663).
+ *   - rey: one chest lantern. The rest pose sets the aim. The animated lens supplies the
+ *     actual origin to the spot, indirect light and ground pools (#1985).
  */
 export const LAMP_POSES: Readonly<Record<'buggy' | 'hovercraft' | 'jet' | 'tank' | 'cyber' | 'omega' | 'rey', LampPose>> = {
   // Lower projector row, just ahead of the lens in blender/standard.py.
@@ -77,7 +75,7 @@ export const LAMP_POSES: Readonly<Record<'buggy' | 'hovercraft' | 'jet' | 'tank'
   jet: { x: 1, y: -.423, z: -3.2756, restHeight: .92, landing: 9, spread: SPREAD, reach: 60 },
   tank: { x: .575, y: .735, z: -3.84, restHeight: 1.43, landing: 8, spread: SPREAD, reach: 50 },
   omega: { x: .84, y: .14, z: -2.42, restHeight: 1.15, landing: 9, spread: SPREAD, reach: 55 },
-  rey: { x: .08, y: .40, z: -.20, restHeight: 1.32, landing: 7, spread: SPREAD, reach: 40 },
+  rey: { x: 0, y: .405, z: -.14, restHeight: 1.325, landing: 7, spread: SPREAD, reach: 40 },
 }
 
 /** Former nose mounts retained for the Forge comparison. */

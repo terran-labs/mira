@@ -281,7 +281,7 @@ describe('the help rows name the keys as they act (#1753, #1755, #1756)', () => 
     expect(text(true)).toMatch(/Q E: Grab in the air, switch stance on a rail/)
     expect(text(true)).not.toMatch(/vault|wall run/)
     // On foot the same key jumps, and the board tricks are not offered.
-    expect(text(false)).toMatch(/Space: Jump, vault and wall run/)
+    expect(text(false)).toMatch(/Space: Jump, tap again to flip/)
     expect(text(false)).not.toMatch(/ollie|power slide|Grab/)
     for (const flight of [true, false]) {
       expect(text(flight)).toMatch(/Hold Space: Overhead glider while falling/)

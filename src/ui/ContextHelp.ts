@@ -143,7 +143,7 @@ export function helpEntries(s: HelpState): HelpEntry[] {
     // and the stick to the buttons themselves (#1753).
     if (bungeeAllowed.value) out.push({ id: 'rey.hook', kind: 'keys', priority: 10, caps: ['HOOK'], text: 'Grapple by default' })
     out.push({ id: 'rey.board', kind: 'keys', priority: 13, caps: ['BOARD'], text: s.flight ? 'Step off' : 'Hoverboard' })
-    out.push({ id: 'rey.jump', kind: 'keys', priority: 14, caps: [s.flight ? 'Hold JUMP' : 'JUMP'], text: s.flight ? 'Ollie' : 'Jump, vault' })
+    out.push({ id: 'rey.jump', kind: 'keys', priority: 14, caps: [s.flight ? 'Hold JUMP' : 'JUMP'], text: s.flight ? 'Ollie' : 'Tap twice to flip' })
     out.push({ id: 'rey.glide', kind: 'keys', priority: 17, caps: ['Hold JUMP'], text: 'Glider' })
     if (!s.grappleAttached) out.push({ id: 'rey.greet', kind: 'keys', priority: 19, caps: ['WAVE'], text: 'High-five a Yeti' })
   } else if (s.kind === 'rey' && !s.zorbed) {
@@ -161,7 +161,7 @@ export function helpEntries(s: HelpState): HelpEntry[] {
       out.push({ id: 'rey.grab', kind: 'keys', priority: 16, caps: ['Q', 'E'], text: 'Grab in the air, switch stance on a rail' })
     } else {
       out.push({ id: 'rey.board', kind: 'keys', priority: 13, caps: CAPS_Z, text: 'Hoverboard' })
-      out.push({ id: 'rey.jump', kind: 'keys', priority: 14, caps: CAPS_SPACE, text: 'Jump, vault and wall run' })
+      out.push({ id: 'rey.jump', kind: 'keys', priority: 14, caps: CAPS_SPACE, text: 'Jump, tap again to flip' })
       out.push({ id: 'rey.walk', kind: 'keys', priority: 15, caps: ['WASD'], text: 'Walk' })
       out.push({ id: 'rey.run', kind: 'keys', priority: 15, caps: CAPS_SHIFT, text: 'Sprint, double-tap to lock' })
       out.push({ id: 'rey.coil', kind: 'keys', priority: 16, caps: ['C'], text: 'Crouch, slide or tuck' })

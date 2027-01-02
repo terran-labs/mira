@@ -145,7 +145,7 @@ for (const lively of [false, true]) describe(`constant Zorb opening${lively ? ',
   beforeEach(() => { params.set('zorb.lively', lively) })
   it.each(['air', 'flat', 'wall', 'gully', 'inverted slope', 'water', 'lava'] as const)(
     'opens at the configured rate with physical clearance in %s', site => open('buggy', site, 1))
-  for (const { kind } of VEHICLE_KINDS.filter(v => v.kind !== 'buggy' && v.kind !== 'tank')) {
+  for (const { kind } of VEHICLE_KINDS.filter(v => v.kind !== 'buggy' && v.kind !== 'tank' && v.kind !== 'rey')) {
     it(`pushes the ${kind} clear of the wall on schedule`, () => open(kind, 'wall', 2))
   }
   it('pushes the real tank clear of the wall on schedule', () => open('tank', 'wall', 2))

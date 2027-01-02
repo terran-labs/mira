@@ -14,7 +14,7 @@ import { snapSeaLevel } from '../../src/world/seaLevel'
 import { curveParam } from '../../src/world/curveParam'
 import { SKY_PRESETS } from '../../src/world/sky/presets'
 import { DEFAULT_LATITUDE, solarCoordinates, SUMMER_DECLINATION, sunDirection } from '../../src/world/sky/skyMath'
-import { arrivalEyeHeight, readArrivalView } from '../../src/world/terrain/arrivalView'
+import { arrivalEyeHeight, readArrivalView, riftPortraitYaw } from '../../src/world/terrain/arrivalView'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { MaterializationPad } from '../../src/world/terrain/MaterializationPad'
@@ -58,18 +58,14 @@ it('includes fresh public and named rooms and keeps the destinations of invites,
   expect(fresh('', '', false, true)).toBe(false)
 })
 
-it('frames a wall beside the buggy on the original Rift pad without closing the lane (#1725)', () => {
-  // The pre-survey pad is still used to lay out the ground before canyon planning.
-  const data = generateTerrain(522585, settingsForRecipe(planetById('ares')!))
-  sealSeam(data)
-  const sampler = new HeightSampler(data)
-  const { x, z, heading } = materializationPointOf(sampler)
+// Trace the curved skyline independently of the planner, from the chase eye.
+function chaseCrest(sampler: HeightSampler, x: number, z: number, heading: number) {
+  const { data } = sampler
   const h = (u: number, v: number) => sampler.heightAt(u, v)
-  expect(laneDrives(h, { x, z }, Math.sin(heading), Math.cos(heading), 45)).toBe(true)
   const radius = data.size / (2 * Math.sqrt(Math.PI) * curveParam.value)
   const eye = radius + h(x, z) + CHASE_STAND.up
   const cx = x + CHASE_STAND.behind * Math.sin(heading), cz = z + CHASE_STAND.behind * Math.cos(heading)
-  function crest(degrees: number) {
+  return (degrees: number) => {
     const a = heading + degrees * Math.PI / 180
     let peak = -Infinity
     for (let d = 10; d <= 400; d++) {
@@ -78,8 +74,38 @@ it('frames a wall beside the buggy on the original Rift pad without closing the 
     }
     return peak * 180 / Math.PI
   }
+}
+
+it('frames a wall beside the buggy on the original Rift pad without closing the lane (#1725)', () => {
+  // The pre-survey pad is still used to lay out the ground before canyon planning.
+  const data = generateTerrain(522585, settingsForRecipe(planetById('ares')!))
+  sealSeam(data)
+  const sampler = new HeightSampler(data)
+  const { x, z, heading } = materializationPointOf(sampler)
+  expect(laneDrives((u, v) => sampler.heightAt(u, v), { x, z }, Math.sin(heading), Math.cos(heading), 45)).toBe(true)
+  const crest = chaseCrest(sampler, x, z, heading)
   expect(crest(0)).toBeLessThan(8)
   expect([-1, 1].some(sign => [7, 9, 11, 13, 15].filter(a => crest(sign * a) > 8).length >= 3)).toBe(true)
+})
+
+it.each([42, 43, 46, 522585, 73073])('frames a canyon or mesa without turning the Rift driver on %i (#1725)', seed => {
+  const planet = planetById('ares')!
+  const data = generateTerrain(seed, settingsForRecipe(planet))
+  sealSeam(data)
+  applyRealHoleOpenings(data)
+  finishRift(data, Number(planet.values['world.lavaAltitude']))
+  const sampler = new HeightSampler(data)
+  const { x, z, heading } = data.riftStart!
+  const yaw = riftPortraitYaw(sampler, x, z) ?? heading
+  expect(data.riftStart!.heading).toBe(heading)
+  expect(laneDrives((u, v) => sampler.heightAt(u, v), { x, z }, Math.sin(heading), Math.cos(heading), 45)).toBe(true)
+  const crest = chaseCrest(sampler, x, z, yaw)
+  expect(crest(0)).toBeLessThan(12)
+  // The original survey missed the low but distinct mesa on 46.
+  const face = [-1, 1].some(sign => [7, 9, 11, 13, 15].filter(a => crest(sign * a) > 8).length >= 3)
+  const mesa = [-1, 1].some(sign => crest(sign * 8) > 5 && crest(sign * 8) - crest(sign * 15) > 5)
+  expect(face || mesa).toBe(true)
+  if (data.riftTraffic?.beacon) expect(yaw).toBe(heading)
 })
 
 it.each([5, 609368, 26])('shares the canyon or its fallback with a full room and connects Spoketown to the port on %i', seed => {

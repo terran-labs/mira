@@ -12,6 +12,7 @@ import { bootForms, farBoard, farCape, farTail, handForms, headForms, limbForms,
 export { REY_SCULPT_SOLE_Y } from './sculptForms'
 
 export interface ReySculptJoints {
+  readonly chestLight?: T.Object3D
   readonly pelvis: T.Group
   readonly torso: T.Group
   readonly head: T.Group
@@ -28,8 +29,9 @@ export interface ReySculpt {
   readonly object: T.Group
   /** Copies joint matrices after animation. Call for the active LOD and when switching to a new one. */
   /** `grip` closes the left hand, `gripRight` the right. Leave the second out to close both alike. */
-  update(boardBlend?: number, blink?: number, gaze?: number, grip?: number, elevation?: number, gripRight?: number): void
+  update(boardBlend?: number, blink?: number, gaze?: number, grip?: number, elevation?: number, gripRight?: number, holding?: boolean): void
   setCollarLight(strength: number): void
+  setFlashlight(strength: number): void
   /** Sets visibility of both the body and any separately mounted head. */
   setVisible(visible: boolean): void
   setColors(body: string, skinHex: string, trim?: string): void
@@ -42,23 +44,24 @@ function makePalette(level: SculptLevel): Record<Exclude<Surface, 'jaw' | 'jawBl
   const eyeRoughness = level === 2 ? .21 : .085
   return {
     ceramic: craftMaterial('trim', 0xf2e5cf, { roughness: .34, metalness: .14 }),
-    suit: craftMaterial('trim', 0xb4a28b, { roughness: .74, metalness: .04 }),
+    suit: craftMaterial('trim', 0x293541, { roughness: .71, metalness: .09 }),
     // Both articulated tiers share the shell finish. The far cape uses this slot for linen.
     shell: level === 2 ? craftMaterial('trim', 0xe6d6bc, { roughness: .82 })
-      : craftMaterial('trim', 0xcebaa0, { roughness: .48, metalness: .12 }),
+      : craftMaterial('trim', 0xa8b2b7, { roughness: .38, metalness: .32 }),
     metal: craftMaterial('trim', 0xb1a89a, { roughness: .39, metalness: .48 }),
-    tread: craftMaterial('trim', 0x53493f, { roughness: .83 }),
-    gold: level !== 2 ? craftMaterial('trim', 0xb59a79, { roughness: .49, metalness: .30 })
+    tread: craftMaterial('trim', 0x172432, { roughness: .83 }),
+    gold: level !== 2 ? craftMaterial('trim', 0xd69b4d, { roughness: .32, metalness: .55 })
       : craftMaterial('trim', 0xb77b36, { roughness: .36, metalness: .63 }),
-    amber: lamp(0xffac31, 1.85),
-    core: lamp(0xe98412, 1.08),
-    cyan: lamp(0x68dfff, 1.75),
+    amber: lamp(0xffac31, 15),
+    core: lamp(0xe98412, 2.1),
+    cyan: lamp(0x68dfff, 3.6),
     skin: craftMaterial('trim', GECKO_COLOURS.skin, { roughness: .64 }),
     mouth: craftMaterial('trim', 0x6a2e10, { roughness: .57 }),
     sclera: craftMaterial('trim', 0xffefd7, { roughness: level === 2 ? .21 : .16 }),
     iris: craftMaterial('trim', 0xf79923, { roughness: eyeRoughness, metalness: .12 }),
     irisRim: craftMaterial('trim', 0x45200a, { roughness: level === 2 ? .29 : eyeRoughness }),
     pupil: craftMaterial('trim', 0x110906, { roughness: level === 2 ? .13 : .10 }),
+    enamel: craftMaterial('trim', 0xffdabb, { roughness: .31, metalness: .19 }),
   }
 }
 
@@ -120,6 +123,7 @@ interface FormSpan {
   count: number
   position?: Float32Array
   normal?: Float32Array
+  held?: { position: ArrayLike<number>; normal: ArrayLike<number> }
   frame: T.Matrix4
   inverse: T.Matrix4
   /** Which hand a finger span belongs to. */
@@ -127,7 +131,7 @@ interface FormSpan {
 }
 
 /** Update only affected vertices in the existing draw, using the neutral form on every edit. */
-function applyProportion(geometry: T.BufferGeometry, spans: FormSpan[], scale: T.Vector3, followFoot = false, gripLeft = 0, gripRight = gripLeft): void {
+function applyProportion(geometry: T.BufferGeometry, spans: FormSpan[], scale: T.Vector3, followFoot = false, gripLeft = 0, gripRight = gripLeft, holding = false): void {
   const { position, normal } = geometry.attributes
   const stretch = new T.Matrix4().makeScale(scale.x, scale.y, scale.z)
   const transform = new T.Matrix4()
@@ -143,6 +147,11 @@ function applyProportion(geometry: T.BufferGeometry, spans: FormSpan[], scale: T
     const start = span.offset * 3, end = start + span.count * 3
     span.position ??= new Float32Array(position.array.subarray(start, end))
     span.normal ??= new Float32Array(normal.array.subarray(start, end))
+    if (holding && span.held) {
+      position.array.set(span.held.position, start)
+      normal.array.set(span.held.normal, start)
+      continue
+    }
     const grip = span.side === 1 ? gripRight : gripLeft
     if (!grip && scale.x === 1 && scale.y === 1 && scale.z === 1) {
       position.array.set(span.position, span.offset * 3)
@@ -209,10 +218,12 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
     for (const [i, [, material]] of jawSlots.entries()) material.color.copy(skin).lerp(cream, amount * (i + 1) / 2)
   }
   tintJaw()
-  // The head and middle boots never select tread. Reuse that slot for the
-  // feather color, with contiguous skin/jaw IDs and equal wet darkening.
+  // The head and middle mesh omit tread and limb ceramic. Put the
+  // enamel in the ceramic slot to keep all sixteen packed indices stable.
   const faceSlots = jawSlots.length === 0 ? baseSlots : baseSlots.flatMap(slot =>
-    slot[0] === 'tread' ? [] : slot[0] === 'skin' ? [slot, ...jawSlots] : [slot])
+    slot[0] === 'tread' || slot[0] === 'enamel' ? []
+      : slot[0] === 'ceramic' ? [['enamel', palette.enamel] as [Surface, T.MeshStandardMaterial]]
+        : slot[0] === 'skin' ? [slot, ...jawSlots] : [slot])
   const bodySlots = level === 1 ? faceSlots : baseSlots
   const bodySurfaces = bodySlots.map(([surface]) => surface)
   const headSurfaces = faceSlots.map(([surface]) => surface)
@@ -265,7 +276,7 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
     const index = bone ? bones.indexOf(bone) : -1
     const shin = proportion === 'boots' ? bones.indexOf(bone!.parent as T.Bone) : -1
     const surfaces = bone ? bodySurfaces : headSurfaces
-    return (surface, geometry, localFrame = anchor, shade) => {
+    return (surface, geometry, localFrame = anchor, shade, held) => {
       geometry.clearGroups()
       const count = geometry.attributes.position.count
       const surfaceIds = new Float32Array(count).fill(surfaces.indexOf(surface))
@@ -286,6 +297,7 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
         geometry.setAttribute('skinIndex', new T.Uint16BufferAttribute(indices, 4))
         geometry.setAttribute('skinWeight', new T.Float32BufferAttribute(weights, 4))
         geometry.applyMatrix4(bone.matrixWorld)
+        held?.applyMatrix4(bone.matrixWorld)
       }
       if (proportion && localFrame) {
         const frame = bone ? new T.Matrix4().multiplyMatrices(bone.matrixWorld, localFrame) : localFrame
@@ -294,9 +306,11 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
           count,
           frame,
           inverse: frame.clone().invert(),
+          held: held && { position: held.attributes.position.array, normal: held.attributes.normal.array },
           side,
         })
       }
+      held?.dispose()
       if (bone) {
         bodyParts.push(geometry)
         bodyVertices += count
@@ -310,7 +324,16 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   if (bakedBoard) farBoard(at(bakedBoard))
   const boardIndices = bodyParts[0]?.index?.count ?? 0
   pelvisForms(at(pelvis), level)
-  torsoForms(at(torso), level)
+  const addTorso = at(torso)
+  torsoForms((surface, geometry, ...args) => {
+    // The innermost ring of the lens ends at its centre. Sample it before skinning
+    // moves the vertices into bind space, so a new breastplate moves the lamp too.
+    if (surface === 'core' && level === 0 && joints.chestLight) {
+      const vertices = geometry.getAttribute('position')
+      joints.chestLight.position.fromBufferAttribute(vertices, vertices.count - 1)
+    }
+    addTorso(surface, geometry, ...args)
+  }, level)
   if (level === 2) {
     farCape(at(torso))
     farTail(at(pelvis))
@@ -326,16 +349,16 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
     limbForms(at(shoulder), level, 'upperArm')
     limbForms(at(elbow), level, 'forearm')
     const forearm = at(elbow, 'fingers', undefined, side)
-    if (!wrist || level === 2) handForms(forearm, level)
+    if (!wrist || level === 2) handForms(forearm, level, side)
     else {
       // The authored forms use the elbow as their origin. Keep the sleeve on
       // the forearm while the palm and all three pads turn about the cuff.
       const hand = at(wrist, 'fingers', undefined, side)
       const local = new T.Matrix4().makeTranslation(0, -wrist.position.y, 0)
-      handForms((surface, geometry, frame, shade) => {
+      handForms((surface, geometry, frame, shade, held) => {
         if (surface === 'ceramic') forearm(surface, geometry, frame, shade)
-        else hand(surface, geometry.applyMatrix4(local), frame?.premultiply(local), shade)
-      }, level)
+        else hand(surface, geometry.applyMatrix4(local), frame?.premultiply(local), shade, held?.applyMatrix4(local))
+      }, level, side)
     }
   }
   const bodyIndices = bodyParts.reduce((total, part) => total + part.index!.count, 0)
@@ -365,10 +388,14 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
     head.add(headMesh)
   }
 
-  const colour = new T.Color(), ivory = new T.Color(0xf2e5cf), ceramicTint = new T.Color(0xdaccb9)
+  const colour = new T.Color(), ivory = new T.Color(0xf2e5cf), ceramicTint = new T.Color(0xaebfd0)
+  // The breastplate has a warm pearl finish, still tinted by custom paint.
+  const champagne = new T.Color(0xffdabb)
   const setColors = (bodyHex: string, skinHex: string, trim?: string) => {
     palette.ceramic.color.copy(colour.set(bodyHex)).lerp(ivory, .1)
-    palette.suit.color.copy(colour).multiplyScalar(.62)
+    palette.enamel.color.copy(palette.ceramic.color).multiply(champagne)
+    // Keep the knitted pressure layer dark even with the factory ivory paint.
+    palette.suit.color.set(0x273443).lerp(colour, .014)
     if (level === 2) palette.shell.color.copy(colour).lerp(ivory, .2)
     else palette.shell.color.copy(palette.ceramic.color).multiply(ceramicTint)
     palette.skin.color.set(skinHex)
@@ -377,19 +404,20 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
     if (trim !== undefined) palette.metal.color.copy(colour.set(trim)).lerp(ivory, .10)
   }
   const scale = new T.Vector3()
-  let faceDepth = 1, fingerLength = 1, bootSize = 1, handGrip = 0, handGripRight = 0
-  const update = (boardBlend = 0, blink = 0, gaze = 0, grip = 0, elevation = 0, gripRight = grip) => {
+  let faceDepth = 1, fingerLength = 1, bootSize = 1, handGrip = 0, handGripRight = 0, heldPose = false
+  const update = (boardBlend = 0, blink = 0, gaze = 0, grip = 0, elevation = 0, gripRight = grip, holding = false) => {
     updateBones()
     if (faceDepth !== reyFaceDepth.value) {
       faceDepth = reyFaceDepth.value
       applyProportion(headMesh?.geometry ?? bodyGeometry, tunable.face, scale.set(1, 1, faceDepth))
     }
     if (headMesh) eyes?.update(headMesh.geometry, blink, gaze, faceDepth, elevation)
-    if ((fingerLength !== reyFingerLength.value || grip !== handGrip || gripRight !== handGripRight) && tunable.fingers.length) {
+    if ((fingerLength !== reyFingerLength.value || grip !== handGrip || gripRight !== handGripRight || holding !== heldPose) && tunable.fingers.length) {
       handGrip = grip
       handGripRight = gripRight
+      heldPose = holding
       fingerLength = reyFingerLength.value
-      applyProportion(bodyGeometry, tunable.fingers, scale.set(1, fingerLength, 1), false, handGrip, handGripRight)
+      applyProportion(bodyGeometry, tunable.fingers, scale.set(1, fingerLength, 1), false, handGrip, handGripRight, holding)
     }
     if (bootSize !== reyBootSize.value) {
       bootSize = reyBootSize.value
@@ -405,6 +433,9 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   let disposed = false
   return {
     object, update, setColors, setCollarLight,
+    setFlashlight(strength) {
+      palette.core.emissive.copy(palette.core.color).multiplyScalar(strength)
+    },
     setVisible(visible) {
       object.visible = visible
       if (headMesh) headMesh.visible = visible

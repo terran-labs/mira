@@ -120,6 +120,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'camera.roofMargin': 'Clearance in metres between the vehicle roof and the center aim reticle in unified orbit mode. Lower hugs the roof tighter and keeps tires higher in frame.',
   'camera.pillarStability': 'How gently the unified orbit camera eases past thin columns, posts, and railings instead of snapping inward toward the bumper.',
   'audio.footsteps': 'How loud boots are on the ground when a rider walks or runs. The sound follows each planted step and changes with the surface: rock, sand, snow, ice, mud or shallow water. Zero turns footsteps off.',
+  'audio.voiceWorld': 'Players near you sound muffled while you are under water, and their voices ring in caves. Turn off to hear them clearly everywhere. Voices on Everyone always stay clear.',
   'gfx.tyreMarks.bootprints': 'How strongly a rider on foot presses bootprints into the ground. Each planted step leaves one print in the ground\'s own colour, and prints fade with the tyre marks. Zero leaves none.',
   'audio.muted': 'Master sound for vehicles, world ambience, music, and cues. Turn off to mute all game audio.',
   'audio.musicMuted': 'Adaptive score and arrival music. Turn off to mute music while keeping vehicle, world, and voice audio on.',

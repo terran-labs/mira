@@ -110,7 +110,7 @@ describe('Space jumps and Z is the board, for Rey alone', () => {
     const text = (flight: boolean) => helpEntries({
       kind: 'rey', touch: false, locked: false, zorbed: false, flight, canFlip: false, sunk: null, liftOff: false, jetIntro: false,
     }).map(row => `${row.caps.join(' ')}: ${row.text}`).join('\n')
-    expect(text(false)).toMatch(/Space: Jump, vault and wall run/)
+    expect(text(false)).toMatch(/Space: Jump, tap again to flip/)
     expect(text(false)).toMatch(/Z: Hoverboard/)
     expect(text(true)).toMatch(/Hold Space: Crouch, let go to ollie/)
     expect(text(true)).toMatch(/Z: Step off the board/)

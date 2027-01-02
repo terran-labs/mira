@@ -153,6 +153,32 @@ function landmarks(data: TerrainData, besideBase: boolean): { x: number; z: numb
   return out
 }
 
+/** A portrait crop can lose both walls even when the vehicle has the best
+ * drivable heading. Orbit from the actual parking place without turning the
+ * vehicle. Keep a relay or a clear shoulder already in the picture. */
+export function riftPortraitYaw(sampler: HeightSampler, x: number, z: number): number | undefined {
+  const { riftStart, riftTraffic, built, shaped } = sampler.data
+  if (!riftStart || shaped || built?.length || riftTraffic?.beacon || !arrivalWelcome.value) return
+  const { heading } = riftStart
+  const framing = riftFraming(sampler, x, z)
+  if (framing(heading, 12)) return
+
+  // Stay inside the narrow view's 15 degree half angle so the route
+  // straight ahead remains visible. Prefer the smallest equally good turn.
+  let best = 0, yaw: number | undefined
+  for (let step = 2; step < 15; step += 2) {
+    for (const sign of [-1, 1]) {
+      const candidate = heading + sign * step * DEG
+      const score = framing(candidate, 12)
+      if (score <= best) continue
+      best = score
+      yaw = candidate
+      if (score === 14) return yaw
+    }
+  }
+  return yaw
+}
+
 /** Smallest angle between two headings, radians. */
 const turn = (a: number, b: number): number => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)))
 

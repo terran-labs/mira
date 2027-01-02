@@ -113,7 +113,7 @@ function desktopGuide(vehicle: GuideVehicle): string {
   const tips: Row[] = [
     rey ? ['Glide', `Hold ${keycapHtml(parkour ? 'Space' : 'Shift')} in the air`] : ['Sound the horn', keycapHtml(keyFor('horn'))],
     parkour ? ['Slide', `Hold ${keycapHtml('C')} as you run`] : ['Quick Ride Scope', `Hold ${keycapHtml('T')}`],
-    parkour ? ['Run mode', 'Double-tap Shift, tap once to stop'] : ['Switch vehicles', keycapHtml('V')],
+    parkour ? ['Run mode', 'Double-tap Shift to lock, tap to unlock'] : ['Switch vehicles', keycapHtml('V')],
   ]
   return `<div class="guide-keyboard">
     <div>
@@ -139,7 +139,7 @@ function touchGuide(vehicle: GuideVehicle, leftHanded: boolean): string {
   ]
   const rey = vehicle.kind === 'rey' && !vehicle.zorbed
   const tips: Row[] = rey && vehicle.jumpOnSpace
-    ? [['Run mode', 'Double-tap RUN, tap once to stop'], ['Glide', 'Hold JUMP in the air'], ['Slide', 'Hold TUCK as you run']]
+    ? [['Run mode', 'Double-tap RUN to lock, tap to unlock'], ['Glide', 'Hold JUMP in the air'], ['Slide', 'Hold TUCK as you run']]
     : [rey ? ['Glide', 'Hold BRAKE in the air'] : ['Sound the horn', 'Tap your vehicle'],
       ['Switch gear', 'Tap a gear in the rack'],
       vehicle.zorbed ? ['Hop', 'Tap HOP'] : ['Use gear', 'Tap TAG']]

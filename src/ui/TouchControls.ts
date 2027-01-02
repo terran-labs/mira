@@ -706,7 +706,7 @@ export class TouchControls {
     const launch = this.launchArmed && !airLift && !this.input.state.zorb
     label.textContent = this.kind === 'rey' ? 'JUMP' : airLift ? 'LIFT' : launch ? 'LAUNCH' : 'BRAKE'
     button.classList.toggle('launch-armed', launch)
-    if (this.kind === 'rey') button.setAttribute('aria-label', 'Jump or hold to glide')
+    if (this.kind === 'rey') button.setAttribute('aria-label', 'Jump, double jump or hold to glide')
     else if (airLift) button.setAttribute('aria-label', 'Hold for belly VTOL lift')
     else if (launch) button.setAttribute('aria-label', 'Launch armed: touch the throttle, then let go to launch')
     else button.removeAttribute('aria-label')
