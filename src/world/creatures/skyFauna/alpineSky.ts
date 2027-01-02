@@ -381,9 +381,8 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   }
   const warming = typeof game.add === 'function'
   if (warming) game.add(warmUp, 'Sky life warm-up')
-  // Nobody else will open a cover for them, nor for those in sight of a crossing's exit.
-  const exit = comingOut()
-  if (!warming || worn || (exit && nearBird(exit, 160 * faunaRange.value + EXIT_ROOM))) yield* bodies.steps()
+  // Nobody else will open a cover for them.
+  if (!warming || worn) yield* bodies.steps()
 
   // One registry id per species, so a pair or a flock shares a Field guide page (#885) and a
   // later family's eagle cannot collide with this one: 'Raven third' is 'alpine-raven'.
@@ -557,6 +556,9 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   }
 
   made.drop = dispose
+  // Nor for those in sight of a crossing's exit.
+  const exit = comingOut()
+  if (exit && nearBird(exit, 160 * faunaRange.value + EXIT_ROOM)) yield* bodies.steps()
   update(0)
   return { update, stays, reseat, dispose, whereabouts, get plan() { return plan }, birds, ways: () => seatsOf(laid), round: () => plan }
 }
