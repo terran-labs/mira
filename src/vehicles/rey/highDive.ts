@@ -1,7 +1,7 @@
 import { Euler, MathUtils, Quaternion, type Object3D } from 'three/webgpu'
 import type { ReyRig } from './ReyRig'
 
-const { damp, lerp, smoothstep } = MathUtils
+const { lerp, smoothstep } = MathUtils
 
 /** Time until the hands touch the local surface, assuming ballistic
  * flight. The rationalized form stays accurate on a very fast descent. */
@@ -18,6 +18,7 @@ export class HighDive {
   private bearing?: number
   private wet = false
   private splash = 0
+  private blend = 0
   private phase = 0
   private pike = 0
   private tuck = 0
@@ -29,7 +30,7 @@ export class HighDive {
   reset() {
     this.bearing = undefined
     this.wet = this.active = false
-    this.splash = 0
+    this.splash = this.blend = 0
     this.phase = this.pike = this.tuck = this.weight = this.cape = this.breath = 0
   }
 
@@ -57,13 +58,16 @@ export class HighDive {
     // A cartwheel can leave the cliff sideways. Pick the flight direction
     // at takeoff and keep it as the water slows the capsule.
     if (enter && !this.weight) this.bearing = Math.hypot(vx, vz) > .5 ? Math.atan2(-vx, -vz) : undefined
-    this.weight = damp(this.weight, enter ? 1 : 0, enter ? 13 : 9, dt)
+    // Stay in line until the hips pass through. Ease both ends of the
+    // turn so the first swimming tick does not do most of the rotation.
+    if (enter) this.blend = Math.min(1, this.blend + dt / .26)
+    else if (this.splash <= .36) this.blend = Math.max(0, this.blend - dt / .42)
+    this.weight = smoothstep(this.blend, 0, 1)
     if (enter) {
       this.phase = 1 - smoothstep(time, .01, .94)
       this.pike = (1 - smoothstep(time, .46, .84)) * smoothstep(time, .25, .51)
       this.tuck = (1 - smoothstep(time, .20, .44)) * smoothstep(time, .015, .19)
     }
-    if (!this.active && this.weight < .001) this.weight = 0
   }
 
   private set(joint: Object3D, x: number, y = 0, z = 0) {

@@ -259,7 +259,17 @@ it('cartwheels off real rock, tucks above deep water and seats the rebreather be
   }
   expect({ swan, folded, equipped, retracted }).toEqual({ swan: true, folded: true, equipped: true, retracted: true })
   expect(rey.swimming).toBe(true)
-  tick(30)
+  // The swimmer should inherit the entry line and gradually turn out
+  // of it, even when the previous motion was a sideways cartwheel.
+  const pose = new Quaternion()
+  const prior = rey.rig.pelvis.getWorldQuaternion(new Quaternion())
+  expect(new Vector3(0, 1, 0).applyQuaternion(prior).y).toBeLessThan(-.9)
+  for (let i = 0; i < 30; i++) {
+    tick()
+    rey.rig.pelvis.getWorldQuaternion(pose)
+    expect(pose.angleTo(prior)).toBeLessThan(Math.PI / 8)
+    prior.copy(pose)
+  }
   expect(rey.highDive.active).toBe(false)
   expect(rey.highDive.weight).toBeLessThan(.05)
 })
