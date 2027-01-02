@@ -65,6 +65,7 @@ export function grappleReelMultiplier(kind?: string): number {
 
 export interface BungeeVehicle {
   readonly traversal?: Traversal
+  readonly railGrinding?: boolean
   readonly gliderDeployed?: boolean
   readonly rig?: {
     setGrappleEquipped(on: boolean): void
@@ -1375,6 +1376,11 @@ export class Bungee implements System {
     else c.maglevB.valid = false
 
     const move = owner.traversal
+    // On the board an anchor uses the normal cord solver instead of Traversal.
+    if (owner.railGrinding && ownsA && c.owner === this.hooks.self() && c.to === null && !c.mover) {
+      this.leaveAnchor()
+      return
+    }
     if (move && ownsA && c.owner === this.hooks.self() && !this.hooks.control && c.to === null &&
       !c.mover && c.floraHandle === undefined && !owner.zorbed && !owner.isHoverboarding && !owner.gliderDeployed) {
       move.hook(owner.body.translation(), e.b, c.reelRate ?? 0, bungeeMinLength.value, bungeeLength.value, this.leaveAnchor)

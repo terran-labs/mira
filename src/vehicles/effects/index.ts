@@ -234,14 +234,16 @@ export function lavaHullFootprint(vehicle: HullMeasurable): LavaHullFootprint {
     : box.colliderBelow > 0 ? box.colliderBelow : DEFAULT_LAVA_BELLY
   return { belly: baseReach + airReach, halfW: box.halfW, halfL: box.halfL, centerX: box.centerX, centerF: box.centerF }
 }
-const RAIL_SPARK=new T.Color(4,2.4,.8)
+// Red plasma has a white core. Mask the red halo for cyan and leave blue out of amber.
+const RAIL_AMBER=new T.Color(3.5,1.1,0)
+const RAIL_CYAN=new T.Color(0,3,5)
 const FIRE_WHITE=new T.Color(1,1,1),SOOT=new T.Color(.05,.04,.04)
 /** Shares of the wind velocity given to a new dust particle and to exhaust and energy trails. */
 export const DUST_WIND=.6,EXHAUST_WIND=.3
 
 /** `width`: tyre width as a multiple of the standard tyre's (the buggy's tyre size); absent means 1. */
 export interface WheelEffectContact {readonly grounded:boolean;readonly point:T.Vector3;readonly normal:T.Vector3;readonly slip:number;readonly width?:number}
-type EffectsVehicle=Vehicle & {getWheelEffects?():readonly WheelEffectContact[];hoverMode?:boolean;readonly handbraking?:boolean;setHeadlampLevel?(level:number):void}
+type EffectsVehicle=Vehicle & {readonly railLocks?:number;getWheelEffects?():readonly WheelEffectContact[];hoverMode?:boolean;readonly handbraking?:boolean;setHeadlampLevel?(level:number):void}
 const worlds=new WeakMap<Game,EffectWorld>()
 const clamp=T.MathUtils.clamp
 /** Integer hashing keeps cosmetic emission reproducible without touching simulation randomness. */
@@ -899,6 +901,7 @@ class VehicleEffects {
   private emberDue=0
   private sparkDue=0
   private railSparkDue=0
+  private railLocks=0
   private sootDue=0
   /** Whether the vehicle was touching lava last frame: the first touch throws a burst. */
   private inLava=false
@@ -1544,11 +1547,21 @@ class VehicleEffects {
     // Reuse the warm additive batch. Leave short flecks at the actual rail contact.
     const rail=this.local&&v.railContact
     if(rail){
+      if(v.railLocks!==undefined&&this.railLocks!==v.railLocks){
+        this.railLocks=v.railLocks
+        // A short fan in the existing soft-depth batch, once per catch.
+        const count=Math.ceil(20*Math.min(1,rateScale))
+        for(let i=0;i<count;i++){
+          const angle=i*2.4, speed=2+w.noise()*4
+          velocity.set(Math.cos(angle)*speed,.8+w.noise()*3.5,Math.sin(angle)*speed)
+          w.redSparks.emit(rail,velocity,.16+w.noise()*.13,.07+w.noise()*.065,0,i%2?RAIL_AMBER:RAIL_CYAN)
+        }
+      }
       this.railSparkDue+=dt*Math.min(55,speed*4)*rateScale
       while(this.railSparkDue>=1){
         this.railSparkDue--
         velocity.set(w.noise()*3-1.5-raw.x*.13,.3+w.noise()*1.6,w.noise()*3-1.5-raw.z*.13)
-        w.redSparks.emit(rail,velocity,.09+w.noise()*.11,.06+w.noise()*.07,0,RAIL_SPARK)
+        w.redSparks.emit(rail,velocity,.09+w.noise()*.11,.06+w.noise()*.07,0,RAIL_AMBER)
       }
     }else this.railSparkDue=0
     this.dustTimer+=dt;this.trailTimer+=dt

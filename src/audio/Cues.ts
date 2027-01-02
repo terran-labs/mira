@@ -1,7 +1,7 @@
 import { clampAudioHz } from './nyquist'
 import { splashVolume } from './params'
 export type GearCue = 'yoinkGrab' | 'yoinkFling' | 'yoinkGust' | 'bigRedCharge' | 'bigRedReady' | 'bigRedFizzle' | 'pesterLaunch' | 'pesterCatch' | 'thunderFire' | 'thunderBurst' | 'thunderCrackle'
-type ReyCue = 'reyHello' | 'reyJump' | 'reyLand'
+type ReyCue = 'reyHello' | 'reyJump' | 'reyLand' | 'reyRailLock'
 type GameSound = 'footSlap'|'giggle'|'clatter'
 export type Cue = ReyCue|GameSound|'capture'|'contested'|'lost'|'win'|'tick'|'tag'|'join'|'leave'|'click'|'deploy'|'retract'|'lava'|'splash'|'emerge'|'bungeeLaunch'|'bungeeAttach'|'bungeeRelease'|'portalPlace'|'portalTransit'|'beam'|'tagged'|'materialize'|'horn'|'hooves'|'loon'|GearCue
 const notes:Record<Exclude<Cue,ReyCue|GameSound|'beam'|'tagged'|'materialize'|'emerge'|'splash'|'horn'|'hooves'|'loon'|GearCue>,readonly number[]>={capture:[330,440,660],contested:[220,233,220],lost:[330,220],win:[262,330,392,523],tick:[660],tag:[520,260,780],join:[392,523],leave:[392,294],click:[880],deploy:[110,440],retract:[440,110],lava:[150,64,58,205],bungeeLaunch:[196,392,587],bungeeAttach:[147,98,196],bungeeRelease:[392,294,147],portalPlace:[294,440,659],portalTransit:[220,587,880,440]}
@@ -86,7 +86,17 @@ function reyVoice(ctx: BaseAudioContext, output: AudioNode, cue: ReyCue, noise: 
   gain.connect(output)
   const nodes: AudioNode[] = [gain]
   let source: AudioScheduledSourceNode
-  if (cue === 'reyHello') {
+  if (cue === 'reyRailLock') {
+    const clink = ctx.createOscillator()
+    source = clink
+    clink.type = 'triangle'
+    clink.frequency.setValueAtTime(2750, now)
+    clink.frequency.exponentialRampToValueAtTime(1480, now + .018)
+    touch(gain.gain, now, level * .08, .002, .022)
+    clink.connect(gain)
+    clink.start(now)
+    clink.stop(now + .14)
+  } else if (cue === 'reyHello') {
     const voice = ctx.createOscillator()
     source = voice
     for (const [offset, hz, length] of [[0, 1140, .083], [.112, 1500, .135]]) {
@@ -129,7 +139,7 @@ function reyVoice(ctx: BaseAudioContext, output: AudioNode, cue: ReyCue, noise: 
 
 /** A bounded one-shot graph. The returned cleanup also supports immediate shutdown. */
 export function synthCue(context:BaseAudioContext,output:AudioNode,cue:Cue,noise:AudioBuffer,onEnd:()=>void=()=>{},options:CueOptions={}):()=>void {
-  if (cue === 'reyHello' || cue === 'reyJump' || cue === 'reyLand') return reyVoice(context, output, cue, noise, onEnd, safeLevel(options.level))
+  if (cue === 'reyHello' || cue === 'reyJump' || cue === 'reyLand' || cue === 'reyRailLock') return reyVoice(context, output, cue, noise, onEnd, safeLevel(options.level))
   if(cue==='footSlap'||cue==='giggle'||cue==='clatter')return gameSound(context,output,noise,cue,onEnd,options)
   if(isGearCue(cue))return synthGearCue(context,output,cue,noise,onEnd)
   if(cue==='beam'||cue==='tagged'||cue==='materialize')return voiced(context,output,cue,noise,onEnd,options)

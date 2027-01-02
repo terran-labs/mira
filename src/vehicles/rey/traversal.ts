@@ -62,7 +62,8 @@ export class Traversal {
     this.mantle = this.cooldown = this.swing.arrival = 0
   }
 
-  private leave() {
+  /** Release the actual cord before another motor (including a rail) takes over. */
+  leave() {
     this.cliff.mode = undefined
     this.cooldown = .34
     this.swing.arrival = 0

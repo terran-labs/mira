@@ -218,6 +218,9 @@ export class Rey extends Vehicle {
   }), 'glow')
   private readonly jets: THREE.Mesh[] = []
   landings = 0
+  /** Audio and particles may sample less often than physics, including across transfers. */
+  railLocks = 0
+  private jumpedOnFoot = false
   private autoBoardTimer = 0
   private jumpCooldown = 0
   private readonly grind = newGrindState()
@@ -808,7 +811,10 @@ export class Rey extends Vehicle {
     const jumpHeld = this.input.brakes || this.input.z > 0.25
     const jumpPressed = jumpHeld && !this.prevJumpHeld
     this.prevJumpHeld = jumpHeld
-    if (this.input.special && !this.gliderOpen && !this.isWakeboarding && this.tmpUp.y > 0.7 && reyRailGrind.value >= 1) {
+    const footEntry = this.isLocal && !this.object.userData.autopilot && !this.ledge.active &&
+      (this.jumpedOnFoot || this.traversal.attached) && this.rig.object.parent === this.object
+    if ((this.input.special || footEntry) && !this.gliderOpen && !(this.towTimer > 0 && this.towIsVehicle) &&
+      this.tmpUp.y > 0.7 && reyRailGrind.value >= 1) {
       this.stepRailGrind(dt, m, g, p, v, w, fx, fz, jumpPressed)
     } else this.resetGrind()
 
@@ -824,6 +830,7 @@ export class Rey extends Vehicle {
     this.groundedNow = this.boardActive ? supportCount > 0 : soleGap <= .24 && v.y < 6.5
     if (this.groundedNow) this.airJumpReady = true
     this.wheelsGrounded = this.boardActive ? Math.min(2, supportCount) : this.groundedNow ? 2 : 0
+    if (this.groundedNow || this.boardActive) this.jumpedOnFoot = false
     this.grab.step(dt, this.isWakeboarding && !this.groundedNow && this.tmpUp.y > .45,
       clearance - reyHoverHeight.value - .55, v.y - surfaceVy, g)
     // A press on foot is the jump (and the vault, the wall run). Held on through the air it
@@ -844,6 +851,7 @@ export class Rey extends Vehicle {
       this.airJumpReady = true
       if (move.kicked) parkour.kick(move.kickNormal)
       if (move.jumped) {
+        this.jumpedOnFoot = true
         this.jumps++
         this.jumpCooldown = .28
         this.footJumpHeld = false
@@ -1121,6 +1129,7 @@ export class Rey extends Vehicle {
     if (jumpPressed && this.groundedNow && this.jumpCooldown <= 0) {
       this.tmpImpulse.y = m * Math.max(0, reyJumpSpeed.value - Math.max(0, v.y))
       if (this.tmpImpulse.y > 0) {
+        this.jumpedOnFoot = true
         this.jumps++
         if (moveFwd >= 0 && this.towTimer <= 0) this.ledge.jump(this.body.translation())
       }
@@ -1141,6 +1150,7 @@ export class Rey extends Vehicle {
 
   /** Clear the ollie, push, pump, slide, grab and glider state. The body is left alone. */
   private resetRideFeel(): void {
+    this.jumpedOnFoot = false
     resetOllie(this.ollie)
     resetPump(this.pump)
     this.push.phase = this.push.pulse = 0
@@ -1239,12 +1249,22 @@ export class Rey extends Vehicle {
     q.vx = v.x; q.vy = v.y; q.vz = v.z
     q.mass = mass; q.gravity = gravity; q.dt = dt
     q.jump = jump
+    q.tuck = this.input.z < -0.5
+    q.airborne = !this.groundedNow && (this.input.special || q.tuck)
+    q.rightX = -fz; q.rightZ = fx
     // Steering leans him across the rail. The edge key turns the board across it.
     q.steer = this.input.x
     q.stance = this.input.w
     q.brake = this.input.y < -0.25
     q.difficulty = reyRailBalance.value
+    const riding = this.railGrinding
     const step = stepGrind(this.grind, rails, q)
+    if (step.ix || step.iy || step.iz) {
+      this.tmpImpulse.x = step.ix
+      this.tmpImpulse.y = step.iy
+      this.tmpImpulse.z = step.iz
+      this.writer.applyImpulse(this.tmpImpulse, true)
+    }
     if (!step.active) {
       // An ollie leaves on the first tick, with a sideways kick if he is steering. Tipping
       // past the end of the balance steps him off that side with a small hop of the board.
@@ -1269,16 +1289,19 @@ export class Rey extends Vehicle {
       this.railLean = this.railSlide = 0
       return
     }
+    if (!riding) {
+      this.railLocks++
+      if (this.traversal.attached) this.traversal.leave()
+      // The normal toggle persists across the next fixed step, the dismount and replication.
+      if (this.isLocal && !this.input.special) {
+        this.game.input.state.special = this.input.special = this.boardActive = true
+      }
+    }
     this.grindPoint.set(step.x, step.y, step.z)
     this.grindTx = step.tx
     this.grindTz = step.tz
     this.railLean = step.balance
     this.railSlide = step.slide
-    this.tmpImpulse.x = step.ix
-    this.tmpImpulse.y = step.iy
-    this.tmpImpulse.z = step.iz
-    this.writer.applyImpulse(this.tmpImpulse, true)
-
     // Follow the bend through the board's normal yaw torque. A rider entering backwards keeps
     // riding switch without being spun through half a turn. In a boardslide the board sits
     // across the rail instead, on whichever side it is already turned toward.
