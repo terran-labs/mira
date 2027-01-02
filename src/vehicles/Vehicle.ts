@@ -648,6 +648,9 @@ export abstract class Vehicle implements System {
   /** Controllers with altitude hold can release it so materialization ends in a drop. */
   releaseHoverHold?(): void
 
+  /** Check before the ball masks the controller and stows its equipment. */
+  protected canEnterZorb(_dt: number): boolean { return true }
+
   /** The port of the original FixedUpdate. Called once per fixed step for every vehicle. */
   protected abstract applyForces(dt: number): void
 
@@ -765,6 +768,10 @@ export abstract class Vehicle implements System {
     // Before the controller, so its guards see this step's ball. Messaging.js 67: no zorbing
     // while zorbSpeed is 0.
     // The player's own ball opens once its shield can be seen; the press stands in input.zorb meanwhile (#1477).
+    if (inp.zorb && !this.zorbed && !this.canEnterZorb(dt)) {
+      inp.zorb = false
+      if (this.isLocal) this.game.input.state.zorb = false
+    }
     const shieldWaits = this.isLocal && !this.zorb.active && gearWaits('zorb', this.input.zorb)
     this.zorb.sync(this.input.zorb && !shieldWaits && zorbSpeed.value > 0, dt, this.terrain)
     const riding = this.movingGround.on && !kinematic && !this.zorbed
