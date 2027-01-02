@@ -35,6 +35,9 @@
  *
  * $ARCH_PROFILE=1 also records the page's own work from 8 m out to the end of the hold
  * (hold.cpuprofile, and the busiest functions on PROFILE lines); it slows the run.
+ * $ARCH_ASKS=1 names every pipeline of the crossing, who asked for it and when it was there, and what the page waited
+ * for in each long stage of the ground (ASKED, ASK and STAGE lines, all of it in asks.json; arrival-asks.mjs).
+ * With $ARCH_PROFILE=1 too, and the build in dist/, it says what ran in those stages by the lines of the source.
  *
  * With --clip it films the crossing instead: clip.mp4 at 30 frames a second from the game's own
  * chase camera, from 60 m in front of the opening to 40 m past the far one, the vehicle already
@@ -105,6 +108,7 @@ import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { approachFrames, describeApproach, describeArrival, describeFrame, describeLeave, driveOffAgain, driveOnVerdict, frameLengths, inTheWay, installShots, placeVerdict, readPicture, recordCrossing, roadLine, standSun, watchArrive, watchLeave } from './drive-on.mjs'
+import { describeAsks, describeProfile, describeStages, installAsks, nameAsks, readAsks } from './arrival-asks.mjs'
 import { askedAhead, between, describeHold, describeParts, heightsVerdict, installProbe, longestFrame, watchHeights, watchWork } from './probe.mjs'
 
 const nexusUrl = process.env.NEXUS_URL
@@ -137,6 +141,7 @@ if (clip && night) throw new Error('the clip is by day on both sides: take --nig
 const holdFrames = !clip && !driveOn && process.env.ARCH_HOLD_FRAMES === '1'
 const traced = process.env.ARCH_TRACE !== '0'
 const profiled = !clip && process.env.ARCH_PROFILE === '1'
+const asking = !clip && !driveOn && process.env.ARCH_ASKS === '1'
 const speedLimit = Number(process.env.ARCH_SPEED) || 16
 // A clip, or a fast crossing, needs a run-up. The furthest place is used where the vehicle rests on the line and has a clear way to the arch.
 const SEATS_M = clip || speedLimit > 18 ? [100, 90, 80, 70] : [70]
@@ -165,6 +170,8 @@ server?.stderr.on('data', d => { serverLog += d })
 const result = { room, query, from, to, witnessed, clip, driveOn, speedLimit, serverPid, crossed: false, lastHold: null, frames: [], trace: [], errors: [], failures: [], notes: [] }
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 let browser, page, witness, greeter
+/** The profile of the hold with what its clock is ahead of the page's. */
+let profileHeld = null
 
 /**
  * One tick of the drive, run in the page: hold the input toward the target and say where things
@@ -286,6 +293,7 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: clip ? 720 : 800 } })
   page = await ctx.newPage()
   await page.addInitScript(installProbe)
+  if (asking) await page.addInitScript(installAsks)
   page.on('pageerror', e => result.errors.push(`pageerror: ${e.message}`))
   page.on('console', m => { if (m.type() === 'error') result.errors.push(`console: ${m.text()}`) })
 
@@ -373,6 +381,7 @@ try {
   // The heights the approach pays for and the ones the rebuild takes, by their whole settings.
   result.heightsWatched = await page.evaluate(watchHeights)
   result.workWatched = await page.evaluate(watchWork)
+  if (asking && !await page.evaluate(nameAsks)) result.notes.push('there is no renderer whose askers could be named')
   if (!result.heightsWatched) result.notes.push('the terrain has no prepared store to watch: whether the rebuild used the prepared heights is not known')
   // Nothing was watching when the arch first asked for the world it shows: ask again, now that something is.
   await page.evaluate(() => { const m = window.mira; if (m.archTransit) m.archTransit.preparedFor = null })
@@ -605,7 +614,7 @@ try {
     let movedAt = Date.now(), plane = null
     result.framesAt = {}
     const cdp = profiled ? await page.context().newCDPSession(page) : null
-    if (cdp) await cdp.send('Profiler.enable')
+    if (cdp) { await cdp.send('Performance.enable'); await cdp.send('Profiler.enable') }
     while (Date.now() < driveBy) {
       last = await page.evaluate(tick, 'drive')
       if (result.trace.length < 2000) result.trace.push({ t: Date.now(), ...last, lastHold: undefined })
@@ -663,6 +672,12 @@ try {
     await sleep(AFTER_MS - 2500)
     const movedLines = await moved(last.lastHold)
     await frame('far-10s')
+    if (asking) {
+      const hold = last.lastHold, asks = await page.evaluate(readAsks, { from: hold.startedAt, to: hold.startedAt + hold.released + AFTER_MS })
+      await writeFile(path.join(out, 'asks.json'), JSON.stringify({ hold, ...asks }))
+      result.askLines = [`MOMENTS swapped ${hold.groundSwapped?.toFixed(0)}, room ${hold.roomReady?.toFixed(0)}, ground built ${hold.groundReady?.toFixed(0)}, all drawable ${hold.drawn?.toFixed(0)}, let go ${hold.released.toFixed(0)} ms`, ...describeStages(asks), ...describeAsks(asks, hold),
+        ...(profileHeld ? describeProfile(profileHeld.profile, profileHeld.offset, hold.startedAt, asks.stages, path.resolve('dist')) : [])]
+    }
     const parts = await page.evaluate(between, { from: last.lastHold.startedAt, to: last.lastHold.startedAt + last.lastHold.released })
     result.holdParts = { ...parts, pipelines: parts.pipelines.slice(0, 600), modules: parts.modules.length }
     result.partLines = [await approached(last.lastHold.startedAt), ...movedLines, ...describeParts('HOLD-PART', parts, last.lastHold.released)]
@@ -698,6 +713,10 @@ try {
   async function saveProfile(cdp) {
     const { profile } = await cdp.send('Profiler.stop')
     await writeFile(path.join(out, 'hold.cpuprofile'), JSON.stringify(profile))
+    if (asking) {
+      const { metrics } = await cdp.send('Performance.getMetrics'), now = await page.evaluate(() => performance.now())
+      profileHeld = { profile, offset: metrics.find(m => m.name === 'Timestamp').value * 1000 - now }
+    }
     const own = new Map(), at = new Map(profile.nodes.map(n => [n.id, n]))
     profile.samples.forEach((id, i) => {
       const f = at.get(id).callFrame, name = `${f.functionName || '(anonymous)'} ${f.url.split('/').pop().split('?')[0]}:${f.lineNumber + 1}`
@@ -826,6 +845,7 @@ try {
   console.log(`HOLD ${from} to ${result.end.recipe}, machine load ${load.toFixed(1)}${result.onward?.leftAt ? ', then let go behind the picture' : ''}${witnessed ? ', WITNESSED RUN: not a timing' : ''}${clip ? ', FILMED: not a timing' : ''}${holdFrames ? ', SCREENSHOTS TAKEN IN IT: not a timing' : ''}${profiled ? ', PROFILED: slower than it is' : ''}`)
   console.log(`HOLD total ${ms(hold.released)} (${hold.how}): ground swapped at ${ms(hold.groundSwapped)}, room answered at ${ms(hold.roomReady)}, ground fully built at ${ms(hold.groundReady)}, everything drawable at ${ms(hold.drawn)}, longest stall ${ms(hold.stall?.ms)} from ${ms(hold.stall?.at)}, ground swapped ${hold.swaps} time${hold.swaps === 1 ? '' : 's'}`)
   for (const line of result.partLines ?? []) console.log(line)
+  for (const line of result.askLines ?? []) console.log(line)
   for (const [name, took] of result.profile ?? []) console.log(`PROFILE ${took.toFixed(0)} ms ${name}`)
   console.log(`SPEED in ${speedIn === null ? 'unknown' : speedIn.toFixed(1)} m/s, out ${typeof result.speedOut === 'number' ? result.speedOut.toFixed(1) : 'unknown'} m/s`)
   // Never the one without the other: behind long frames a vehicle keeps its speed and covers less road.
