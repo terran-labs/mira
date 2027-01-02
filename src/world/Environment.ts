@@ -1,5 +1,5 @@
 import { caveToHeadlights, daylightToHeadlights } from './headlightDaylight'
-import { vehicleDuskReadability } from '../vehicles/skins/nightReadability'
+import { fireVehicleDuskReadability } from '../vehicles/skins/nightReadability'
 import { fireVehicleEnvLift, showroomLights, updateShowroomLightUniforms } from '../vehicles/skins/showroomLights'
 import { RIDE_HULL_LAYER } from '../vehicles/effects/rideOverlayState'
 import { lightTwilightReadability, skyFillSaturation } from '../../shared/previewParams'
@@ -2240,8 +2240,7 @@ export function createEnvironment(
     // Fire's black glass mirrors its own dark ground by day, not the violet fill (#1813).
     const fireMirror = mirroredGround(mirrorGround, hemi.groundColor, sunColor, moon <= 0 ? sunDirection.y : 0, hemi.color, lookIdx, night)
     reflections.setGroundBounce(mirrorGround, fireMirror > 0 ? Math.max(bounceGain, IBL_GROUND_BOUNCE_GAIN * fireMirror) : bounceGain, Math.max(marsGroundReflect, fireMirror), fireMirror > 0 && planetary ? atmoLive.limb : 0)
-    const fireCosmicForVehicles = lookIdx === 0 && regime > 0 ? sky.volcanicCosmic.value.x * sky.volcanicVent.value.w : 0
-    updateShowroomLightUniforms(lightDirection, sunColor, hemi.color, Math.max(low, night), fireVehicleEnvLift(fireCosmicForVehicles, sky.volcanicCosmic.value.y))
+    updateShowroomLightUniforms(lightDirection, sunColor, hemi.color, Math.max(low, night), 1)
     // Written only when the slider moves, so the underwater look can still set its own.
     if (lightSkyReflection.value !== reflectionSet) { reflectionSet = lightSkyReflection.value; scene.environmentIntensity = reflectionSet }
     hemi.intensity = 1
@@ -2408,11 +2407,14 @@ export function createEnvironment(
     const camPos = game.camera.position
     const cameraAccess = skyAccessHere(camPos.x, camPos.y, camPos.z)
     outdoor = 1 - cavernDepthCue(cameraAccess)
+    // Fire's outdoor cosmic-sky vehicle lift and dusk/night readability stay strictly zero on non-Fire worlds and inside caves (#2125).
+    const fireOutdoorCosmic = lookIdx === 0 && regime > 0 ? sky.volcanicCosmic.value.x * sky.volcanicVent.value.w * outdoor : 0
+    showroomLights.envLift.value = fireVehicleEnvLift(fireOutdoorCosmic, sky.volcanicCosmic.value.y)
     // Rey senses the cave at his chest, even when the chase camera is on the other side of the entrance.
     const outdoorLamps = daylightToHeadlights(sun[1], sunColor, hemi.color, liveExposure, twilightBoost)
     scene.userData.outdoorHeadlightLevel = outdoorLamps
     scene.userData.headlightLevel = Math.max(outdoorLamps, caveToHeadlights(cameraAccess))
-    scene.userData.vehicleDuskFill = vehicleDuskReadability(scene.userData.headlightLevel, sun[1], fireCosmicForVehicles)
+    scene.userData.vehicleDuskFill = fireVehicleDuskReadability(sun[1], fireOutdoorCosmic, outdoor)
     // Airless daylight leaves the space background black even under fixed ground exposure.
     sky.starFieldGain.value = starRadiance(P.skyStars.value, starNight, airVis, game.renderer.toneMappingExposure) * marsStarsByDay
     const eclipseCoronaGain = ecl.coronaStrength > 0 ? ecl.coronaStrength * (2.3 / Math.max(liveExposure, 0.15)) : 0
