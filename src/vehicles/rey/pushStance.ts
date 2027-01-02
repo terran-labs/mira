@@ -13,7 +13,7 @@ const UP = new Vector3(0, 1, 0)
 const LEAN = .56
 const HIP_PITCH = .16
 const HALF_SPAN = .235
-const HIP_TO_PALM = .645
+const HIP_TO_PALM = .675
 // The Buggy's collider bridges its wide fenders. Between them the paint
 // can sit much farther in. Keep the hips within one capsule radius of centre.
 const PANEL_REACH = HIP_TO_PALM + REY_CAPSULE_RADIUS
@@ -153,10 +153,11 @@ export class PushStance {
       near = Math.min(near, depth)
       far = Math.max(far, depth)
     }
-    if (!(near > .1 && far < PANEL_REACH && far - near < .21)) return false
+    // A low panel uses some of the forearm's reach in the vertical direction.
+    const low = Math.max(0, at.y + .12 - Math.min(this.leftSample.point.y, this.rightSample.point.y))
+    if (!(near > .1 && far + .5 * low < PANEL_REACH && far - near < .21)) return false
     this.forward.copy(this.axis)
-    // Leave about 40 cm between each shoulder and cuff, with room for the head.
-    this.setback = HIP_TO_PALM - far
+    this.setback = HIP_TO_PALM - .5 * low - far
     this.left.point.copy(this.leftSample.point)
     this.left.normal.copy(this.leftSample.normal)
     this.right.point.copy(this.rightSample.point)

@@ -180,6 +180,7 @@ export class ReyDrape {
   private tow = 0
   /** 0 to 1: how far the board is overhead as a wing, sheltering the cape from rising air. */
   private wing = 0
+  private press = 0
   private tailTurn = 0
   private turnVelocity = 0
   private tailRise = 0
@@ -311,6 +312,7 @@ export class ReyDrape {
   }
 
   update(p: ReyPoseInput, gather = 0, tailDeflection = 0, tailLift = 0, seat = 0, flight = 0, flick = 0): void {
+    this.press = p.press?.blend ?? 0
     const dt = bounded(p.dt, 0, 0.1)
     const forward = bounded(p.forwardSpeed, -20, 60)
     const speed = bounded(p.speed, 0, 60)
@@ -622,7 +624,7 @@ export class ReyDrape {
     }
     air.multiplyScalar(1 - gather)
     const h = dt / SIM_SUBSTEPS, invH2 = 1 / (h * h)
-    const damping = Math.exp(-2.4 * h)
+    const damping = Math.exp(-(2.4 + 7 * this.press) * h)
     const warp = 1e-6 * invH2, weft = 4e-4 * invH2, shear = 1.8e-4 * invH2
     const bend = 1.4e-3 * invH2
     for (let step = 0; step < SIM_SUBSTEPS; step++) {
@@ -845,9 +847,10 @@ export class ReyDrape {
   private collide(gather: number, seat: number, transferring: boolean): void {
     const n = this.size, pos = this.clothPos
     const cab = transferring ? smoothstep(gather, .15, .72) : 0
-    // Keep the gathered shoulder seam inside the door lining during
-    // the turn over the sill. This bound applies only inside the cab.
-    const maxDev = lerp(.16, .004, cab)
+    // In the cab, keep the gathered seam inside the door lining. Bracing
+    // also moves the shoulders faster than the body, but leave the folds
+    // room to trail without letting the hem flip over the collar.
+    const maxDev = this.press ? lerp(.65, .09, this.press) : lerp(.16, .004, cab)
     for (let i = n * 3; i < n * n * 3; i += 3) {
       const v = this.point.fromArray(pos, i)
       this.project(v)
@@ -855,7 +858,7 @@ export class ReyDrape {
         const gap = this.cross.subVectors(v, this.groundPointTorso).dot(this.groundNormalTorso)
         if (gap < .032) v.addScaledVector(this.groundNormalTorso, .032 - gap)
       }
-      if (cab > .001) {
+      if (cab > .001 || this.press) {
         const centre = this.cross.fromArray(this.clothTarget, i)
         v.sub(centre).clampLength(0, maxDev).add(centre)
       }
@@ -953,7 +956,7 @@ export class ReyDrape {
       band.sweep.step(prev ? lerp(prev.sweep.value, drift, .24) : drift, dt, 15, reset)
       const blown = clamp(Math.max(clearance, band.pitch.value), .19, 1.59)
       const hang = Math.atan2(this.gravity.z, -this.gravity.y) + .022 * wave
-      const angle = lerp(pitch, lerp(blown, hang, this.rest), loose)
+      const angle = lerp(pitch, lerp(blown, hang, this.rest * (1 - this.press)), loose)
       fall += Math.cos(angle) / BANDS
       trail += Math.sin(angle) / BANDS
       band.fall = fall
@@ -971,7 +974,7 @@ export class ReyDrape {
     const m = this.deltaTorso.elements
     const travel = Math.hypot(m[12], m[13], m[14])
     const reseed = reset || !this.clothInitialized || !Number.isFinite(travel) || travel > Math.max(1.5, 70 * dt)
-    this.computeClothTargets(gather, loose, tension, rest, airflow, drift, left, right, reseed || !!p.transferring)
+    this.computeClothTargets(gather, loose, tension, rest, airflow, drift, left, right, reseed || !!p.transferring || this.press > 0)
     this.stepCloth(dt, reseed, forward, lateral, vertical, gather, seat, hearth, !!p.transferring)
 
     for (let col = 0; col <= width; col++) {
@@ -1049,7 +1052,7 @@ export class ReyDrape {
     const arch = brace + grab * (.24 + .22 * sweep) + .63 * run + (.45 - .17 * run) * this.arc.value + .65 * this.tailRise
     // Bury the first ring under the belt and sweep out of the hip
     // before hanging down. The cap must stay inside the suit.
-    const press = p.press?.blend ?? 0
+    const press = this.press
     const tailArch = lerp(arch, .36, press)
     const rest = Math.max(this.rest, hearth * 0.85) * (1 - press)
     this.spine[0].set(0, -.043 + rest * .058, .115 - rest * .075)
