@@ -126,7 +126,7 @@ interface EelLevel {
   count: number
 }
 
-function eelLevel(source: THREE.BufferGeometry, capacity: number, material: THREE.MeshStandardNodeMaterial, name: string): EelLevel {
+function buildEelLevel(source: THREE.BufferGeometry, capacity: number, material: THREE.MeshStandardNodeMaterial, name: string): EelLevel {
   const g = new THREE.InstancedBufferGeometry()
   g.setIndex(source.getIndex())
   for (const key of ['position', 'normal', 'color', 'uv']) g.setAttribute(key, source.getAttribute(key))
@@ -275,7 +275,7 @@ export class ReefDwellers {
     this.markings = reefPaint(coat.palette.fur)
     this.eelMaterial = createGardenEelMaterial(mobile)
     this.eelGeometries = ([0, 1, 2] as const).map(level => gardenEelGeometry(level))
-    this.eelLevels = this.eelGeometries.map((g, l) => eelLevel(g, EEL_COLONIES * EELS_IN_COLONY, this.eelMaterial, `Garden eels level ${l}`))
+    this.eelLevels = this.eelGeometries.map((g, l) => buildEelLevel(g, EEL_COLONIES * EELS_IN_COLONY, this.eelMaterial, `Garden eels level ${l}`))
     for (const level of this.eelLevels) { group.add(level.mesh); this.meshes.push(level.mesh) }
     // The mantle and the web each obscure part of the sky. Lay both
     // ellipses on the same plane as the arms, without resampling the bed.
