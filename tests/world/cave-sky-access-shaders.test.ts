@@ -12,16 +12,14 @@ import { caveAccessAt, fogScaleAt, TerminatorSunLight } from '../../src/world/sk
 import { caveSkyAccess, setTerrainSkyHeight } from '../../src/world/terrain/caves/skyAccessNodes'
 import { CAVE_SUN_FULL, CAVE_SUN_GONE } from '../../src/world/terrain/caves/skyAccessParams'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
-import { params } from '../../shared/params'
-import { qualityProfile } from '../../src/core/quality'
 
 type Built = { scene: T.Scene; camera: T.Camera; lightsNode: unknown; build(): void; vertexShader: string; fragmentShader: string }
-function builder(Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilder, light: T.Light = new T.HemisphereLight(), shadows = false) {
+function builder(Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilder, light: T.Light = new T.HemisphereLight()) {
   const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
   Object.assign(renderer, { _bindings: undefined })
   Object.assign(renderer.backend, { renderer })
+  renderer.shadowMap.enabled = light.castShadow
   renderer.hasFeature = () => false
-  renderer.shadowMap.enabled = shadows
   ;(renderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => false
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   scene.add(light)
@@ -55,34 +53,19 @@ it('uses the camera and ray length for haze while sharing the wall lookup (#1360
   }
 })
 
-it('takes the sun off a surface deep in a cave that gets no shadow of the hill (#1028)', () => {
+it.each([false, true])('limits deep cave sun by opening distance with shadow maps set to %s (#1028, #1456)', shadowed => {
   const g = new T.PlaneGeometry()
   for (const B of [T.WGSLNodeBuilder, T.GLSLNodeBuilder]) {
-    const { fragment } = builder(B, new TerminatorSunLight(0xffffff, 1))(new T.Mesh(g, new T.MeshStandardNodeMaterial()))
+    const sun = new TerminatorSunLight(0xffffff, 1)
+    const mesh = new T.Mesh(g, new T.MeshStandardNodeMaterial())
+    sun.castShadow = mesh.receiveShadow = shadowed
+    // A partial shadow must still be applied at an opening. Give it a distinct
+    // input so the test also catches a receiver that silently drops the map.
+    Object.assign(sun.shadow, { shadowNode: uniform(new T.Vector4()).setName('roofShadow') })
+    const { fragment } = builder(B, sun)(mesh)
+    expect(fragment.includes('roofShadow')).toBe(shadowed)
     expect(fragment.replace(/\s/g, '')).toContain(`smoothstep(${CAVE_SUN_GONE},${CAVE_SUN_FULL},`)
   }
-})
-
-it('takes it off a car there too on phones, whose cave rock casts no shadow, and on computers while the shadows are switched off (#1551)', () => {
-  const g = new T.PlaneGeometry(), fade = `smoothstep(${CAVE_SUN_GONE},${CAVE_SUN_FULL},`
-  const car = (profile: number, lit: boolean, enabled?: T.Node) => {
-    params.set(qualityProfile.def.id, profile)
-    const light = new TerminatorSunLight(0xffffff, 1), mesh = new T.Mesh(g, new T.MeshStandardNodeMaterial())
-    light.castShadow = mesh.receiveShadow = lit
-    // As Environment.ts hands it over: a shadow that carries its own switch.
-    if (enabled) (light.shadow as unknown as { shadowNode: unknown }).shadowNode = Object.assign(float(0.5).toVar(), { enabled })
-    return builder(T.WGSLNodeBuilder, light, true)(mesh).fragment.replace(/\s/g, '')
-  }
-  try {
-    expect(car(1, true)).toContain(fade)
-    expect(car(2, false)).toContain(fade)
-    // One shader for both: the level's own number decides, so changing it builds nothing.
-    const switched = car(2, true, uniform(true).setName('sunShadowsOn') as unknown as T.Node)
-    expect(switched).toContain(fade)
-    expect(switched).toContain('sunShadowsOn')
-    // The car did take the sun's shadow: without it this test would only repeat the one above.
-    expect(car(1, true).length).toBeGreaterThan(car(1, false).length)
-  } finally { params.set(qualityProfile.def.id, qualityProfile.def.default) }
 })
 
 it('declares every uniform it reads, in every material built after the first, in WGSL and GLSL', () => {

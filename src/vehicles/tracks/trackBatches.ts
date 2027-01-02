@@ -8,7 +8,7 @@ import type { TrackPodHandle } from '../trackPod'
 /** Stock meshes stay in the pod's transform hierarchy for contact queries and animation. The
  * actual draws share one template for the belt, one for the carrier, and one for the sprocket.
  */
-export class OmegaTrackBatches {
+export class TrackBatches {
   readonly belt: T.InstancedMesh
   readonly hardware: T.InstancedMesh
   readonly sprocket: T.InstancedMesh
@@ -16,7 +16,7 @@ export class OmegaTrackBatches {
   private readonly scroll: T.InstancedBufferAttribute
   private readonly packedMaterials: T.Material[] = []
 
-  constructor(template: TrackPodHandle, count: number) {
+  constructor(template: TrackPodHandle, count: number, truck: string) {
     const belt = template.belts[0]
     const side = belt.parent!
     const hardware = side.children.filter((child): child is T.Mesh => child instanceof T.Mesh && child !== belt)
@@ -26,9 +26,9 @@ export class OmegaTrackBatches {
     this.belt.geometry.setAttribute('trackScroll', this.scroll)
     this.hardware = this.pack(hardware, count)
     this.sprocket = this.pack(sprockets, count)
-    this.belt.name = 'omega-track-pod:Track_Belt'
-    this.hardware.name = 'omega-track-pod:Track_Hardware'
-    this.sprocket.name = 'omega-track-pod:Track_Sprocket'
+    this.belt.name = truck + '-track-pod:Track_Belt'
+    this.hardware.name = truck + '-track-pod:Track_Hardware'
+    this.sprocket.name = truck + '-track-pod:Track_Sprocket'
     this.meshes = [this.belt, this.hardware, this.sprocket]
     for (const mesh of this.meshes) {
       mesh.instanceMatrix.setUsage(T.StreamDrawUsage)

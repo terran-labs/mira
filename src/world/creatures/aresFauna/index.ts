@@ -1,3 +1,4 @@
+import { GreetingReply } from '../greeting'
 import { FarGroup } from '../../../core/farGroup'
 /**
  * Ares residents (issue #863, #1745): the Rust tumblers, drawn.
@@ -155,6 +156,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   const palette = keepsake('coat', () => aresCoat(mobile))
   const batch = new FaunaBatch()
   const tumblers: Tumbler[] = []
+  const replies = Array.from({ length: TUMBLERS }, (_, i) => new GreetingReply('tumbler', i))
   const triangles: AresFaunaHandle['triangles'] = { tumbler: [] }
   const guarded: { shield: Shielded; root: THREE.Object3D; at: TumblerState }[] = []
   // Eight saddle bones, three per leg, neck, face, eyes and tail.
@@ -459,8 +461,12 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
         drawn.pitch += (state.lookPitch - drawn.pitch) * ease
       }
       // The timetable's curl is exact, so a ball is whole before it spins; the peek only opens one lying still.
-      drawn.curl = Math.min(state.curl, 1 - .45 * animal.peek * state.piled)
+      const peek = replies[i].sample(shown, state, data.size, state.curl > 0 && !state.piled)
+      drawn.curl = Math.min(state.curl, 1 - .45 * Math.max(animal.peek, peek) * state.piled)
+      const pitch = drawn.pitch
+      drawn.pitch += .31 * peek
       animal.model.pose(drawn)
+      drawn.pitch = pitch
     }
     batch.sync()
   }

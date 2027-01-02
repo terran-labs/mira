@@ -20,6 +20,7 @@ import { markReducedShowroomDetail, setRole } from '../skins/showroom'
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
 import { stockDraws } from '../skins/stockDraws'
 import { retainVehicleGeometry, releaseVehicleGeometry } from '../skins/geometryLifetime'
+import { TrackBatches } from '../tracks/trackBatches'
 import { loadCyberShape } from './stockBase'
 import { detailLevel, mergedMaterial, mergedSurfaces, mergeStatic, registerVehicleDetail } from '../skins/mergeStatic'
 import type { WheelSpec } from '../MiraBuggy'
@@ -27,19 +28,35 @@ import { JetPlume, createPlumeGeometry, shareable, type PlumeFittings, type Plum
 import { params } from '../../../shared/params'
 import { headlightDrl } from '../effects/headlights'
 import { CYBER_CONFIG, cyberWrapTint } from './params'
-import { CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, CYBER_THRUSTER_SPEC, cyberArches, cyberMaxHubY, type ArchOutline, type CyberShape, type Station } from './shape'
+import { BAJA_LIFT, BAJA_TUB_X, BAJA_TYRE_SCALE, TRACK_CHASSIS_LIFT, BAJA_WHEEL_OUTSET, TRACK_WHEEL_OUTSET, LEVIATHAN_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, CYBER_THRUSTER_SPEC, cyberArches, cyberMaxHubY, type ArchOutline, type CyberShape, type Station } from './shape'
 import type { ThrusterOut } from '../chassis/ThrusterPack'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { CyberLinkages } from './cyberLinkages'
+import { solarDraw } from './solarDraw'
 import { SolarTonneau, coverFrame, cyberSolarArray } from './solarTonneau'
 import { trimTint } from '../skins/trimTint'
 import { markRideInterior } from '../effects/rideVisibility'
 import { meshToHubMatrix, treadPoints, treadReach as reachOf } from '../skins/treadReach'
 import { buildAeroWheel, buildBajaWheel, buildTrackPod, sampleTrackLoop, type BuiltWheelCorner } from './cyberWheels'
 import {
-  loadTrackPod, TRACK_POD_HALF_WIDTH, TRACK_POD_TARGET_LENGTH,
+  loadTrackPod, TRACK_POD_LIFT, TRACK_POD_HALF_WIDTH, TRACK_POD_TARGET_LENGTH,
   mountTrackPodCorner, updateTrackPodScroll, type TrackPodHandle,
 } from '../trackPod'
+
+/** Preserve the long, low belt silhouette at both distance switches. */
+function distantPod(radius: number, halfWidth: number) {
+  const z = TRACK_POD_TARGET_LENGTH / 2
+  const shape = new T.Shape()
+  shape.moveTo(-z, -0.18)
+  shape.lineTo(-0.22, 0.29)
+  shape.lineTo(0.22, 0.29)
+  shape.lineTo(z, -0.18)
+  shape.lineTo(z - 0.17, -radius)
+  shape.lineTo(0.17 - z, -radius)
+  shape.closePath()
+  const geometry = new T.ExtrudeGeometry(shape, { depth: 2 * halfWidth, bevelEnabled: false })
+  return geometry.translate(0, 0, -halfWidth).rotateY(Math.PI / 2)
+}
 
 /** Reference dimensions of the authored road and off-road wheels. */
 const WHEEL_GLB_BASE_RADIUS = 0.45
@@ -332,6 +349,7 @@ export class CyberSkin implements BuggySkin {
   private readonly screen = setRole(new T.MeshStandardMaterial({ color: 0x07090c, emissive: 0x3a6c9a, emissiveIntensity: 0.35, roughness: 0.18, metalness: 0.1, name: 'cyber-screen' }), 'trim')
   private readonly head = setRole(new T.MeshStandardMaterial({ color: 0xf4f8ff, emissive: 0xeef6ff, emissiveIntensity: 1, roughness: 0.16, name: 'cyber-headlight' }), 'lamp')
   private readonly tail = setRole(new T.MeshStandardMaterial({ color: 0x3e0505, emissive: 0xff1608, emissiveIntensity: 1, roughness: 0.22, name: 'cyber-taillight' }), 'lamp')
+  private readonly running = setRole(new T.MeshStandardMaterial({ color: 0x390305, emissive: 0xff0208, roughness: 0.22, name: 'cyber-running' }), 'lamp')
   private readonly amber = setRole(new T.MeshStandardMaterial({ color: 0x562204, emissive: 0xff7808, emissiveIntensity: 5.5, roughness: 0.22, name: 'cyber-amber' }), 'lamp')
   private readonly tyre = setRole(new T.MeshStandardMaterial({ color: 0x0b0c0e, roughness: 0.93, metalness: 0.0, name: 'cyber-tyre' }), 'tyre')
   private readonly track = setRole(new T.MeshStandardMaterial({ color: 0x17191d, roughness: 0.90, metalness: 0.02, name: 'cyber-track' }), 'track')
@@ -345,7 +363,7 @@ export class CyberSkin implements BuggySkin {
   readonly tailGlow = this.tail.emissive
   readonly sources: readonly T.MeshStandardMaterial[] = [
     this.steel, this.frame, this.liner, this.darkAlloy, this.rotor, this.paint, this.accent, this.springMat,
-    this.canopy, this.trim, this.trimLight, this.seat, this.driverSeat, this.screen, this.head, this.tail, this.amber, this.tyre, this.track, this.solarCell,
+    this.canopy, this.trim, this.trimLight, this.seat, this.driverSeat, this.screen, this.head, this.tail, this.running, this.amber, this.tyre, this.track, this.solarCell,
   ]
   readonly coveredExtraMeshes: T.Mesh[] = []
 
@@ -354,6 +372,7 @@ export class CyberSkin implements BuggySkin {
   private lod2 = new T.Group()
   private readonly wheelsGroup = new T.Group()
   private readonly wheelHandles: GlbWheelHandle[] = []
+  private trackBatches: TrackBatches | null = null
   private batchedSpin: T.InstancedMesh | null = null
   private batchedCaliper: T.InstancedMesh | null = null
   private readonly batchedMat = new T.Matrix4()
@@ -365,6 +384,9 @@ export class CyberSkin implements BuggySkin {
   private plume: JetPlume | null = null
   /** Wishbones, subframe cradle, coilovers, knuckles, tie-rods and half shafts (all configs including Tracks, #1269). */
   private linkages: CyberLinkages | null = null
+  /** Contact and suspension queries read these poses even though rendering is instanced. */
+  trackPod(index: number): TrackPodHandle | undefined { return this.wheelHandles[index]?.trackPod }
+
   /** Live suspension linkages handle, exposed for geometric invariant tests. */
   get currentLinkages(): CyberLinkages | null { return this.linkages }
   /** The Leviathan's 3 x 3 book-fold photovoltaic tonneau (cyber.solarArray); unbuilt on the other configs. */
@@ -378,6 +400,7 @@ export class CyberSkin implements BuggySkin {
   private lastHeadNight = NaN
   private lastHeadDrl = NaN
   private lastTail = -1
+  private splitTail = false
   private readonly lastBodyColor = RAW_STAINLESS.clone()
   private hasBodyColor = false
   private readonly unlistenWrap = params.onChange(id => {
@@ -465,11 +488,11 @@ export class CyberSkin implements BuggySkin {
       case 'CyberTonneau': return this.paint
       case 'CyberAlloy': return this.darkAlloy
       case 'CyberRotor': return this.rotor
-      // The mirrors' glass (cyber_build.py): bright polished metal, the nearest showroom surface to a mirror.
       case 'CyberTyre': return this.tyre
       case 'CyberTrack': return this.track
       case 'CyberHeadLamp': return this.head
       case 'CyberTailLamp': return this.tail
+      case 'CyberRunningLamp': return this.running
       case 'CyberAmberLamp': return this.amber
       case 'CyberAccent': return this.accent
       case 'CyberInterior': return this.trim
@@ -494,6 +517,9 @@ export class CyberSkin implements BuggySkin {
     this.detachDetail = () => {}
     this.detach?.()
     this.detach = undefined
+    this.clearSolarDraws()
+    this.trackBatches?.dispose()
+    this.trackBatches = null
     const dropped: T.Object3D[] = []
     for (const group of [this.body, this.lod1, this.lod2]) {
       group.traverse(o => {
@@ -547,9 +573,19 @@ export class CyberSkin implements BuggySkin {
     // The packed panes are closed solids with outward normals. Draw their
     // exterior only, and hide them from the ride camera as before.
     this.canopy.side = baseScene.userData.classA === true ? T.FrontSide : T.DoubleSide
+    this.paint.userData.separate = this.config === CYBER_CONFIG.standard || this.config === CYBER_CONFIG.leviathan
     const groundY = -this.shape.ground
     const six = this.config === CYBER_CONFIG.leviathan
     const bodySrc = deltaScene ?? baseScene
+    // A truck with one rear lamp material still needs its old running light.
+    // Read the assembly even on a cache hit or a Vehicle Lab remount.
+    this.splitTail = false
+    baseScene.getObjectByName('Shared_RearLight')?.traverse(part => {
+      if (part instanceof T.Mesh && part.material.name === 'CyberRunningLamp') this.splitTail = true
+    })
+    const braking = Math.floor(this.lastTail / 1000) === 2
+    this.lastTail = -1
+    this.setLights(braking, this.lastHead ?? false, this.lastHeadNight)
 
     baseScene.updateMatrixWorld(true)
     if (deltaScene) deltaScene.updateMatrixWorld(true)
@@ -570,7 +606,7 @@ export class CyberSkin implements BuggySkin {
         geo.applyMatrix4(mat4)
         const mesh = new T.Mesh(geo, mat)
         mesh.name = o.name
-        const unlit = mat === this.canopy || mat === this.head || mat === this.tail || mat === this.amber
+        const unlit = mat === this.canopy || mat === this.head || mat === this.tail || mat === this.running || mat === this.amber
         mesh.castShadow = !(far || unlit)
         mesh.receiveShadow = !unlit
         target.add(mesh)
@@ -594,7 +630,7 @@ export class CyberSkin implements BuggySkin {
         if (o.geometry.hasAttribute('color')) o.material.vertexColors = true
         if (!far && o.material === this.paint) {
           this.glbTonneau.push(o)
-          o.visible = !this.solar.isEnabled
+          o.visible = this.solar.fold === 0
         }
         if (o.material === this.canopy || o.material === this.driverSeat) o.userData.hideInRide = true
       })
@@ -624,13 +660,14 @@ export class CyberSkin implements BuggySkin {
     })
 
     const appendPlainLodWheels = (target: T.Group, segments: number, far: boolean) => {
-      const halfW = this.config === CYBER_CONFIG.knobby ? CYBER_BAJA_TYRE_HALF_WIDTH : this.shape.tyreHalfWidth
-      const r = this.shape.wheelRadius
+      const baja = this.config === CYBER_CONFIG.knobby
+      const halfW = tracks ? TRACK_POD_HALF_WIDTH : baja ? CYBER_BAJA_TYRE_HALF_WIDTH : this.shape.tyreHalfWidth
+      const x = this.shape.hub.x + (baja ? BAJA_WHEEL_OUTSET : six ? LEVIATHAN_WHEEL_OUTSET : tracks ? TRACK_WHEEL_OUTSET : 0)
+      const r = this.shape.wheelRadius * (baja ? BAJA_TYRE_SCALE : 1)
       const hubY = this.restHubY()
       for (const w of this.layout) {
-        const wg = new T.CylinderGeometry(r, r, halfW * 2, segments)
-        wg.rotateZ(Math.PI / 2)
-        wg.translate(w.side * this.shape.hub.x, hubY, -this.shape.hub.z * w.axle)
+        const wg = tracks ? distantPod(r, halfW) : new T.CylinderGeometry(r, r, halfW * 2, segments).rotateZ(Math.PI / 2)
+        wg.translate(w.side * x, hubY, -this.shape.hub.z * w.axle)
         const wm = new T.Mesh(wg, this.liner)
         wm.name = 'LOD_Wheel'
         wm.castShadow = !far
@@ -696,13 +733,16 @@ export class CyberSkin implements BuggySkin {
           owned: this.owned,
         })
         pod.rock.name = 'cyber-track-rock'
-        this.wheelsGroup.add(pod.root)
+        // The live transform hierarchy remains in chassis space for tread
+        // queries. Only the three batches are attached to the truck.
         this.wheelHandles.push({
           root: pod.root, scaleNode: pod.scaleNode, spinner: pod.sprocket, flipped: pod.flipped,
           baseRadiusScale: pod.baseRadiusScale, baseWidthScale: pod.baseWidthScale,
           trackRock: pod.rock, trackPod: pod, tyres: [...pod.belts],
         })
       }
+      this.trackBatches = new TrackBatches(this.wheelHandles[0].trackPod!, this.layout.length, 'cyber')
+      this.wheelsGroup.add(...this.trackBatches.meshes)
     } else if (template) {
       // Batch all 4 or 6 sculpted wheel spins into ONE InstancedMesh hitting the existing tyre4 pipeline
       // (tyre at slot 0, <= 4 surfaces) and all calipers into ONE non-shadow InstancedMesh (#445).
@@ -791,10 +831,11 @@ export class CyberSkin implements BuggySkin {
     }
 
     this.warmTread()
-    this.mountLinkages()
+    this.mountLinkages(this.config === CYBER_CONFIG.knobby)
     this.applyTyreScales()
+    this.mountSolarDraws()
     this.applyShowroomSafe()
-    this.solar.object.visible = this.detail < 2
+    this.syncCover()
     this.registerDetail()
   }
 
@@ -856,27 +897,31 @@ export class CyberSkin implements BuggySkin {
     }
   }
 
-  /** The drawn hub's rest height over the drawing's ground (cyber_build.py BUILDS `hub`). */
+  /** Height above the drawing ground, with the same lift as the physical hub. */
   restHubY(): number {
-    return this.config === CYBER_CONFIG.leviathan ? 0.54 : this.config === CYBER_CONFIG.knobby ? 0.31 : this.config === CYBER_CONFIG.tracks ? 0.27 : this.shape.wheelRadius
+    const lift = this.config === CYBER_CONFIG.knobby ? BAJA_LIFT
+      : this.config === CYBER_CONFIG.tracks ? TRACK_CHASSIS_LIFT + TRACK_POD_LIFT : 0
+    return this.shape.wheelRadius - lift
   }
 
   /** The running gear for every Cyber configuration (including Tracks, #1269), in the wheels' group so it shares their level of detail. */
-  private mountLinkages(): void {
+  private mountLinkages(bajaHardware = false): void {
     const six = this.config === CYBER_CONFIG.leviathan
     const tracks = this.config === CYBER_CONFIG.tracks
     const knobby = this.config === CYBER_CONFIG.knobby
     this.linkages = new CyberLinkages(this.layout, {
-      wall: 0.54 * (six ? 1.23 : 1),
+      wall: bajaHardware ? BAJA_TUB_X : tracks ? 0.498 : 0.54 * (six ? LEVIATHAN_CARRY.elements[0] : 1),
       restHubY: this.restHubY(),
       ground: this.shape.ground,
-      joint: tracks ? 0.21 : knobby ? 0.14 : six ? 0.13 : 0.11,
+      joint: tracks ? 0.21 : bajaHardware ? 0.31 : knobby ? 0.14 : six ? this.shape.tyreHalfWidth + 0.07 : 0.11,
+      steeredUpright: bajaHardware || six,
       bellyY: this.config === CYBER_CONFIG.standard ? 0.32 - this.shape.ground : six ? -0.285 : -0.23,
       archTopY: this.config === CYBER_CONFIG.standard ? 0.963 - this.shape.ground : six ? 0.50 : 0.40,
       hubInset: tracks ? 0.16 : 0.04,
       hubZ: this.shape.hub.z,
+      bajaHardware,
     }, {
-      arm: this.darkAlloy, shock: this.rotor, spring: this.springMat, shaft: this.darkAlloy,
+      arm: bajaHardware ? this.steel : this.darkAlloy, shock: this.rotor, spring: this.springMat, shaft: this.darkAlloy,
     })
     this.wheelsGroup.add(this.linkages.object)
   }
@@ -886,23 +931,48 @@ export class CyberSkin implements BuggySkin {
     this.linkages?.setRestY(restY)
   }
 
-  /**
-   * The GLB's own vault cover on the near levels of detail: hidden while the solar array is built,
-   * whose ribbed roll-up cover takes its place (the far level keeps it; the array is not drawn there).
-   */
   private readonly glbTonneau: T.Mesh[] = []
-  private setSolarEnabled(on: boolean): void {
-    const was = this.solar.isEnabled
-    this.solar.setEnabled(on)
-    for (const m of this.glbTonneau) m.visible = !on
-    if (on && !was && this.detach) {
-      this.detach()
-      this.applyShowroomSafe()
+  private readonly solarDraws: ReturnType<typeof solarDraw>[] = []
+
+  private clearSolarDraws(): void {
+    for (const draw of this.solarDraws) draw.dispose()
+    this.solarDraws.length = 0
+  }
+
+  private mountSolarDraws(): void {
+    if (!this.solar.isEnabled || !this.glbTonneau.length) return
+    this.solar.object.removeFromParent()
+    this.solarDraws.push(solarDraw(this.solar, this.body, this.liner))
+    for (const group of [this.lod1, this.lod2]) {
+      const panel = group.children.find((o): o is T.Mesh<T.BufferGeometry, T.Material> =>
+        o instanceof T.Mesh && !Array.isArray(o.material) && mergedSurfaces.has(o.material))
+      if (panel) this.solarDraws.push(solarDraw(this.solar, group, this.liner, panel))
     }
   }
 
-  /** Fold the solar array out (true) or back (false), eased (SolarTonneau.update). */
-  setSolar(deploy: boolean, dt: number): void { this.solar.update(deploy, dt) }
+  private setSolarEnabled(on: boolean): void {
+    if (this.solar.isEnabled === on) return
+    this.detach?.()
+    this.clearSolarDraws()
+    this.solar.setEnabled(on)
+    this.mountSolarDraws()
+    if (this.detach) this.applyShowroomSafe()
+    this.syncCover()
+  }
+
+  /** Keep the continuous cover until the first slat rolls up. */
+  private syncCover(): void {
+    const moving = this.solar.isEnabled && this.solar.fold > 0
+    this.solar.object.visible = moving && !this.solarDraws.length && this.detail === 0
+    for (const m of this.glbTonneau) m.visible = !moving
+    this.solarDraws[this.detail]?.update(moving)
+  }
+
+  setSolar(deploy: boolean, dt: number): void {
+    const previous = this.solar.fold
+    this.solar.update(deploy, dt)
+    if (previous !== this.solar.fold) this.syncCover()
+  }
   /** Current solar canopy fold progress, 0 stowed .. 1 deployed. */
   get solarFold(): number { return this.solar.fold }
 
@@ -930,7 +1000,7 @@ export class CyberSkin implements BuggySkin {
       this.lod1.visible = next === 1
       this.lod2.visible = next === 2
       this.wheelsGroup.visible = next === 0
-      this.solar.object.visible = next < 2
+      this.syncCover()
     })
   }
 
@@ -959,7 +1029,9 @@ export class CyberSkin implements BuggySkin {
       const h = this.wheelHandles[i]
       h.scaleNode.scale.set(h.baseWidthScale * wScale, h.baseRadiusScale * rScale, h.baseRadiusScale * rScale)
       this.updateBatchedWheel(i)
+      if (h.trackPod) this.trackBatches?.set(i, h.trackPod)
     }
+    this.trackBatches?.commit()
   }
 
   /** Triangle count of the close-up LOD0 body + wheels. */
@@ -967,10 +1039,11 @@ export class CyberSkin implements BuggySkin {
     let n = 0
     const countRoot = (root: T.Object3D) => {
       root.traverse(o => {
-        if (!(o instanceof T.Mesh)) return
+        if (!(o instanceof T.Mesh) || !o.visible) return
         const g = o.geometry
         const tris = (g.index ? g.index.count : g.attributes.position.count) / 3
-        n += (o === this.batchedSpin || o === this.batchedCaliper) ? tris * (o as T.InstancedMesh).count : tris
+        const instancedGear = o === this.batchedSpin || o === this.batchedCaliper || this.trackBatches?.meshes.includes(o as T.InstancedMesh)
+        n += instancedGear ? tris * (o as T.InstancedMesh).count : tris
       })
     }
     countRoot(this.body)
@@ -1068,6 +1141,8 @@ export class CyberSkin implements BuggySkin {
       anim.cleats.instanceMatrix.needsUpdate = true
     } else if (h.trackPod) {
       updateTrackPodScroll(h.trackPod, -spinAngle * this.wheelRadius, this.wheelRadius)
+      this.trackBatches?.set(index, h.trackPod)
+      this.trackBatches?.commit()
     } else if (h.spinner) {
       h.spinner.rotation.x = h.flipped ? -spinAngle : spinAngle
       this.updateBatchedWheel(index)
@@ -1076,7 +1151,13 @@ export class CyberSkin implements BuggySkin {
 
   setPodRock(index: number, pitchAngle: number): void {
     const h = this.wheelHandles[index]
-    if (h?.trackRock && Number.isFinite(pitchAngle)) h.trackRock.rotation.x = pitchAngle
+    if (h?.trackRock && Number.isFinite(pitchAngle) && h.trackRock.rotation.x !== pitchAngle) {
+      h.trackRock.rotation.x = pitchAngle
+      if (h.trackPod) {
+        this.trackBatches?.set(index, h.trackPod)
+        this.trackBatches?.commit()
+      }
+    }
   }
 
   setTyreScale(radiusScale: number, widthScale: number): void {
@@ -1130,10 +1211,17 @@ export class CyberSkin implements BuggySkin {
     }
     const mode = braking ? 2 : headlights ? 1 : 0
     const tailDark = Math.round(Math.max(0, Math.min(1, dark)) * 100)
-    const tailKey = mode * 1000 + tailDark
+    const tailKey = mode * 1000 + tailDark + (headlights ? 200 : 0)
     if (tailKey !== this.lastTail) {
       this.lastTail = tailKey
-      this.tail.emissive.set(0xff1608).multiplyScalar(braking ? 16.0 : headlights ? 6.8 * (0.3 + 0.7 * dark) : 0.4)
+      if (this.splitTail) {
+        // Only the tall corner lenses and the short center stop lamp flare.
+        // Keep the long running blade visible and expose the dark gaps.
+        this.tail.emissive.set(0xff0008).multiplyScalar(braking ? 18 : headlights ? 0.22 : 0.04)
+        this.running.emissive.set(0xff0208).multiplyScalar(headlights ? 0.4 + 0.4 * dark : 0.18)
+      } else {
+        this.tail.emissive.set(0xff1608).multiplyScalar(braking ? 16.0 : headlights ? 6.8 * (0.3 + 0.7 * dark) : 0.4)
+      }
       this.amber.emissive.set(0xff7808).multiplyScalar(headlights ? 1.0 * (0.35 + 0.65 * dark) : 0)
     }
   }
@@ -1184,9 +1272,12 @@ export class CyberSkin implements BuggySkin {
       this.solar.setEnabled(true)
       if (typeof window !== 'undefined') detachSolar = applySharedPlainShowroom(this.solar.object)
     }
+    const moving = this.solarDraws[0]
+    if (moving) moving.update(true)
     try {
       this.solar.drawCoveredParts(draw)
     } finally {
+      if (moving) moving.update(this.solar.fold > 0)
       detachSolar?.()
       if (tempSolar) this.solar.setEnabled(false)
       this.bumperPlumes.forEach((jet, i) => { jet.mesh.visible = active[i] })
