@@ -2665,7 +2665,7 @@ export function createEnvironment(
     // has the shade swept for it. It comes in again with the far world's light, and never from quite nothing: the far ground is
     // swept in the long frame the hold ends in, not in the driver's first.
     const shaded = !crossing ? 1 : crossing.held ? 0 : Math.max(crossing.shown, 1e-6)
-    terrainShade.cast(lightDirection, starlightOn && moon > 0 ? moonUp * shaded : lightHandover(sun[1]) * shaded * (moon <= 0 ? ecl.shadowScale : 1), snapLandShadow)
+    terrainShade.cast(lightDirection, starlightOn && moon > 0 ? moonUp * shaded : lightHandover(sun[1]) * shaded * (moon <= 0 ? ecl.shadowScale : 1), snapLandShadow, moon <= 0 ? 1 : 0)
     snapLandShadow = false
     const stabilize = lowSunShadow.value && moon <= 0
     const restoreBias = csm?.stabilizeSun && !stabilize
@@ -2771,7 +2771,7 @@ export function createEnvironment(
       if (at) {
         const colours = litBy().map(colour => colour.toArray()), left = terrainShade.lightLeft(at)
         // The shine on a hull (showroom.ts) is drawn without the land's shade.
-        crossing = new LightTurn(game.renderer.toneMappingExposure, colours, [left.sun, left.sky, left.sky, 1, 1, left.sky, left.sun], litTo(), light.position.clone().normalize())
+        crossing = new LightTurn(game.renderer.toneMappingExposure, colours, [left.sun, left.sky, left.ground, 1, 1, left.sky, left.sun], litTo(), light.position.clone().normalize())
         return
       }
       crossing?.land(turn)

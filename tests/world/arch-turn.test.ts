@@ -81,7 +81,7 @@ describe('the light on a vehicle and the ring over the picture at a crossing', (
       levels: [scene.userData.headlightLevel as number, skyAccessLight.night, dimLight.exponent, dimLight.reference],
       shaded: left.sun < 1,
       colours: [
-        ...under(left.sun, terminatorLive.camLight, sun.color.toArray()), ...under(left.sky, sky.color.toArray(), sky.groundColor.toArray()),
+        ...under(left.sun, terminatorLive.camLight, sun.color.toArray()), ...under(left.sky, sky.color.toArray()), ...under(left.ground, sky.groundColor.toArray()),
         ...vector(hull.sunColor.value), ...vector(hull.skyRimColor.value),
         ...under(left.sky, [skyAccessLight.sky, skyAccessLight.bounce]), ...under(left.sun, [skyAccessLight.key]),
       ].map(v => v * exposure),

@@ -80,6 +80,12 @@ export const landShadowStrength = defineParam({ ...light, id: 'light.landShadowS
 export const landShadowSoftness = defineParam({ ...light, id: 'light.landShadowSoftness', label: 'Land shadow edge softness (m)', default: 36, min: 4, max: 80, step: 1 })
 /** Share of the sky's light a full land shadow takes: the mountain hides the bright sky round a low sun too. */
 export const landShadowSky = defineParam({ ...light, id: 'light.landShadowSky', label: 'Land shadow: share of sky light taken', default: 0.48, min: 0, max: 0.85, step: 0.01 })
+/**
+ * Share of the light from below a full land shadow takes, by day (#1842). That light is mostly the sun thrown back by the
+ * ground, and the ground at the foot of a shaded wall lies in the same shade. Left whole, steep rock had half its light from
+ * there and stood out bright and warm in its hill's shade each morning. Not all of it goes: sunlit land farther off still shines in.
+ */
+export const landShadowGround = defineParam({ ...light, id: 'light.landShadowGround', label: 'Land shadow: share of light from below taken', default: 0.7, min: 0, max: 0.95, step: 0.01 })
 /** The sea in a land shadow keeps this share of its body colour: its sunlit scattering is gone, the sky's reflection is not. */
 export const LAND_SHADE_SEA = 0.5
 /** The least height a shadow's top fades over, metres: under it the cells show as steps along an edge. */
@@ -164,7 +170,7 @@ blank.wrapS = blank.wrapT = THREE.RepeatWrapping
 blank.magFilter = blank.minFilter = THREE.LinearFilter
 blank.generateMipmaps = false
 blank.needsUpdate = true
-const published = { amount: 0, sky: 0, soft: 4, span: 1, invSize: 1 / 2048, blend: 1 }
+const published = { amount: 0, sky: 0, ground: 0, soft: 4, span: 1, invSize: 1 / 2048, blend: 1 }
 let activeUpload: ((renderer: unknown) => boolean) | null = null
 /** Also lends its sampler to the ground's other fields that repeat and filter alike (core/sharedSampler.ts). */
 export const landMap = texture(blank) as N
@@ -175,6 +181,7 @@ export function getLandShadowMap(): THREE.Texture {
 }
 const landAmount = uniform(0).setGroup(renderGroup).onRenderUpdate(() => published.amount) as N
 const landSky = uniform(0).setGroup(renderGroup).onRenderUpdate(() => published.sky) as N
+const landGround = uniform(0).setGroup(renderGroup).onRenderUpdate(() => published.ground) as N
 const landSoft = uniform(4).setGroup(renderGroup).onRenderUpdate(() => published.soft) as N
 const landInvSoft = uniform(0.25).setGroup(renderGroup).onRenderUpdate(() => 1 / Math.max(1e-3, published.soft)) as N
 const landInvSize = uniform(1 / 2048).setGroup(renderGroup).onRenderUpdate(() => published.invSize) as N
@@ -283,6 +290,8 @@ export const landShadeHere = Fn((_: unknown[], builder: N) => {
 export const landSunlightHere: N = float(1).sub(landAmount.mul(landShadeHere))
 /** Share of the sky's light reaching the surface being drawn, for the hemisphere light. */
 export const landSkylightHere: N = float(1).sub(landSky.mul(landShadeHere))
+/** Share of the light from below reaching it, for the hemisphere light's ground colour. Always 1 at night, whose shade is the owner's choice (#1844). */
+export const landGroundlightHere: N = float(1).sub(landGround.mul(landShadeHere))
 
 /** Ground heights at cell centres over a wrapping tile `size` metres across, centred on the origin. */
 export function sampleShadeGround(ground: { size: number; heightAt(x: number, z: number): number }, cells = SHADE_CELLS, out = new Float32Array(cells * cells)): Float32Array {
@@ -549,11 +558,12 @@ export interface TerrainShade {
   refresh(light: THREE.Vector3Like, immediate?: boolean): void
   /**
    * Once a frame: set how strongly the land shadow falls on surfaces under this light, and
-   * keep the shade current while it does. With the switch off nothing is swept.
+   * keep the shade current while it does. With the switch off nothing is swept. `day` is 1 under the sun and 0 under
+   * the moon or the stars, where the light from below stays whole.
    */
-  cast(light: THREE.Vector3Like, handover?: number, immediate?: boolean): void
-  /** The shares of the sun's light and the sky's that the land's shadow leaves at a point, as surfaces there are drawn now. It sweeps nothing: for one reading, not for every frame. */
-  lightLeft(at: THREE.Vector3Like): { readonly sun: number; readonly sky: number }
+  cast(light: THREE.Vector3Like, handover?: number, immediate?: boolean, day?: number): void
+  /** The shares of the sun's light, the sky's and the light from below that the land's shadow leaves at a point, as surfaces there are drawn now. It sweeps nothing: for one reading, not for every frame. */
+  lightLeft(at: THREE.Vector3Like): { readonly sun: number; readonly sky: number; readonly ground: number }
   /** The land's heights at cell centres (sampleShadeGround), `cells` across, sampled again when the land changes: `version` counts that. For the sky's own shade (skyShade.ts). */
   heights(): { readonly data: Float32Array; readonly cells: number; readonly version: number }
   /** Sweeps so far, for checks. */
@@ -849,13 +859,14 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       // Staged. It is shown when the shadow has arrived at the latest sweep, never part way: no jump.
       if (blend >= 1) { show(now, false); published.blend = blend; stagedAt = now; tally(now); longFrames.end('weather.terrainShade', now) }
     },
-    cast(light, handover = 1, immediate = false) {
+    cast(light, handover = 1, immediate = false, day = 1) {
       const y = light.y / (Math.hypot(light.x, light.y, light.z) || 1)
       // `handover` (skyMath.lightHandover) is 0 as the moon takes over the light, when its height jumps from under
       // the horizon to high in the sky: the shade, and the sky light it takes, start from nothing (#415).
       published.amount = terrain.size > 0 ? landShadowAmount(landShadow.value, landShadowStrength.value, y, shaftLook().land) * Math.min(1, Math.max(0, handover)) : 0
       // The sky's share follows the sun's: it goes as the shadow does, and is never more than it.
       published.sky = published.amount * Math.min(1, Math.max(0, landShadowSky.value) / Math.max(0.05, landShadowStrength.value))
+      published.ground = published.amount * day * Math.min(1, Math.max(0, landShadowGround.value) / Math.max(0.05, landShadowStrength.value))
       if (!(published.amount > 0)) return
       published.soft = landShadowSoftHeight(landShadowSoftness.value, y)
       published.span = landEdgeSpan(landShadowSoftness.value, y)
@@ -863,8 +874,8 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       this.refresh(light, immediate)
     },
     lightLeft(at) {
-      const { amount, sky, soft, span, invSize } = published
-      if (!(amount > 0)) return { sun: 1, sky: 1 }
+      const { amount, sky, ground: below, soft, span, invSize } = published
+      if (!(amount > 0)) return { sun: 1, sky: 1, ground: 1 }
       const between = (o: number) => {
         const before = THREE.DataUtils.fromHalfFloat(data[o])
         return before + (THREE.DataUtils.fromHalfFloat(data[o + 2]) - before) * published.blend
@@ -872,13 +883,13 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       // A texel holds the shadow's top: its clearance is what that stands over the cell's own ground.
       const shade = 1 - landSunlightOver(i => [between(i * 4 + 1), Math.max(0, between(i * 4) - ground[i]), ground[i]],
         cells, 1 / invSize, at.x, at.z, at.y, soft, 1, span)
-      return { sun: 1 - amount * shade, sky: 1 - sky * shade }
+      return { sun: 1 - amount * shade, sky: 1 - sky * shade, ground: 1 - below * shade }
     },
     upload,
     dispose() {
       unsubscribe()
       if (activeUpload === upload) activeUpload = null
-      if (landMap.value === tex) { landMap.value = blank; published.amount = 0; published.sky = 0; published.blend = 1 }
+      if (landMap.value === tex) { landMap.value = blank; published.amount = 0; published.sky = 0; published.ground = 0; published.blend = 1 }
       deferTextureDispose(tex)
     },
   }
