@@ -10,6 +10,9 @@ import type { SliceStep } from '../../src/core/sliced'
 import { canonicalNameSeed, canonicalSeed } from '../../src/core/publicWorlds'
 import { applyPlanet, currentPlanet } from '../../src/world/planets'
 import { createTerrain, terrainSteps } from '../../src/world'
+import { finishRift } from '../../src/world/riftTraffic/plan'
+import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
+import { riftPlanningSea } from '../../src/world/terrain/terrainWorkerClient'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { terrainKey, type BootGround } from '../../src/world/terrain/bootTerrain'
 import { CaveGlowWorms } from '../../src/world/terrain/caves/glowWorms/CaveGlowWorms'
@@ -313,9 +316,17 @@ describe('the world built in pieces', () => {
     try {
       const { riftLanding, riftTraffic } = terrain.data.timings
       console.log('Rift fallback planning (ms)', { landing: riftLanding, roadsAndTown: riftTraffic, total: riftLanding + riftTraffic })
-      expect(terrain.data.riftStart).toBeDefined()
-      expect(terrain.data.riftTraffic?.town).toMatchObject({ x: -588, z: -736 })
-      expect(terrain.data.riftTraffic?.port).toMatchObject({ x: -656, z: 564 })
+      // Compare the sliced fallback with the worker's completed plan, including
+      // the approach chosen for the current town and the full row of vehicles.
+      const normal = structuredClone(sharedTerrain(102488, currentTerrainSettings()))
+      sealSeam(normal)
+      applyRealHoleOpenings(normal)
+      finishRift(normal, riftPlanningSea())
+      expect(normal.riftStart).toBeDefined()
+      expect(normal.riftTraffic).toBeDefined()
+      expect(terrain.data.riftStart).toEqual(normal.riftStart)
+      expect(terrain.data.riftTraffic?.town).toEqual(normal.riftTraffic!.town)
+      expect(terrain.data.riftTraffic?.port).toEqual(normal.riftTraffic!.port)
     } finally {
       terrain.dispose()
       game.world.free()

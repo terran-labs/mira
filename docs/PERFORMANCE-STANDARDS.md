@@ -1366,8 +1366,34 @@ failure on Nexus with Chrome's page CPU slowed fourfold (29 December 2026, seed 
 job `1229-001545-capture-3f9b329e5`), the landing took 1,359 ms and the roads and town took
 1,206 ms within an 11,893 ms gap between frames. All twelve trucks and the town appeared.
 This measures recovery only. Healthy entries run both searches in the terrain worker.
-The terrain worker surveys town lots and entrance slabs after grading the road, before
-handing the heights to the page. On a lobby descent, the colony starts as soon as the sampler uses the new
+The terrain worker checks the lower turn, street width and return bend against the graded ground.
+The flared ends sample the sand across both shoulders. The worker then surveys tangents
+from the spiral to the launch loop after grading the
+canyon road. It hands the page the exit bearing, rise, road end, parking place and ship
+mounts with the heights. The town uses one opaque mesh for its roads. Wheel colliders
+and the road sampler follow the same triangles, including the bank transitions.
+The garden borrows the port finish and adds matte planted beds on a private copy. Its roof and terraces have collision at entry.
+From a distant canyon the first view uses the untextured rings and crowns.
+At reveal a worker starts painting the alders during the descent. The close
+terraces, amber glass and grove prepare out of sight in slices and wait for the
+hidden mesh queue. The seven homes, raised walks and pedestrian details share
+the stone and glass batches. All recessed rooms share one more opaque
+draw. Their wall coordinates supply depth, trim and
+furnishings without a texture. Both levels of the ground shade the sand
+at the eight foundations directly. No individual lamp adds a draw.
+The Medium limit including the road is 105,000 triangles in seven draws.
+If painting fails during play, the close garden uses the same untextured palms
+as its other beds. Only an arrival under cover can paint leaves on the page.
+A return near the town prepares them under cover instead. At the reference
+field of view, the distance levels meet around 245 m with a margin on either side.
+When the landing is within 400 m, both levels prepare under cover. The
+landing has a 40,000 triangle limit including the road. The glass and rooms
+stay in place while the planting and deck exchange detail through the shared
+plant dither. The straight measures from its own elevated centre line so its
+lane markings stay sharp all the way to the launch loop.
+The garden paints only the alder foliage and bark in a 512 square atlas, at
+the same density as the 1024 square forest atlas.
+On a lobby descent, the colony starts as soon as the sampler uses the new
 ground, alongside terrain preparation. The cover waits for the port and town.
 If the cover expires first, the same build continues in slices. Both sites remain hidden
 with collision disabled until their meshes have finished warming together. Each late
@@ -1380,7 +1406,7 @@ and port without a scenery fleet. Before removal the twelve trucks used 3.4 ms o
 page CPU in the first second after reveal on Nexus (Medium, seed 102488, 30 December
 2026, job `1230-201641-capture-871f38409`). This measures the work removed, not
 a change in phone frame time.
-Keep the dome trees and wildlife on the late list when the flight and
+Keep wildlife on the late list when the flight and
 possible landings are clear of them. On a dry canyon descent the waterline
 can wait too. Check clearance above the sea and away from every inland
 liquid along the flight, including across seams. Aim covered draws from the top of the
@@ -1389,6 +1415,11 @@ when the world comes into view, or when a muted player turns sound on.
 Buttes keep the original normals for the standalone material. While wearing the
 clipmap material they use the packed inset normals and the ring's vertex layout.
 Rift keeps the truck lanes on the physics grid. The road texture rounds the bends independently.
+Rift's decks, terraces, gallery walls and launch lights share the base solid material and
+vertex layout. The gallery stores its wall tangent and aspect in the three floats used
+for folding dome ribs. Keep the shadow receiver flag and layout aligned during fades.
+Apply the planet curve to Rift's shared materials before the first covered draw.
+Hidden stand-ins can arrive after the scene walk and otherwise compile twice.
 Beyond the packed strip and shoulder, steep banks can use the existing bicubic terrain surface.
 Triangles under arrival seats retain their original smoothing, including across the map seam.
 The near-road exclusion for fine displacement stays in place.

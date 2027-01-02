@@ -59,20 +59,26 @@ export function apron(data:TerrainData, heights:Float32Array, road:Float32Array,
   const {centre:p,radius}=pad
   const rise=MAX_GRADE/Math.SQRT2
   const half=data.size/2,n=data.resolution
-  for(let i=0;i<heights.length;i++){
-    const x=i%n*data.cell-half,z=Math.floor(i/n)*data.cell-half
-    const inLane=road[i]<=8
-    // The shuttle has its own ramp. Preserve the road grade beside it.
-    if(radius===10&&inLane)continue
-    if(!inLane&&Math.abs(wrapCoord(z-p.z,data.size))>radius+32)continue
-    const d=wrapDistance(p.x,p.z,x,z,data.size)-radius-data.cell*Math.SQRT2
-    const limit=Math.max(0,d)*(inLane?rise:SIDE_GRADE)
-    const delta=heights[i]-p.y
-    if(Math.abs(delta)<=limit || (!inLane&&d>24) || protectedAt(x,z,1))continue
-    heights[i]=p.y+Math.sign(delta)*limit
-    // Carry the edge into the existing road shoulder. Distances also
-    // keep the scattered stones off the two level surfaces.
-    road[i]=Math.min(road[i],Math.max(0,d))
+  // Outside the apron strip only through lanes need testing. The
+  // shuttle has its own ramp and never reshapes a through lane.
+  for(let row=0;row<n;row++){
+    const z=row*data.cell-half
+    const far=Math.abs(wrapCoord(z-p.z,data.size))>radius+32
+    if(far&&radius===10)continue
+    for(let col=0;col<n;col++){
+      const i=row*n+col
+      const inLane=road[i]<=8
+      if(inLane ? radius===10 : far)continue
+      const x=col*data.cell-half
+      const d=wrapDistance(p.x,p.z,x,z,data.size)-radius-data.cell*Math.SQRT2
+      const limit=Math.max(0,d)*(inLane?rise:SIDE_GRADE)
+      const delta=heights[i]-p.y
+      if(Math.abs(delta)<=limit || (!inLane&&d>24) || protectedAt(x,z,1))continue
+      heights[i]=p.y+Math.sign(delta)*limit
+      // Carry the edge into the existing road shoulder. Distances also
+      // keep the scattered stones off the two level surfaces.
+      road[i]=Math.min(road[i],Math.max(0,d))
+    }
   }
   for(const i of pad.vertices)if(heights[i]!==p.y)return false
   return true

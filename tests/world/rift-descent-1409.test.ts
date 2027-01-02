@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { Mesh, Scene, Vector3 } from 'three/webgpu'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { Game } from '../../src/core/Game'
 import { FarGroup } from '../../src/core/farGroup'
 import { params, worldLavaAltitude } from '../../shared/params'
@@ -8,10 +8,12 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import { terrainKey } from '../../src/world/terrain/bootTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { surveyPlots } from '../../src/world/architecture/riftColony/plots'
+import { surveyLaunch } from '../../src/world/architecture/riftColony/roads'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { currentTerrainSettings, TERRAIN_PARAM_IDS } from '../../src/world/terrain/settings'
 import { requestTerrain } from '../../src/world/terrain/terrainWorkerClient'
+
+afterEach(() => vi.unstubAllGlobals())
 
 it('keeps distant alders out of the first sweep that can see a late colony without requeuing existing groups', () => {
   const tree = new Mesh(), roof = new Mesh(), rock = new Mesh()
@@ -69,8 +71,9 @@ it('keeps absent Cyber windows out of the colony landing wait', async () => {
 })
 
 it('discards a replaced build and warms only the second visit, even with the same ground', async () => {
-  const old = { dispose: vi.fn(), warm: vi.fn() }
-  const next = { dispose: vi.fn(), warm: vi.fn(), draw: vi.fn(), fixedUpdate: vi.fn() }
+  const old = { dispose: vi.fn(), warm: vi.fn(), lights: [{x:40,z:2,r:10}] }
+  const next = { dispose: vi.fn(), warm: vi.fn(), draw: vi.fn(), fixedUpdate: vi.fn(), meshes: () => [], lights: [{x:12,z:8,r:16}] }
+  const near = vi.fn(), far = vi.fn()
   let release!: () => void
   const pending = new Promise<void>(resolve => { release = resolve })
   const makeColony = vi.fn().mockImplementationOnce(async () => { await pending; return old }).mockResolvedValue(next)
@@ -78,6 +81,7 @@ it('discards a replaced build and warms only the second visit, even with the sam
   try {
     const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
       data: { riftTraffic: {} }, game: { add: (system: unknown) => system }, spaceBases: {},
+      look: { setGardenLights: far }, clip: { look: { setGardenLights: near } },
     })
     terrain.prepareColony()
     await vi.waitFor(() => expect(makeColony).toHaveBeenCalledOnce())
@@ -92,6 +96,7 @@ it('discards a replaced build and warms only the second visit, even with the sam
     expect(old.warm).not.toHaveBeenCalled()
     expect(next.warm).toHaveBeenCalledOnce()
     lifetime.dispose()
+    for (const setLights of [near,far]) expect(setLights.mock.calls).toEqual([[next.lights],[[]]])
     expect(next.dispose).toHaveBeenCalledOnce()
     expect(terrain.colonyReady).toBeUndefined()
   } finally {
@@ -118,7 +123,7 @@ it('leaves other recipes and their terrain keys alone during a Rift tap', async 
   }
 })
 
-describe('Rift roads before descent and after flooding', () => {
+it('builds identical Rift roads before descent and after the host floods a lane', async () => {
   const seed = 102488
   const scope = {
     onmessage: null as null | ((event: MessageEvent) => void),
@@ -127,53 +132,36 @@ describe('Rift roads before descent and after flooding', () => {
   const worker = Object.assign(new EventTarget(), {
     postMessage(data: unknown) { scope.onmessage!(new MessageEvent('message', { data })) },
   })
+  vi.stubGlobal('self', scope)
+  await import('../../src/world/terrain/terrainWorker')
   const select = (id: string) => applyPlanet(id, seed, { fresh: true, resetWorld: true })
-  let rift: ReturnType<typeof currentTerrainSettings>
-  let key: string
-  let direct: Awaited<ReturnType<typeof build>>
-
+  select('ares')
+  const rift = currentTerrainSettings()
+  const key = terrainKey(seed, rift)
   async function build(settings = rift) {
     const reply = await requestTerrain(worker, key, seed, settings)
     if (!('data' in reply)) throw Error(JSON.stringify(reply))
     const { heights, riftStart, riftTraffic } = reply.data
     expect(riftTraffic).toBeDefined()
-    const plots = surveyPlots(riftTraffic!.town, new HeightSampler(reply.data))
-    expect(isDeepStrictEqual(riftTraffic!.plots, plots), 'plots on the finished ground').toBe(true)
+    expect(riftTraffic!.launch).toEqual(surveyLaunch(riftTraffic!.town, new HeightSampler(reply.data),
+      [...riftTraffic!.rocks,...reply.data.marsRocks??[]],riftTraffic!.townPad))
     return { heights, riftStart, riftTraffic }
   }
-
-  // Share only the reference landing. Each arrival still runs the real worker
-  // and grades its own roads, with one world per test or hook.
-  beforeAll(async () => {
-    vi.stubGlobal('self', scope)
-    try {
-      await import('../../src/world/terrain/terrainWorker')
-    } finally {
-      vi.unstubAllGlobals()
-    }
-    select('ares')
-    rift = currentTerrainSettings()
-    key = terrainKey(seed, rift)
-    direct = await build()
-  })
-
-  it.each(['volcanic', 'alpine'])('builds identical Rift roads on descent from %s', async origin => {
+  const direct = await build()
+  for (const origin of ['volcanic', 'alpine']) {
     select(origin)
     expect(isDeepStrictEqual(await build(), direct), origin).toBe(true)
-  })
-
-  it('builds identical Rift roads after the host floods a lane', async () => {
-    select('ares')
-    const originalSea = worldLavaAltitude.value
-    try {
-      params.set(worldLavaAltitude.def.id, 30)
-      expect(worldLavaAltitude.value).toBeGreaterThan(direct.riftTraffic!.port.y)
-      expect(TERRAIN_PARAM_IDS.has(worldLavaAltitude.def.id)).toBe(false)
-      const joining = currentTerrainSettings()
-      expect(terrainKey(seed, joining)).toBe(key)
-      expect(isDeepStrictEqual(await build(joining), direct)).toBe(true)
-    } finally {
-      params.set(worldLavaAltitude.def.id, originalSea)
-    }
-  })
-})
+  }
+  select('ares')
+  const originalSea = worldLavaAltitude.value
+  try {
+    params.set(worldLavaAltitude.def.id, 30)
+    expect(worldLavaAltitude.value).toBeGreaterThan(direct.riftTraffic!.port.y)
+    expect(TERRAIN_PARAM_IDS.has(worldLavaAltitude.def.id)).toBe(false)
+    const joining = currentTerrainSettings()
+    expect(terrainKey(seed, joining)).toBe(key)
+    expect(isDeepStrictEqual(await build(joining), direct)).toBe(true)
+  } finally {
+    params.set(worldLavaAltitude.def.id, originalSea)
+  }
+}, 30_000)

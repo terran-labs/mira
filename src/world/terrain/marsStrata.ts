@@ -1,4 +1,5 @@
-import { If, color, float, max, min, mix, mx_noise_float, pow, sin, smoothstep, vec2, vec3 } from 'three/tsl'
+import { If, color, float, max, min, mix, mx_noise_float, pow, sin, smoothstep, uniform, vec2, vec3 } from 'three/tsl'
+import { Vector4 } from 'three/webgpu'
 import type { GroundNode } from './material'
 import {
   MARS_BASALT_ROUGHNESS, MARS_BEDS, MARS_COLORS, MARS_CROSS, MARS_DUST_ROUGHNESS, MARS_FINE_AMP,
@@ -74,6 +75,21 @@ function conjugateJointMask(pN: GroundNode, bedId: GroundNode, mid: GroundNode, 
   return max(max(j1, j2.mul(0.72)), j3.mul(0.48))
 }
 
+// The travelling sand has been pressed into the bank. Leave the central
+// ejecta and the outer crest exposed. The two tyre pairs follow shallow
+// arcs across the racing line and disappear into the dust intermittently.
+const noBowl = new Vector4(0, 0, 0, 1)
+const bowl = uniform(noBowl).onObjectUpdate(({ material }) => material?.userData.riftBowl ?? noBowl)
+
+function bankDistance(p: GroundNode) {
+  const d = p.xz.sub(bowl.xy)
+  return d.sub(d.div(bowl.w).add(0.5).floor().mul(bowl.w)).length().toVar()
+}
+
+function packedSand(r: GroundNode) {
+  return smoothstep(30, 50, r).mul(float(1).sub(smoothstep(bowl.z.sub(9), bowl.z, r)))
+}
+
 /** The height is always the terrain's world Y, including on detached outliers. */
 export function marsWallColour(out: GroundNode, wall: GroundNode, camDist: GroundNode,
   { p, pN, big, mid, fine, ms, worldFoot, resolved, jointedMesh = false }: BedInputs) {
@@ -132,11 +148,28 @@ export function marsWallColour(out: GroundNode, wall: GroundNode, camDist: Groun
     })
     out.assign(mix(out, stratCol, wall.clamp(0, 1)))
   })
+  if (!jointedMesh) If(bowl.z.greaterThan(0), () => {
+    const r = bankDistance(p)
+    If(r.lessThan(bowl.z), () => {
+      // The road field supplies the wear and tyre lines. Keep their
+      // contrast instead of painting a second set of ruts over them.
+      const grit = big.mul(0.1).add(mid.mul(0.08)).add(fine.mul(0.13))
+      const sand = color(MARS_COLORS.dustMantle).mul(grit.add(0.97))
+      // Keep the track field's tyre marks. Scuff the whole bank from
+      // the lower fast line to the outside shoulder above the marks.
+      const offset = r.sub(bowl.z).add(big.mul(1.3)).add(mid.mul(0.3))
+      const wear = smoothstep(-44, -36, offset).mul(invHermite(offset, -19, 1 / 10))
+      out.assign(mix(out, sand, packedSand(r).mul(0.4)).mul(float(1).sub(wear.mul(0.2))))
+    })
+  })
 }
 
 export function marsWallRelief(height: GroundNode, wallRock: GroundNode, dist: GroundNode,
-  { p, pN, big, mid, fine, ms, worldFoot, resolved }: BedInputs, bedOffset: GroundNode) {
+  { p, pN, big, mid, fine, ms, worldFoot, resolved, jointedMesh = false }: BedInputs, bedOffset: GroundNode) {
   const wallWeight = max(wallRock, ms.w).toVar()
+  if (!jointedMesh) If(bowl.z.greaterThan(0), () => {
+    wallWeight.mulAssign(float(1).sub(packedSand(bankDistance(p))))
+  })
   const onset = 0.02
   If(wallWeight.greaterThan(onset).and(dist.lessThan(180)), () => {
     // The apron crosses this cutoff within a triangle. Start at zero height

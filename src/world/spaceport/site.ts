@@ -2,12 +2,27 @@ import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { PAD_X, PAD_Y, PAD_Z } from './shuttle'
 import { crossingPoint, flightAt, liftWeight, type FlightSite, type SitePoint } from './schedule'
 import type { HeightSampler } from '../terrain/sampler'
+import { towerFoot } from '../architecture/riftColony/roads'
 import { skyHeight } from '../riftTraffic/skyline'
+
+/** All positions are world coordinates in the town's continuous map image.
+ * PortSite converts the mounts to local coordinates for the flight schedule. */
+export interface Launch {
+  /** Exit bearing in 1/256 turns from the first full circle. */
+  turns: number
+  height: number
+  forward: Pick<SitePoint,'x'|'z'>
+  origin: SitePoint
+  end: SitePoint
+  parking: SitePoint
+  mounts: readonly [SitePoint,SitePoint]
+}
 
 export interface PortSite extends FlightSite {
   origin: SitePoint
   size: number
   yaw: number
+  axis: {x:number;z:number}
 }
 
 export const towers = [0, 1] as const
@@ -15,8 +30,8 @@ export const towers = [0, 1] as const
 export function canyonCrossing(site: PortSite, ground: HeightSampler) {
   const pad=ground.data.riftStart
   if (!pad) return
-  const {size,yaw,origin}=site
-  const c=Math.cos(yaw), s=Math.sin(yaw)
+  const {size,origin}=site
+  const c=site.axis.z, s=site.axis.x
   const local=(x:number,z:number,y=0)=>({x:c*x-s*z,z:s*x+c*z,y})
   const d=280, a=pad.heading+.075
   const x=pad.x-d*Math.sin(a), z=pad.z-d*Math.cos(a)
@@ -62,21 +77,21 @@ export function canyonCrossing(site: PortSite, ground: HeightSampler) {
 /** Local +Z faces the arriving road. The turning loop continues down the
  * middle. Both pads sit outboard so a hopper never parks in traffic. */
 export function portSite(origin: SitePoint, yaw: number, size: number, landing: SitePoint,
-  cruiseAltitude: number): PortSite {
-  const c = Math.cos(yaw), s = Math.sin(yaw)
+  cruiseAltitude: number, axis = {x:Math.sin(yaw),z:Math.cos(yaw)}): PortSite {
+  const c = axis.z, s = axis.x
   const dx = wrapDelta(origin.x, landing.x, size), dz = wrapDelta(origin.z, landing.z, size)
   const town = { x: c * dx - s * dz, y: landing.y - origin.y, z: s * dx + c * dz }
-  const mount = (side: number) => ({ x: side * 32, y: 0, z: 12 })
+  const mount = towerFoot
   const pad = (side: number) => ({ x: mount(side).x + side * PAD_X, y: PAD_Y, z: mount(side).z + PAD_Z })
   return {
     origin, yaw, size, town, cruiseY: cruiseAltitude - origin.y,
-    mounts: [mount(-1), mount(1)], pads: [pad(-1), pad(1)],
+    axis, mounts: [mount(-1), mount(1)], pads: [pad(-1), pad(1)],
   }
 }
 
 export function canonical(site: PortSite, p: SitePoint) {
-  const { origin, yaw, size } = site
-  const c = Math.cos(yaw), s = Math.sin(yaw)
+  const { origin, axis, size } = site
+  const c = axis.z, s = axis.x
   return {
     x: wrapCoord(origin.x + c * p.x + s * p.z, size), y: origin.y + p.y,
     z: wrapCoord(origin.z - s * p.x + c * p.z, size),

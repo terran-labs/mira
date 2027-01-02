@@ -117,6 +117,7 @@ export function routes(ground: HeightSampler, start: Point, town: Point, port: P
     const toe=centre.find(p=>distance(hub,p)>=100)
     if(!toe) continue
     const axis=townAxis(town)
+    const x=axis===undefined?toe.x-hub.x:144, z=axis===undefined?toe.z-hub.z:52
     const yaw=axis??Math.atan2(toe.x-hub.x,toe.z-hub.z)
     const ux=Math.sin(yaw),uz=Math.cos(yaw)
     // Stay on the ramp to its toe, then ease into the natural road.
@@ -129,7 +130,11 @@ export function routes(ground: HeightSampler, start: Point, town: Point, port: P
       p.z+=(hub.z+uz*d-p.z)*(1-blend)
     }
     const route=circuit(centre)
-    if(separated(route.points,size))return {...route,yaw}
+    if(separated(route.points,size)){
+      // Keep the surveyed bearing before conversion to a display angle.
+      const length=Math.sqrt(x*x+z*z)
+      return {...route,yaw,axis:{x:x/length,z:z/length}}
+    }
   }
 }
 
