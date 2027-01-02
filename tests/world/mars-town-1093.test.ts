@@ -94,15 +94,15 @@ describe('where the town of Mars lies', () => {
         for (const r of near) if (Math.hypot(wrapDelta(at.x,r.x,size),wrapDelta(at.z,r.z,size)) < r.radius+.25) throw Error(`${role} walks into a stone at ${i/10} s`)
         if (at.y < sampler.heightAt(at.x,at.z)-1e-6) throw Error(`${role} stands in the ground at ${i/10} s`)
       }
-      // The pale heaps lie on the town's own clear ground, and nobody walks through one.
+      // The pale heaps lie round the town's own clear ground, no higher than a tyre hides, and nobody walks through one.
       const { mesh, height } = bank(world.scene), { position } = mesh.geometry.attributes, p = new T.Vector3()
       let highest = 0
       for (let i=0; i<position.count; i++) {
         p.fromBufferAttribute(position,i)
-        if (Math.hypot(p.x,p.z) > CLEARING) throw Error('a heap leaves the town')
+        if (Math.hypot(p.x,p.z) > CLEARING+.5) throw Error('a heap leaves the town')
         highest = Math.max(highest,p.y+site.floor-sampler.heightAt(site.x+p.x,site.z+p.z))
       }
-      expect(highest,'metres of earth, to be seen from afar').toBeGreaterThan(.25)
+      expect(highest,'metres of earth').toBeLessThan(.21)
       for (const role of ['west','east'] as const) for (let i=0; i<CYCLE*4; i++) {
         now.seconds = i/4
         drylandPose(site,role,now,at)

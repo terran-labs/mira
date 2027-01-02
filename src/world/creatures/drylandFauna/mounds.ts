@@ -9,7 +9,8 @@
  * stay one solid draw.
  *
  * On Mars the banks announce the town: nobody can make out a prairie dog at 60 m. What came up out of each burrow lies in
- * a pale heap round its outer side, away from where the animals walk, and is drawn from `SEEN_FROM` on.
+ * a pale low heap round its outer side, away from where the animals walk, and is drawn from `SEEN_FROM` on. The colour
+ * announces them, not the height: a heap is not solid, and no higher than a tyre hides.
  */
 import * as T from 'three/webgpu'
 import { attribute, cameraViewMatrix, color, float, mix, normalView, positionGeometry, positionView, smoothstep, vec3, vec4 } from 'three/tsl'
@@ -43,9 +44,9 @@ const CRUMBLES_FROM = .41
 export const SEEN_FROM = 175
 const PALE_FROM = 152
 /** A heap begins at the bank's seventh ring. How far out it reaches and how high its crest is, metres. */
-const HEAP_FOOT = RINGS[7][0], HEAP_RIM = 1.6, HEAP_HEIGHT = .34
+const HEAP_FOOT = RINGS[7][0], HEAP_RIM = 2.1, HEAP_HEIGHT = .165
 /** Its rings, from its foot at 0 to its rim at 1. */
-const HEAP_RINGS = [.14,.28,.42,.52,.64,.78,.9,1] as const
+const HEAP_RINGS = [.12,.23,.34,.46,.6,.75,.89,1] as const
 
 /** How much of a heap lies at the angle `a` round the bank at (u, v): all of it on the side away from the town's middle, none towards it. */
 export function heapAt(u: number, v: number, a: number): number {
@@ -55,9 +56,9 @@ export function heapAt(u: number, v: number, a: number): number {
   const saddle = u ? 0 : .5*Math.exp(-((off/.5)**2))
   return round*(1-saddle)*(1+.13*Math.sin(4*a+u)+.08*Math.sin(7*a+v))
 }
-/** The heap's height at `t` between its foot and its rim, as a share of its crest: loose earth, never steeper than it would lie. */
+/** The heap's height at `t` between its foot and its rim, as a share of its crest: it runs out in a long soft edge. */
 function heapShape(t: number): number {
-  const up = t<.48 ? t/.48 : (1-t)/.52
+  const up = t<.34 ? t/.34 : (1-t)/.66
   return .5*up+.5*up*up*(3-2*up)
 }
 
@@ -202,7 +203,7 @@ export function buildMounds(top: T.Group, site: DrylandPlan, data: TerrainData, 
           // Without a heap these rings are the bank's own crumbling edge.
           const edge = HEAP_FOOT+(RIM-HEAP_FOOT)*t, out = HEAP_FOOT+(HEAP_RIM-HEAP_FOOT)*t
           const radius = edge+(out-edge)*wide, r = radius*(1+(wobble(a,u,v)-1)*(1-.6*wide*t))
-          const gone = T.MathUtils.lerp(T.MathUtils.clamp((edge-CRUMBLES_FROM)/(RIM-CRUMBLES_FROM),0,1),T.MathUtils.clamp((t-.66)/.34,0,1),wide)
+          const gone = T.MathUtils.lerp(T.MathUtils.clamp((edge-CRUMBLES_FROM)/(RIM-CRUMBLES_FROM),0,1),T.MathUtils.clamp((t-.55)/.45,0,1),wide)
           locate(site,u+r*Math.cos(a),v+middle(radius)+r*Math.sin(a),p)
           const y = ground(p.x,p.z)+.003+.033*(1-t)*(1-t)*(1-wide)+heap*HEAP_HEIGHT*heapShape(t)
           up.set(ground(p.x-.5,p.z)-ground(p.x+.5,p.z),1,ground(p.x,p.z-.5)-ground(p.x,p.z+.5)).normalize()
