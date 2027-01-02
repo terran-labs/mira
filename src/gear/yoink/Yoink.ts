@@ -754,7 +754,18 @@ export class Yoink implements System {
   private carry(to: number, c: Carry, dt: number): void {
     const holder = this.hooks.vehicleOf(c.holder)
     const load = this.hooks.vehicleOf(to)
-    if (!holder || !load) { this.endCarry(to); return }
+    if (!holder || !load) {
+      // A late-joining client can receive active carries on `welcome` before the initial
+      // WireState frames spawn remote replicas (#2061). Wait for both replicas to appear while
+      // still ending local carries, vanished previously-seen vehicles, or expired carries.
+      if (c.holder === this.hooks.self() || (c.holderVehicle && !holder) || (c.loadVehicle && !load)) {
+        this.endCarry(to)
+      } else {
+        const limit = yoinkHoldTime.value > 0 ? yoinkHoldTime.value + CARRY_SLACK : CARRY_MAX
+        if (this.game.time - c.since > Math.min(limit, CARRY_MAX)) this.endCarry(to)
+      }
+      return
+    }
     if (this.carryTeleported(c, holder, load)) {
       if (c.holder === this.hooks.self()) this.drop()
       else this.endCarry(to)

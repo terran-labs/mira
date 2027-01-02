@@ -652,6 +652,18 @@ export type YoinkWire =
   | { s: 'fling'; to: number; v: [number, number, number] }
   | { s: 'drop'; to: number }
 
+/** An active Bungee cord currently attached in this room, replayed to late joiners (#2061). */
+export interface CordEntryWire {
+  from: number
+  cord: Extract<CordWire, { s: 'on' }>
+}
+
+/** An active Yoink carry currently held in this room, replayed to late joiners (#2061). */
+export interface CarryEntryWire {
+  from: number
+  to: number
+}
+
 /**
  * Shared-room Portal Gun placement or pair close (src/gear/portal, #37).
  * Each connected player holds at most one active A/B pair (slot 0 = A amber, slot 1 = B cyan).
@@ -980,6 +992,10 @@ export type ServerMessage =
       portalSync?: true
       /** Active portals currently open in this room, replayed to late joiners (#37). */
       portals?: PortalEntryWire[]
+      /** Active Bungee cords currently attached in this room, replayed to late joiners (#2061). Absent from older rooms. */
+      cords?: CordEntryWire[]
+      /** Active Yoink carries currently held in this room, replayed to late joiners (#2061). Absent from older rooms. */
+      carries?: CarryEntryWire[]
       /**
        * This room relays ice floe records (BIN_FLOE_STATE, #1019) and sends the live ones as binary
        * frames straight after this welcome. Absent from older rooms: a client then simulates floes alone.
