@@ -208,7 +208,7 @@ describe('the hawk in company', () => {
       if (trip.behind > 15) behind++
       expect(trip.refused, `${seed} at ${speed}`).toEqual([])
       expect(trip.apart, `${seed} at ${speed}: one hawk on both screens`).toBeLessThan(.01)
-      expect(trip.lowest, `${seed} at ${speed}: clear air`).toBeGreaterThan(HAWK_COMPANY.low - 1)
+      expect(trip.lowest, `${seed} at ${speed}: clear air`).toBeGreaterThan(HAWK_COMPANY.low - .05)
       // Where one path takes over from another nothing may move faster than the hawk can fly and turn.
       expect(trip.most.step, `${seed} at ${speed}`).toBeLessThan(Math.max(usual.step, Math.hypot(HAWK_COMPANY.fastest, HAWK_COMPANY.climb) * DT) + .01)
       for (const k of ['yaw', 'pitch', 'roll'] as const) expect(trip.most[k], `${seed} at ${speed}: ${k}`).toBeLessThan(Math.max(usual[k], 4.5 * DT) + .005)
