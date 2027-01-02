@@ -74,6 +74,7 @@ import { createNoticeAction } from './core/noticeAction'
 import { showStartFailure, startupTiming } from './core/diagnostics'
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
 import { botColors, closePreconnectedSocket, forgetPublicSeat, loadSavedPublicSeat, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
+import { isParallelRoom, parallelRoomName } from './net/parallel'
 import { floeAuthority } from './net/floeSync'
 import { mountWhaleSharks } from './world/water/whaleSharks/mount'
 import { floeStartSteps, mountFloes, type FloeWorld } from './world/terrain/floes/mount'
@@ -1072,7 +1073,8 @@ async function main(): Promise<void> {
     const created = createdPublicRoom(playRoom)
     const claiming = created && !joined && Boolean(publicWorldClaim(playRoom))
     const createdCode = created && !joined ? twinWorldCode(created.recipeId, worldSeed.value, worldNameSeed.value) : undefined
-    lobbyAddress.showPlay(playRoom, newParallelAlpine ? encodeWorld() : claiming && createdCode ? freshAlpineWorldCode(createdCode) : createdCode)
+    const savedPrivateCode = !joined && shell.enteringSavedWorld && isParallelRoom(playRoom) ? encodeWorld() : undefined
+    lobbyAddress.showPlay(playRoom, newParallelAlpine ? encodeWorld() : savedPrivateCode ?? (claiming && createdCode ? freshAlpineWorldCode(createdCode) : createdCode))
     if (joined) return
     // Join runs under the cloud, before the room hello and the covered fleet draws.
     const ride = currentPlanet().id === 'ice' ? yetiRide : undefined
@@ -1402,6 +1404,23 @@ async function main(): Promise<void> {
       })
       landingHour.begin()
     })
+    sessionResume?.resetForWorldSwitch(() => lobbyAddress.playURL().search)
+    return true
+  }
+  shell.onSwitchSavedWorld = (applyWorld): boolean => {
+    if (!joined || !sessionNetwork) return false
+    const room = parallelRoomName()
+    const previousRoom = joinedRoom
+    ufoSession?.cancel()
+    archTransit?.cancel()
+    joinedRoom = room
+    try {
+      sessionNetwork.switchRoom(room, applyWorld)
+    } catch (error) {
+      joinedRoom = previousRoom
+      throw error
+    }
+    lobbyAddress.showPlay(joinedRoom, encodeWorld())
     sessionResume?.resetForWorldSwitch(() => lobbyAddress.playURL().search)
     return true
   }

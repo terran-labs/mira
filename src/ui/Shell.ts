@@ -24,6 +24,7 @@ import { clearShaderCoveredPredicate, markShaderReveal, setShaderCoveredPredicat
 import { frozenResourceURL } from '../core/frozenResources'
 import { LobbyAddress } from './LobbyAddress'
 import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from '../core/roomAddress'
+import { savedWorldUsesPrivateRoom } from '../core/entryWorld'
 import { onCurrentAlpineGround } from '../core/alpineRooms'
 import { PublicPreviews, isNamedWorldRoom, publicRoomFor } from '../core/publicWorlds'
 import { modeChoices, modeName } from './modeAvailability'
@@ -434,6 +435,7 @@ export class Shell implements System {
   onNewWorld?: () => void
   onLeaveWorld?: () => void
   onSwitchPublicWorld?: (recipeId: string, address?: string, preset?: { seed: number; nameSeed: number }, currentGround?: boolean) => boolean
+  onSwitchSavedWorld?: (applyWorld: () => void) => boolean
   onPrivateTwin?: (recipeId: string, worldCode: string) => void
   private readonly twins = lobbyTwinsEnabled()
   private twinChooser?: HTMLDialogElement
@@ -2630,7 +2632,7 @@ export class Shell implements System {
    * into the follow camera's own place behind the vehicle, which takes over from there. A
    * player who has seen it before gets a quicker drop; a tap, click or key lands at once.
    */
-  private async descent(galaxyId: string, underLight?: () => void | boolean, exactSeed?: number, freshAlpine = this.isFreshAlpineSelection(galaxyId), setsWorld = this.changesWorld(galaxyId), ready?: Promise<void>): Promise<void> {
+  private async descent(galaxyId: string, underLight?: () => void | boolean, exactSeed?: number, freshAlpine = this.isFreshAlpineSelection(galaxyId), setsWorld = this.changesWorld(galaxyId), ready?: Promise<void>, switchingRoom = false): Promise<void> {
     if (this.dropping) return
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const game = document.getElementById('game'), root = this.element, galaxy = this.galaxy!
@@ -2679,7 +2681,7 @@ export class Shell implements System {
       if (exactSeed === undefined && !this.started) {
         this.onPreconnect?.(galaxyId, setsWorld ? this.galaxyWorlds?.find(w => w.id === galaxyId)?.seed : undefined)
         preconnected = true
-      } else if (exactSeed === undefined && this.leftWorld && targetPlanet === currentPlanet().id && !this.canSwitchPublicPlanet(targetPlanet)) {
+      } else if (exactSeed === undefined && this.leftWorld && !switchingRoom && targetPlanet === currentPlanet().id && !this.canSwitchPublicPlanet(targetPlanet)) {
         this.sessionNet?.()?.returnToWorld(true)
         rejoined = true
       }
@@ -2708,7 +2710,7 @@ export class Shell implements System {
       lift()
       preconnected = false
       const prepareStart = performance.now()
-      await this.waitForEntryWorld(rejoined || exactSeed !== undefined)
+      await this.waitForEntryWorld(rejoined || exactSeed !== undefined || switchingRoom)
       // Regeneration can precede the room's move from the pad to the canyon.
       // Aim the existing covered draws at the actual start, including a spot
       // beside another driver. Offline, placement only happens at reveal.
@@ -4044,7 +4046,9 @@ export class Shell implements System {
       return
     }
     if (this.biomeBanner?.open && event.key === 'Escape') {
-      event.preventDefault(); event.stopImmediatePropagation(); this.biomeBanner.close(); return
+      event.preventDefault(); event.stopImmediatePropagation()
+      if (!this.biomeBanner.cancelDeleteConfirm()) this.biomeBanner.close()
+      return
     }
     if (this.twinChooser?.open) {
       event.stopImmediatePropagation()
@@ -4453,10 +4457,7 @@ export class Shell implements System {
         enter.addEventListener('click', () => this.showSavedPlanetDetails(entry, enter))
         const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = 'Delete'
         remove.setAttribute('aria-label', `Delete saved ${savedName(entry)}`)
-        remove.addEventListener('click', () => {
-          try { this.savedWorlds.remove(entry.id); this.refreshSavedWorlds(); this.say('Saved world deleted from this device.') }
-          catch { this.say('The saved world could not be deleted. Storage is unavailable.') }
-        })
+        remove.addEventListener('click', () => { this.deleteSavedWorld(entry) })
         row.append(enter, remove); this.savedList.append(row)
       }
     } catch {
@@ -4465,10 +4466,24 @@ export class Shell implements System {
     }
     if (this.galaxy && !this.dropping && !this.savedEntering) this.galaxy.home()
   }
+  private deleteSavedWorld(entry: SavedWorld): boolean {
+    try {
+      this.savedWorlds.remove(entry.id)
+      this.refreshSavedWorlds()
+      this.say('Saved world deleted from this device.')
+      return true
+    } catch {
+      this.say('The saved world could not be deleted. Storage is unavailable.')
+      return false
+    }
+  }
   private showSavedPlanetDetails(entry: SavedWorld, opener?: HTMLElement): void {
+    const name = savedName(entry)
     this.openDestinationBanner({
-      id: `saved:${entry.id}`, recipe: entry.recipeId, name: savedName(entry), detail: 'Saved world', opener,
+      id: `saved:${entry.id}`, recipe: entry.recipeId, name, detail: 'Saved world', opener,
       enter: () => { void this.enterSavedWorld(entry) },
+      remove: () => this.deleteSavedWorld(entry),
+      removeLabel: `Delete saved ${name}`,
     })
   }
   private savedEntering = false
@@ -4483,7 +4498,9 @@ export class Shell implements System {
       // Saved by a newer Mira (#1036): not opened on lowered ground. The update notice offers the reload.
       if (savedWorldIsNewer(latest)) { noteNewerWorld(); return }
       const plan = savedWorldPlan(latest, params.all().map(p => p.def))
-      const allowed = () => worldIdentity(plan) === worldIdentity(params.snapshot('world')) || (canEditWorld() && !(this.invited && !this.started))
+      const switchesToPrivateRoom = this.started && savedWorldUsesPrivateRoom(this.room, this.started, this.leftWorld)
+      const allowed = () => worldIdentity(plan) === worldIdentity(params.snapshot('world'))
+        || ((switchesToPrivateRoom || canEditWorld()) && !(this.invited && !this.started))
       if (!allowed()) { this.say('This room controls its world settings. The saved world was not applied.'); return }
       if (this.deferEntry?.(() => { void this.enterSavedWorld(entry, store) })) {
         deferred = true
@@ -4501,6 +4518,15 @@ export class Shell implements System {
       this.suspendCustomRefresh = true; clearTimeout(this.customMapTimer)
       const apply = () => {
         if (!allowed()) throw new Error('The room no longer allows changing this world.')
+        if (switchesToPrivateRoom) {
+          const switched = this.onSwitchSavedWorld?.(() => {
+            params.applySnapshot(plan, 'local')
+            applied = true
+          })
+          if (!switched) throw new Error('This session cannot open a private room for that saved world.')
+          this.roomInput.value = ''
+          return
+        }
         params.applySnapshot(plan, 'local'); applied = true
         if (!this.started) { this.begin(); this.onPlay?.() }
       }
@@ -4508,11 +4534,11 @@ export class Shell implements System {
       if (!this.started) this.unlockAudio()
       let arrival: Promise<void>
       if (!flight) {
-        apply(); arrival = this.enterWithoutFlight()
+        apply(); arrival = this.enterWithoutFlight(undefined, switchesToPrivateRoom)
       } else {
         release = this.galaxy!.savedWorldTarget(latest.recipeId, latest.seed, plan, latest.id)
         await this.panels.show('index', true); this.galaxyFor('index')
-        arrival = this.descent(latest.recipeId, apply)
+        arrival = this.descent(latest.recipeId, apply, undefined, undefined, undefined, undefined, switchesToPrivateRoom)
       }
       // Both entry paths now hold their own gate through the visible arrival.
       releaseAudio?.(); releaseAudio = undefined
