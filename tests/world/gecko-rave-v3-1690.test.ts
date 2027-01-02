@@ -355,7 +355,7 @@ describe('#1690 Cyber Leviathan turnaround clearance in Mire coastal grotto (#70
     for (const seed of [7, 1, 15, 18, 19, 517214]) {
       expect(leviathanTurnsInCoastalGrotto(seed), `Mire seed ${seed} turnaround blocked`).toBe(true)
     }
-  }, 30_000)
+  })
 
   it.runIf(LONG_SWEEPS)(sweepName(true, 'clears the Cyber Leviathan turning circle across 25 Mire seeds'), () => {
     const seeds = [517214, ...Array.from({ length: 24 }, (_, i) => i + 1)]
