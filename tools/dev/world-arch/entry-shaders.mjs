@@ -6,28 +6,30 @@ import path from 'node:path'
 import { canonicalizeWgsl } from '../../../src/core/shaderModuleCache.ts'
 
 /** Installed before navigation. Classify at the call, even when the pipeline resolves after the first playable draw.
+ * Listening goes on in play: animals are still being built there, and a list that ends at the first frame to drive in
+ * leaves out whichever of them came late.
  * On WebGL 2 a shader's source stands for a module and a program's link for a render pipeline, under the same names. */
 export function watchShaders() {
   const calls = [], codes = [], modules = new WeakMap()
+  const phase = () => { const t = window.miraStartup; return t?.playRequestMs == null ? 'lobby' : t.firstPlayableFrameMs == null ? 'entry' : 'play' }
   window.__entryShaders = { calls, codes }
   const gl = globalThis.WebGL2RenderingContext?.prototype
   if (gl) {
     const { shaderSource, linkProgram, getAttachedShaders, getShaderParameter } = gl
     const row = method => {
-      const t = window.miraStartup
-      if (t?.firstPlayableFrameMs != null) return null
-      const made = { method, phase: t?.playRequestMs == null ? 'lobby' : 'entry', at: performance.now(), label: 'webgl' }
+      const made = { method, phase: phase(), at: performance.now(), label: 'webgl' }
       calls.push(made)
       return made
     }
     gl.shaderSource = function (shader, code) {
       const made = row('createShaderModule')
-      if (made) { made.index = codes.push(code) - 1; modules.set(shader, made.index) }
+      made.index = codes.push(code) - 1
+      modules.set(shader, made.index)
       return shaderSource.call(this, shader, code)
     }
     gl.linkProgram = function (program) {
       const made = row('createRenderPipeline')
-      if (made) for (const shader of getAttachedShaders.call(this, program) ?? []) {
+      for (const shader of getAttachedShaders.call(this, program) ?? []) {
         const index = modules.get(shader)
         if (index !== undefined) made[getShaderParameter.call(this, shader, this.SHADER_TYPE) === this.VERTEX_SHADER ? 'vertex' : 'fragment'] = { index, entry: '' }
       }
@@ -39,9 +41,7 @@ export function watchShaders() {
   for (const method of ['createShaderModule', 'createRenderPipeline', 'createRenderPipelineAsync', 'createComputePipeline', 'createComputePipelineAsync']) {
     const create = proto[method]
     proto[method] = function (desc) {
-      const t = window.miraStartup
-      if (t?.firstPlayableFrameMs != null) return create.apply(this, arguments)
-      const row = { method, phase: t?.playRequestMs == null ? 'lobby' : 'entry', at: performance.now(), label: desc.label ?? '' }
+      const row = { method, phase: phase(), at: performance.now(), label: desc.label ?? '' }
       calls.push(row)
       if (method === 'createShaderModule') {
         // Three refills the same descriptor for its next program.
@@ -92,7 +92,8 @@ export async function saveShaders(page, out, run) {
       return codes.slice(start, end)
     }, i)
     if (!chunk.length) throw Error('Missing device shader text')
-    for (const code of chunk) {
+    // The page is still playing and may have built more since the calls were read.
+    for (const code of chunk.slice(0, made.length - i)) {
       const module = made[i++], id = module.text = hash(code)
       if (texts.has(id)) continue
       texts.set(id, { code, key: hash(canonicalizeWgsl(code)), chars: code.length })
@@ -100,7 +101,7 @@ export async function saveShaders(page, out, run) {
     }
   }
   for (const call of calls) {
-    call.step = call.phase === 'lobby' ? 'lobby' : run.steps.find(s => s.endMs >= call.at)?.name ?? 'to play'
+    call.step = call.phase !== 'entry' ? call.phase : run.steps.find(s => s.endMs >= call.at)?.name ?? 'to play'
     for (const stage of stages) if (call[stage]) {
       const source = made[call[stage].index]
       if (!source) throw Error('Missing module for ' + call.label)
@@ -164,7 +165,7 @@ function closest(source, other) {
 
 export async function compareShaders(out, name, before, after) {
   const dir = path.join(out, 'shaders'), report = {}, shown = new Set()
-  for (const phase of ['lobby', 'entry', 'total']) {
+  for (const phase of ['lobby', 'entry', 'play', 'total']) {
     const a = summary(before, phase), b = summary(after, phase)
     const compare = (own, other, arm) => {
       const only = [...own.labels].filter(([id]) => !other.labels.has(id))
@@ -180,7 +181,8 @@ export async function compareShaders(out, name, before, after) {
     const left = compare(a, b, before), right = compare(b, a, after)
     report[phase] = { before: left, after: right }
     console.log(`PIPELINES ${name} ${phase}: ${left.pipelines} to ${right.pipelines}, change ${right.pipelines - left.pipelines}`)
-    if (phase === 'total') continue
+    // A text that one build asked for before the first frame to drive in and the other after it is the same work: the whole visit decides.
+    if (phase === 'total') console.log(`WHOLE VISIT ${name}: ${left.only.length || right.only.length ? `${left.only.length} texts only before, ${right.only.length} only after` : 'the same texts in both'}`)
     for (const [from, to, rows] of [[before, after, left.only], [after, before, right.only]]) {
       const candidates = new Map([...to.texts].filter(([id]) => (to === before ? a : b).labels.has(id)))
       for (const row of rows.slice(0, 10)) {

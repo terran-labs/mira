@@ -60,7 +60,7 @@
  * shaders <before> <after> [worlds] [backends] [pairs]: one ordinary press per build, world, size and backend, by commas: alpine,volcanic,ice,ares and
  *   webgpu,webgl; Alpine and Fire on WebGPU when none is named. Pairs leaves out all others, as alpine-desktop-webgl. WebGL 2 on a desktop
  *   asks for level 3 and plays at 2, in every build. A recording ends once no shader has come for eight seconds. The shaders folder keeps device texts by hash, calls by build,
- *   counts and differences by pair. Each diff uses the nearest text in the other set, with the before build on the left.
+ *   counts and differences by pair. --after-first visits the later build first. Each diff uses the nearest text in the other set, with the before build on the left.
  * worlds: a change of world with no arch anywhere: Alpine to Fire, Fire to Ice and back to Fire, picked in the lobby by the room's
  *   host, never a reload. First the build that is served here, then `before`, a commit or an address, for something to compare with. Desktop.
  *   In Fire every ash plate stands in the scene, its solids are awake and inside the shape that is drawn, and the physics world holds
@@ -2004,7 +2004,10 @@ function entryOutcome() {
 
 /** One ordinary entry from the lobby, no arch, in two builds by turns: from the choice to play to play, and what the cover waited at its end. */
 async function entry(out, args, check, shaders = false) {
-  const trace = shaders ? await import('./entry-shaders.mjs') : null
+  const trace = shaders ? await import('./entry-shaders.mjs') : null, turned = args.includes('--after-first')
+  if (turned) args.splice(args.indexOf('--after-first'), 1)
+  // No time counts in a shader comparison, so a busy machine gets longer.
+  const lobbyLimit = trace ? 180000 : 60000
   const option = (name, usual) => { const i = args.indexOf(name); return i < 0 ? usual : Number(args.splice(i, 2)[1]) }
   const loads = option('--loads', 3), rest = option('--rest', 5), [before, after, world = 'alpine', given = '3'] = trace ? args.slice(0, 2) : args, level = Number(given)
   const seeds = { alpine: 373048, volcanic: 982014, ice: 526290, ares: 102488 }
@@ -2042,11 +2045,11 @@ async function entry(out, args, check, shaders = false) {
       if (trace) await page.addInitScript(trace.watchShaders)
       await page.goto(`${build.url}/?${new URLSearchParams({ planet: world, seed, room: `ownentry${Date.now().toString(36)}`, vehicle: 'buggy', daydream: 0, gfx: level, ...(backend === 'webgl' ? { webgl: 1 } : {}) })}`, { timeout: 120000 })
       if (phone) await page.bringToFront()
-      const lobby = await page.waitForFunction(benchLobby, 'entry', { timeout: 60000, polling: 200 })
+      const lobby = await page.waitForFunction(benchLobby, 'entry', { timeout: lobbyLimit, polling: 200 })
         .catch(async error => {
           if (error.name !== 'TimeoutError') throw error
           const state = await diagnose(benchLobby, 'describe')
-          throw new Error(`lobby not ready in 60 s. ${state ? JSON.stringify(state, (_, v) => v ?? null) : 'Page did not answer'}`)
+          throw new Error(`lobby not ready in ${lobbyLimit / 1000} s. ${state ? JSON.stringify(state, (_, v) => v ?? null) : 'Page did not answer'}`)
         })
       const mode = await lobby.jsonValue()
       await sleep(5000)
@@ -2086,9 +2089,9 @@ async function entry(out, args, check, shaders = false) {
         const name = [recipe, size, backend].join('-')
         if (only && !only.includes(name)) continue
         try {
-          const pair = []
-          for (const build of builds) pair.push(await visit(build, size, recipe, tier, size, backend))
-          await trace.compareShaders(out, name, ...pair)
+          const seen = {}
+          for (const build of turned ? [...builds].reverse() : builds) seen[build.name] = await visit(build, size, recipe, tier, size, backend)
+          await trace.compareShaders(out, name, seen.before, seen.after)
           check(true, name + ' shader comparison recorded')
         } catch (error) { check(false, name + ' ' + error.message) }
       }
