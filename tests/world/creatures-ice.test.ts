@@ -184,14 +184,14 @@ it.each([reyWalkSpeed.value, reyRunSpeed.value])('stays with Rey at %s m/s and s
       cues.push(e.cue!)
       receiveCreatureEvent(e)
     } })
-    for (let i=0; i<=140; i++) {
+    for (let i=0; i<=174; i++) {
       const t = start+i/10
       rey.waving = i < 10
       rey.vx = i >= 40 && i < 90 ? speed : 0
       rey.resting = i >= 90
       rey.x += rey.vx/10
       pair.update(round,file,flat,t,.1,rey)
-      if (i !== 89 && i !== 140) continue
+      if (i !== 89 && i < 130) continue
       for (const which of [0,1] as const) {
         expect(pair.sample(which,flat,t,body,pose)).toBe(true)
         expect(Math.hypot(body.x-rey.x,body.z-rey.z)).toBeLessThan(5)

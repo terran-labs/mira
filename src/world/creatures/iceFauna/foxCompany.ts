@@ -69,7 +69,9 @@ function sample(hop: Hop, which: number, world: IceWorld, t: number, b: IceBody,
   const bow = goodbye || e.cue === COMPANY.play || e.cue === COMPANY.greet
   const beat = t-(goodbye ? leave-1.6 : arrive)-which*.18
   p.playBow = !moving && bow ? ease(beat*3)*ease((1.25-beat)*3) : 0
-  const settle = !back && e.cue === COMPANY.rest ? ease(t-arrive)*ease(leave-1.5-t) : 0
+  // Renewing the same resting place must not wake a sleeping fox.
+  const settled = distance <= .01 ? walks[which].curled : 0
+  const settle = !back && e.cue === COMPANY.rest ? ease(t-arrive+settled)*ease(leave-1.5-t) : 0
   p.curl = Math.max(settle, walks[which].curled*(1-ease((t-e.start)*2)))
   p.crouch = p.curl*.55
   p.gait = moving ? fast ? 1 : .5 : 0

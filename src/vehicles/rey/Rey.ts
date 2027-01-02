@@ -201,11 +201,11 @@ export class Rey extends Vehicle {
   private boardActive = false
   /** Seconds of the local rider's wave still to run (#889). */
   private waveTimer = 0
+  private readonly attention = new ReyAttention()
+  private readonly social = new ReySocial()
   /** A voluntary seat on the ground borrows the hearth pose without steering or summoning a host. */
   sittingWithFriends = false
   private friendSeat = 0
-  private readonly attention = new ReyAttention()
-  private readonly social = new ReySocial()
   /** Monotonic counters so a cue survives multiple physics steps in one frame. */
   greetings = 0
   jumps = 0
