@@ -7,7 +7,7 @@ import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { LateJob, orTakenBack, type SliceStep } from '../../../core/sliced'
 import { markStaticCurveTree } from '../../curve'
-import { worldPeople, worldVehicles, type WorldPerson } from '../../people'
+import { localPerson, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { seaSettled } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
 import { GroundTiles } from '../../terrain/groundTiles'
@@ -183,7 +183,7 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
       if (!home || bodies.done) return
       // The saved car and the opening camera can be on opposite sides of a seam.
-      for (const p of [camera.position, worldPeople()[0]]) {
+      for (const p of [camera.position, localPerson(worldPeople())]) {
         if (p && wrapDistance(p.x, p.z, home.x, home.z, data.size) < drawRange())
           return bodies.covered(yieldFrame, 'Mire manatees', 2)
       }

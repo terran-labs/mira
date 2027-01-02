@@ -81,7 +81,7 @@ import type { FloeRider } from './world/terrain/floes/Floes'
 import type { LeadPlan } from './world/terrain/seaLeads'
 import { mountMurmur } from './world/murmur/mount'
 import { mountSkyFloor } from './world/seabed/skyFloor/mount'
-import { setVehicleDeflector, setWorldPeople, setWorldVehicles, worldPeople, type WorldPerson } from './world/people'
+import { setVehicleDeflector, setWorldPeople, setWorldVehicles, sortByIdInPlace, worldPeople, type WorldPerson } from './world/people'
 import { setActiveShots } from './world/disturbance'
 import { setCreatureRoom } from './world/creatures/events'
 import type { TerrainData } from './world/terrain/generate'
@@ -1680,24 +1680,37 @@ async function main(): Promise<void> {
     placed: site => terrain.setSkyFloor?.(site),
   })
   game.add(skyFloor, 'Sky floor')
-  // The people in the room, for anything on land that must treat every player alike (#762).
+  // The people in the room, for anything on land that must treat every player alike (#762, #2056).
+  // Kept in canonical ascending room-id order so every client sees the same list regardless of who is local.
+  const landPeoplePool: WorldPerson[] = []
   const landPeople: WorldPerson[] = []
+  const pushPerson = (
+    idx: number,
+    id: number,
+    v: { body: { translation(): { x: number; y: number; z: number }; rotation(): { x: number; y: number; z: number; w: number } }; zorb?: { active?: boolean; radius?: number }; hullPlanRadius(): number },
+    local: boolean,
+  ) => {
+    const p = v.body.translation(), q = v.body.rotation()
+    const heading = Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y))
+    const hull = v.zorb?.active && v.zorb.radius ? v.zorb.radius : v.hullPlanRadius()
+    let entry = landPeoplePool[idx]
+    if (!entry) landPeoplePool[idx] = entry = { id, x: p.x, y: p.y, z: p.z }
+    entry.id = id
+    entry.local = local || undefined
+    entry.x = p.x; entry.y = p.y; entry.z = p.z
+    entry.heading = heading
+    entry.hull = hull
+    entry.honked = local ? game.input.gentleHonk : undefined
+    entry.headlights = local ? headlightsEnabled.value && slot.current.object.userData.headlightFade?.value > .2 : undefined
+    landPeople[idx] = entry
+  }
   setWorldPeople(() => {
-    landPeople.length = 0
     // Which way each faces and how big it is, so an animal that walks up stops beside the nose (#1065).
-    const person = (id: number, v: { body: { translation(): { x: number; y: number; z: number }; rotation(): { x: number; y: number; z: number; w: number } }; zorb?: { active?: boolean; radius?: number }; hullPlanRadius(): number }) => {
-      const p = v.body.translation(), q = v.body.rotation()
-      landPeople.push({
-        id, x: p.x, y: p.y, z: p.z,
-        heading: Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y)),
-        hull: v.zorb?.active && v.zorb.radius ? v.zorb.radius : v.hullPlanRadius(),
-      })
-    }
-    person(net?.id ?? 0, slot.current)
-    landPeople[0].honked = game.input.gentleHonk
-    landPeople[0].headlights = headlightsEnabled.value && slot.current.object.userData.headlightFade?.value > .2
-    if (net) for (const [id, r] of net.remotes) if (!isBotId(id)) person(id, r.vehicle)
-    return landPeople
+    let n = 0
+    pushPerson(n++, net?.id ?? 0, slot.current, true)
+    if (net) for (const [id, r] of net.remotes) if (!isBotId(id)) pushPerson(n++, id, r.vehicle, false)
+    landPeople.length = n
+    return sortByIdInPlace(landPeople)
   })
   // The bots this client drives now and then play a tune on their horns (#1023).
   game.add(new HornBand({
@@ -1709,32 +1722,39 @@ async function main(): Promise<void> {
   }), 'Horn band')
   // Every vehicle, bots included: an animal makes room for anything that passes close and fast,
   // and planetary wildlife shields deflect fast oncoming vehicles in a comically bouncy way.
+  // Sorted in canonical ascending room-id order so every client yields identically (#2056).
+  const landVehiclesPool: WorldPerson[] = []
   const landVehicles: WorldPerson[] = []
-  const pushVehicle = (idx: number, id: number, v: Vehicle) => {
+  const pushVehicle = (idx: number, id: number, v: Vehicle, local: boolean) => {
     const p = v.body.translation(), vel = v.body.linvel(), q = v.body.rotation(), heading = Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y))
     const stand = v.zorb.active ? undefined : v.standingPlan()
     const radius = stand?.radius ?? v.zorb.radius
     const beam = stand?.beam ?? 0, long = stand?.long ?? 0
-    const entry = landVehicles[idx]
-    if (entry) { entry.id = id; entry.x = p.x; entry.y = p.y; entry.z = p.z; entry.vx = vel.x; entry.vy = vel.y; entry.vz = vel.z; entry.radius = radius; entry.beam = beam; entry.long = long; entry.heading = heading }
-    else landVehicles[idx] = { id, x: p.x, y: p.y, z: p.z, vx: vel.x, vy: vel.y, vz: vel.z, radius, beam, long, heading }
-    landVehicles[idx].vehicle = v.kind
-    landVehicles[idx].nose = stand?.nose
-    landVehicles[idx].tail = stand?.tail
-    landVehicles[idx].under = stand ? v.restHeight() : radius
-    landVehicles[idx].top = stand?.top ?? radius
-    landVehicles[idx].driving = Math.abs(v.input.x) > .03 || Math.abs(v.input.y) > .03
-    landVehicles[idx].chassis = v.zorb.active ? undefined : v.body
+    let entry = landVehiclesPool[idx]
+    if (!entry) landVehiclesPool[idx] = entry = { id, x: p.x, y: p.y, z: p.z }
+    entry.id = id
+    entry.local = local || undefined
+    entry.x = p.x; entry.y = p.y; entry.z = p.z
+    entry.vx = vel.x; entry.vy = vel.y; entry.vz = vel.z
+    entry.radius = radius; entry.beam = beam; entry.long = long; entry.heading = heading
+    entry.vehicle = v.kind
+    entry.nose = stand?.nose
+    entry.tail = stand?.tail
+    entry.under = stand ? v.restHeight() : radius
+    entry.top = stand?.top ?? radius
+    entry.driving = Math.abs(v.input.x) > .03 || Math.abs(v.input.y) > .03
+    entry.chassis = v.zorb.active ? undefined : v.body
+    landVehicles[idx] = entry
   }
   setWorldVehicles(() => {
     let n = 0
-    pushVehicle(n++, net?.id ?? 0, slot.current)
-    if (net) for (const [id, r] of net.remotes) pushVehicle(n++, id, r.vehicle)
+    pushVehicle(n++, net?.id ?? 0, slot.current, true)
+    if (net) for (const [id, r] of net.remotes) pushVehicle(n++, id, r.vehicle, false)
     // Bots this client drives are not among the remotes. A non-host drives none (its manager is
     // remote and empty); the host's and an offline game's carry the ids the room knows them by.
-    bots.vehicles.forEach((bot, i) => pushVehicle(n++, BOT_ID_BASE + i, bot))
+    for (let i = 0; i < bots.vehicles.length; i++) pushVehicle(n++, BOT_ID_BASE + i, bots.vehicles[i], false)
     landVehicles.length = n
-    return landVehicles
+    return sortByIdInPlace(landVehicles)
   })
   // In a room, an animal's trip is proposed by whoever it concerns and played by all from the
   // room's record (world/creatures/events.ts); with no room, each client decides as before.

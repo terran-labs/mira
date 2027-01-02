@@ -20,7 +20,7 @@ import { sameValue } from '../../terrain/groundTiles'
 import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
 import { waterTime } from '../seaWaves'
-import { worldVehicles, type WorldPerson } from '../../people'
+import { sortByIdInPlace, worldVehicles, type WorldPerson } from '../../people'
 import { emptyPlan, type WhaleSharkPlan } from './plan'
 import { setActiveWhaleSharks } from './active'
 import { planWorldWhaleSharkSteps, replanWhaleSharksSteps, whaleSharkOptions, whaleSharksLive } from './world'
@@ -103,7 +103,7 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
         people.push({ id: hooks.selfId(), x: me.x, y: me.y, z: me.z })
       }
       for (const p of hooks.others()) if (!isBotId(p.id)) people.push(p)
-      return people
+      return sortByIdInPlace(people)
     },
     towed: () => hooks.towed(),
     quiet: () => hooks.quiet?.() === true,
