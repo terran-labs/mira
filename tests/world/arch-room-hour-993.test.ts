@@ -3,7 +3,7 @@ import { PresenceReporter } from '../../server/presenceReporter'
 import { RoomRegistry } from '../../server/registry'
 import { Room, type Peer } from '../../server/room'
 import { params } from '../../shared/params'
-import { MAX_ROOM_PLAYERS, PROTOCOL_VERSION } from '../../shared/protocol'
+import { encodeState, MAX_ROOM_PLAYERS, PROTOCOL_VERSION } from '../../shared/protocol'
 import type { PublicRoomSummary } from '../../shared/publicRooms'
 import type { RecipeId } from '../../shared/recipes'
 import { PublicPreviews } from '../../src/core/publicWorlds'
@@ -12,6 +12,7 @@ import { ArchSeats } from '../../src/world/arch/archSeats'
 import type { ArchDestination } from '../../src/world/arch/contract'
 import { PLANETS } from '../../src/world/planets'
 import { effectiveDayLength, hourAt } from '../../src/world/sky/dayCycle'
+import { emptyInputLike } from '../net/helpers'
 
 // Otherwise the opening shows daylight and the driver comes out at night.
 
@@ -24,8 +25,8 @@ function farWorld(recipe: RecipeId) {
   const reporter = new PresenceReporter(async r => {
     registry.report(r.room, r.players, Date.now(), r.recipeId, r.active, r.held, r.seed, r.nameSeed, r.clock)
   })
-  const say = (peer: Peer, message: object) => {
-    room.receive(peer, JSON.stringify(message))
+  const say = (peer: Peer, message: object | Uint8Array) => {
+    room.receive(peer, message instanceof Uint8Array ? message : JSON.stringify(message))
     void reporter.report({ room: room.name, ...room.presence(true), nameSeed: room.worldNameSeed }, null)
   }
   const join = (hour: number, more: object = {}) => {
@@ -41,9 +42,12 @@ function farWorld(recipe: RecipeId) {
     } })
     return { peer, world }
   }
-  /** That player stays for as long, and says so each second as a page does. */
-  const stay = async (peer: Peer, seconds: number) => {
-    for (let t = 0; t < seconds; t++) { await vi.advanceTimersByTimeAsync(1000); say(peer, { type: 'ping', t }) }
+  /** That player stays for as long, out driving or with their page in the background. */
+  const stay = async (peer: Peer, seconds: number, drives = true) => {
+    for (let t = 0; t < seconds; t++) {
+      await vi.advanceTimersByTimeAsync(1000)
+      say(peer, drives ? encodeState({ id: 0, t, p: [t, 0, 0], q: [0, 0, 0, 1], v: [1, 0, 0], w: [0, 0, 0], input: emptyInputLike(), paused: false }) : { type: 'ping', t })
+    }
   }
   const seats = new ArchSeats(new PublicPreviews(), () => null)
   let shown: ArchDestination | undefined
@@ -60,15 +64,17 @@ function farWorld(recipe: RecipeId) {
 }
 
 it.each([
-  ['a world entered from the lobby', 'ares', 11.25, {}],
-  ['a running Alpine, whose day is its own', 'alpine', 9.2, { 'sun.dayLength': -1 }],
-  ['a world whose day somebody stopped', 'desert', 21.5, { 'sun.dayLength': 0 }],
-] as const)('shows %s at the hour the driver then finds there', async (_name, recipe, hour, more) => {
+  ['a world entered from the lobby', 'ares', 11.25, {}, true],
+  ['a running Alpine, whose day is its own', 'alpine', 9.2, { 'sun.dayLength': -1 }, true],
+  ['a world whose day somebody stopped', 'desert', 21.5, { 'sun.dayLength': 0 }, true],
+  // Its clock then counts from no moment at all.
+  ['a world that started over, its only player away from the page,', 'ares', 11.25, {}, false],
+] as const)('shows %s at the hour the driver then finds there', async (_name, recipe, hour, more, drives) => {
   const far = farWorld(recipe), host = far.join(hour, more)
-  await far.stay(host.peer, 300)
+  await far.stay(host.peer, 320, drives)
   await far.look()
   // The ring does not ask again while the driver waits in front of it.
-  await far.stay(host.peer, 200)
+  await far.stay(host.peer, 200, drives)
   const pictured = far.pictured()
   expect(pictured).not.toBeNull()
   // The driver offers an hour of their own, as into an empty room. The room keeps its own.
@@ -91,7 +97,7 @@ it('leaves the hour to the ring when the far world is empty or its room does not
   const seats = new ArchSeats(previews, () => null), to = { recipe: 'ares', seed: 21 }
   previews.get('public-ares')
   expect(seats.hour(to, 100)).toBeNull()
-  for (const clock of [undefined, null, [12, 50], ['12', 50, 720], [12, 0, 720], [99, 50, 720], { hour: 12 }]) {
+  for (const clock of [undefined, null, [12, 50], ['12', 50, 720], [12, -1, 720], [99, 50, 720], { hour: 12 }]) {
     previews.show('public-ares', { ...planet, clock: clock as never })
     expect(seats.hour(to, 100), JSON.stringify(clock)).toBeNull()
   }
