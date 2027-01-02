@@ -42,7 +42,7 @@ it('keeps Fire land and placement decisions reproducible across browsers', () =>
   const source = (file: string) => readFileSync('src/world/' + file + '.ts', 'utf8')
   const unstable = /Math\.(hypot|atan2?|sin|cos|tan|pow|exp|random)\(/
   const glass = ['layout', 'ramps', 'shape', 'shelf', 'direction', 'field', 'obstacles', 'falls']
-  for (const file of ['fireRegions', 'fireCrust', 'fireLand', 'fireLava', 'fireApron', ...glass.map(name => 'obsidianBlades/' + name)]) {
+  for (const file of ['fireRegions', 'fireCrust', 'fireLand', 'fireLava', 'fireApron', 'launchCorridor', ...glass.map(name => 'obsidianBlades/' + name)]) {
     expect(source('terrain/' + file), file).not.toMatch(unstable)
   }
   const residents = ['chime/sites', 'chime/singer', 'chime/survey', 'creatures/obsidianFauna/glassBank',
@@ -54,7 +54,7 @@ it('keeps Fire land and placement decisions reproducible across browsers', () =>
   }
   // Shared modules still contain older calculations for other worlds.
   const shared = [
-    ['terrain/sceneryOccupancy', /s\.width \/ 2 \+ 6/],
+    ['terrain/sceneryOccupancy', /launchHalfWidth|length2D\(band, step/],
     ['terrain/generate', /protectWriteDisk\(s\./],
     ['terrain/scatter', /ax - bx \* t|site\.width \/ 2 \+ 7/],
     ['terrain/lava', /const sill = fire|> Math.min\(half, pool.radius\)/],

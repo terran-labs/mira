@@ -57,6 +57,56 @@ it('meets the Rapier floor across the whole toe even when a hollow cuts through 
   }
 })
 
+it('draws both launch levels with the living ground and leaves its material alive on disposal', () => {
+  const camera = new PerspectiveCamera(68, 1, .1, 1000)
+  const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
+  const ground = new MeshBasicMaterial()
+  let disposed = false, clipmap = true
+  ground.addEventListener('dispose', () => { disposed = true })
+  const field = new ObsidianField(new Scene(), world, camera, () => ({ material: ground, clipmap }))
+  try {
+    drain(field.rebuildSteps([], [cap], flat, 1024))
+    const [blades, shadow, launches] = field.precompileMeshes()
+    expect(launches.material).toBe(ground)
+    const g = launches.geometry, p = g.getAttribute('position')
+    expect(p).toBe(shadow.geometry.getAttribute('position'))
+    expect(g.hasAttribute('normal')).toBe(false)
+    const frame = g.getAttribute('insetFrame')
+    const normal = new Vector3()
+    for (const z of [-25, -360]) {
+      camera.position.set(cap.x, 10, z)
+      camera.lookAt(cap.x, 5, 0)
+      camera.updateMatrixWorld()
+      field.update(1)
+      expect(blades.visible).toBe(false)
+      expect(g.drawRange.count).toBeGreaterThan(0)
+      let toes = 0, lips = 0
+      for (let i = 0; i < g.drawRange.count; i++) {
+        const k = g.index!.getX(i)
+        if (Math.abs(p.getX(k) - cap.x) > 4) continue
+        if (p.getZ(k) === -cap.length) {
+          expect(frame.getW(k) % 2).toBe(1)
+          toes++
+        }
+        if (p.getZ(k) === 0 && p.getY(k) === cap.rise && frame.getY(k) > .5) {
+          expect(normal.fromBufferAttribute(frame, k).length()).toBeGreaterThan(1)
+          lips++
+        }
+      }
+      expect(toes * lips).toBeGreaterThan(0)
+    }
+    clipmap = false
+    field.refreshGround()
+    expect(g.getAttribute('normal').count).toBe(p.count)
+    expect(g.getAttribute('road').getX(0)).toBeGreaterThan(100)
+  } finally {
+    field.dispose()
+    world.free()
+    expect(disposed).toBe(false)
+    ground.dispose()
+  }
+})
+
 it('keeps wrapped rock solid for a hook, makes room for a buried save and leaves a parked vehicle alone', () => {
   const scene = new Scene(), world = new RAPIER.World({ x: 0, y: 0, z: 0 })
   const field = new ObsidianField(scene, world, new PerspectiveCamera())

@@ -12,7 +12,7 @@ export type { Shelf } from './layout'
 export function shelfProfile(s: Shelf, heightAt: Ground, cell = 4) {
   const sin = s.dirX, cos = s.dirZ
   const rows = Math.max(8, Math.ceil(s.length))
-  const points: Vector3[] = [], indices: number[] = []
+  const points: Vector3[] = [], indices: number[] = [], excess: number[] = []
   const at = (u: number, d: number) => new Vector3(s.x + u * cos + d * sin, 0, s.z - u * sin + d * cos)
   const r = rng(s.seed)
   const half = s.width / 2, lane = Math.max(4.2, half * (0.48 + r() * 0.18))
@@ -58,6 +58,10 @@ export function shelfProfile(s: Shelf, heightAt: Ground, cell = 4) {
       // Leave room for the 25 mm contact skin at the join.
       p.y = curve + (0.27 * a - 0.035) * (1 - a)
       const k = column === undefined ? points.length : i * stride + column
+      // Distance along the actual triangles, in excess of a plan projection.
+      // Measure each track independently, including shortened shoulders.
+      const previous = line[i - 1]
+      excess[k] = i ? excess[previous] + p.distanceTo(points[previous]) - (s.length - clip) / count : 0
       points[k] = p
       line.push(k)
     }
@@ -204,7 +208,7 @@ export function shelfProfile(s: Shelf, heightAt: Ground, cell = 4) {
     for (let j = 2; j < cap.length; j++) indices.push(cap[0], cap[j - 1], cap[j])
     bridge(cap, base, true)
   }
-  return { points, indices, rows, columns, stride, deck, walls, rubble, ring }
+  return { points, indices, excess, rows, columns, stride, deck, walls, rubble, ring }
 }
 
 export function shelfColliderDesc(s: Shelf, heightAt: Ground, cell = 4) {
@@ -244,14 +248,26 @@ export function distantCap(cap: Cap): Cap {
   return { ...cap, indices, rubble: indices.length }
 }
 
-export function capGeometry(shelves: readonly Shelf[], heightAt: Ground, cap?: Cap) {
+export function capGeometry(shelves: readonly Shelf[], heightAt: Ground, cap?: Cap, inset = false) {
   const position: number[] = [], normal: number[] = [], fracture: number[] = [], index: number[] = []
   const across = new Vector3(), along = new Vector3(), n = new Vector3()
   for (const s of shelves) {
-    const { points, indices, rows, stride, deck, walls, rubble, ring } = cap ?? shelfProfile(s, heightAt)
+    const { points, indices, excess, rows, stride, deck, walls, rubble, ring } = cap ?? shelfProfile(s, heightAt)
     const phase = rng(s.seed)() * 51
     const base = position.length / 3
     const sin = s.dirX, cos = s.dirZ
+    // In the shared field, these four floats are an inset frame instead
+    // of blade grain. The terrain owns the colour, normal and reflection.
+    const frame = (k: number, deck: boolean) => {
+      const p = points[k]
+      const run = (p.x - s.x) * sin + (p.z - s.z) * cos + s.length
+      const blend = deck ? Math.max(0, Math.min(1, run / 1.8)) : 1
+      const own = blend * blend * (3 - 2 * blend)
+      // Full volcanic rock, unoccluded. At the buried toe use the atlas
+      // instead. Normal length carries the extra metres up the slope.
+      const scale = 1 + (deck ? excess[k] * own : 0)
+      fracture.push(n.x * scale, n.y * scale, n.z * scale, 15 * 512 + 255 * 2 + 1 - own)
+    }
     const flow = (p: Vector3, rough: number, rim: number) => {
       const dx = p.x - s.x, dz = p.z - s.z
       fracture.push(phase + dx * cos - dz * sin, dx * sin + dz * cos, rough, rim)
@@ -263,7 +279,8 @@ export function capGeometry(shelves: readonly Shelf[], heightAt: Ground, cap?: C
       n.crossVectors(along, across).normalize()
       points[k].toArray(position, position.length)
       normal.push(n.x, n.y, n.z)
-      flow(points[k], 0.1, i === rows ? 1 : 0)
+      if (inset) frame(k, true)
+      else flow(points[k], 0.1, i === rows ? 1 : 0)
     }
     for (let i = 0; i < deck; i++) index.push(base + indices[i])
     // Split fracture normals in the colour mesh only. Keep the same
@@ -284,7 +301,8 @@ export function capGeometry(shelves: readonly Shelf[], heightAt: Ground, cap?: C
         index.push(position.length / 3)
         position.push(p.x, p.y, p.z)
         normal.push(n.x, n.y, n.z)
-        if (wall) {
+        if (inset) frame(indices[i + j], i < walls)
+        else if (wall) {
           const offset = [0, 0, 1, 1, 0, 1][(i - walls + j) % 6]
           const depth = points[ring[(side + offset) % ring.length]].y - p.y
           const upper = [1, 0, 1, 1, 0, 0][(i - walls + j) % 6]
