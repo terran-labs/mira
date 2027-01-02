@@ -458,7 +458,7 @@ export function appendCyberUnderbody(
         // Machined aluminum top-hat mounting collar on the underside of the tower bucket.
         const collar = new T.CylinderGeometry(Math.min(0.068, towerW * 0.56), Math.min(0.074, towerW * 0.62), 0.026, 6)
         collar.translate(s * topX, topY - 0.004, topZ)
-        add(collar, mats.steel, 0.96, 'underbody-shock-tower-collar')
+        add(collar, mats.rotor, 0.96, 'underbody-shock-tower-collar')
 
         // Vertical cast-aluminum megacasting tower column bridging cleanly from the top-hat bucket up into the arch roof!
         const column = new T.BoxGeometry(towerW * 0.86, colH + 0.018, 0.16)

@@ -8,26 +8,28 @@ const head = 'CyberHeadLamp',
   rear = 'CyberTailLamp'
 
 const face = [-1, -0.67, 0, 0.67, 1]
+export const OFFROAD_HITCH_INSET = 0.09
 
-/** A low wedge bedded into the roof seam. The cap sweeps back at the
- * pillars. The white optics share the headlight draw and its dimmer. */
+/** A flat cap and a single raked rear face. The base follows both
+ * pitches of the roof and the ends tuck inside the steel cantrails. */
 function roofBar(kit: StockParts, near: boolean) {
   const h = roof(peak)
-  const lip = (x: number) => peak + 0.046 - Math.max(0, Math.abs(x) - 0.57) * 0.19
-  const xs = near ? [-0.744, -0.711, -0.57, 0.57, 0.711, 0.744] : [-0.72, 0.72]
+  const lip = (x: number) => peak + 0.045 - Math.max(0, Math.abs(x) - 0.57) * 0.14
+  const back = peak - 0.084
+  const top = h + ROOF_BAR_HEIGHT
+  const xs = near ? [-0.749, -0.702, -0.57, 0.57, 0.702, 0.749] : [-0.72, 0.72]
   kit.rings(
     trim,
     xs.map(x => {
       const y = lip(x)
-      const top = h + ROOF_BAR_HEIGHT - (Math.abs(x) > 0.72 ? 0.012 : 0)
+      const crown = Math.abs(x) > 0.72 ? Math.sign(x) * 0.72 : x
       return [
-        [x, peak - 0.073, h - 0.012],
-        [x, y - 0.006, h - 0.009],
-        [x, y, h + 0.003],
-        [x, y, top - 0.006],
-        [x, y - 0.009, top],
-        [x, peak - 0.038, top - 0.004],
-        [x, peak - 0.071, h + 0.013],
+        [x, back, roof(back) - 0.003],
+        [x, peak, h - 0.003],
+        [x, y, roof(y) - 0.003],
+        [crown, y, top - 0.005],
+        [crown, y - 0.005, top],
+        [crown, back + 0.033, top],
       ]
     }),
     0
@@ -90,7 +92,7 @@ export function fascia(
       role,
       xs.map(x =>
         profile(roof(noseAt(x)), x).map(([d, h]): Point => [
-          x,
+          role === steel && Math.abs(x) === 1 && d > 0.036 ? x * 0.99 : x,
           noseAt(x) - d + Math.max(0, Math.abs(x) - 0.67) * 2.5 * Math.max(0, d - 0.036),
           h,
         ])
@@ -109,13 +111,24 @@ export function fascia(
     ]),
     0
   )
-  ribbon(kit, dark, face, h => [
+  // Return the steel across the end of each lens. The folded wing ends
+  // 18 mm inboard, so the white stripe stops just inside that edge.
+  const insetEnds = (depth: number) => face.map(x => Math.abs(x) === 1 ? x * (1 - depth) : x)
+  for (const s of [-1, 1]) {
+    ribbon(body, steel, [s * 0.984, s * 0.999], h => [
+      [0.002, h - 0.005],
+      [0.002, h - 0.061],
+      [0.024, h - 0.061],
+      [0.024, h - 0.005],
+    ])
+  }
+  ribbon(kit, dark, insetEnds(0.015), h => [
     [0.008, h - 0.006],
     [0.012, h - 0.065],
     [0.051, h - 0.064],
     [0.053, h - 0.007],
   ])
-  ribbon(lights, head, face, (h, x) => [
+  ribbon(lights, head, insetEnds(0.021), (h, x) => [
     [0.004, h - 0.01],
     [0.007, h - 0.042 - 0.009 * Math.abs(x)],
     [0.017, h - 0.042 - 0.009 * Math.abs(x)],
@@ -267,7 +280,7 @@ export function fascia(
     kit.box(trim, [0.007, 0.054, 0.088], [k * 0.103, noseAt(k * 0.103) - 0.097, 0.475], 0, [0, 0, 0], 0)
 
   // Tow hitch mouth at the actual cord origin after the 6x6 carry.
-  const hitch = six ? 0.12 / LEVIATHAN_CARRY.elements[10] : 0.09
+  const hitch = six ? 0.12 / LEVIATHAN_CARRY.elements[10] : OFFROAD_HITCH_INSET
   const z = six ? 0.71 / LEVIATHAN_CARRY.elements[5] : 0.62
   band(satin, 0, 0.202, z, 0.113, hitch + 0.006, 0.171)
   band(dark, 0, 0.142, z, 0.066, hitch, 0.023)

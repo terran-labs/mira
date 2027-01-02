@@ -291,9 +291,8 @@ export function buildHubSpindle(withRotorDisc: boolean): T.BufferGeometry {
     },
   ], 5)
   if (!withRotorDisc) return shaft
-  const shield = cylPart(3.5, 3.5, 0.08, 6, 0, 0.56, 0, 0, 0, LINK_SURFACE.steelDark)
-  const rotor = cylPart(3.2, 3.2, 0.11, 6, 0, 0.70, 0, 0, 0, LINK_SURFACE.damperChrome)
-  return mergeParts([shaft, shield, rotor])
+  const rotor = cylPart(3.2, 3.2, 0.12, 6, 0, 0.66, 0, 0, 0, LINK_SURFACE.damperChrome)
+  return mergeParts([shaft, rotor])
 }
 
 /** Forged aluminum steering tie-rod / rear toe-link with dark outer ball-joint head (40 tris). */

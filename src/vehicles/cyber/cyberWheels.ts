@@ -112,22 +112,18 @@ export function buildAeroWheel(radius: number, halfWidth: number, side: number, 
   const w = halfWidth
   const rimR = radius * 0.56
 
-  // Rounded-sidewall realistic all-terrain tyre profile (11 stations -> soft shoulder + center groove).
+  // Rounded-sidewall all-terrain tyre profile (headless fallback; browser loads Class-A wheels).
   const tyreGeo = revolveX([
     [-w * 0.82, rimR * 0.98],
-    [-w * 1.00, rimR + (radius - rimR) * 0.28],
-    [-w * 1.04, rimR + (radius - rimR) * 0.62],
-    [-w * 0.96, radius * 0.945],
-    [-w * 0.78, radius * 0.996],
+    [-w * 1.04, rimR + (radius - rimR) * 0.55],
+    [-w * 0.86, radius * 0.99],
     [-w * 0.22, radius * 1.00],
     [0, radius * 0.988],
     [w * 0.22, radius * 1.00],
-    [w * 0.78, radius * 0.996],
-    [w * 0.96, radius * 0.945],
-    [w * 1.04, rimR + (radius - rimR) * 0.62],
-    [w * 1.00, rimR + (radius - rimR) * 0.28],
+    [w * 0.86, radius * 0.99],
+    [w * 1.04, rimR + (radius - rimR) * 0.55],
     [w * 0.82, rimR * 0.98],
-  ], 14)
+  ], 10)
   owned.push(tyreGeo)
   const tyreMesh = new T.Mesh(tyreGeo, mats.tyre)
   tyreMesh.castShadow = tyreMesh.receiveShadow = true
@@ -147,7 +143,7 @@ export function buildAeroWheel(radius: number, halfWidth: number, side: number, 
       [inX, rimR * 0.99], [inX, rimR * 0.88], [outX * 0.45, rimR * 0.84],
       [outX * 0.92, rimR * 0.91], [outX, rimR * 0.99],
     ]
-  const barrelGeo = revolveX(barrelProfile, 12)
+  const barrelGeo = revolveX(barrelProfile, 10)
   owned.push(barrelGeo)
   const barrelMesh = new T.Mesh(barrelGeo, mats.darkAlloy)
   barrelMesh.castShadow = barrelMesh.receiveShadow = true
@@ -164,7 +160,7 @@ export function buildAeroWheel(radius: number, halfWidth: number, side: number, 
 
 
   // Ventilated brake rotor disc inside the wheel barrel.
-  const rotorGeo = new T.CylinderGeometry(rimR * 0.70, rimR * 0.70, w * 0.14, 12)
+  const rotorGeo = new T.CylinderGeometry(rimR * 0.70, rimR * 0.70, w * 0.14, 8)
   rotorGeo.rotateZ(Math.PI / 2)
   rotorGeo.translate(side * w * 0.12, 0, 0)
   owned.push(rotorGeo)
@@ -194,26 +190,24 @@ export function buildBajaWheel(radius: number, halfWidth: number, side: number, 
   const rimR = radius * 0.49
   const baseR = radius
 
-  // Beefy tall-sidewall off-road carcass (smooth crown, zero 3D crown tread lugs).
+  // Beefy tall-sidewall off-road carcass (smooth crown, zero 3D crown tread lugs; headless fallback).
   const carcass = revolveX([
     [-w * 0.80, rimR * 0.98],
-    [-w * 1.02, rimR + (baseR - rimR) * 0.32],
-    [-w * 1.06, rimR + (baseR - rimR) * 0.66],
+    [-w * 1.06, rimR + (baseR - rimR) * 0.56],
     [-w * 0.96, baseR * 0.965],
     [-w * 0.72, baseR],
     [w * 0.72, baseR],
     [w * 0.96, baseR * 0.965],
-    [w * 1.06, rimR + (baseR - rimR) * 0.66],
-    [w * 1.02, rimR + (baseR - rimR) * 0.32],
+    [w * 1.06, rimR + (baseR - rimR) * 0.56],
     [w * 0.80, rimR * 0.98],
-  ], 12)
+  ], 10)
   owned.push(carcass)
   const carcassMesh = new T.Mesh(carcass, mats.tyre)
   carcassMesh.castShadow = carcassMesh.receiveShadow = true
   spinner.add(carcassMesh)
 
   // Option A Hybrid (PATTERN.md Rule 10): macro 3D outer-shoulder sidewall buttress lugs ONLY.
-  const lugCount = 16
+  const lugCount = 8
   const pitch = (Math.PI * 2 * baseR) / lugCount
   for (const sgn of [-1, 1]) {
     const half = sgn > 0 ? 0 : 0.5
@@ -242,7 +236,7 @@ export function buildBajaWheel(radius: number, halfWidth: number, side: number, 
       [inX, rimR], [inX, rimR * 0.86], [outX * 0.25, rimR * 0.80],
       [outX, rimR * 0.95], [outX, rimR * 1.02],
     ],
-    10)
+    8)
   owned.push(dish)
   const dishMesh = new T.Mesh(dish, mats.darkAlloy)
   dishMesh.castShadow = dishMesh.receiveShadow = true
@@ -258,7 +252,7 @@ export function buildBajaWheel(radius: number, halfWidth: number, side: number, 
 
   addAeroCover(spinner, radius, w, side, mats, owned)
 
-  const rotorGeo = new T.CylinderGeometry(rimR * 0.70, rimR * 0.70, w * 0.14, 10)
+  const rotorGeo = new T.CylinderGeometry(rimR * 0.70, rimR * 0.70, w * 0.14, 8)
   rotorGeo.rotateZ(Math.PI / 2)
   rotorGeo.translate(side * w * 0.08, 0, 0)
   owned.push(rotorGeo)

@@ -3,7 +3,6 @@ import { StockParts, type Point } from '../omega/stockGeometry'
 import { CYBER_CONFIG } from './params'
 import {
   BAJA_LIP,
-  BAJA_ROCKER_X,
   BAJA_TUB_X,
   bajaPanelX,
   bajaRocker,
@@ -20,7 +19,7 @@ import {
 import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { TRACK_POD_HALF_WIDTH } from '../trackPod'
 import { fitCyberCabin } from './stockHardware'
-import { fascia } from './variantFascia'
+import { fascia, OFFROAD_HITCH_INSET } from './variantFascia'
 import { bajaBumper } from './bajaBumper'
 import { bajaArch, bajaOutline, bajaReturns, bajaSection } from './bajaFlank'
 import {
@@ -79,6 +78,8 @@ type Frame = ReturnType<typeof frame>
 function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
   const [front, rear] = f.arch
   const baja = !f.tracks && !f.six
+  const tub = baja ? BAJA_TUB_X : f.six ? 0.545 : 0.498
+  const inner = tub - 0.01
   if (baja) bajaBumper(kit, f.lip, rear[0][0], near)
   // The liner laps the leading and trailing returns. Keep the steel
   // behind the lip and leave room for the fold into the vertical legs.
@@ -171,7 +172,7 @@ function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
           const p = (x: number, u: number) => section(j, x, width * u)
           return near
             ? [
-                p(0.55, 0),
+                p(inner, 0),
                 p(lip - 0.013, 0),
                 p(lip - 0.004, 0.04),
                 p(lip, 0.13),
@@ -180,9 +181,9 @@ function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
                 p(lip - 0.014, 0.71),
                 p(1.011, 1),
                 p(0.979, 1),
-                p(0.55, 0.45),
+                p(inner, 0.45),
               ]
-            : [p(0.55, 0), p(lip, 0), p(lip, 0.56), p(0.972, 1), p(0.55, 0.4)]
+            : [p(inner, 0), p(lip, 0), p(lip, 0.56), p(0.972, 1), p(inner, 0.4)]
         }),
         0
       )
@@ -198,14 +199,6 @@ function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
         ]),
         0
       )
-      const [a, z] = path[2],
-        [b] = path[3]
-      const span = b - a
-      for (const y of [a + 0.035, b - 0.035]) {
-        kit.box('CyberRotor', [0.005, 0.015, 0.015], [s * (lip + 0.001), y, z + 0.034], 0, [Math.PI / 4, 0, 0], 0)
-      }
-      const marker = i ? 'CyberRunningLamp' : 'CyberAmberLamp'
-      kit.box(marker, [0.007, 0.112, 0.014], [s * (lip + 0.002), a + span * (i ? 0.22 : 0.78), z + 0.033], 0.002)
     }
     const a = rear.at(-1)![0],
       b = front[0][0]
@@ -216,8 +209,8 @@ function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
         [s * 1.014, y, 0.424],
         [s * 0.994, y, 0.366],
         [s * 0.827, y, 0.337],
-        [s * 0.526, y, 0.346],
-        [s * 0.526, y, 0.474],
+        [s * inner, y, 0.346],
+        [s * inner, y, 0.474],
       ]),
       0
     )
@@ -241,10 +234,10 @@ function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
       }
     }
   }
-  const panWidth = baja ? 2 * BAJA_TUB_X : f.tracks ? 0.996 : 1.1
+  const panWidth = f.six ? 1.1 : 2 * tub
   // Sculpt the underbody floor with real recessed axle-bay suspension pockets (#2097):
   // - Central structural battery pack tray sits flush at z = 0.343..0.451 between the wheel wells.
-  // - Front & rear axle bays recess upward to z = 0.425..0.475 so lower wishbones, rear H-arms,
+  // - Front & rear axle bays recess upward to z = 0.425..0.481 so lower wishbones, rear H-arms,
   //   CV half-shafts, tie-rods, and steering actuators articulate through full bump/droop/lock
   //   with ZERO pan or skid-plate intersection while keeping the cabin/trunk completely sealed.
   const midRear = f.six ? -0.78 : -1.16
@@ -257,13 +250,21 @@ function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
   const rearBayStart = -2.59
   const rearBayEnd = midRear
   kit.box(dark, [panWidth, rearBayEnd - rearBayStart, 0.056], [0, (rearBayStart + rearBayEnd) * 0.5, 0.453], 0, [0, 0, 0], 0)
-  // Inboard walls close the wheel tubs on the linkage seat line.
-  for (const [a, b, h] of [
-    // The tandem wheel tub sits below the aft end of the solar cassette.
-    [-2.71, -0.892, f.six ? 1.108 : 1.218],
-    [1.36, 2.65, 0.992],
-  ]) {
-    kit.box(dark, [f.six ? 1.09 : panWidth, b - a, h - 0.438], [0, (a + b) / 2, (h + 0.438) / 2], 0, [0, 0, 0], 0)
+  // Back the entire opening, including the forward leg of the tandem
+  // arch. Overlap the crown and both feet without widening the tub into
+  // the steering envelope, dropping below the recessed axle-bay ceiling,
+  // or raising the rear wall into the cassette.
+  for (const path of f.arch) {
+    const a = path[0][0] - 0.025, b = path.at(-1)![0] + 0.025
+    const top = Math.max(...path.map(p => p[1])) + 0.01
+    const base = Math.max(0.425, Math.min(...path.map(p => p[1])) - 0.01)
+    // The long rear pods reach past the tow socket. Step the middle
+    // behind its sleeve while keeping both outer walls full length.
+    const xs = f.tracks && path === rear ? [-tub, -0.16, -0.11, 0.11, 0.16, tub] : [-tub, tub]
+    kit.rings(dark, xs.map((x): Point[] => {
+      const aft = Math.abs(x) <= 0.11 ? tail + OFFROAD_HITCH_INSET + 0.02 : a
+      return [[x, aft, base], [x, b, base], [x, b, top], [x, aft, top]]
+    }), 0)
   }
 }
 
@@ -289,34 +290,6 @@ function deck(kit: StockParts, f: Frame, near: boolean) {
     ]),
     0
   )
-  for (const s of [-1, 1]) {
-    if (!near || !(f.six || f.tracks)) continue
-    // Low tie-down channels outside the solar cassette. The arctic truck
-    // has raised grab rails, the tandem has four recessed rack cleats.
-    function rail(a: number, b: number, lift: number, w: number, h: number, role: string) {
-      kit.rings(
-        role,
-        [a, b].map(y => {
-          const x = half(y) + 0.013 / scaleX,
-            z = roof(y) + lift
-          return [
-            [s * (x - w), y, z],
-            [s * (x + w), y, z],
-            [s * (x + w), y, z + h * 0.64],
-            [s * (x + w * 0.7), y, z + h],
-            [s * (x - w), y, z + h],
-          ]
-        }),
-        0
-      )
-    }
-    rail(tail + 0.081, back - 0.052, -0.006, 0.012 / scaleX, 0.014, dark)
-    if (f.tracks) rail(tail + 0.135, back - 0.113, 0.051, 0.01, 0.032, satin)
-    for (const y of [tail + 0.171, back - 0.149]) {
-      rail(y - 0.034, y + 0.034, 0.002, 0.012 / scaleX, f.six ? 0.017 : 0.06, trim)
-      if (f.six) rail(y - 0.047, y + 0.047, 0.018, 0.011 / scaleX, 0.01, satin)
-    }
-  }
 }
 
 /** Keep the well silhouettes and the folded roof far away. The panes and
@@ -346,10 +319,10 @@ function distant(f: Frame) {
       bajaArch(p, f.arch[0], s, true, 2)
       bajaArch(p, f.arch[1], s, false, 2)
     }
-    p.rings(trim, [f.arch[1].at(-1)![0], f.arch[0][0][0]].map(y => [
-      [-BAJA_ROCKER_X, y, bajaRocker(y)], [-1.11, y, 0.392],
-      [1.11, y, 0.392], [BAJA_ROCKER_X, y, bajaRocker(y)],
-    ]), 0)
+    p.rings(trim, [f.arch[1].at(-1)![0], f.arch[0][0][0]].map((y): Point[] => {
+      const z = bajaRocker(y), x = bajaPanelX(y, z)
+      return [[-x, y, z], [-1.11, y, 0.392], [1.11, y, 0.392], [x, y, z]]
+    }), 0)
   } else {
     sheet(
       p,

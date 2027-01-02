@@ -1,5 +1,5 @@
 import type { Point, StockParts } from '../omega/stockGeometry'
-import { BAJA_LIP, BAJA_ROCKER_X, BAJA_TUB_X, bajaCrease, bajaPanelX, bajaRocker } from './shape'
+import { BAJA_CREASE, BAJA_LIP, BAJA_TUB_X, bajaPanelX, bajaRocker } from './shape'
 import { belt, satin, tail, trim, type Pair } from './variantPanels'
 
 const rearFold = tail + 0.28
@@ -14,7 +14,7 @@ function opening(path: Pair[]) {
     if (i) {
       const [a, z] = path[i - 1]
       const cuts: Pair[] = []
-      for (const level of [bajaRocker, bajaCrease]) {
+      for (const level of [bajaRocker, () => BAJA_CREASE]) {
         const from = z + cut - level(a), to = h + cut - level(y)
         if (from * to < 0) {
           const edge = a + (y - a) * from / (from - to)
@@ -41,11 +41,11 @@ export function bajaOutline([front, rear]: Pair[][]): Pair[] {
 /** A small rolled highlight separates the window plane from the turned
  * lower sheet. Above each wheel the cut runs through the fold itself. */
 export function bajaSection(y: number, lo: number, tuck: number, side: number, near: boolean): Point[] {
-  const fold = Math.max(bajaCrease(y), lo + 0.009)
+  const fold = Math.max(BAJA_CREASE, lo + 0.009)
   const point = (z: number, d = 0): Point => [side * (bajaPanelX(y, z) - tuck - d), y, z]
   return [
     point(belt(y)),
-    ...(near ? [point(fold + 0.003), point(fold, 0.0006), point(fold - 0.003), point(lo + 0.002)] : [point(fold)]),
+    ...(near ? [point(fold + 0.003), point(fold, 0.0003), point(fold - 0.003), point(lo + 0.002)] : [point(fold)]),
     point(lo, near ? 0.002 : 0),
     point(lo, 0.018),
     point(fold, 0.018),
@@ -90,9 +90,9 @@ export function bajaReturns(kit: StockParts, side: number, paths: Pair[][], near
   const begin = opening(rear).at(-1)![0], end = opening(front)[0][0]
   const aft = rear.at(-1)![0], fore = front[0][0]
   kit.rings(trim, [[begin, aft], [end, fore]].map(([y, foot]) => {
-    const z = bajaRocker(y)
+    const z = bajaRocker(y), x = bajaPanelX(y, z)
     return [
-      p(BAJA_ROCKER_X - 0.019, y, z + 0.01), p(BAJA_ROCKER_X + 0.006, y, z),
+      p(x - 0.019, y, z + 0.01), p(x + 0.006, y, z),
       p(1.116, foot, 0.425), p(1.097, foot, 0.392),
       p(0.862, foot, 0.338), p(BAJA_TUB_X - 0.014, foot, 0.346), p(BAJA_TUB_X - 0.014, y, z),
     ]

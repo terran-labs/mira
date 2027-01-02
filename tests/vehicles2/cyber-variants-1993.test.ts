@@ -11,7 +11,8 @@ import { cyberSource } from '../../src/vehicles/cyber/cyberAsset'
 import { parseMeshoptGlb } from '../../src/vehicles/skins/meshoptGlb'
 import { LEVIATHAN_CARRY } from '../../src/vehicles/cyber/leviathanCarry'
 import {
-  BAJA_LIP, BAJA_ROCKER_X, bajaCrease, bajaPanelX, bajaRocker, CANTRAIL_WIDTH, deckEdge, doorSkinX, OFFROAD_GLASS_END, OFFROAD_PEAK, OFFROAD_TAIL, sideGlassX,
+  BAJA_CREASE, BAJA_LIP, bajaPanelX, bajaRocker, CANTRAIL_WIDTH, cyberArches, deckEdge, doorSkinX,
+  offroadNoseAt, OFFROAD_GLASS_END, OFFROAD_PEAK, OFFROAD_TAIL, sideGlassX,
 } from '../../src/vehicles/cyber/shape'
 import { belt, cowl, outer, roof } from '../../src/vehicles/cyber/variantPanels'
 import { loadCyberShape } from '../../src/vehicles/cyber/stockBase'
@@ -126,6 +127,42 @@ function checkFrontTravel(skin: CyberSkin, near: T.Object3D, spec: ReturnType<ty
   }
 }
 
+// Cast through the empty openings so that a tire or pod cannot hide
+// a gap. Look straight across and obliquely toward the cab.
+function checkWheelWells(near: T.Object3D, skin: CyberSkin, config: number, ground: number) {
+  const liner = skin.mapGlbMaterial('CyberLiner')
+  const cladding = skin.mapGlbMaterial('CyberCladding')
+  for (const { points } of cyberArches(config)) {
+    for (const s of [-1, 1]) {
+      for (const i of [1, 2, 3]) {
+        const [z0, h0] = points[i], [z1, h1] = points[i + 1]
+        for (const t of [0.1, 0.5, 0.9]) {
+          const z = z0 + (z1 - z0) * t
+          // The front pod extends beyond the tapered bumper.
+          if (config === tracks && z < -2.546) continue
+          for (const h of [0.55, h0 + (h1 - h0) * t - 0.02]) {
+            for (const slope of [0, -Math.sign(z) * 0.6]) {
+              const from = new T.Vector3(0.9 * s, h - ground, z)
+              const dir = new T.Vector3(-s, 0, slope).normalize()
+              const [hit] = new T.Raycaster(from, dir).intersectObject(near, true)
+              const sample = JSON.stringify({ config, s, z, h, slope })
+              expect(hit?.point.x * s, sample).toBeGreaterThan(0)
+              const mesh = hit.object as T.Mesh<T.BufferGeometry, T.Material>
+              const slots = mergedSurfaces.get(mesh.material)
+              const surface = slots?.[mesh.geometry.attributes.surfaceId.getX(hit.face!.a)] ?? mesh.material
+              const isShockTower =
+                surface.name === 'cyber-cast-alum' ||
+                surface.name === 'cyber-alloy' ||
+                surface.name === 'cyber-rotor'
+              expect(surface === liner || surface === cladding || isShockTower, sample + ' ' + surface.name).toBe(true)
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 function checkSolarLift(skin: CyberSkin, near: T.Object3D) {
   const parts = skin.solar.exportParts(0.27)
   const stack = new T.Box3(), lip = new T.Box3()
@@ -164,6 +201,11 @@ function checkSideWindows(near: T.Object3D, carry: T.Matrix4, ground: number) {
       const y = -point.z, z = point.y
       const material = surfaces?.[surfaceId.getX(i)] ?? mesh.material
       const lining = material.name === 'cyber-interior-light'
+      // Raised rack cleats must not interrupt the smooth bed rails.
+      if (y < OFFROAD_GLASS_END - 0.04 && y > -OFFROAD_TAIL + 0.04 &&
+          Math.abs(point.x) > deckEdge(y) - 0.08 && z > roof(y) + 0.001) {
+        outside.add(material.name)
+      }
       // Leave the sight line between the windshield seals clear.
       if (y > OFFROAD_PEAK + 0.06 && y < cowl - 0.06 && Math.abs(point.x) < outer(y) - 0.062 && z > roof(y) + 1e-5) {
         outside.add(material.name)
@@ -197,6 +239,7 @@ it.each([knobby, tracks, leviathan])('keeps the cabin, lights and gear aligned o
     const near = skin.object.getObjectByName('cyber-lod0')!
     near.updateWorldMatrix(true, true)
     checkCabin(base, config, skin, near)
+    checkWheelWells(near, skin, config, spec.shape.ground)
     checkFrontTravel(skin, near, spec)
     if (config === leviathan) checkSolarLift(skin, near)
     function hit(x: number, y: number, end: number) {
@@ -231,6 +274,18 @@ it.each([knobby, tracks, leviathan])('keeps the cabin, lights and gear aligned o
     // across the finished truck catches accidental widening by the 6x6 carry.
     const carry = config === leviathan ? LEVIATHAN_CARRY : new T.Matrix4()
     checkSideWindows(near, carry, spec.shape.ground)
+    // The light ends in a steel return at each wing. Cast from ahead
+    // to catch a missing end cap or an exposed strip of backing.
+    for (const side of [-1, 1]) {
+      for (const [x, role] of [[0.97, 'CyberHeadLamp'], [0.992, 'CyberSteel']] as const) {
+        const origin = new T.Vector3(side * x, roof(offroadNoseAt(x)) - 0.027, -5).applyMatrix4(carry)
+        origin.y -= spec.shape.ground
+        const [hit] = new T.Raycaster(origin, new T.Vector3(0, 0, 1)).intersectObject(near, true)
+        const mesh = hit.object as T.Mesh<T.BufferGeometry, T.Material>
+        const id = mesh.geometry.attributes.surfaceId?.getX(hit.face!.a)
+        expect(mergedSurfaces.get(mesh.material)?.[id] ?? mesh.material).toBe(skin.mapGlbMaterial(role))
+      }
+    }
     if (config === knobby) {
       for (const s of [-1, 1]) {
         const section = (y: number, z: number) => {
@@ -238,13 +293,18 @@ it.each([knobby, tracks, leviathan])('keeps the cabin, lights and gear aligned o
           const [hit] = new T.Raycaster(from, new T.Vector3(-s, 0, 0)).intersectObject(near, true)
           return hit.point.x * s
         }
-        for (const y of [-0.42, 0.76]) {
-          const shoulder = bajaCrease(y), foot = bajaRocker(y) + 0.024
+        // The widest fold is level even as the window sill drops.
+        for (const y of [-0.8, -0.42, 0.76, 1.1]) {
+          const shoulder = BAJA_CREASE, foot = bajaRocker(y) + 0.024
+          const widest = section(y, shoulder)
+          expect(widest).toBeGreaterThan(section(y, shoulder + 0.012))
+          expect(widest).toBeGreaterThan(section(y, shoulder - 0.012))
           for (const z of [belt(y) + 0.028, belt(y) - 0.028, shoulder + 0.01]) {
             expect(section(y, z)).toBeCloseTo(sideGlassX(y, z), 5)
           }
           expect(section(y, foot)).toBeCloseTo(bajaPanelX(y, foot), 5)
-          expect(section(y, foot)).toBeLessThan(section(y, shoulder))
+          expect(section(y, foot)).toBeLessThan(widest)
+          expect(widest).toBeLessThan(BAJA_LIP)
         }
         for (const wheel of spec.wheels.filter(w => w.side === s)) {
           const crown = section(wheel.axle * spec.chassis.wheel.z, 1.046)
@@ -254,7 +314,6 @@ it.each([knobby, tracks, leviathan])('keeps the cabin, lights and gear aligned o
         // The arch turns into the end cap at the width of the nose.
         expect(section(2.53, 0.63)).toBeCloseTo(section(2.55, 0.72), 2)
       }
-      expect(BAJA_LIP).toBeGreaterThan(BAJA_ROCKER_X)
     }
     for (const y of [OFFROAD_PEAK - 0.2, OFFROAD_GLASS_END + 0.04, OFFROAD_GLASS_END - 0.04, -OFFROAD_TAIL + 0.25]) {
       for (const s of [-1, 1]) {
@@ -281,15 +340,18 @@ it.each([knobby, tracks, leviathan])('keeps the cabin, lights and gear aligned o
     near.traverseVisible(mesh => {
       if (!(mesh instanceof T.Mesh)) return
       const slots = mergedSurfaces.get(mesh.material)
-      if (!slots?.includes(stop)) return
-      expect(slots).toContain(running)
+      if (!slots) return
+      expect(slots.includes(skin.mapGlbMaterial('CyberAmberLamp'))).toBe(false)
+      if (!slots.includes(stop) && !slots.includes(running)) return
+      if (slots.includes(stop)) expect(slots).toContain(running)
       const { position, surfaceId } = mesh.geometry.attributes
       const v = new T.Vector3()
       for (let i = 0; i < position.count; i++) {
         const material = slots[surfaceId.getX(i)]
         if (material !== stop && material !== running) continue
         v.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld)
-        if (v.z < rear.z) continue
+        // The running and stop lenses belong on the tailgate only.
+        expect(v.z).toBeGreaterThan(rear.z)
         if (material === stop) apertures[Math.abs(v.x) < 0.5 ? 1 : v.x < 0 ? 0 : 2].expandByPoint(v)
         else if (Math.abs(v.x) < 0.85 * carry.elements[0]) blade.expandByPoint(v)
       }

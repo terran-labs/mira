@@ -505,11 +505,9 @@ def build(api, mats, runtime=False):
     # Keep direct sight lines through the slots between the steel and the sill dark.
     for s in (-1, 1):
         trim.block(DARK, s*0.913, s*0.932, -1.025, 1.382, 0.437, 0.481)
-        # The air deflector and amber marker occupy the front lower edge of the flare.
+        # Air deflector at the front lower edge of the flare.
         trim.sheet(TRIM, [(s*1.010, y, z) for y, z in ((2.532, 0.528), (2.657, 0.513),
                    (2.596, 0.268), (2.552, 0.266))], (-s*0.170, 0, 0))
-        trim.sheet("CyberAmberLamp", [(s*1.0156, y, z) for y, z in ((2.552, 0.556),
-                   (2.574, 0.566), (2.585, 0.533), (2.550, 0.527))], (-s*0.007, 0, 0))
     if runtime:
         # Hitch sleeve and insert. Put the cord on the exposed face of the insert.
         trim.block(SATIN, -0.059, 0.059, TAIL+0.017, TAIL+0.243, 0.363, 0.461)
