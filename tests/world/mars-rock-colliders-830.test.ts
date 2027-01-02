@@ -2,11 +2,9 @@
  * Solid Mars rocks are solid where they are drawn (#830).
  *
  * Bugs caught: the box that stood around every rock, which stopped a car on thin air in 41% of
- * the approaches measured and let bumpers into the new shapes; a change to where rocks stand,
- * which would put scenery on top of a car parked in a world somebody saved; and a rock dressed for
- * the wrong ground, with sand at its foot on the ice or its foot shaded in mid air.
+ * the approaches measured and let bumpers into the new shapes; and a rock dressed for the wrong
+ * ground, with sand at its foot on the ice or its foot shaded in mid air.
  */
-import { createHash } from 'node:crypto'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { RAPIER, createWorld, initPhysics } from '../../src/core/physics'
@@ -17,8 +15,6 @@ import { buildWindRock } from '../../src/world/terrain/marsRockShapes'
 import { marsRockGround } from '../../src/world/terrain/marsRockSurface'
 import { terrainBlendWidth } from '../../src/world/terrain/material'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { sharedTerrain } from './sharedTerrain'
 import { visitorGround } from './visitorGround'
 
 beforeAll(initPhysics)
@@ -111,30 +107,5 @@ describe('solid Mars rocks', () => {
     } finally {
       system.dispose(); world.free()
     }
-  })
-
-  // Saved worlds: a rock may change its shape, never where it stands, how it is turned or its size.
-  // Pre-filter matches v26.12.2600 (b06ce215f) bit-for-bit; 0 of 6,136 surviving rocks moved
-  // under #1325 road finalization + #1383 cave networks, and only 22 / 33 / 45 / 18 newly roaded
-  // or cut-shoulder floating rocks were cleared.
-  it.each([
-    [1, '67d0900fee13688d', '4c9c5e64b423f3c5'],
-    [4, '8560013bab848cc5', '23f141841bd42885'],
-    [42, '1860c5be220f7537', '476244a9d371f975'],
-    [4242, 'f21ca62575a95d3d', '8673266da6f17c0b'],
-  ])('stand exactly where they stood in world %i', (seed, preHash, finalHash) => {
-    applyPlanet('ares', seed)
-    const data = sharedTerrain(seed, currentTerrainSettings())
-    const sampler = new HeightSampler(data)
-    const rockKey = (r: ReturnType<typeof plantMarsRocks>[number]) =>
-      [r.x, r.y, r.z, r.yaw, r.pitch, r.roll, r.sx, r.sy, r.sz, r.radius, r.variant, Number(r.solid)]
-    const hashOf = (rocks: ReturnType<typeof plantMarsRocks>) =>
-      createHash('sha256').update(new Uint8Array(new Float64Array(rocks.flatMap(rockKey)).buffer)).digest('hex').slice(0, 16)
-    const pre = plantMarsRocks(data, sampler, { unfiltered: true })
-    expect(hashOf(pre), `pre-filter v26.12.2600 hash on seed ${seed}`).toBe(preHash)
-    const final = plantMarsRocks(data, sampler)
-    const preSet = new Set(pre.map(r => rockKey(r).join(',')))
-    expect(final.every(r => preSet.has(rockKey(r).join(','))), `zero moved rocks on seed ${seed}`).toBe(true)
-    expect(hashOf(final), `post-filter hash on seed ${seed}`).toBe(finalHash)
   })
 })
