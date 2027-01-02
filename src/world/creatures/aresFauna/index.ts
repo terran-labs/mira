@@ -42,13 +42,18 @@ import { joint, materials, randomStream } from '../worldFauna/sculpt'
 import { rustTumbler } from './models/rustTumbler'
 import type { TumblerModel, TumblerPose } from './models/types'
 import { ARES, planAresSteps, TUMBLERS, type AresPlan } from './plan'
-import { joinRoll, parking, roundWay, type Driver, type Park } from './traffic'
-import { roundThePieces, type Way } from '../ways'
+import { joinRoll, parking, reach as vehicleReach, roundWay, type Driver, type Park } from './traffic'
+import { piecesStanding, roundThePieces, type Way } from '../ways'
 import { newTumblerState, tumblerPose, tumblerSlope, turnAtMost, type TumblerState } from './pose'
+import { newScoutState, ScoutCompany, worthATrip, type Parked, type ScoutWorld } from './scoutCompany'
+import { activeCompany, showCompany } from '../iceFauna/activeCompany'
+import { madeWorld } from '../../terrain/madeGround'
+import { pieceGap } from '../../terrain/scatter'
 
 /** How far from a pad, a road's edge, a base and a monolith the animals' ground must lie, metres. */
 export const ARES_KEEP = { pad: 34, road: 9, base: 8, monolith: 6 } as const
 const NOTICE = 50
+const NO_PARKS: readonly Park[] = []
 const TUMBLER_NAMES = ['Rust tumbler leader', 'Rust tumbler second', 'Rust tumbler third', 'Rust tumbler fourth', 'Rust tumbler last'] as const
 
 /** True on the red desert. */
@@ -148,6 +153,26 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   if (!found) return { update() {}, dispose() {}, displaced, round: () => undefined, triangles: { tumbler: [0, 0, 0] } }
   const plan = found, site = plan.site
 
+  // The scout can leave all this with Rey (#2050), over the world as it was made: on roads and pads too, but round every
+  // stone, base and monolith. What players have built since is asked by the one who proposes the way.
+  const made = madeWorld(sampler), solid = ctx.asMade?.bare ?? (data.made && ctx.asMade?.clear) ?? ctx.unbuilt?.bare ?? ctx.bare ?? ctx.unbuilt?.clear ?? ctx.clear
+  const stands = [
+    ...(data.spaceBases ?? []).map(b => ({ x: b.x, z: b.z, radius: Math.max(b.footprintRadius, b.plinthRadius) })),
+    ...(data.architectures ?? []).map(b => ({ x: b.x, z: b.z, radius: b.radius * b.scale })),
+  ]
+  const scoutWorld: ScoutWorld = {
+    size: wrapSize, now: land,
+    ground: (x, z) => made.heightAt(x, z),
+    liquid: ctx.asMade?.stillWater ?? ctx.stillWater ?? ctx.liquidHeightAt,
+    clear: (x, z, radius) => stands.every(b => dist2W(x, z, b.x, b.z) >= (b.radius + radius) ** 2) && (solid?.(x, z, radius) ?? true),
+    unbuilt: (x, z, radius) => piecesStanding().pieces.every(piece => pieceGap(piece, x, z, wrapSize) >= piece.r + radius),
+  }
+  yield
+  const travels = yield* worthATrip(plan, scoutWorld), company = new ScoutCompany(plan, scoutWorld, travels)
+  /** Where the scout was last seen on its way with somebody, or not. */
+  const abroad = newScoutState()
+  let out = false
+
   let ready = false
   const mobile = resolvedQualityProfile() === 'mobile'
   const top = joint(scene, 'Ares wildlife')
@@ -243,7 +268,8 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   }
   const range = mobile ? 90 : 160, near = mobile ? 5 : 8, mid = mobile ? 16 : 26
   const reachOut = site.radius + 12
-  const away = (p: { x: number; z: number }) => Math.sqrt(dist2W(p.x, p.z, site.x, site.z))
+  // To the nearer of their ground and the scout, when it is out with somebody.
+  const away = (p: { x: number; z: number }) => Math.sqrt(Math.min(dist2W(p.x, p.z, site.x, site.z), out ? dist2W(p.x, p.z, abroad.x, abroad.z) : Infinity))
   const sight = () => reachOut + range * 1.5 * faunaRange.value
   const nearSite = () => nearArrival(game, away, sight())
   const far = new FarGroup('Mars wildlife', warmMeshes, away, eye => away(eye) < sight(), 'there', undefined,
@@ -269,7 +295,8 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   const seen = new Map<number, Driver & { speed: number; seen: number; steady: number; braking: number }>()
   const parked = parking(site, wrapSize, land)
   let parks: Park[] = []
-  const moving: WorldPerson[] = []
+  const moving: WorldPerson[] = [], others: WorldPerson[] = []
+  const standing: Parked[] = [], spare: Parked[] = []
   const self: WorldPerson = { id: 0, x: 0, y: 0, z: 0 }
   const alone = [self]
   const shieldActor: ShieldActor = { x: 0, y: 0, z: 0, radius: 1, naturalEscape: false }
@@ -359,9 +386,11 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     const dt = frozen ? 0 : rawDt
     const simTime = frozen ? last : seconds
     if (!frozen) last = seconds
-    const inReach = canDraw && dist2W(eye.x, eye.z, site.x, site.z) < sight() ** 2
+    if (!frozen) look(dayNow())
+    const inReach = canDraw && away(eye) < sight()
     top.visible = inReach
     if (!inReach) {
+      company.inviting = false
       if (!frozen) shown = NaN
       if (!frozen) for (const one of guarded) hideShield(one.shield)
       return
@@ -390,7 +419,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     // A free camera may attract a glance. It has no hull or dust to follow.
     const vehicles = worldVehicles()
     if (!frozen) {
-      moving.length = 0
+      moving.length = others.length = standing.length = 0
       for (const person of vehicles) {
         if (!Number.isFinite(person.x + person.z)) continue
         const x = nearestImage(person.x, site.x, wrapSize), z = nearestImage(person.z, site.z, wrapSize)
@@ -407,9 +436,20 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
         was.vx = vx; was.vz = vz; was.speed = Math.hypot(vx, vz)
         was.x = x; was.z = z; was.seen = simTime
         // A parked car is an obstacle for the route, never a body for a shield to move.
-        if (was.speed > .45) moving.push(person)
+        if (was.speed > .45) {
+          moving.push(person)
+          // Rey on foot is its company. It keeps off by itself, and its field never pushes them.
+          if (!person.onFoot) others.push(person)
+        } else if (!person.onFoot) {
+          const car = spare[standing.length] ??= { x: 0, z: 0, radius: 0 }
+          car.x = person.x; car.z = person.z; car.radius = vehicleReach(person)
+          standing.push(car)
+        }
       }
       parks = parked(shown, vehicles, tumblers, seen)
+      // Beside the scout, on whichever side of the world's edge that is.
+      for (const car of standing) { const at = out ? abroad : site; car.x = nearestImage(car.x, at.x, wrapSize); car.z = nearestImage(car.z, at.z, wrapSize) }
+      company.update(shown, dt, vehicles[0], standing)
       if (seen.size > vehicles.length + 16) for (const [id, entry] of seen) if (simTime - entry.seen > 30) seen.delete(id)
       if (cooldowns.size > 32) for (const [id, at] of cooldowns) if (simTime - at > 10) cooldowns.delete(id)
       if (dt > 0 && faunaShield.value > 0) { shotDt = dt; shotNow = simTime; forEachActiveShot(scanShot) }
@@ -432,9 +472,11 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     for (let i = 0; i < tumblers.length; i++) {
       const animal = tumblers[i], { root, state, drawn } = animal
       if (!frozen) {
-        tumblerPose(plan, i, shown, land, state, gazing ? gaze : undefined, parks)
+        const together = !i && company.sample(shown, abroad, standing)
+        if (together) Object.assign(state, abroad)
+        else tumblerPose(plan, i, shown, land, state, gazing ? gaze : undefined, parks)
         if (!snapped) {
-          joinRoll(state, root.position, parks, dt, land)
+          joinRoll(state, root.position, together ? NO_PARKS : parks, dt, land)
           const yaw = turnAtMost(root.rotation.y, state.yaw, dt * ARES.tumbleTurn)
           if (yaw !== state.yaw) { state.yaw = yaw; state.slope = tumblerSlope(state, land) }
         }
@@ -447,7 +489,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
       root.position.set(state.x, state.y, state.z)
       root.rotation.set(0, state.yaw, state.slope, 'YZX')
       if (!root.visible) { hideShield(animal); animal.eased = false; continue }
-      if (!frozen) syncShield(animal, state, dt, simTime, moving, mobile || distance > 40 * 40)
+      if (!frozen) syncShield(animal, state, dt, simTime, i ? moving : others, mobile || distance > 40 * 40)
       // The body's own numbers are exact; only the glance and the peek are eased, so a look
       // that begins or ends never snaps.
       drawn.lounge = state.lounge
@@ -466,11 +508,21 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   }
 
   const scratchTumbler = newTumblerState()
+  /** Where somebody has led the scout by now, drawn or not. */
+  function look(now: number) {
+    company.read(now)
+    out = company.sample(now, abroad)
+  }
+  /** Tumbler `i` at `t` by the plan and the room's records alone. */
+  function placed(i: number, t: number): TumblerState {
+    return !i && company.sample(t, abroad) ? abroad : tumblerPose(plan, i, t, land, scratchTumbler, undefined, parks)
+  }
   // Read the room on demand without sending a proposal. A welcome can
   // arrive before the camera or even the first skeleton reaches the site.
   function readTraffic() {
     const now = dayNow()
     parks = parked(now, worldVehicles())
+    look(now)
   }
 
   // The map and Search keep tracking everyone while the batch is out of sight.
@@ -481,7 +533,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     if (!live) readTraffic()
     const t = live ? shown : dayNow()
     for (let i = 0; i < TUMBLERS; i++) {
-      const at = live ? tumblers[i].state : tumblerPose(plan, i, t, land, scratchTumbler, undefined, parks)
+      const at = live ? tumblers[i].state : placed(i, t)
       mark.x = at.x
       mark.z = at.z
       mark.kind = 'rust-tumbler'
@@ -496,7 +548,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     if (!ready || !top.visible || epoch !== creatureRoomEpoch) readTraffic()
     // A neighbour may take the picture in the leader's place.
     const herd = Array.from({ length: TUMBLERS }, (_, i) => {
-      const p = tumblerPose(plan, i, t, land, scratchTumbler, undefined, parks)
+      const p = placed(i, t)
       return { x: p.x, y: p.y, z: p.z, hx: Math.cos(p.yaw), hz: -Math.sin(p.yaw) }
     })
     const [one] = herd.splice(which, 1)
@@ -509,22 +561,28 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   const unregisterWildlife = registerWildlifeSource((visit, refX, refZ, queryRadius, wrap) => {
     if (!(faunaRange.value > 0)) return
     if (refX != null && refZ != null && queryRadius != null) {
-      const hx = wrap ? nearestImage(site.x, refX, wrap) : site.x, hz = wrap ? nearestImage(site.z, refZ, wrap) : site.z
-      if ((hx - refX) ** 2 + (hz - refZ) ** 2 > (reachOut + queryRadius + 6) ** 2) return
+      look(dayNow())
+      const far = (p: { x: number; z: number }, radius: number) => {
+        const hx = wrap ? nearestImage(p.x, refX, wrap) : p.x, hz = wrap ? nearestImage(p.z, refZ, wrap) : p.z
+        return (hx - refX) ** 2 + (hz - refZ) ** 2 > (radius + queryRadius + 6) ** 2
+      }
+      if (far(site, reachOut) && !(out && !far(abroad, 2))) return
     }
     const live = ready && top.visible && Number.isFinite(shown) && epoch === creatureRoomEpoch
     if (!live) readTraffic()
     const t = live ? shown : dayNow()
     for (let i = 0; i < TUMBLERS; i++) {
       const animal = tumblers[i]
-      const p = live ? animal.state : tumblerPose(plan, i, t, land, scratchTumbler, undefined, parks)
-      visit(p.x, p.y + (animal?.shieldOffsetY ?? .25), p.z, animal?.shieldRadius ?? .6, 3.4, 'rust-tumbler', 'Rust tumblers', true, NOTICE)
+      const p = live ? animal.state : placed(i, t), friend = !i && travels
+      visit(p.x, p.y + (animal?.shieldOffsetY ?? .25), p.z, animal?.shieldRadius ?? .6, 3.4,
+        friend ? 'rust-tumbler-scout' : 'rust-tumbler', friend ? 'Rust tumbler scout' : 'Rust tumblers', true, NOTICE)
     }
   })
 
   function dispose() {
     if (disposed) return
     disposed = true
+    if (activeCompany === company) showCompany()
     shieldWarmPending = false
     bodies.drop()
     unmark()
@@ -554,6 +612,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   if (!warming || worn) bodies.now()
   update(0)
   const handle: AresFaunaHandle = { update, dispose, plan, triangles, whereabouts, displaced, ways: () => playground(plan), round: () => plan }
+  showCompany(company)
   // Capture tools and the lab find the plan here; the cast keeps only update and dispose.
   top.userData.fauna = handle
   return handle

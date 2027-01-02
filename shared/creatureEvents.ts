@@ -60,9 +60,10 @@ export const CREATURE_PLANS = {
   flamingos: 25,
   monkSeals: 26,
   goldenTrout: 27, // Room clock only. No visit record to transmit.
+  aresScout: 30,
 } as const
 /** Plans accepting the same companion tuple. A pair travels on one reservation. */
-export const COMPANY_PLANS: readonly number[] = [CREATURE_PLANS.glacialFoxes]
+export const COMPANY_PLANS: readonly number[] = [CREATURE_PLANS.glacialFoxes, CREATURE_PLANS.aresScout]
 /** Glacial's residents (#1012): the Yeti who walk in the family's file, and the bears of each group. */
 export const YETI_WALKERS = 10
 export const BEAR_GROUPS: readonly number[] = [3, 1]
@@ -108,6 +109,8 @@ export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> =
   // A single reservation for all three skimmers. They choose a wing from the agreed track.
   [CREATURE_PLANS.aresFauna]: [1],
   [CREATURE_PLANS.aresTumblers]: [5],
+  // The one tumbler without a partner for tag can travel with Rey.
+  [CREATURE_PLANS.aresScout]: [1],
   // One invitation moves a whole group towards a parked vehicle's lamps.
   [CREATURE_PLANS.seaAngels]: [1, 1],
   // The first rider in each departure holds its clearance. Each rider
@@ -317,6 +320,7 @@ export function decodeCreatureEvent(raw: unknown): CreatureEvent | null {
     return { ...e, cue: fromX, heading: fromZ, after }
   }
   if (plan === CREATURE_PLANS.glacialFoxes) return null
+  if (plan === CREATURE_PLANS.aresScout) return null
   if (plan === CREATURE_PLANS.aresFauna) {
     if (kind !== CREATURE_ASIDE || raw.length !== 11 || Math.abs(end - start - ESCORT_SECONDS) > .001
       || !Number.isInteger(fromX) || !Number.isInteger(fromZ)) return null

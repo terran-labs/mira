@@ -21,7 +21,7 @@ export function roundWay(plan: AresPlan): Point[] {
 
 /** Use the corners, including the wheels. The radius used for shield contact on a
  * standard Buggy is smaller than the distance to a rear wheel. */
-function reach(v: WorldPerson) {
+export function reach(v: WorldPerson) {
   return max(v.radius ?? v.hull ?? 0, hypot(v.beam ?? 0, v.long ?? 0)) || 2.6
 }
 

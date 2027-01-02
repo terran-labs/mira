@@ -1,0 +1,594 @@
+/**
+ * The scout travels with Rey (#2050). It is the one tumbler without a partner for tag, so nobody is left alone.
+ *
+ * A leg is one record of twelve numbers (shared/creatureEvents.ts): where Rey will be a second after it starts, which
+ * way, and what for. While Rey is on the way the scout rolls past that place and keeps its speed a moment longer, so the
+ * next record meets a ball that is still rolling. It brakes onto its feet only when Rey stops. Every leg carries its own
+ * way home, known to be free before the leg begins: if nothing more is heard, the scout goes home by itself.
+ *
+ * Everybody builds the same legs from the same records, the world and the plan, never from what was drawn.
+ */
+import {
+  COMPANY, COMPANY_HOPS, COMPANY_SECONDS, CREATURE_COMPANY, CREATURE_EVENT_LEAD, CREATURE_PLANS,
+  creatureCooldown, toQuarters, type CreatureEvent,
+} from '../../../../shared/creatureEvents'
+import { nearestImage } from '../../../../shared/wrap'
+import type { SliceStep } from '../../../core/sliced'
+import type { WorldPerson } from '../../people'
+import { companyEnabled, creatureRoom, creatureRoomEpoch, retellCreatureEvents, takeCreatureEvent } from '../events'
+import { Activity, ARES, TUMBLER_RADIUS, TUMBLERS, type AresPlan, type Leg } from './plan'
+import { newTumblerState, tumblerPose, tumblerSlope, type TumblerState } from './pose'
+import { onTrail, planRun, runMetres, runSpeed, trail, type OnTrail, type Run, type Spot, type Trail, type TrailWorld } from './trail'
+
+/** How it travels, metres and seconds. */
+export const SCOUT = {
+  /** It is offered to somebody this near who waits this long, or waves. */
+  notice: 13, patience: 1.8, arm: 5,
+  /** Beside Rey and a little ahead. */
+  beside: 1.9, ahead: 2.5,
+  /** The fastest it rolls, and the slowest worth rolling. */
+  fastest: 8.8, slowest: 1.8,
+  /** How long it keeps its speed past the place a record names. */
+  carry: 2.5,
+  gain: 5, brake: 3.4, hardest: 5.5,
+  /** Waiting for Rey before it goes home, and the last look at goodbye. */
+  hold: 7, farewell: 1.7,
+  /** The steepest it rolls, metres up or down for each along. */
+  steep: .45,
+  /** Under this many metres it goes on its feet. */
+  trot: 3, pace: 1.5,
+  /** Somebody further off than this for so long has gone on without it. Running alone ends nothing. */
+  lost: 60, lostFor: 3,
+  /** The least room between the middle of Rey and its own, round a parked vehicle, and between two tumblers. */
+  room: 1.1, parked: .6, crowd: .55,
+  /** No further from home than this. */
+  far: 250,
+  /** It invites to its dune this often, and from no further than this. */
+  invite: 22, near: 90,
+  /** Its dune is this near for the last roll. */
+  dune: 14,
+} as const
+
+const plan = CREATURE_PLANS.aresScout
+const ROUND = 2 * Math.PI * TUMBLER_RADIUS
+const { PI, sin, cos, atan2, hypot, abs, max, min, floor, ceil } = Math
+const TAU = 2 * PI
+const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x)
+const ease = (x: number) => { const k = clamp01(x); return k * k * (3 - 2 * k) }
+const mod = (x: number, d: number) => ((x % d) + d) % d
+const short = (a: number, b: number) => atan2(sin(b - a), cos(b - a))
+const yawOf = (dx: number, dz: number) => atan2(-dz, dx)
+const gap = (a: Spot, b: Spot) => hypot(b.x - a.x, b.z - a.z)
+
+/** The world as it was made, which is the same for everybody whenever they come, and what has become of it. */
+export interface ScoutWorld extends TrailWorld {
+  size: number
+  /** The ground as it is now. It stands on this, and the one who asks looks whether the way is still good. */
+  now(x: number, z: number): number
+  /** Whether nothing a player has built stands within `radius`. Only the one who asks looks: the others have the record. */
+  unbuilt?(x: number, z: number, radius: number): boolean
+}
+
+/** A pose of the scout, with how far it has tucked in, 0 to 1 without the easing. */
+export interface ScoutState extends TumblerState { tuck: number }
+export const newScoutState = (): ScoutState => ({ ...newTumblerState(), tuck: 0 })
+
+/** What it does one after another. Each part starts exactly where the one before it ends. */
+type Part = { start: number; end: number } & (
+  | { kind: 'roll'; path: Trail; run: Run; from: ScoutState; turn: number; go: number; still: number }
+  | { kind: 'trot'; x: number; z: number; yaw: number; metres: number; turn: number; from: ScoutState }
+  | { kind: 'stand'; from: ScoutState; face: number; turn: number; cue: number }
+  | { kind: 'dune'; from: ScoutState; shift: number }
+  | { kind: 'join'; from: ScoutState; to: ScoutState }
+)
+export interface ScoutLeg {
+  event: CreatureEvent; parts: Part[]; leave: number; since: number; count: number
+  /** Until somebody needs its way home. Whoever comes late to a long trip has a hundred legs to go through, and one to see. */
+  course?: Course
+}
+
+/** Seconds to turn on the spot, and to curl up or open again. */
+const turning = (by: number) => abs(by) < .02 ? 0 : max(.25, abs(by) / 2.6)
+const TUCK = ARES.furl - .15
+
+const spot: OnTrail = { x: 0, z: 0, dx: 1, dz: 0 }
+
+/** The scout at room time `t` of a part, without its height, slope and blink. Nothing is made here: it runs every frame. */
+function samplePart(aresPlan: AresPlan, part: Part, t: number, world: ScoutWorld, out: ScoutState) {
+  const age = t - part.start, { from } = part
+  if (part.kind === 'dune') {
+    tumblerPose(aresPlan, 0, t + part.shift, world.ground, out)
+    out.tuck = clamp01(out.curl)
+    const turn = ease(age / ARES.turn)
+    out.yaw = from.yaw + short(from.yaw, out.yaw) * turn
+    out.stand = from.stand * (1 - turn) + out.stand * turn
+    out.lookYaw = from.lookYaw * (1 - turn) + out.lookYaw * turn
+    out.lookPitch = from.lookPitch * (1 - turn) + out.lookPitch * turn
+    return
+  }
+  // What it held when the part began lets go first.
+  const held = 1 - ease(age / .5)
+  out.x = from.x; out.z = from.z; out.yaw = from.yaw
+  out.stand = from.stand * held; out.lounge = from.lounge * held
+  out.lookYaw = from.lookYaw * held; out.lookPitch = from.lookPitch * held
+  out.roll = from.roll; out.stride = from.stride; out.trot = 0; out.speed = 0
+  out.tuck = from.tuck; out.activity = Activity.Watch; out.piled = 0; out.peek = 0; out.segment = -1
+  if (part.kind === 'roll') {
+    const { path, run, turn, go, still } = part
+    const moved = runMetres(run, age - go)
+    onTrail(path, moved, spot)
+    out.x = spot.x; out.z = spot.z
+    const way = yawOf(spot.dx, spot.dz)
+    out.yaw = turn > 0 ? from.yaw + short(from.yaw, way) * ease(age / turn) : way
+    out.roll = from.roll + moved / TUMBLER_RADIUS
+    out.speed = runSpeed(run, max(0, age - go))
+    out.tuck = age < go ? clamp01(max(0, age - turn * .7) / TUCK + from.tuck) : age <= still ? 1 : clamp01(1 - (age - still) / TUCK)
+    out.activity = Activity.Roam
+  } else if (part.kind === 'trot') {
+    const { x, z, yaw, metres, turn } = part, travel = part.end - part.start - turn
+    const u = travel > 0 ? ease((age - turn) / travel) : 1
+    out.x = from.x + (x - from.x) * u; out.z = from.z + (z - from.z) * u
+    out.yaw = from.yaw + short(from.yaw, yaw) * (turn > 0 ? ease(age / turn) : 1)
+    out.stride = from.stride + TAU * metres * u / .42
+    out.trot = ease(min(age - turn, part.end - t) / .4)
+    out.speed = travel > 0 && age > turn ? metres * 6 * clamp01((age - turn) / travel) * (1 - clamp01((age - turn) / travel)) / travel : 0
+    out.activity = Activity.Roam
+  } else if (part.kind === 'stand') {
+    const { face, turn, cue } = part, up = ease((age - .3) / .6), down = ease((part.end - t) / .5)
+    const sway = cue === COMPANY.play || cue === COMPANY.goodbye ? ease((age - .6) / .3) * ease((2 - age) / .4) : 0
+    out.yaw = from.yaw + short(from.yaw, face) * (turn > 0 ? ease(age / turn) : 1) + .15 * sway * sin(age * 12)
+    // Up on its hind legs to look while it waits, down before it goes. What it does already it goes on doing.
+    const risen = from.stand + (1 - from.stand) * up
+    out.stand = (cue === COMPANY.rest ? from.stand * held : risen * down) * (1 - .25 * sway + .15 * sway * sin(age * 12))
+    out.lounge = cue === COMPANY.rest ? (from.lounge + (1 - from.lounge) * ease((age - .6) / 1.2)) * ease((part.end - .4 - t) / 1.2) : out.lounge
+    out.lookYaw += .3 * sin(age * .9) * up * down
+    out.lookPitch += (.24 + .08 * sin(age * .7)) * up * down
+  } else {
+    const { to } = part, u = ease(age / max(.01, part.end - part.start))
+    out.yaw = from.yaw + short(from.yaw, to.yaw) * u
+    out.stand = from.stand + (to.stand - from.stand) * u; out.lounge = from.lounge + (to.lounge - from.lounge) * u
+    out.lookYaw = from.lookYaw + (to.lookYaw - from.lookYaw) * u; out.lookPitch = from.lookPitch + (to.lookPitch - from.lookPitch) * u
+  }
+  out.curl = ease(out.tuck)
+}
+
+const partAt = (parts: readonly Part[], t: number) => {
+  let i = parts.length - 1
+  while (i > 0 && t < parts[i].start) i--
+  return i
+}
+
+/** The scout on a leg at room time `t`, and round the vehicles `parked` in its way since. */
+export function sampleLeg(aresPlan: AresPlan, leg: ScoutLeg, t: number, world: ScoutWorld, out: ScoutState, parked?: readonly Parked[]): ScoutState {
+  if (leg.course && t >= leg.leave) {
+    const home = homeward(aresPlan, world, leg.event, { course: leg.course, leave: leg.leave })
+    if (home) leg.parts = home.parts
+    leg.course = undefined
+  }
+  samplePart(aresPlan, leg.parts[partAt(leg.parts, t)], t, world, out)
+  if (parked?.length) stepAside(leg.parts, t, parked, out)
+  out.y = world.now(out.x, out.z)
+  out.slope = tumblerSlope(out, world.now)
+  const wink = mod(t, 4.3)
+  out.blink = max(wink < .16 ? sin(PI * wink / .16) : 0, .7 * out.lounge)
+  return out
+}
+
+/** One leg in the making. `rey`: where the record has them, which no way leads through. */
+class Course {
+  readonly parts: Part[] = []
+  at: ScoutState
+  clock: number
+  private readonly known: { from: ScoutState; to: Spot; steep: number; path?: Trail }[] = []
+  constructor(private readonly aresPlan: AresPlan, private readonly world: ScoutWorld, from: ScoutState, start: number, private readonly rey: Spot) {
+    this.at = { ...from }
+    this.clock = start
+  }
+  /** A way over the world as it was made. Where it stands close to Rey already, it only comes no closer. */
+  way(along: Spot | undefined, places: readonly Spot[], steep: number, need?: number): Trail | undefined {
+    const { world, rey } = this, least = min(SCOUT.room + .3, gap(this.at, rey) - .05)
+    return trail({
+      ground: world.ground, liquid: world.liquid,
+      clear: (x, z, radius) => hypot(x - rey.x, z - rey.z) >= least && world.clear(x, z, radius),
+    }, this.at, along, places, steep, need)
+  }
+  add(part: Part) {
+    this.parts.push(part)
+    const end = newScoutState()
+    samplePart(this.aresPlan, part, part.end, this.world, end)
+    this.at = end
+    this.clock = part.end
+  }
+  /** Along a path that is known, `metres` of it at most. It ends on its feet, after whole turns. */
+  roll(path: Trail, metres: number, cruise: number) {
+    const from = this.at, moving = from.speed > 0
+    const phase = mod(from.roll / TAU, 1), long = path.s[path.s.length - 1]
+    const least = moving ? from.speed * from.speed / (2 * SCOUT.hardest) : 0
+    // The stop a whole number of turns allows: the nearest one before, or behind the place when it cannot brake so soon.
+    let n = floor(metres / ROUND + phase + 1e-6)
+    if ((n - phase) * ROUND < least) n = ceil(least / ROUND + phase)
+    while (n > 0 && (n - phase) * ROUND > long) n--
+    const run = planRun(max(0, (n - phase) * ROUND), from.speed, cruise, SCOUT.gain, SCOUT.brake)
+    onTrail(path, 0, spot)
+    const turn = moving ? 0 : turning(short(from.yaw, yawOf(spot.dx, spot.dz)))
+    const go = moving ? 0 : max(turn, turn * .7 + TUCK * (1 - from.tuck)), still = go + run.seconds
+    this.add({ kind: 'roll', start: this.clock, end: this.clock + still + TUCK, path, run, from, turn, go, still })
+  }
+  trot(to: Spot) {
+    const from = this.at, metres = gap(from, to)
+    if (metres < .02) return
+    const yaw = yawOf(to.x - from.x, to.z - from.z), turn = turning(short(from.yaw, yaw))
+    this.add({ kind: 'trot', start: this.clock, end: this.clock + turn + max(.5, metres / SCOUT.pace), from, x: to.x, z: to.z, yaw, metres, turn })
+  }
+  stand(face: number, seconds: number, cue: number) {
+    const from = this.at
+    this.add({ kind: 'stand', start: this.clock, end: this.clock + seconds, from, face, turn: turning(short(from.yaw, face)), cue })
+  }
+  /** To exactly this place: a roll as far as whole turns take it, and the last steps on its feet. */
+  go(to: Spot, steep: number): boolean {
+    const d = gap(this.at, to)
+    if (d >= SCOUT.trot) {
+      // The way home is asked for many ends in a row, and its round stands still for most of them.
+      let way = this.known.find(k => k.from === this.at && k.steep === steep && k.to.x === to.x && k.to.z === to.z)
+      if (!way) this.known.push(way = { from: this.at, to, steep, path: this.way(undefined, [to], steep) })
+      const { path } = way
+      if (!path || path.cut) return false
+      this.roll(path, path.s[path.s.length - 1], SCOUT.fastest)
+    }
+    this.trot(to)
+    return true
+  }
+}
+
+/** The scout's own long roll: the look from the lip and the way down. Without a lip there is none. */
+export function duneLegs(aresPlan: AresPlan): { rim: Leg; down: Leg } | undefined {
+  const { legs } = aresPlan.routines[0], i = legs.findIndex(l => l.activity === Activity.JoyRoll)
+  return i > 0 ? { rim: legs[i - 1], down: legs[i] } : undefined
+}
+
+/** Whether the round has the scout on its feet and in its place at `t`, so that somebody can call it away or it can come back. */
+export function atHome(aresPlan: AresPlan, t: number, spare: number): boolean {
+  const { legs, period, offset } = aresPlan.routines[0], at = mod(t + offset, period)
+  const leg = legs.find(l => at >= l.start && at < l.start + l.duration)
+  return !!leg && !leg.travel && leg.activity !== Activity.Nap && leg.activity !== Activity.Rim &&
+    at - leg.start >= spare && leg.start + leg.duration - at >= spare
+}
+
+const still = newTumblerState()
+const JOIN = .9
+
+/** Home again: over the lip of its dune when the time allows and it was asked to, else straight to where its round has it then. */
+function wayHome(aresPlan: AresPlan, world: ScoutWorld, course: Course, end: number, overDune: boolean): Part[] | undefined {
+  const { at, clock } = course, before = course.parts.length
+  const dune = overDune ? duneLegs(aresPlan) : undefined
+  tumblerPose(aresPlan, 0, end, world.ground, still)
+  const to: ScoutState = { ...still, tuck: 0 }
+  for (const over of dune ? [dune, undefined] : [undefined]) {
+    course.parts.length = before; course.at = at; course.clock = clock
+    if (clock + gap(at, to) / SCOUT.fastest + JOIN > end) return
+    if (over) {
+      if (!course.go({ x: over.down.ax, z: over.down.az }, .7)) continue
+      // From here it is the very roll of its round, at another time.
+      const { offset } = aresPlan.routines[0], length = over.down.start + over.down.duration - over.rim.start
+      course.add({ kind: 'dune', start: course.clock, end: course.clock + length - .001, from: course.at, shift: over.rim.start - offset - course.clock })
+    }
+    if (!course.go(to, SCOUT.steep) || course.clock + JOIN > end) continue
+    if (end - JOIN > course.clock + .01) {
+      const wait = end - JOIN - course.clock
+      if (wait > 1.6) course.stand(to.yaw, wait, COMPANY.guide)
+      else course.add({ kind: 'join', start: course.clock, end: end - JOIN, from: course.at, to: { ...course.at } })
+    }
+    course.add({ kind: 'join', start: course.clock, end, from: course.at, to })
+    return course.parts
+  }
+}
+
+/** Build a leg from its record and the one before it. Nothing here asks who is looking. */
+export function buildLeg(aresPlan: AresPlan, world: ScoutWorld, e: CreatureEvent, prior?: ScoutLeg): ScoutLeg | undefined {
+  const first = outbound(aresPlan, world, e, prior)
+  if (!first || first.leave >= e.end || !atHome(aresPlan, e.end, .1)) return
+  return { event: e, parts: first.course.parts, leave: first.leave, course: first.course, since: prior?.since ?? e.start, count: (prior?.count ?? 0) + 1 }
+}
+
+/** What it does before it goes home. The way back is another question, asked for several ends. */
+function outbound(aresPlan: AresPlan, world: ScoutWorld, e: CreatureEvent, prior?: ScoutLeg): { course: Course; leave: number } | undefined {
+  if ((e.after ?? 0) !== (prior?.event.start ?? 0)) return
+  const from = newScoutState()
+  if (prior) sampleLeg(aresPlan, prior, e.start, world, from)
+  else {
+    if (!atHome(aresPlan, e.start, .1)) return
+    tumblerPose(aresPlan, 0, e.start, world.ground, from)
+  }
+  // A new leg begins with a ball that is rolling, or with somebody standing still.
+  if (from.trot > 0 || (from.speed > 0 && from.tuck < 1) || from.piled > 0) return
+  const angle = e.heading! * PI / 180, hx = -sin(angle), hz = -cos(angle)
+  const rey = { x: e.x / 4, z: e.z / 4 }, course = new Course(aresPlan, world, from, e.start, rey)
+  if (e.cue === COMPANY.goodbye) {
+    if (from.speed > 0) {
+      const path = course.way({ x: cos(from.yaw), z: -sin(from.yaw) }, [ahead(from, cos(from.yaw), -sin(from.yaw), 14)], SCOUT.steep, 0)
+      if (!path) return
+      course.roll(path, 0, from.speed)
+    } else if (from.tuck > 0) return
+    course.stand(yawOf(rey.x - course.at.x, rey.z - course.at.z), SCOUT.farewell, COMPANY.goodbye)
+    return { course, leave: course.clock }
+  }
+  const through = e.cue === COMPANY.follow
+  // On the side of Rey it is on already. Where it would stand in the way, a little ahead is enough.
+  const side = (from.x - rey.x) * -hz + (from.z - rey.z) * hx < 0 ? -1 : 1
+  const lead = e.cue === COMPANY.guide ? 7 : SCOUT.ahead
+  const to = { x: rey.x - hz * side * SCOUT.beside + hx * lead, z: rey.z + hx * side * SCOUT.beside + hz * lead }
+  const d = gap(from, to)
+  if (through && d > .8) {
+    const speed = max(SCOUT.slowest, min(SCOUT.fastest, d))
+    const on = speed * SCOUT.carry + speed * speed / (2 * SCOUT.brake) + ROUND
+    const moving = from.speed > 0, way = { x: cos(from.yaw), z: -sin(from.yaw) }
+    const turn = moving ? ((to.x - from.x) * way.x + (to.z - from.z) * way.z) / d : 1
+    // Rey turned back: it brakes on its own way first, and comes after from a standstill.
+    const places = turn > .2 ? [to, ahead(to, hx, hz, on)] : [ahead(from, way.x, way.z, 14)]
+    const path = course.way(moving ? way : undefined, places, SCOUT.steep, 0)
+    if (!path) return
+    const long = path.s[path.s.length - 1]
+    course.roll(path, turn > .2 ? min(long, (path.passes[0] ?? long) + on - ROUND) : 0, speed)
+  } else if (from.speed > 0) {
+    const way = { x: cos(from.yaw), z: -sin(from.yaw) }
+    const good = d > 1 && ((to.x - from.x) * way.x + (to.z - from.z) * way.z) / d > .5
+    const path = course.way(way, good ? [to, ahead(to, hx, hz, 14)] : [ahead(from, way.x, way.z, 14)], SCOUT.steep, 0)
+    if (!path) return
+    course.roll(path, good ? path.passes[0] ?? 0 : 0, from.speed)
+  } else if (e.cue !== COMPANY.greet && e.cue !== COMPANY.rest && d > (e.cue === COMPANY.guide ? 2 : 5)) {
+    if (from.tuck > 0) return
+    if (!course.go(to, SCOUT.steep)) return
+  } else if (from.tuck > 0) return
+  const leave = course.clock + SCOUT.hold
+  course.stand(yawOf(rey.x - course.at.x, rey.z - course.at.z), SCOUT.hold, e.cue!)
+  return { course, leave }
+}
+const ahead = (p: Spot, dx: number, dz: number, metres: number): Spot => ({ x: p.x + dx * metres, z: p.z + dz * metres })
+
+function homeward(aresPlan: AresPlan, world: ScoutWorld, e: CreatureEvent, { course, leave }: { course: Course; leave: number }, prior?: ScoutLeg): ScoutLeg | undefined {
+  if (leave >= e.end || !atHome(aresPlan, e.end, .1)) return
+  const at = course.at, clock = course.clock, n = course.parts.length
+  const parts = wayHome(aresPlan, world, course, e.end, e.cue === COMPANY.goodbye)
+  const leg = parts && { event: e, parts: [...parts], leave, since: prior?.since ?? e.start, count: (prior?.count ?? 0) + 1 }
+  course.parts.length = n; course.at = at; course.clock = clock
+  return leg
+}
+
+/** Whether a world is worth a trip: the scout has a lip of its own, and most directions from its home are free. */
+export function* worthATrip(aresPlan: AresPlan, world: TrailWorld): Generator<SliceStep, boolean> {
+  const dune = duneLegs(aresPlan)
+  if (!dune) return false
+  const home = { x: dune.down.bx, z: dune.down.bz }
+  let free = 0
+  for (let k = 0; k < 16; k++) {
+    const a = k * PI / 8, to = { x: home.x + 70 * cos(a), z: home.z + 70 * sin(a) }
+    const there = trail(world, home, undefined, [to], SCOUT.steep)
+    if (there && !there.cut) free++
+    yield
+  }
+  return free >= 8
+}
+
+const near = (p: Spot, ref: Spot, size: number) => ({ x: nearestImage(p.x, ref.x, size), z: nearestImage(p.z, ref.z, size) })
+
+/** What this client knows of the scout's company, and what it asks for when it is its own Rey who waits. */
+export class ScoutCompany {
+  inviting = false
+  private leg?: ScoutLeg
+  private pending?: ScoutLeg
+  /** What it broke off for `leg`: a picture can be drawn a moment behind the room's clock. */
+  private before?: ScoutLeg
+  /** Which side it tries next where something stood in the way. */
+  private aside = 0
+  private readonly here = newScoutState()
+  private readonly then = newScoutState()
+  private readonly other = newTumblerState()
+  private epoch = -1
+  private calm = 0
+  private idle = 0
+  private gone = 0
+  readonly friends = 'the rust tumbler scout'
+  private next = 0
+  private invite = 0
+  private restUntil = 0
+  private lastWho = -1
+  constructor(private readonly aresPlan: AresPlan, private readonly world: ScoutWorld, private readonly offered: boolean) {}
+
+  /** True while it is away from its round, and then where it is. */
+  sample(t: number, out: ScoutState, parked?: readonly Parked[]): boolean {
+    const { pending, leg, before } = this
+    const now = pending && t >= pending.event.start ? pending : leg && t >= leg.event.start ? leg : before
+    if (!now || t < now.event.start || t >= now.event.end) return false
+    sampleLeg(this.aresPlan, now, t, this.world, out, parked)
+    return true
+  }
+
+  /** Take what the room has agreed. Asked by the map and Search too, when nobody is near enough to draw it. */
+  read(t: number) {
+    if (this.epoch !== creatureRoomEpoch) {
+      this.epoch = creatureRoomEpoch
+      this.leg = this.pending = this.before = undefined
+      this.calm = this.idle = this.gone = this.next = this.restUntil = 0
+      retellCreatureEvents(plan, 0, 0)
+    }
+    if (this.pending && t >= this.pending.event.start) { this.before = this.leg; this.leg = this.pending; this.pending = undefined }
+    if (creatureRoom()) for (let e; (e = takeCreatureEvent(plan, 0, 0, t));) {
+      const leg = buildLeg(this.aresPlan, this.world, e, e.after ? this.pending ?? this.leg : undefined)
+      if (!leg) continue
+      if (e.start > t) this.pending = leg
+      else { this.before = e.after ? this.pending ?? this.leg : undefined; this.pending = undefined; this.leg = leg }
+    }
+    if (this.leg && t >= this.leg.event.end) {
+      this.restUntil = this.leg.event.end + creatureCooldown(this.leg.event)
+      this.lastWho = this.leg.event.who
+      this.leg = this.before = undefined
+    }
+  }
+
+  /** `parked`: the vehicles that stand still. Only the one who asks looks at those. */
+  update(t: number, dt: number, rey: WorldPerson | undefined, parked: readonly Parked[] = []) {
+    this.read(t)
+    this.inviting = false
+    const { aresPlan, world } = this, room = creatureRoom()
+    if (!this.offered || !rey || !companyEnabled() || (room && !room.speaksFor(rey.id)) ||
+      !Number.isFinite(rey.x + rey.y + rey.z + (rey.vx ?? 0) + (rey.vz ?? 0) + (rey.heading ?? 0) + t)) return
+    const prior = this.leg, claim = this.pending ?? prior
+    if (claim && claim.event.who !== rey.id) return
+    const vx = rey.vx ?? 0, vz = rey.vz ?? 0, speed = hypot(vx, vz)
+    this.idle = rey.onFoot && speed < .45 ? this.idle + dt : 0
+    const b = this.here
+    if (!this.sample(t, b)) tumblerPose(aresPlan, 0, t, world.ground, b)
+    const pos = near(rey, b, world.size), apart = gap(pos, b)
+    if (rey.onFoot && speed < 3 && apart <= SCOUT.arm && abs(rey.y - b.y) < 2.5 && claim?.event.cue !== COMPANY.goodbye && (!claim || t < claim.leave)) this.inviting = true
+    this.gone = apart > SCOUT.lost ? this.gone + dt : 0
+    if (this.pending || t < this.next) return
+    const start = t + CREATURE_EVENT_LEAD
+    if (!prior) {
+      if (!rey.onFoot || speed > 3 || abs(rey.vy ?? 0) > 2 || apart > SCOUT.notice || abs(rey.y - b.y) > 3 || (this.lastWho === rey.id && t < this.restUntil)) { this.calm = 0; return }
+      this.calm += min(dt, .25)
+      if ((this.calm < SCOUT.patience && !rey.waving && !rey.resting) || !atHome(aresPlan, start, .2)) return
+      this.ask(t, start, rey, parked, pos, COMPANY.greet, rey.heading ?? 0)
+      return
+    }
+    const { event: last } = prior, age = start - last.start
+    if (last.cue === COMPANY.goodbye || age < 1 || start >= prior.leave - .6 || prior.count >= COMPANY_HOPS) return
+    const s = sampleLeg(aresPlan, prior, start, world, this.then)
+    const walking = speed >= .45
+    if (s.trot > 0 || (s.speed > 0 && s.tuck < 1) || (!walking && s.speed === 0 && s.tuck > 0)) return
+    const dune = duneLegs(aresPlan), foot = dune && { x: dune.down.bx, z: dune.down.bz }, lip = dune && { x: dune.down.ax, z: dune.down.az }
+    const atDune = !!foot && !!lip && prior.count > 3 && min(gap(pos, foot), gap(pos, lip), gap(s, lip)) < SCOUT.dune
+    if (!rey.onFoot || this.gone > SCOUT.lostFor ||
+      start - prior.since > COMPANY_SECONDS - 62 || prior.count >= COMPANY_HOPS - 2 || (atDune && this.idle > 1.2 && t >= this.invite)) {
+      this.ask(t, start, rey, parked, pos, COMPANY.goodbye, rey.heading ?? 0, prior)
+      return
+    }
+    if (walking) {
+      const heading = atan2(-vx, -vz)
+      const will = { x: pos.x + vx * (CREATURE_EVENT_LEAD + 1), z: pos.z + vz * (CREATURE_EVENT_LEAD + 1) }
+      const reach = gap(pos, will)
+      // The room takes nothing more than twelve metres from where it last saw Rey.
+      if (reach > 10) { will.x = pos.x + (will.x - pos.x) * 10 / reach; will.z = pos.z + (will.z - pos.z) * 10 / reach }
+      if (last.cue === COMPANY.follow && s.speed > 0) {
+        // Still right: where it will be a second later is where a new leg would put it.
+        const on = sampleLeg(aresPlan, prior, start + 1, world, this.then)
+        const turned = abs(short(heading, last.heading! * PI / 180)), runs = on.speed > 0 && age < SCOUT.carry
+        if (runs && turned < .2 && abs(gap(on, will) - hypot(SCOUT.beside, SCOUT.ahead)) < 1.1) return
+      }
+      this.ask(t, start, rey, parked, will, COMPANY.follow, heading, prior)
+      return
+    }
+    const cue = rey.waving || (rey.vy ?? 0) > 2 ? COMPANY.play : rey.resting || this.idle > 6 ? COMPANY.rest : undefined
+    if (s.speed > 0) { if (last.cue === COMPANY.follow) this.ask(t, start, rey, parked, pos, cue ?? COMPANY.guide, last.heading! * PI / 180, prior); return }
+    if (cue === COMPANY.play && (last.cue !== COMPANY.play || age > 3)) { this.ask(t, start, rey, parked, pos, cue, rey.heading ?? 0, prior); return }
+    if (foot && !rey.resting && t >= this.invite && this.idle > 2.5 && age > 3) {
+      const d = gap(pos, foot)
+      if (d > SCOUT.dune && d < SCOUT.near) {
+        this.ask(t, start, rey, parked, pos, COMPANY.guide, atan2(pos.x - foot.x, pos.z - foot.z), prior)
+        this.invite = t + SCOUT.invite
+        return
+      }
+    }
+    // Somebody who stays has its company for as long as the chain allows.
+    if (age > 4 && start > prior.leave - 3) this.ask(t, start, rey, parked, pos, cue ?? COMPANY.rest, rey.heading ?? 0, prior)
+  }
+
+  /** One try, so that no frame pays for more. What is in the way here may not be a little to one side, a moment later. */
+  private ask(t: number, start: number, rey: WorldPerson, parked: readonly Parked[], at: Spot, cue: number, heading: number, prior?: ScoutLeg) {
+    const { aresPlan, world } = this, room = creatureRoom(), { site } = aresPlan
+    const aside = cue === COMPANY.goodbye || cue === COMPANY.greet ? 0 : ASIDES[this.aside++ % ASIDES.length]
+    this.next = t + .15
+    if (cue !== COMPANY.goodbye && gap(at, site) > SCOUT.far) return
+    const turn = Math.round(heading * 180 / PI), hx = -sin(heading), hz = -cos(heading)
+    const e: CreatureEvent = {
+      plan, group: 0, member: 0, kind: CREATURE_COMPANY, who: rey.id, start, end: start, cue, heading: mod(turn, 360),
+      after: prior?.event.start ?? 0, x: toQuarters(at.x - hz * aside), z: toQuarters(at.z + hx * aside),
+    }
+    const first = outbound(aresPlan, world, e, prior)
+    if (!first) return
+    for (let seconds = ceil(first.leave - start) + 1; seconds <= 60; seconds++) {
+      e.end = start + seconds
+      if (prior && e.end - prior.since > COMPANY_SECONDS) return
+      const leg = homeward(aresPlan, world, e, first, prior)
+      if (!leg) continue
+      if (!this.stillGood(leg.parts) || !this.free(leg, rey, start, parked)) return
+      if (room) room.send(e)
+      else this.pending = leg
+      if (!prior) this.invite = t + SCOUT.invite
+      this.calm = this.aside = 0
+      this.next = t + .5
+      return
+    }
+  }
+
+  /** Nobody has built in the way, or shaped the ground there so that it could not roll, since the world was made. */
+  private stillGood(parts: readonly Part[]): boolean {
+    const { world } = this
+    const good = (x: number, z: number) => (world.unbuilt?.(x, z, .5) ?? true) && world.now(x, z) > world.liquid(x, z)
+    return parts.every(part => {
+      if (part.kind === 'trot') return good(part.x, part.z)
+      if (part.kind !== 'roll') return true
+      const { x, z, s } = part.path
+      for (let i = 0, last = world.now(x[0], z[0]); i < s.length && s[i] <= part.run.metres + .5; i++) {
+        const y = world.now(x[i], z[i])
+        // As steep as the way was made is good enough. The dune is steeper than what it rolls over elsewhere.
+        if (!good(x[i], z[i]) || (i && abs(y - last) > .7 * hypot(x[i] - x[i - 1], z[i] - z[i - 1]) + .02)) return false
+        last = y
+      }
+      return true
+    })
+  }
+
+  /** It keeps off Rey, where they will both be, off every vehicle that stands, and off the other tumblers at home. */
+  private free(leg: ScoutLeg, rey: WorldPerson, start: number, parked: readonly Parked[]): boolean {
+    const { aresPlan, world, then: s, other } = this, { site } = aresPlan, pos = near(rey, this.here, world.size)
+    const vx = rey.vx ?? 0, vz = rey.vz ?? 0, stands = hypot(vx, vz) < .45
+    for (let t = start + .1; t < leg.event.end - JOIN; t += .12) {
+      samplePart(aresPlan, leg.parts[partAt(leg.parts, t)], t, world, s)
+      const ahead = t - start + CREATURE_EVENT_LEAD
+      // A walk is only guessed a moment ahead. After that Rey is on other ground.
+      if (stands ? ahead < 20 && hypot(pos.x - s.x, pos.z - s.z) < SCOUT.room - .1
+        : ahead < 2 && hypot(pos.x + vx * ahead - s.x, pos.z + vz * ahead - s.z) < SCOUT.room) return false
+      for (const car of parked) if (hypot(car.x - s.x, car.z - s.z) < car.radius + SCOUT.parked - .1) return false
+      if (gap(s, site) < site.radius) for (let i = 1; i < TUMBLERS; i++) {
+        tumblerPose(aresPlan, i, t, world.ground, other)
+        if (gap(other, s) < SCOUT.crowd) return false
+      }
+    }
+    return true
+  }
+}
+
+const ASIDES = [0, 2.5, -2.5, 5, -5] as const
+
+export interface Parked extends Spot { radius: number }
+
+const beside: OnTrail = { x: 0, z: 0, dx: 1, dz: 0 }
+
+/**
+ * Round a vehicle that has stopped in the way since the leg was agreed: to the side the way passes on already, most
+ * beside the vehicle, and nothing at either end. A pure function of the leg and where the vehicle stands.
+ */
+function stepAside(parts: readonly Part[], t: number, parked: readonly Parked[], out: ScoutState) {
+  let i = partAt(parts, t)
+  const walked = parts[i]
+  // Where it stops beside one it stays aside.
+  while (i > 0 && parts[i].kind !== 'roll' && parts[i].kind !== 'dune') i--
+  const part = parts[i]
+  if (part.kind !== 'roll') return
+  const { path, run } = part, moved = runMetres(run, t - part.start - part.go)
+  const on = moved + (walked.kind === 'trot' ? gap(walked.from, out) : 0)
+  for (const car of parked) {
+    const r = car.radius + SCOUT.parked, reach = 3 * r
+    if (abs(out.x - car.x) > reach || abs(out.z - car.z) > reach) continue
+    let best = Infinity, at = 0
+    for (let k = 0; k < path.s.length && path.s[k] <= run.metres; k++) {
+      const d = hypot(path.x[k] - car.x, path.z[k] - car.z)
+      if (d < best) { best = d; at = path.s[k] }
+    }
+    if (best >= r) continue
+    onTrail(path, at, beside)
+    const side = (car.x - beside.x) * -beside.dz + (car.z - beside.z) * beside.dx > 0 ? -1 : 1
+    const off = (r - best) * ease((reach - abs(on - at)) / (2 * r)) * side
+    out.x -= beside.dz * off; out.z += beside.dx * off
+  }
+}

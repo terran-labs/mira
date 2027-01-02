@@ -1,0 +1,328 @@
+/**
+ * The rust tumbler scout travels with Rey (#2050). What a player would see as a bug: a ball that slides or spins on the
+ * spot, rolls through Rey, a stone or the sea, jumps, is somewhere else for a friend who joins on the way, or stays out
+ * in the desert when the one it went with is gone; and a second scout at home while the first is out.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { COMPANY, creatureFollows, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { wrapDistance } from '../../shared/wrap'
+import type { Game } from '../../src/core/Game'
+import { drain } from '../../src/core/sliced'
+import { setVehicleDeflector, setWorldVehicles } from '../../src/world/people'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { PLANETS } from '../../src/world/planetRecipes'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { SceneryOccupancy } from '../../src/world/terrain/sceneryOccupancy'
+import { plantMarsRocks } from '../../src/world/terrain/marsRockLayout'
+import { Arrival } from '../../src/world/creatures/arrival'
+import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
+import { aresKeepOut, createAresFauna } from '../../src/world/creatures/aresFauna'
+import { planAres, TUMBLER_RADIUS, TUMBLERS, type AresPlan } from '../../src/world/creatures/aresFauna/plan'
+import { newTumblerState, tumblerPose } from '../../src/world/creatures/aresFauna/pose'
+import { atHome, duneLegs, newScoutState, ScoutCompany, worthATrip, type ScoutWorld } from '../../src/world/creatures/aresFauna/scoutCompany'
+import { onTrail, trail, type Trail } from '../../src/world/creatures/aresFauna/trail'
+import { creatureFinds } from '../../src/world/guide/worldIndex'
+import { forEachWildlife } from '../../src/world/wildlifeRegistry'
+import { forEachWildlifeMark } from '../../src/world/wildlifeMarks'
+import { sharedTerrain } from './sharedTerrain'
+
+const START = 1_800_000_000, FRAME = 1 / 60
+const ares = PLANETS.find(recipe => recipe.id === 'ares')!
+const sea = Number(ares.values['world.lavaAltitude'])
+const short = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a)))
+
+afterEach(() => {
+  setCreatureRoom(undefined); resetCreatureEvents()
+  setWorldVehicles(() => []); setVehicleDeflector(() => false); setDayClock(() => Date.now() / 1000)
+})
+
+function mars(seed: number) {
+  const data = sharedTerrain(seed, settingsForRecipe(ares)), sampler = new HeightSampler(data)
+  const rocks = new SceneryOccupancy(data.size)
+  for (const r of plantMarsRocks(data, sampler)) if (r.solid) rocks.register({ x: r.x, z: r.z, radius: r.radius + .45, clearance: 0, category: 'rock' })
+  const clear = (x: number, z: number, radius: number) => !rocks.overlaps(x, z, radius)
+  const ground = (x: number, z: number) => sampler.heightAt(x, z)
+  const pad = new Arrival(data, sampler, clear)
+  const plan = planAres({
+    seed, ground, liquid: () => sea, windX: data.layout.windX, windZ: data.layout.windZ,
+    clear: aresKeepOut(data, (x, z, r) => pad.open(x, z, r) && clear(x, z, r)),
+  }, pad)
+  const world: ScoutWorld = { size: data.size, ground, now: ground, liquid: () => sea, clear }
+  return { data, sampler, clear, ground, plan, world }
+}
+
+/** Rey as the world sees them, led along a way one can walk. */
+function walker(world: ScoutWorld, x: number, z: number) {
+  const rey = { id: 1, onFoot: true, waving: false, resting: false, heading: 0, x, z, y: world.ground(x, z) + .9, vx: 0, vy: 0, vz: 0 }
+  const spot = { x, z, dx: 1, dz: 0 }
+  let path: Trail | undefined, gone = 0, speed = 0
+  return {
+    rey,
+    go(to: Trail, pace: number) { path = to; gone = 0; speed = pace },
+    stop() { path = undefined },
+    get left() { return path ? path.s[path.s.length - 1] - gone : 0 },
+    step(dt: number) {
+      if (path && gone >= path.s[path.s.length - 1]) path = undefined
+      if (!path) { rey.vx = rey.vz = 0; return }
+      gone += speed * dt
+      onTrail(path, gone, spot)
+      rey.vx = (spot.x - rey.x) / dt; rey.vz = (spot.z - rey.z) / dt
+      rey.x = spot.x; rey.z = spot.z; rey.y = world.ground(spot.x, spot.z) + .9
+      rey.heading = Math.atan2(-spot.dx, -spot.dz)
+    },
+  }
+}
+
+/** A room that refuses what the real one refuses (server/Room.ts), and answers a moment later. */
+function theRoom(rey: { x: number; z: number; vx: number; vz: number }, size: number, now: () => number) {
+  const chain: CreatureEvent[] = [], post: { at: number; e: CreatureEvent }[] = []
+  const hear: ((e: CreatureEvent) => void)[] = []
+  return {
+    chain, hear,
+    send(sent: CreatureEvent) {
+      const e = decodeCreatureEvent(JSON.parse(JSON.stringify(encodeCreatureEvent(sent))))
+      if (!e) throw Error('not a record: ' + JSON.stringify(sent))
+      const last = chain[chain.length - 1]
+      if (last && last.end > e.start ? !creatureFollows(chain, e) : e.after) throw Error('does not follow: ' + JSON.stringify([last, e]))
+      // It knows where Rey was a tenth of a second ago.
+      if (wrapDistance(rey.x - .1 * rey.vx, rey.z - .1 * rey.vz, e.x / 4, e.z / 4, size) > 12) throw Error('too far from Rey')
+      if (!e.after && Math.hypot(rey.vx, rey.vz) > 3) throw Error('greeted somebody who runs')
+      if (!e.after) chain.length = 0
+      chain.push(e)
+      post.push({ at: now() + .12, e })
+    },
+    deliver() { while (post.length && post[0].at <= now()) { const { e } = post.shift()!; for (const f of hear) f(e) } },
+  }
+}
+
+/** A way of about this many metres with one turn in it, as straight as the stones allow. */
+function outing(world: ScoutWorld, from: { x: number; z: number }, first: number, then: number) {
+  for (let k = 0; k < 32; k++) {
+    const a = k * Math.PI / 16, mid = { x: from.x + first * Math.cos(a), z: from.z + first * Math.sin(a) }
+    for (const side of [1, -1]) {
+      const end = { x: mid.x - then * side * Math.sin(a), z: mid.z + then * side * Math.cos(a) }
+      const there = trail(world, from, undefined, [mid], .4), on = trail(world, mid, undefined, [end], .4)
+      if (there && on && !there.cut && !on.cut) return { there, on, end }
+    }
+  }
+}
+
+/** The moment its round has it on its feet, with room for somebody to come up. */
+function calmMoment(plan: AresPlan) {
+  let t = START
+  while (!(atHome(plan, t, 2) && atHome(plan, t + 2, 2))) t += .5
+  return t
+}
+
+const WORLDS = [canonicalSeed('ares'), 1, 4242]
+
+describe.each(WORLDS)('the scout of Mars %i', seed => {
+  const { plan, world, clear, ground, data } = mars(seed)
+  const offered = !!plan && drain(worthATrip(plan, world))
+
+  it('walks 300 metres with Rey, and a friend who joins on the way sees the same', async () => {
+    console.log('SCOUT', seed, 'offered', offered, 'dune', !!plan && !!duneLegs(plan))
+    if (!plan || !offered) return
+    // A second game: its own modules, its own copy of the room's records.
+    vi.resetModules()
+    const far = await import('../../src/world/creatures/aresFauna/scoutCompany'), farEvents = await import('../../src/world/creatures/events')
+
+    let t = calmMoment(plan)
+    const state = newTumblerState(), pose = newScoutState(), theirs = far.newScoutState()
+    tumblerPose(plan, 0, t, ground, state)
+    const home = { x: state.x, z: state.z }
+    const from = [0, 1, 2, 3, 4, 5, 6, 7].map(k => ({ x: home.x + 3 * Math.cos(k * .785), z: home.z + 3 * Math.sin(k * .785) })).find(p => clear(p.x, p.z, .8))!
+    const way = outing(world, from, 150, 150)!
+    expect(way, 'a way to walk').toBeDefined()
+    const walk = walker(world, from.x, from.z), { rey } = walk
+    const room = theRoom(rey, data.size, () => t)
+    const mine = new ScoutCompany(plan, world, true)
+    setCreatureRoom({ active: () => true, companions: () => true, speaksFor: id => id === 1, send: e => room.send(e) })
+    room.hear.push(receiveCreatureEvent)
+    let friend: InstanceType<typeof far.ScoutCompany> | undefined
+
+    const table: string[] = [], most = { step: 0, yaw: 0, stand: 0, look: 0, slip: 0, apart: 0, ms: 0 }, cues = new Set<number>()
+    let least = Infinity, walked = 0, was: { x: number; z: number; y: number; yaw: number; stand: number; lookYaw: number; lookPitch: number; roll: number; away: boolean } | undefined
+    let phase = 0, since = t, goodbye = 0, dune = false, back = false, met = 0
+    const t0 = t
+    for (let n = 0; n < 60 * 280 && !back; n++) {
+      t += FRAME
+      const x = rey.x, z = rey.z
+      walk.step(FRAME)
+      walked += Math.hypot(rey.x - x, rey.z - z)
+      room.deliver()
+      const begun = performance.now()
+      mine.update(t, FRAME, rey)
+      most.ms = Math.max(most.ms, performance.now() - begun)
+      const away = mine.sample(t, pose)
+      if (!away) tumblerPose(plan, 0, t, ground, pose)
+      const last = room.chain[room.chain.length - 1]
+      if (last && t >= last.start) cues.add(last.cue!)
+      // Greeted, away, an unplanned stop, on, the turn, a stop, and back to the foot of its dune.
+      if (phase === 0 && away && t > last.start + 2) { phase = 1; met = t - t0; walk.go(way.there, 7.5) }
+      else if (phase === 1 && walk.left < 60) { phase = 2; since = t; walk.stop() }
+      else if (phase === 2 && t > since + 4) {
+        phase = 3
+        const rest = trail(world, rey, undefined, [{ x: way.there.x.at(-1)!, z: way.there.z.at(-1)! }], .4)!
+        walk.go(rest, 7.5)
+      } else if (phase === 3 && walk.left <= 0) { phase = 4; walk.go(way.on, 7.5) }
+      else if (phase === 4 && walk.left <= 0) { phase = 5; since = t; walk.stop(); table.push(`${walked.toFixed(0)} m walked with the scout, ${(t - t0).toFixed(0)} s`); expect(away).toBe(true) }
+      else if (phase === 5 && t > since + 5) {
+        phase = 6
+        const foot = duneLegs(plan)!.down
+        const homeward = trail(world, rey, undefined, [{ x: foot.bx + 2, z: foot.bz }], .6)
+        if (homeward) walk.go(homeward, 7.5)
+      }
+      if (last?.cue === COMPANY.goodbye && !goodbye) goodbye = t
+      if (goodbye && Math.hypot(pose.x - duneLegs(plan)!.down.ax, pose.z - duneLegs(plan)!.down.az) < .1) dune = true
+      back = phase >= 5 && !away
+
+      // The friend comes in the middle of the second stretch, and hears the rest as it is said.
+      if (!friend && phase === 4 && walk.left < 80) {
+        farEvents.setCreatureRoom({ active: () => true, companions: () => true, speaksFor: () => false, send() {} })
+        farEvents.resetCreatureEvents(room.chain)
+        room.hear.push(farEvents.receiveCreatureEvent)
+        friend = new far.ScoutCompany(plan, world, true)
+      }
+      if (friend) {
+        friend.update(t, FRAME, undefined)
+        const there = friend.sample(t, theirs)
+        // Its records arrive for both at once.
+        if (there !== away) throw Error(`only one of two sees it away, ${(t - t0).toFixed(2)} s`)
+        if (there) {
+          most.apart = Math.max(most.apart, Math.hypot(theirs.x - pose.x, theirs.z - pose.z, theirs.y - pose.y))
+          for (const key of ['yaw', 'roll', 'curl', 'stand', 'lookYaw', 'lookPitch'] as const) if (Math.abs(theirs[key] - pose[key]) > 1e-6) throw Error(`the friend sees another ${key}, ${(t - t0).toFixed(2)} s`)
+        }
+      }
+
+      const label = `${(t - t0).toFixed(2)} s, cue ${last?.cue}`
+      for (const value of Object.values(pose)) if (!Number.isFinite(value)) throw Error('not a number, ' + label)
+      if (away) {
+        if (!clear(pose.x, pose.z, .3)) throw Error(`in a stone at ${pose.x.toFixed(1)}, ${pose.z.toFixed(1)}, ${label}`)
+        if (!(pose.y > sea)) throw Error('in the sea, ' + label)
+      }
+      const gap = Math.hypot(pose.x - rey.x, pose.z - rey.z)
+      if (away) least = Math.min(least, gap)
+      if (was) {
+        const moved = Math.hypot(pose.x - was.x, pose.z - was.z), turned = Math.abs(pose.roll - was.roll)
+        most.step = Math.max(most.step, moved)
+        most.yaw = Math.max(most.yaw, short(was.yaw, pose.yaw))
+        most.stand = Math.max(most.stand, Math.abs(pose.stand - was.stand))
+        most.look = Math.max(most.look, Math.abs(pose.lookYaw - was.lookYaw), Math.abs(pose.lookPitch - was.lookPitch))
+        if (away && was.away && last!.cue !== COMPANY.goodbye && turned < 3) {
+          // As far as it turns is as far as it goes, up hill and down, in bends too.
+          const went = Math.hypot(moved, pose.y - was.y)
+          if (turned > 1e-7) {
+            most.slip = Math.max(most.slip, Math.abs(went - turned * TUMBLER_RADIUS))
+            if (pose.curl < .999) throw Error(`turns over while half open (${pose.curl.toFixed(3)}), ${label}`)
+          } else if (moved > 1e-7 && !(pose.trot > 0)) throw Error('slides without turning, ' + label)
+        }
+      }
+      was = { x: pose.x, z: pose.z, y: pose.y, yaw: pose.yaw, stand: pose.stand, lookYaw: pose.lookYaw, lookPitch: pose.lookPitch, roll: pose.roll, away }
+      if (n % 300 === 0) table.push(`${(t - t0).toFixed(0)} s | ${walked.toFixed(0)} m | Rey ${Math.hypot(rey.vx, rey.vz).toFixed(1)} m/s | gap ${gap.toFixed(1)} m | ${away ? 'cue ' + last?.cue : 'round'} | ${pose.speed.toFixed(1)} m/s`)
+    }
+    // Its ordinary round, frame by frame, to measure the trip against.
+    const usual = { step: 0, yaw: 0, stand: 0, look: 0 }, a = newTumblerState(), b = newTumblerState()
+    for (let n = 1; n < plan.routines[0].period * 60; n++) {
+      tumblerPose(plan, 0, t0 + n * FRAME, ground, n & 1 ? a : b)
+      if (n < 2) continue
+      usual.step = Math.max(usual.step, Math.hypot(a.x - b.x, a.z - b.z)); usual.yaw = Math.max(usual.yaw, short(a.yaw, b.yaw))
+      usual.stand = Math.max(usual.stand, Math.abs(a.stand - b.stand)); usual.look = Math.max(usual.look, Math.abs(a.lookYaw - b.lookYaw), Math.abs(a.lookPitch - b.lookPitch))
+    }
+    console.log('SCOUT', seed, JSON.stringify({ met, walked, least, most, usual, dune, cues: [...cues], legs: room.chain.length, phase, home: back }) + '\n' + table.join('\n'))
+    expect(walked).toBeGreaterThan(300)
+    expect(least, 'room beside Rey').toBeGreaterThan(.9)
+    expect(most.step, 'a jump').toBeLessThan(10 * FRAME)
+    expect(most.slip, 'sliding, metres a frame').toBeLessThan(.02)
+    expect(most.apart, 'two pictures of one scout').toBeLessThan(.01)
+    expect([...cues]).toEqual(expect.arrayContaining([COMPANY.greet, COMPANY.follow, COMPANY.goodbye]))
+    expect(dune, 'the last roll from its own dune').toBe(true)
+    expect(back, 'home again').toBe(true)
+  }, 120_000)
+
+  it('goes home by itself, the same way for everybody, when the one it went with is gone', () => {
+    if (!plan || !offered) return
+    let t = calmMoment(plan)
+    const pose = newScoutState(), { x, z } = tumblerPose(plan, 0, t, ground, newTumblerState())
+    const from = [0, 1, 2, 3, 4, 5, 6, 7].map(k => ({ x: x + 3 * Math.cos(k * .785), z: z + 3 * Math.sin(k * .785) })).find(p => clear(p.x, p.z, .8))!
+    const way = outing(world, from, 120, 20)!, walk = walker(world, from.x, from.z), { rey } = walk
+    const room = theRoom(rey, data.size, () => t), company = new ScoutCompany(plan, world, true)
+    setCreatureRoom({ active: () => true, companions: () => true, speaksFor: id => id === 1, send: e => room.send(e) })
+    room.hear.push(receiveCreatureEvent)
+    let left = false, started = false, last: { x: number; z: number } | undefined, farthest = 0
+    for (let n = 0; n < 60 * 120; n++) {
+      t += FRAME
+      walk.step(FRAME)
+      room.deliver()
+      company.update(t, FRAME, left ? undefined : rey)
+      const away = company.sample(t, pose)
+      if (!away) tumblerPose(plan, 0, t, ground, pose)
+      if (away && !started && t > room.chain[0].start + 2) { started = true; walk.go(way.there, 7.5) }
+      if (started && walk.left < 30) left = true
+      if (left && !clear(pose.x, pose.z, .3)) throw Error('in a stone on the way home')
+      if (last && Math.hypot(pose.x - last.x, pose.z - last.z) > 10 * FRAME) throw Error(`jumped on the way home at ${t - START}`)
+      last = { x: pose.x, z: pose.z }
+      farthest = Math.max(farthest, Math.hypot(pose.x - x, pose.z - z))
+      if (left && !away) break
+    }
+    expect(farthest).toBeGreaterThan(60)
+    expect(left).toBe(true)
+    expect(company.sample(t, pose), 'home').toBe(false)
+  }, 60_000)
+})
+
+it('is one scout for the picture, the map, Search and the link, near its ground or not, and the others play on', () => {
+  const seed = WORLDS.find(s => { const { plan, world } = mars(s); return plan && drain(worthATrip(plan, world)) })!
+  const { data, sampler, world, clear, ground } = mars(seed)
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), game = { scene, camera, isPaused: false }
+  const clock = { now: START }
+  setDayClock(() => clock.now)
+  const fauna = createAresFauna({ data, game: game as unknown as Game, sampler, clear, liquidHeightAt: () => sea })
+  try {
+    const plan = fauna.plan!, state = newTumblerState()
+    clock.now = calmMoment(plan)
+    tumblerPose(plan, 0, clock.now, ground, state)
+    const from = [0, 1, 2, 3, 4, 5, 6, 7].map(k => ({ x: state.x + 3 * Math.cos(k * .785), z: state.z + 3 * Math.sin(k * .785) })).find(p => clear(p.x, p.z, .8))!
+    const way = outing(world, from, 140, 20)!, walk = walker(world, from.x, from.z), { rey } = walk
+    const friends = creatureFinds([forEachWildlife], { x: state.x, y: state.y, z: state.z }, data.size).filter(f => f.friend)
+    expect(friends.map(f => [f.name, f.live])).toEqual([['Rust Tumbler Scout', 'rust-tumbler-scout']])
+    let pushed = 0
+    setWorldVehicles(() => [rey])
+    setVehicleDeflector(() => { pushed++; return true })
+    const roots = scene.getObjectByName('Ares wildlife')!.children.filter(node => /^Rust tumbler/.test(node.name) && !(node as THREE.Mesh).isMesh)
+    let seconds = 1, farthest = 0
+    const frame = () => {
+      clock.now += FRAME; seconds += FRAME
+      walk.step(FRAME)
+      camera.position.set(rey.x, rey.y + 2, rey.z + 4)
+      fauna.update(seconds)
+    }
+    for (let n = 0; n < 60 * 8; n++) frame()
+    walk.go(way.there, 7.5)
+    for (let n = 0; n < 60 * 16; n++) {
+      frame()
+      const scout = roots[0].position
+      farthest = Math.max(farthest, Math.hypot(scout.x - plan.site.x, scout.z - plan.site.z))
+      if (n % 60) continue
+      const seen: { x: number; z: number; id?: string }[] = [], marks: { x: number; z: number }[] = []
+      forEachWildlife((x, _y, z, _r, _b, id) => { seen.push({ x, z, id }) })
+      forEachWildlifeMark(m => { marks.push({ x: m.x, z: m.z }) })
+      expect(seen).toHaveLength(TUMBLERS)
+      expect(seen.filter(s => s.id === 'rust-tumbler-scout')).toHaveLength(1)
+      for (const place of [seen[0], marks[0], fauna.whereabouts!('rust-tumbler', clock.now)!]) expect(Math.hypot(place.x - scout.x, place.z - scout.z)).toBeLessThan(.4)
+      for (let i = 1; i < TUMBLERS; i++) {
+        tumblerPose(plan, i, clock.now, ground, state)
+        expect(Math.hypot(roots[i].position.x - state.x, roots[i].position.z - state.z), 'the others keep their round').toBeLessThan(.4)
+      }
+    }
+    expect(farthest).toBeGreaterThan(60)
+    expect(pushed, 'nothing pushes Rey').toBe(0)
+    game.isPaused = true
+    const held = roots[0].position.clone()
+    for (let n = 0; n < 30; n++) { seconds += FRAME; fauna.update(seconds) }
+    expect(roots[0].position.equals(held)).toBe(true)
+  } finally { fauna.dispose() }
+}, 60_000)
