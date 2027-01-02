@@ -63,9 +63,10 @@ export function climb(bed:Bed,age:number,size:number,load:number) {
   function spine(s:number) {
     const a=path(s)
     const angle=pitch*ease((s+.12)/.24)*ease((length+.12-s)/.24)
-    const r=.067*size+.012*weight, back=r*Math.sin(angle)
+    // Keep room to bend the forearm while the paw stays on the cord.
+    const r=.067*size+.031*weight, back=r*Math.sin(angle)
     // The spine cuts the corner as the forelegs cross the high edge.
-    const arch=.032*ease((s-length+.21)/.19)*ease((length+.22-s)/.22)
+    const arch=.045*ease((s-length+.21)/.19)*ease((length+.22-s)/.22)
     return {u:a.u-back*Math.cos(heading),v:a.v-back*Math.sin(heading),
       h:Math.max(foot.h-.009+r,a.h+r*Math.cos(angle)+arch)}
   }
@@ -87,13 +88,15 @@ export function climb(bed:Bed,age:number,size:number,load:number) {
     const i=Math.floor(step), f=travel((step-i-.25)*2,.12)
     const pull=side<0 ? leftPull : rightPull
     const a=cord.strand(side,clamp(i/count)),b=cord.strand(side,clamp((i+1)/count))
-    const pad=.0125+.008*Math.sin(Math.PI*f)
+    const pad=.0125+.003*Math.sin(Math.PI*f)
     const x=a.u+(b.u-a.u)*f-move.u-pad*Math.sin(pitch)*Math.cos(heading)
     const z=a.v+(b.v-a.v)*f-move.v-pad*Math.sin(pitch)*Math.sin(heading)
     const h=a.h+(b.h-a.h)*f-(a.drop+(b.drop-a.drop)*f)*load-(a.give+(b.give-a.give)*f)*pull
-    // Release the cord before turning into the sling. There are no
-    // extra knots on the mattress or in the rock below the ties.
-    const reach=ease(step+.25)*ease(count+.25-step)
+    // Transfer the load over the first and last three knots. At the
+    // rim the shoulder is already turning across the bed while the
+    // hind feet are still on the incline.
+    const transfer=3.25
+    const reach=ease((step+.25)/transfer)*ease((count+.25-step)/transfer)
     const knot=reach<1 ? -1 : f===0 ? i : f===1 ? i+1 : -1
     const along=fore ? .16 : -.05
     const stepX=(along*Math.cos(angle)+.067*Math.sin(angle))*size
@@ -105,14 +108,17 @@ export function climb(bed:Bed,age:number,size:number,load:number) {
   }
   // Follow the incline back to the deck, a link at a time. The tip is
   // still at the bottom when the shoulders have already turned uphill.
+  // Once the hips cross the lip, lift the trailing end clear of the
+  // rising weave instead of letting it keep pointing down the cord.
+  const over=ease((d-length+.10)/.30)
   function trail(i:number) {
     const at=d-(.058+i*.076)*size
-    return pitch*ease((at-.02)/.17)*ease((length+.02-at)/.18)
+    return pitch*(1-over)*ease((at-.02)/.17)*ease((length+.02-at)/.18)
   }
-  move.grips={leftPull,rightPull,angle,grip,trail}
+  move.grips={leftPull,rightPull,angle,over,grip,trail}
   return move
 }
 
-export type Grips={leftPull:number;rightPull:number;angle:number;trail:(i:number)=>number;grip:(side:number,fore:boolean)=>{
+export type Grips={leftPull:number;rightPull:number;angle:number;over:number;trail:(i:number)=>number;grip:(side:number,fore:boolean)=>{
   x:number;y:number;z:number;slope:number;yaw:number;knot:number
 }}

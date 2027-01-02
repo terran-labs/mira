@@ -121,7 +121,7 @@ it('holds the same knots going up to bed and down to the deck',()=>{
   try {
     for(const {id,coat} of plan.pack) for(const morning of [true,false]) {
       const bed=plan.rock.beds[id], {cord}=bed
-      const held=paws.map(()=>new Set<number>())
+      const held=paws.map(()=>new Map<number,{low:number;high:number}>())
       root.scale.setScalar(coat.size)
       const sun=(t:number)=>{
         const clock=(morning ? t-first : first+6-t)+4+(bed.upper ? 7 : 0)+(id>=2 ? 1 : 0)
@@ -166,9 +166,13 @@ it('holds the same knots going up to bed and down to the deck',()=>{
           const side=j%2 ? 1 : -1
           const {knot}=p.grips.grip(side,j<2)
           if(knot<0) continue
-          held[j].add(knot)
           const a=cord.strand(side,knot/cord.count)
-          at.set(a.u,a.h-a.drop*match.beds[id]-a.give*(side<0 ? p.grips.leftPull : p.grips.rightPull),a.v)
+          const give=a.give*(side<0 ? p.grips.leftPull : p.grips.rightPull)
+          const range=held[j].get(knot)??{low:Infinity,high:0}
+          range.low=Math.min(range.low,give)
+          range.high=Math.max(range.high,give)
+          held[j].set(knot,range)
+          at.set(a.u,a.h-a.drop*match.beds[id]-give,a.v)
           const pad=.0125
           at.x-=Math.sin(cord.pitch)*Math.cos(cord.heading)*pad
           at.z-=Math.sin(cord.pitch)*Math.sin(cord.heading)*pad
@@ -180,7 +184,15 @@ it('holds the same knots going up to bed and down to the deck',()=>{
           }
         }
       }
-      for(const knots of held) expect(knots.size).toBeGreaterThan(2)
+      // A rigid cord could pass a distance check if the paw stayed
+      // glued to it. Each loaded knot must sink as weight transfers.
+      for(const knots of held) {
+        expect(knots.size).toBeGreaterThan(2)
+        for(const {low,high} of knots.values()) {
+          expect(low).toBeGreaterThan(0)
+          expect(high).toBeGreaterThan(low)
+        }
+      }
       for(const [j,rate] of climbing.entries()) {
         if(rate/walking[j]>fastest) {
           fastest=rate/walking[j]
@@ -196,6 +208,7 @@ it('holds the same knots going up to bed and down to the deck',()=>{
   console.info('Climbing at 60 Hz, largest step and grip error in mm',biggest*1000,worst,miss*1000,slipped)
   expect(miss,slipped).toBeLessThan(.001)
   expect(biggest,worst).toBeLessThan(.025)
+  console.info('Largest climbing turn relative to walking',fastest,turn)
   expect(fastest,turn).toBeLessThanOrEqual(1)
 })
 

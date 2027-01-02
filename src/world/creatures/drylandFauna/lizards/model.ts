@@ -215,11 +215,16 @@ export function basilisk(root: T.Group, rider=false) {
       head.rotation.z+=.32*pitch*p.climb
     }
     neck.rotation.z+=.23*p.scan+.16*p.stretch-.28*rest
+    if (p.inBed || p.grips) neck.rotation.z+=.16*rest
     head.rotation.z+=.15*p.scan+.19*p.stretch-.058*rest
     chin.rotation.z=-.62*p.stretch
     fan.scale.set(1,1-.56*rest-.27*p.stretch+.51*p.press,1+3.75*p.press)
     const peek=ease((Math.sin(p.restPhase*.47+nap.turn)-.9)*10)
     blink(Math.max(curl*(1-.84*p.peek),1-Math.abs(p.blink)*17,(.59-.5*peek)*rest,.76*p.stretch))
+    // Pass the tip round the outside of the inner stone knob before
+    // folding it back under the chin. At dawn this unwinds in reverse.
+    const over=p.inBed ? 1-ease(curl/.7) : p.grips?.over ?? 0
+    const aside=(p.bed<2 ? 1 : -1)*.14*over
     for (const [i,b] of tail.entries()) {
       b.rotation.z = i ? (i===2 ? -.047 : 0) : -pitch+(.11-run*.09)*(1-rise)-.1*rise
       if (p.grips) {
@@ -230,14 +235,9 @@ export function basilisk(root: T.Group, rider=false) {
       // Follow the taper of the tail to keep the tip on the stone.
       const low=i===0 ? .17-pitch : i===1 ? -.087 : i===2 ? -.029 : i===3 ? -.011 : 0
       b.rotation.z+=(low-b.rotation.z)*rest
-      // As she folds, the straight tip has to clear the high end
-      // of the sling before it comes round to her chin.
-      if (p.inBed || p.grips) {
-        const lift=p.inBed ? 1-ease(curl/.7) : rest
-        b.rotation.z-=lift*(i<2 ? .065 : i<4 ? .06 : .095)
-      }
+      b.rotation.z-=over*(i<2 ? .065 : i<4 ? .06 : .095)
       const turn=nap.trail[i]-(i ? nap.trail[i-1] : .14)
-      b.rotation.y = turn*bend+.25*p.flick*Math.sin(phase*.47-i*.63)+(1-p.curl)*(.065+.21*run+.19*joy)*(Math.sin(phase-i*.86)*run+Math.sin(p.restPhase-i*.86)*(1-run))
+      b.rotation.y = turn*bend+(i<3 ? aside : 0)+.25*p.flick*Math.sin(phase*.47-i*.63)+(1-p.curl)*(.065+.21*run+.19*joy)*(Math.sin(phase-i*.86)*run+Math.sin(p.restPhase-i*.86)*(1-run))
     }
     if (t!==undefined) fade.carry()
     if (contact && handling?.board) contact.fit(p,handling,handling.board)
