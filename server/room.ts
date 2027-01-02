@@ -21,7 +21,8 @@ import {
 import { playerSearchHints } from './publicSearch'
 import { recipeIdForLook } from '../shared/recipes'
 import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
-import { canonicalNameSeed, canonicalSeed, publicRecipeOf, randomPublicPlanet } from '../shared/publicWorldIdentity'
+import { canonicalNameSeed, canonicalSeed, publicRecipeOf, publicRoomSlot, randomPublicPlanet } from '../shared/publicWorldIdentity'
+import { dailyPublicPlanetFor } from '../shared/dailyPublicNames'
 import { planetById, recipeKeys, type PlanetRecipe } from '../src/world/planetRecipes'
 import { botManagement, canModerate, type Moderator, type RoomKind } from '../shared/moderation'
 import { cleanDeviceLabel, cleanDeviceModel } from '../shared/device'
@@ -670,6 +671,7 @@ export class Room {
   /** Once established, a vacant Alpine address still denotes the same world version. */
   private establishedWorld = false
   private readonly publicPlanet: PlanetRecipe | undefined
+  private readonly publicSlot: number
   private readonly createdWorld?: CreatedPublicWorld
   /** See RoomOptions.creatorKeySha256 and server/creator.ts. */
   private readonly creatorHash: string | null
@@ -681,6 +683,7 @@ export class Room {
     this.name = name
     this.createdWorld = opts.createdWorld
     this.publicPlanet = planetById(publicRecipeOf(name.split('#')[0]))
+    this.publicSlot = this.createdWorld ? 0 : (publicRoomSlot(name) ?? 1)
     this.tag = roomTag(name)
     this.worldChannel = opts.channel ?? 'production'
     this.now = opts.now ?? Date.now
@@ -699,7 +702,7 @@ export class Room {
     this.creatorHash = cleanKeyHash(opts.creatorKeySha256)
     this.devOpenPortalCreator = opts.devOpenPortalCreator === true && opts.creatorKeySha256 === undefined
     this.reserved = this.creatorHash ? parseReservedNames(opts.reservedNames) : []
-    this.setDefaults()
+    this.setDefaults(reason === 'idle')
     this.activeAt = this.now()
     this.startedAt = this.now()
   }
@@ -1780,7 +1783,11 @@ export class Room {
     const wrongPlanet = planet && look !== undefined && look !== planet.values['terrain.look']
     const seed = supplied('world.seed'), nameSeed = supplied('world.nameSeed')
     // The first visitor proposes only the pair. The room still owns the biome and Alpine revision.
-    const preview = planet && this.rotatingPublic && !wrongPlanet && typeof seed === 'number'
+    // Overflow slots (#2, #3, ...) never adopt slot 1's daily preview: a player overflowing from a
+    // full slot 1 arrives carrying slot 1's seeds, which would duplicate slot 1's name and terrain (#2065).
+    const slot1Daily = planet && this.publicSlot > 1 ? dailyPublicPlanetFor(planet.id, this.now(), 1) : null
+    const matchesSlot1 = Boolean(slot1Daily && (seed === slot1Daily.seed || nameSeed === slot1Daily.nameSeed))
+    const preview = planet && this.rotatingPublic && !wrongPlanet && !matchesSlot1 && typeof seed === 'number'
       && typeof nameSeed === 'number' && nameSeed > 0
       && !(seed === canonicalSeed(planet.id) && nameSeed === canonicalNameSeed(planet.id))
       ? { seed, nameSeed } : undefined
@@ -4321,17 +4328,17 @@ export class Room {
   }
 
   /** World parameters to their defaults: those the server knows; others are forgotten. */
-  private setDefaults(): void {
+  private setDefaults(reroll = false): void {
     this.resetParamValues()
-    this.applyPublicPlanet()
+    this.applyPublicPlanet(reroll)
     this.mode = this.paramNumber(gameMode.def)
   }
 
-  private applyPublicPlanet(): void {
+  private applyPublicPlanet(reroll = false): void {
     const recipe = this.publicPlanet
     if (!recipe) return
     for (const [id, value] of Object.entries(recipe.values)) this.storeParam(id, value)
-    const world = this.createdWorld ?? randomPublicPlanet()
+    const world = this.createdWorld ?? (reroll ? randomPublicPlanet() : dailyPublicPlanetFor(recipe.id, this.now(), this.publicSlot))
     this.storeParam('world.seed', world.seed)
     this.storeParam('world.nameSeed', world.nameSeed)
   }
@@ -4399,7 +4406,7 @@ export class Room {
       const value = this.values.get(id)
       return value === undefined ? [] : [[id, value] as const]
     }) : null
-    this.setDefaults()
+    this.setDefaults(reason === 'idle')
     // The ground the build stood on is gone (#542): no joiner is told of a base for a world the room no longer has.
     this.dropBuild()
     if (terrain) {

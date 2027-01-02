@@ -46,11 +46,13 @@ export class InviteView {
       this.roomIsDefault=open
       const title=open?'Join this world':'Join this room'
       this.titleEl.textContent=title;this.element.setAttribute('aria-label',title)
-      this.generatedTitle = created ? generatedTitle : undefined
+      this.generatedTitle = (created || planet) ? generatedTitle : undefined
       this.roomEl.textContent=this.generatedTitle || (planet ? planet.name : open ? 'Public room' : roomLabel(room))
-    } else if (generatedTitle !== this.generatedTitle && createdPublicRoom(room)) {
+    } else if (generatedTitle !== this.generatedTitle && (createdPublicRoom(room) || exactPublicRoom(room))) {
       this.generatedTitle = generatedTitle
-      this.roomEl.textContent = generatedTitle || 'Public room'
+      const [base, slot] = room.split('#')
+      const planet = exactPublicRoom(room) && !createdPublicRoom(room) && publicPlanetIdentity(base.slice('public-'.length), Number(slot))
+      this.roomEl.textContent = generatedTitle || (planet ? planet.name : 'Public room')
     }
     const safeCount = Number.isFinite(count) && count >= 0 ? Math.floor(count) : 0
     if(safeCount!==this.count){this.count=safeCount;this.countEl.textContent=`${safeCount} ${safeCount===1?'player':'players'} ${this.roomIsDefault?'here':'in this room'}`}

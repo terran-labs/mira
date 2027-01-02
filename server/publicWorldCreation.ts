@@ -4,7 +4,8 @@ import {
   type CreatedPublicWorld, type PublicWorldCreationError, type PublicWorldProposal,
 } from '../shared/publicRooms'
 import { canonicalNameSeed, canonicalSeed } from '../shared/publicWorldIdentity'
-import { worldName } from '../src/world/worldName'
+import { dailyPublicPlanetFor } from '../shared/dailyPublicNames'
+import { worldName, worldNameCore } from '../src/world/worldName'
 
 const CLAIM_MS = 90_000
 const CLAIM_SETTLE_MS = 15_000
@@ -143,16 +144,26 @@ export class PublicWorldClaims {
         if (!longestEmpty || this.lastSeen(claim) < this.lastSeen(longestEmpty)) longestEmpty = claim
         continue
       }
-      conflicts.push(claim)
+      conflicts.push({ seed: claim.seed, nameSeed: claim.renamed ?? claim.nameSeed })
       if (!this.isLive(room, now)) pending++
     }
     const name = worldName(proposal.nameSeed, proposal.seed)
-    conflicts.push({ seed: canonicalSeed(proposal.recipeId), nameSeed: canonicalNameSeed(proposal.recipeId) })
+    const core = worldNameCore(name)
+    conflicts.push(
+      { seed: canonicalSeed(proposal.recipeId), nameSeed: canonicalNameSeed(proposal.recipeId) },
+      dailyPublicPlanetFor(proposal.recipeId, now, 1),
+      dailyPublicPlanetFor(proposal.recipeId, now, 2),
+      dailyPublicPlanetFor(proposal.recipeId, now, 3),
+      dailyPublicPlanetFor(proposal.recipeId, now, 4),
+    )
     for (const world of this.worldsInBiome(proposal.recipeId, now)) {
       if (world.seed !== undefined && world.nameSeed !== undefined) conflicts.push({ seed: world.seed, nameSeed: world.nameSeed })
     }
-    const conflict = conflicts.some(world => world.seed === proposal.seed || world.nameSeed === proposal.nameSeed
-      || worldName(world.nameSeed, world.seed) === name)
+    const conflict = conflicts.some(world => {
+      if (world.seed === proposal.seed || world.nameSeed === proposal.nameSeed) return true
+      const existing = worldName(world.nameSeed, world.seed)
+      return existing === name || worldNameCore(existing) === core
+    })
     let slot = MAX_PUBLIC_ROOMS + 1
     while (used.has(slot)) slot++
     // Every number taken: the planet that has stood empty longest gives up its own.

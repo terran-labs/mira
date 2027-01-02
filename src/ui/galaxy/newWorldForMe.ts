@@ -1,7 +1,7 @@
 import { worldNameSeed, worldSeed } from '../../../shared/params'
 import type { RecipeId } from '../../../shared/recipes'
 import { randomSeed } from '../../world/planets'
-import { generatedWorldName, randomNameSeed, worldName } from '../../world/worldName'
+import { generatedWorldName, randomNameSeed, worldName, worldNameCore } from '../../world/worldName'
 import { twinWorldCode } from './twinActions'
 
 export interface NewWorldProposal {
@@ -16,13 +16,27 @@ export function proposeNewWorld(
   drawTerrain = randomSeed,
   drawName = randomNameSeed,
   previous?: NewWorldProposal,
+  avoidNames?: Iterable<string>,
 ): NewWorldProposal {
   let seed = drawTerrain()
   while (seed === preview.seed || seed === previous?.seed) seed = seed % worldSeed.def.max! + 1
   const previewName = worldName(preview.nameSeed ?? 0, preview.seed)
+  const blockedNames = new Set<string>([previewName])
+  const blockedCores = new Set<string>([worldNameCore(previewName)])
+  if (previous?.name) {
+    blockedNames.add(previous.name)
+    blockedCores.add(worldNameCore(previous.name))
+  }
+  if (avoidNames) {
+    for (const raw of avoidNames) {
+      if (!raw) continue
+      blockedNames.add(raw)
+      blockedCores.add(worldNameCore(raw))
+    }
+  }
   let nameSeed = drawName()
   let name = generatedWorldName(nameSeed)
-  while (nameSeed === preview.nameSeed || name === previewName || name === previous?.name) {
+  for (let tries = 0; tries < 64 && (nameSeed === preview.nameSeed || blockedNames.has(name) || blockedCores.has(worldNameCore(name))); tries++) {
     nameSeed = nameSeed % worldNameSeed.def.max! + 1
     name = generatedWorldName(nameSeed)
   }

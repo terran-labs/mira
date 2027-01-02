@@ -63,7 +63,7 @@ import { setBannerHologramPaused } from './brand/hologramReveal'
 import { appearModal, cancelModalDissolve, dissolveModalOut, prepareHudDissolve, setHudDissolvePaused } from './hudScan'
 import { mountLobbyTotals } from './galaxy/LobbyTotals'
 import type { LobbyPopulationSnapshot } from '../../shared/lobbyPopulation'
-import { createdPublicRoom, exactPublicBase, MEET_ROOM_SOFT_CAP, PUBLIC_EMPTY_MS, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
+import { createdPublicRoom, exactPublicBase, exactPublicRoom, MAX_PUBLIC_ROOMS, MEET_ROOM_SOFT_CAP, PUBLIC_EMPTY_MS, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
 import { BIOME_CHOICE_NAMES, RECIPE_IDS, cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { lookupPublicWorld, PublicWorldError } from '../net/publicWorlds'
 import { parallelRoomName } from '../net/parallel'
@@ -126,7 +126,7 @@ import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { terrainKey } from '../world/terrain/bootTerrain'
 import type { HandWork } from '../world/terrain/handWork'
 import { TERRAIN_PARAMS, TERRAIN_PARAM_IDS, currentTerrainSettings, type TerrainSettings } from '../world/terrain/settings'
-import { nameSeedKeptAcross, randomNameSeed, worldName } from '../world/worldName'
+import { nameSeedKeptAcross, randomNameSeed, worldName, worldNameCore } from '../world/worldName'
 import { currentHour, formatDayLength, planetDayLength } from '../world/sky/dayCycle'
 import { InviteView, inviteUrl } from './InviteView'
 import { Scoreboard, parseScoreRow, type PlayerRoster, type SessionPlayer } from './Scoreboard'
@@ -1529,7 +1529,8 @@ export class Shell implements System {
   private updateInvite(): void {
     const room = this.inviteRoom(), world = encodeWorld()
     const url = this.lobbyAddress?.inviteURL(room, world) ?? inviteUrl(location.origin, room, world)
-    this.invite.update(url, room, this.playerCount, createdPublicRoom(room) ? currentWorldName() : undefined)
+    const generatedTitle = createdPublicRoom(room) || exactPublicRoom(room) ? this.placeName() : undefined
+    this.invite.update(url, room, this.playerCount, generatedTitle)
   }
   private place?: { asked: string; seat: string; room: string; recipe: string; nameSeed: number; name: string | null }
   /**
@@ -4511,12 +4512,29 @@ export class Shell implements System {
 
   private paintPublicPreviews(): void {
     if (!this.menuVisible || this.dropping || (!this.started && (!this.isPublicSession || this.invited))) return
+    let changed = false
     for (const world of this.galaxyWorlds) {
       if (world.id !== world.recipe || world.forming) continue
       const pair = this.previews.get(publicRoomFor(world.id))
+      if (world.nameSeed !== pair.nameSeed || world.seed !== pair.seed) changed = true
       world.nameSeed = pair.nameSeed
       if (this.galaxy) this.galaxy.setSeed(world.id, pair.seed)
       else world.seed = pair.seed
+    }
+    if (changed) {
+      this.lastGalaxyLabelKey = ''
+      this.refreshGalaxyLabels(this.panels.active === 'index')
+      this.galaxy?.refreshCaptions()
+      const selected = this.selectedBiome
+      const preview = selected && this.galaxyWorlds.find(world => world.id === selected.recipe)
+      if (selected && preview) {
+        const previewName = worldName(preview.nameSeed ?? 0, preview.seed)
+        if (selected.proposal.seed === preview.seed || selected.proposal.name === previewName
+            || worldNameCore(selected.proposal.name) === worldNameCore(previewName)) {
+          selected.proposal = proposeNewWorld(preview, undefined, undefined, selected.proposal, this.biomeAvoidNames(selected.recipe))
+          this.biomeBanner?.setSuggestedName(selected.proposal.name)
+        }
+      }
     }
     clearTimeout(this.previewExpiry)
     const until = this.previews.nextExpiry()
@@ -4524,6 +4542,14 @@ export class Shell implements System {
       this.paintPublicPreviews()
       this.biomeBanner?.nameMeet()
     }, Math.max(1, until - Date.now()))
+  }
+
+  private biomeAvoidNames(recipe: RecipeId, rows: readonly PublicRoomRow[] = []): string[] {
+    const names: string[] = []
+    const village = this.villages.of(recipe)
+    if (village) names.push(savedName(village))
+    for (const row of rows) names.push(this.publicPlanetName(row))
+    return names
   }
 
   private biomeBanner?: BiomeBanner
@@ -4537,7 +4563,8 @@ export class Shell implements System {
 
   private publicPlanetName(room: PublicRoomRow): string {
     if (room.name) return room.name
-    const named = publicPlanetIdentity(room.recipeId, room.slot)
+    if (room.seed !== undefined && room.nameSeed !== undefined) return worldName(room.nameSeed, room.seed)
+    const named = room.slot <= MAX_PUBLIC_ROOMS ? publicPlanetIdentity(room.recipeId, room.slot) : null
     if (named) return named.name
     const pair = this.previews.get(room.room)
     return worldName(pair.nameSeed, pair.seed)
@@ -4763,7 +4790,7 @@ export class Shell implements System {
       if (this.selectedBiome?.recipe !== recipe) {
         this.biomeEntryPending?.abort()
         this.biomeEntryPending = undefined
-        this.selectedBiome = { recipe, proposal: proposeNewWorld(world) }
+        this.selectedBiome = { recipe, proposal: proposeNewWorld(world, undefined, undefined, undefined, this.biomeAvoidNames(recipe)) }
       }
       this.galaxy?.selectBiome(recipe)
       // A fresh exact public link still offers the friend's seat alongside the directory (#1668).
@@ -5261,12 +5288,27 @@ export class Shell implements System {
       meetLabel: recipe => this.linkCta?.(recipe),
       meetName: (recipe, rows) => {
         const base = publicRoomFor(recipe), slot = linkedPublicSlot(base, rows, MEET_ROOM_SOFT_CAP)
-        const row = rows.find(row => row.room === publicRoomId(base, slot))
-        if (row?.seed !== undefined && row.nameSeed !== undefined) {
+        const targetRoom = publicRoomId(base, slot)
+        const row = rows.find(row => row.room === targetRoom)
+        if (slot === 1 && row?.seed !== undefined && row.nameSeed !== undefined) {
           this.previews.show(base, { seed: row.seed, nameSeed: row.nameSeed })
           this.paintPublicPreviews()
         }
-        return row?.name ?? this.publicPlanetName({ room: base, recipeId: recipe, slot: 1, joinable: true, players: 0, active: 0, held: 0, capacity: 0 })
+        if (row) return this.publicPlanetName(row)
+        const pair = this.previews.get(targetRoom)
+        return worldName(pair.nameSeed, pair.seed)
+      },
+      onRows: (recipe, rows) => {
+        const selected = this.selectedBiome
+        if (selected?.recipe !== recipe) return
+        const preview = worlds.find(world => world.id === recipe)
+        if (!preview) return
+        const avoid = this.biomeAvoidNames(recipe, rows)
+        const proposalCore = worldNameCore(selected.proposal.name)
+        const collides = avoid.some(name => name === selected.proposal.name || worldNameCore(name) === proposalCore)
+        if (!collides) return
+        selected.proposal = proposeNewWorld(preview, undefined, undefined, selected.proposal, avoid)
+        banner.setSuggestedName(selected.proposal.name)
       },
       meet: recipe => { if (!this.openingPublicWorld) void this.enterPublicInstance({ room: publicRoomFor(recipe), recipeId: recipe, slot: 1, joinable: true }, true) },
       enter: row => { if (!this.openingPublicWorld) void this.enterPublicInstance(row) },
@@ -5294,7 +5336,7 @@ export class Shell implements System {
             if (error instanceof PublicWorldError && (error.code === 'proposal-conflict' || error.code === 'attempt-mismatch')) {
               const preview = worlds.find(world => world.id === recipe)
               if (preview) {
-                selected.proposal = proposeNewWorld(preview, undefined, undefined, selected.proposal)
+                selected.proposal = proposeNewWorld(preview, undefined, undefined, selected.proposal, this.biomeAvoidNames(recipe))
                 banner.show(recipe, undefined, selected.proposal.name)
                 this.refreshOpenBiomeBanner?.()
                 this.say('That suggestion is already in use. A new one is ready.')
@@ -5324,6 +5366,7 @@ export class Shell implements System {
     this.trackBiomeSelection()
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) banner.close(false)
+      else this.paintPublicPreviews()
     }, { signal: this.abort.signal })
     // Safe areas in a home-screen app, measured once per resize.
     let safeEdges: { top: number; right: number } | undefined
@@ -6161,9 +6204,6 @@ export class Shell implements System {
     return true
   }
   private galaxyCaptionText(world: GalaxyWorld): { name: string; biome: string } {
-    if (world.recipe === world.id && !world.forming) {
-      return { name: planetById(world.recipe)?.label ?? world.label, biome: '' }
-    }
     return planetLabelText(world)
   }
   private labelCaption(chip: HTMLButtonElement, text: { name: string; biome: string }): void {
@@ -6197,10 +6237,11 @@ export class Shell implements System {
           else world.seed = worldSeed.value
         }
       }
-      const name = chip.querySelector('strong')!, text = world && this.galaxyCaptionText(world)
-      if (text && name.textContent !== text.name) {
+      const name = chip.querySelector('strong')!, biomeEl = chip.querySelector<HTMLElement>('.galaxy-biome'), text = world && this.galaxyCaptionText(world)
+      const biomeChanged = !this.twins && Boolean(text && biomeEl && biomeEl.textContent !== text.biome)
+      if (text && (name.textContent !== text.name || biomeChanged)) {
         writeCaptionName(chip, text.name)
-        if (!this.twins) chip.querySelector<HTMLElement>('.galaxy-biome')!.textContent = text.biome
+        if (!this.twins && biomeEl) biomeEl.textContent = text.biome
         this.labelCaption(chip, text)
         const privateId = `${id}:private`
         const privateChip = this.galaxyChips.get(privateId)

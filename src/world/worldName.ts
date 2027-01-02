@@ -56,6 +56,20 @@ function mix32(n: number): number {
 const DUP_VOWEL = /([aeiouy])\1/g
 const TRIPLE_CONS = /([^aeiouy])\1\1/g
 const SEED_NUMERALS = ['', '', '', ' II', ' III', ' IV', ' V', ' VII', ' IX'] as const
+/**
+ * Pronounceability and quality guard for generated cores (#2065):
+ * - rejects accidental `ass*` prefix hits (`Assia`, `Assathea`, `Assarith`, `Assays`)
+ * - rejects 4+ consonant pileups and harsh cross-join clusters (`Zephthavalle`, `Ostbrae`, `Iththe`)
+ * - rejects doubled-syllable stutters (`Nymmomora`, `Mirneneth`, `Seltatara`, `Rosririth`, `Mirara`)
+ * - rejects awkward `*yys` / `iys` tails (`Wynys`, `Aliys`, `Eryys`)
+ */
+const AWKWARD_CORE = /^ass|[bcdfghjklmnpqrstvwxz]{4,}|(?:th|ph|st)(?:th|ph|dr|br|qu)|([a-z]{2,3})\1|(?:[wrlne]y|i)ys$/
+
+/** Lowercased first word of a world name, used to prevent near-duplicate lists ("Velmora" + "Velmora IV"). */
+export function worldNameCore(name: string): string {
+  const space = name.indexOf(' ')
+  return (space < 0 ? name : name.slice(0, space)).toLowerCase()
+}
 
 /**
  * Worlds that have a name of their own, by name seed. Kalraith (merged Volfana + Karaith volcanic
@@ -82,7 +96,7 @@ export function generatedWorldName(nameSeed: number): string {
     // Two of the same vowel or the same consonant across a join read as a typo: fold them.
     core = core.replace(DUP_VOWEL, '$1').replace(TRIPLE_CONS, '$1$1')
     const lower = core.toLowerCase()
-    if (attempt < 8 && BLOCKED.has(lower)) continue
+    if (attempt < 16 && (BLOCKED.has(lower) || AWKWARD_CORE.test(lower))) continue
     return lower[0].toUpperCase() + lower.slice(1) + AFTER[d % AFTER.length]
   }
 }

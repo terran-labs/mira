@@ -9,6 +9,7 @@ import { DEFAULT_ROOM, canonicalRoom, isDefaultRoom, writeRoom } from '../core/r
 import { arrivalLine, isParallelRoom, onRefused, parallelRoomName, putMove, storageWorks, takeMove, type RoomMove } from '../net/parallel'
 import { ROOM_FULL_STATUS, forgetPublicSeat } from '../net'
 import { extraPlanetName } from '../../shared/publicPlanetNames'
+import { createdPublicRoom, exactPublicBase, publicSlot } from '../../shared/publicRooms'
 import { recipeOfWorld } from '../core/publicWorlds'
 
 export interface NoticeAction { icon: 'copy' | 'reload' | 'lobby'; label: string; run(): void }
@@ -66,10 +67,23 @@ export const gameOnScreen = (doc: Document = document): boolean => {
   const shell = doc.querySelector('.mira-shell')
   return !!shell && shell.classList.contains('is-playing') && !shell.classList.contains('is-descending')
 }
-/** The line for a player seated on the next planet because the first was full (#1447); null when `room` has no name of its own. */
-export function nextPlanetLine(room: string | null, planet: { id: string; label: string }, first: string, nameSeed: number): string | null {
-  const name = extraPlanetName(room, planet.id, nameSeed)
-  return name && `${first} is full, so you're on ${name}, the next ${planet.label} planet.`
+/**
+ * The line for a player seated on the next planet because the first was full (#1447, #2065);
+ * null when `room` is not an overflow copy of `planet`.
+ * Supports both legacy canonical-seed overflow rooms (via `extraPlanetName`) and modern rooms
+ * whose own `currentName` differs from the primary planet's `first` name.
+ */
+export function nextPlanetLine(room: string | null, planet: { id: string; label: string }, first: string, nameSeed: number, currentName?: string): string | null {
+  const legacy = extraPlanetName(room, planet.id, nameSeed)
+  if (legacy) return `${first} is full, so you're on ${legacy}, the next ${planet.label} planet.`
+  if (!room || createdPublicRoom(room)) return null
+  const base = exactPublicBase(room)
+  if (base !== `public-${planet.id}`) return null
+  const slot = publicSlot(room.slice(base.length + 1))
+  if (!slot || slot < 2 || !currentName) return null
+  return first && first !== currentName
+    ? `${first} is full, so you're on ${currentName}, the next ${planet.label} planet.`
+    : `The main ${planet.label} planet is full, so you're on ${currentName}, the next ${planet.label} planet.`
 }
 export type UniverseState = { kind: 'public'; enter(): void } | { kind: 'parallel'; copy(): void; back(): void } | null
 export interface UniverseDeps {

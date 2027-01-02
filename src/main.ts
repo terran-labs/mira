@@ -24,7 +24,7 @@ import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineW
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
 import { createNewWorldForMe } from './ui/galaxy/newWorldForMe'
-import { PublicPreviews, canonicalNameSeed, joinRoom, proposesNamedAlpine, publicRoomFor } from './core/publicWorlds'
+import { PublicPreviews, canonicalNameSeed, dailyPublicPlanetName, joinRoom, proposesNamedAlpine, publicRoomFor } from './core/publicWorlds'
 import { type PublicPlanetSeeds, createdPublicRoom, exactPublicBase, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
 import { createPublicWorld, publicWorldClaim, resolvePublicWorldLink } from './net/publicWorlds'
 import { twinWorldCode } from './ui/galaxy/twinActions'
@@ -1158,7 +1158,8 @@ async function main(): Promise<void> {
           // Welcome carries the established room's version, even when an old invite omitted it.
           lobbyAddress.showPlay(joinedRoom, encodeWorld())
         }
-        universes.onWelcome(nextPlanetLine(movedTo, currentPlanet(), currentWorldName(), worldNameSeed.value))
+        const primaryName = dailyPublicPlanetName(currentPlanet().id, Date.now(), 1)
+        universes.onWelcome(nextPlanetLine(movedTo, currentPlanet(), primaryName, worldNameSeed.value, currentWorldName()))
       },
       // World arch (#993): an entry by the arch is placed by the arch, never on the pad.
       restoreArrivalPose: offline => archTransit?.claimArrival() === true || linkStart.orSaved(() => !preparedArrival && sessionResume?.restoreOnEntry(offline) === true),

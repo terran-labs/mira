@@ -57,6 +57,8 @@ export interface BiomeBannerOptions {
   villageName?(recipe: RecipeId): string | undefined
   /** The button back to it, by the rooms the card knows. */
   village?(recipe: RecipeId, rows: readonly RankedPublicRoom[]): void
+  /** Optional notification when the directory rows for `recipe` refresh, e.g. to keep the new-world suggestion distinct. */
+  onRows?(recipe: RecipeId, rows: readonly RankedPublicRoom[]): void
   /** The lobby logo's height on screen in CSS px, so the card's hologram grain matches it (#747). */
   markHeight?(): number | undefined
   /** Skip eager hologram worker baking during straight-in world entry until the lobby opens (#1553). */
@@ -691,6 +693,7 @@ export class BiomeBanner {
       }
       this.rows = mergeRankedPublicRooms(append ? this.rows : [], page.rows)
       this.byRoom = new Map(this.rows.map(row => [row.room, row]))
+      this.options.onRows?.(recipe, this.rows)
       for (const row of page.rows) this.availableUntil.set(row.room, page.generatedAt + PUBLIC_ROOM_AVAILABILITY_TTL_MS)
       this.cursor = page.nextCursor
       this.extended = append
@@ -810,6 +813,11 @@ export class BiomeBanner {
     }
     item.append(button)
     return { item, button, name: button.querySelector('strong')!, occupancy: button.querySelector('small')!, seats: button.querySelector('.biome-banner-seats')! }
+  }
+
+  /** Update the New World for Me suggestion label in place without resetting scroll or focus. */
+  setSuggestedName(name: string): void {
+    this.suggestion.textContent = name
   }
 
   nameMeet(): void {
