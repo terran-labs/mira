@@ -22,13 +22,13 @@ class Skin {
   private bones: number[] = []
   private weights: number[] = []
 
-  point(p: V, c: T.Color, bone = 0, other = bone, weight = 0, radius = 0, transmission = 0, grain = 1) {
+  point(p: V, c: T.Color, bone = 0, other = bone, weight = 0, radius = 0, dayMark = 0, grain = 1) {
     const id = this.positions.length / 3
     this.positions.push(p.x, p.y, p.z)
     this.colours.push(this.mobile && radius ? thinRed(c.r,radius) : c.r, c.g, c.b)
-    // Match the shared warm-up mesh. UV holds translucency and the grain
-    // mask. Values above one mark the folds. Keep grain off the eyes.
-    this.light.push(transmission, grain)
+    // U marks shell ridges above zero and cream bands below zero.
+    // V keeps the grain mask and original crease depth for night.
+    this.light.push(dayMark, grain)
     this.bones.push(bone, other, 0, 0)
     this.weights.push(1 - weight, weight, 0, 0)
     return id
@@ -91,10 +91,11 @@ class Skin {
 // Sixteen curved meridians meet the cream underside. Keep a smooth patch
 // just around the eyes, then continue the creases below the chin.
 const sweep = (y: number) => .28 * y + .07 * y * y
-function pleat(a: number, b: number) {
+function pleat(a: number, b: number, underside = false) {
   const y = sin(b), x = cos(a) * cos(b)
   const face = smooth(x, .81, .954) * smooth(y, -.23, .054)
-  const depth = (1 - face) * smooth(y, -.963, -.54) * (1 - smooth(y, .22, .57))
+  const lower = underside ? smooth(y, -1, -.916) : smooth(y, -.963, -.54)
+  const depth = (1 - face) * lower * (1 - smooth(y, .22, .57))
   return depth * (.5 - .5 * cos(16 * (a - sweep(y))))
 }
 
@@ -106,7 +107,7 @@ function shellPoint(a: number, b: number, extra = 0, relief = 1) {
     .265 * r * sin(a) * (1 - .125 * side * cos(a)))
 }
 
-function amber(a: number, b: number, crease: number) {
+function amber(a: number, b: number) {
   const y = sin(b), x = cos(a) * cos(b)
   const edge = y - .076 * x + (.044 * cos(5 * a) + .024 * sin(9 * a)) * cos(b)
   const c = colour(0xffebc9).lerp(colour(0xefa243), smooth(y, -.84, -.16))
@@ -115,9 +116,7 @@ function amber(a: number, b: number, crease: number) {
   c.lerp(colour(0xaea033), smooth(edge, .32, .53))
     .lerp(colour(0x536232), smooth(edge, .46, .64))
     .lerp(colour(0x81883b), smooth(edge, .73, 1))
-  const flank = smooth(y, -.8, -.1) * (1 - smooth(edge, .06, .53))
-  const honey = (.22 + .78 * sin(a) ** 2) * flank * (1 - .65 * crease ** 3)
-  return { c, honey }
+  return { c, shellMask: 1 - smooth(edge, .18, .49) }
 }
 
 function shell(skin: Skin, detail: Detail) {
@@ -126,8 +125,10 @@ function shell(skin: Skin, detail: Detail) {
     // Put a vertex on each crease and close neighbours on each shoulder.
     const a = angle + PI / 16 + sweep(sin(b)) - relief * .018 * sin(16 * angle)
     const crease = relief * pleat(a, b)
-    const { c, honey } = amber(a, b, crease)
-    return skin.point(shellPoint(a, b, 0, relief), c, 0, 0, 0, 0, honey, 1 + crease)
+    const { c, shellMask } = amber(a, b)
+    // Continue the same painted meridians under the belly without moving a vertex.
+    const light = shellMask * (1 + relief * pleat(a, b, true))
+    return skin.point(shellPoint(a, b, 0, relief), c, 0, 0, 0, 0, light, 1 + crease)
   })
   sprigs(skin, detail)
 }
@@ -177,16 +178,16 @@ function eyes(skin: Skin, detail: Detail) {
     const normal = new T.Vector3(1, .19, side * .229).normalize()
     const right = new T.Vector3().crossVectors(normal, new T.Vector3(0, 1, 0)).normalize()
     const up = new T.Vector3().crossVectors(right, normal)
-    const point = (x: number, y: number, depth: number, c: T.Color, cut = 0) =>
+    const point = (x: number, y: number, depth: number, c: T.Color) =>
       skin.point(at.clone().addScaledVector(normal, depth).addScaledVector(right, x)
-        .addScaledVector(up, y), c, 0, 0, 0, 0, cut, 0)
+        .addScaledVector(up, y), c, 0, 0, 0, 0, 0, 0)
     let last = [point(0, 0, .0108, colour(0x1c110d))]
-    function ring(r: number, depth: number, ink: number, iris = false, light = 0) {
+    function ring(r: number, depth: number, ink: number, iris = false) {
       const row = Array.from({length:sides}, (_,j) => {
         const t = 2 * PI * j / sides, c = colour(ink)
         if (iris) c.lerp(colour(0x75451a), smooth(-cos(t), .16, 1))
           .lerp(colour(0x456276), smooth(cos(t), .27, 1))
-        return point(r * sin(t), r * cos(t), depth, c, light)
+        return point(r * sin(t), r * cos(t), depth, c)
       })
       skin.join(last, row)
       last = row
@@ -194,9 +195,9 @@ function eyes(skin: Skin, detail: Detail) {
     if (detail === 0) ring(.0105, .009, 0x1c110d, true)
     ring(.0156, .0052, 0x301a0b, true)
     if (detail < 2) ring(.0164, .002, 0x592304)
-    ring(.0183, .0039, 0xc37021, false, .28)
-    if (detail === 0) ring(.021, .004, 0xffbe5c, false, .48)
-    ring(.032, -.006, 0xefa243, false, .6)
+    ring(.0183, .0039, 0xc37021)
+    if (detail === 0) ring(.021, .004, 0xffbe5c)
+    ring(.032, -.006, 0xefa243)
     const n = skin.full ? 16 : [12, 6, 4][detail]
     const gleam = colour(0xfffee5).multiplyScalar(1.65)
     const dot = (x:number, y:number) => point(.004 + x, .006 + y, .0108 - .15 * x - .22 * y, gleam)
@@ -308,14 +309,14 @@ function leg(skin: Skin, study: Study, i: number, frame: T.Matrix4, detail: Deta
         const normal = alongB.cross(flank(u+.025,h).sub(flank(u-.025,h))).normalize()
         if (edge) v.copy(rim).addScaledVector(normal, j === 0 ? -.008 : .005)
         const crease = detail ? 0 : pleat(u,h)
-        const { c, honey } = amber(u,h,crease)
+        const { c } = amber(u,h)
         const match = edge ? (j === 0 ? 1 : .87) : .24
         const id = skin.point(v, colour(s.ink).lerp(c, match), s.bone, s.other, s.mix,
-          s.radius, honey * match, 1 + crease * match)
+          s.radius, 0, 1 + crease * match)
         skin.smoothAt(id, n.lerp(normal, match).normalize())
         return id
       }
-      const id = skin.point(v, colour(s.ink), s.bone, s.other, s.mix, s.radius)
+      const id = skin.point(v, colour(s.ink), s.bone, s.other, s.mix, s.radius, s.ink === milk ? -1 : 0)
       if (s.radius) skin.smoothAt(id, n)
       return id
     })
