@@ -1,5 +1,6 @@
 package cc.mira.app
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.GameManager
@@ -9,6 +10,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -34,6 +36,7 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
+import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebMessage
@@ -56,6 +59,8 @@ class MainActivity : Activity() {
     private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var chooserRequest = 0
+    /** The page's request for the microphone while Android asks the player about it. */
+    private var microphoneRequest: PermissionRequest? = null
     private var dismissPopup: (() -> Unit)? = null
     private var reportPort: WebMessagePort? = null
     private val reportWorker = Executors.newSingleThreadExecutor()
@@ -425,6 +430,30 @@ class MainActivity : Activity() {
         web.settings.mediaPlaybackRequiresUserGesture = false
         web.settings.setSupportMultipleWindows(true)
         web.webChromeClient = object : WebChromeClient() {
+            /**
+             * Voice chat (#2025). Only Mira's own sites, and only the microphone: a request that also
+             * names the camera, or that comes from any other site, is refused.
+             */
+            override fun onPermissionRequest(request: PermissionRequest) {
+                if (!isMiraUrl(request.origin) || !request.resources.contentEquals(MICROPHONE_ONLY)) {
+                    request.deny()
+                    return
+                }
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    request.grant(MICROPHONE_ONLY)
+                    return
+                }
+                // Android shows one question at a time: a newer request takes over the answer to it.
+                val asking = microphoneRequest != null
+                microphoneRequest?.deny()
+                microphoneRequest = request
+                if (!asking) requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MICROPHONE_QUESTION)
+            }
+
+            override fun onPermissionRequestCanceled(request: PermissionRequest) {
+                if (microphoneRequest === request) microphoneRequest = null
+            }
+
             override fun onCreateWindow(
                 view: WebView?,
                 isDialog: Boolean,
@@ -619,6 +648,14 @@ class MainActivity : Activity() {
         callback.onReceiveValue(parsed?.filter { it.scheme == "content" }?.takeIf { it.isNotEmpty() }?.toTypedArray())
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != MICROPHONE_QUESTION) return
+        val request = microphoneRequest ?: return
+        microphoneRequest = null
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) request.grant(MICROPHONE_ONLY) else request.deny()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("chooserRequest", chooserRequest)
         super.onSaveInstanceState(outState)
@@ -631,12 +668,16 @@ class MainActivity : Activity() {
         reportWorker.shutdown()
         filePathCallback?.onReceiveValue(null)
         filePathCallback = null
+        microphoneRequest?.deny()
+        microphoneRequest = null
         thermalListener?.let { power?.removeThermalStatusListener(it) }
         super.onDestroy()
     }
 
     companion object {
         const val TAG = "Mira"
+        private const val MICROPHONE_QUESTION = 1
+        private val MICROPHONE_ONLY = arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
         private const val THERMAL_HEADROOM_CACHE_MS = 11_000L
         private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
         private val BUNDLED_MIME_TYPES = mapOf(

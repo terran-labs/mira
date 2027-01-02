@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Voice chat (#2025). Android asks the player the first time they turn voice on, not before. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Lets WebView send speech to the speaker or a headset while the microphone is open. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- RECORD_AUDIO alone would hide the app from devices that have no microphone. -->
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- The icon is the adaptive vector icon make-icon.ts generates from the web's brand mark. -->
     <application android:label="${label}" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:appCategory="game"
         android:enableOnBackInvokedCallback="true" android:usesCleartextTraffic="false" android:hardwareAccelerated="true">
