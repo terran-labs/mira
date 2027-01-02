@@ -17,13 +17,10 @@ import type { FarDeck, FarMesh } from './farMesh'
 import type { FarWorld } from './farWorld'
 
 /**
- * Where the pictures are painted from: this high over the far sill and this far back from it, metres.
- * Higher than a driver's eye: from 2.4 m up the landing and each fold of the ground hid a strip behind them that
- * a chase camera near the ring looks down on. From much higher, a distant driver's line of sight is hard to follow in the picture.
+ * Where the pictures are painted from: this high over the far sill and this far back from it, metres,
+ * which is about where the chase camera is as the vehicle comes up to the opening.
  */
-export const FAR_PICTURE_EYE = 5, FAR_PICTURE_BACK = 14
-/** How high over the far sill the eye is that the far air and sky are worked out for: a driver's. */
-export const FAR_DRIVER_EYE = 2.4
+export const FAR_PICTURE_EYE = 2.4, FAR_PICTURE_BACK = 14
 
 export interface FarLayer {
   /** What it holds, metres from the painter: from where to where. */
