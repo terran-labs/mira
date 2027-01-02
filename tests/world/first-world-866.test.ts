@@ -320,7 +320,7 @@ describe('the world built in pieces', () => {
       terrain.dispose()
       game.world.free()
     }
-  }, 30_000)
+  })
 
   const digest = (values: ArrayLike<number>) => {
     const bits = values instanceof Float32Array ? new Uint32Array(values.buffer, values.byteOffset, values.length) : values

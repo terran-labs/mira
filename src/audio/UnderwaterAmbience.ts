@@ -4,6 +4,9 @@ import { whaleSongVolume } from '../../shared/skyFloorParams'
 import type { WhaleSong } from '../world/creatures/seaFauna/whaleSong'
 import { clampAudioHz } from './nyquist'
 
+/** Move the listener through the surface over the first half metre. */
+export const surfTransition = (depth: number) => Number.isFinite(depth) ? depthRamp(depth, 0, .5) : 0
+
 export interface UnderwaterLayerLevels { shrimp: number; whale: number; creak: number }
 
 type Point = { x: number; y: number; z: number }
@@ -44,7 +47,7 @@ export function underwaterLayers(
   /** Whales only in water that carries them (#563); true by default for this pure layer function. */
   marine = true,
 ): UnderwaterLayerLevels {
-  const wet = water ? depthRamp(depth, 0, .5) : 0
+  const wet = water ? surfTransition(depth) : 0
   if (wet === 0) { out.shrimp = 0; out.whale = 0; out.creak = 0; return out }
   out.shrimp = wet * (1 - depthRamp(depth, 6, 15)) * (1 - depthRamp(clearance, 3, 14))
   out.whale = marine ? wet * depthRamp(depth, 12, 24) : 0
