@@ -2153,7 +2153,10 @@ export class AlienSkyMesh extends Mesh {
             const shows = cosmic.x.mul((this.volcanicVent as N).w).mul(open).mul(float(1).sub(cStorm)).mul(float(1).sub(min(eclipseU.y, 1))).toVar()
             If(shows.greaterThan(0.001), () => {
               const star = fireStarNode(noise, time, direction, sunDir, cosTheta, leanMilkyWay)
-              const left = mix(float(1), star.clear, shows)
+              // The disc is thousands of times brighter than the star's face: a trace of it is a white dot there. So it stays
+              // out until the star is a faint one, and comes up steeply as that goes.
+              const faint = float(1).sub(min(shows.mul(1 / 0.35), 1)).toVar()
+              const left = mix(faint.mul(faint).mul(faint).mul(faint).mul(faint).mul(faint), 1, star.clear)
               // Low over the rim it reddens as the air between takes its light.
               const through = mix(min(Fex.mul(1.5), vec3(1)), vec3(1), smoothstep(0.02, 0.14, sunDir.y)).mul(shows).toVar()
               const body = star.body.mul(through).mul(this.showSunDisc).toVar()
