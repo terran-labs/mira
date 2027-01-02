@@ -51,15 +51,18 @@ export function snowPowder(p: N, meta: N, octaves: number, light: ParticleLighti
   If(edge.lessThan(.99), () => {
     const cover = float(0).toVar(), glint = float(0).toVar(), relief = float(0).toVar()
     If(spray, () => {
-      // Multiple filaments converge at the tread end of each fan. Taper
-      // both ends and vary their lengths so they never become solid bars.
-      const lane = p.x.mul(float(6).sub(p.y.mul(1.4))).add(seed.x.mul(19)).toVar()
-      const mask = fireNoise(vec2(floor(lane), seed.y.mul(67))).toVar()
-      const strand = smoothstep(.08, .47, fract(lane).sub(.5).abs()).oneMinus()
-      const length = smoothstep(.12, .94, p.y.abs().add(mask.mul(.43))).oneMinus()
-      cover.assign(strand.mul(length).mul(p.x.abs().oneMinus()).mul(.96))
-      glint.assign(smoothstep(.72, .98, mask).mul(smoothstep(.82, 1, sin(age.mul(47).add(lane.mul(3))))).mul(1.5))
-      relief.assign(.8)
+      // Scatter short crystal trails inside the moving fan. Random offsets in
+      // both axes break up the comb that evenly spaced filaments make in profile.
+      const grid = vec2(p.x.mul(float(3.2).sub(p.y.mul(.64))), p.y.mul(2.7)).add(seed.mul(51)).toVar()
+      const cell = floor(grid).toVar()
+      const hash = sin(cell.x.mul(41.37).add(cell.y.mul(73.91)))
+      const rnd = fract(vec4(43758.55, 2371.43, 13591.17, 9147.79).mul(hash)).toVar()
+      const d = fract(grid).sub(.5).sub(rnd.xy.sub(.5).mul(vec2(.55, .36))).toVar()
+      const strand = smoothstep(.025, .225, d.x.add(d.y.mul(rnd.w.sub(.5).mul(.45))).abs()).oneMinus()
+      const length = smoothstep(.035, rnd.z.mul(.23).add(.11), d.y.abs()).oneMinus()
+      cover.assign(strand.mul(length).mul(smoothstep(.15, .56, rnd.w)))
+      glint.assign(smoothstep(.72, .98, rnd.w).mul(smoothstep(.63, 1, sin(age.mul(47).add(rnd.z.mul(31))))).mul(2).add(.3))
+      relief.assign(.82)
     }).Else(() => {
       const q = p.mul(vec2(2.5, 1.5)).add(seed.mul(35)).add(vec2(age.mul(.5), age.negate())).toVar()
       const flow = eddy(q).toVar()
@@ -86,10 +89,12 @@ export function snowPowder(p: N, meta: N, octaves: number, light: ParticleLighti
     // is strongest through a thin edge. Low, dense snow keeps blue sky bounce.
     const forward = dot(positionView.xyz.normalize(), light.sunViewDir).max(0).toVar()
     const rim = forward.mul(forward).mul(forward).mul(cover.oneMinus()).toVar()
-    const crest = relief.mul(.48).add(life.mul(.36)).add(.12).toVar()
-    const ambient = mix(light.groundRad.mul(vec3(.63, .79, 1)), light.skyRad, crest)
-    const key = light.sunRad.mul(crest.mul(.68).add(.12).add(rim.mul(.94)))
-    const silver = vec3(.76, .88, 1.08).mul(fill.x).mul(crest.add(.45).add(rim.mul(.55)))
+    // Vary the sunlit fraction across each eddy. Fresh pockets near the
+    // tread are shaded by the surrounding cloud, especially against bright snow.
+    const crest = smoothstep(.39, .86, relief).mul(.7).add(life.mul(.35)).toVar()
+    const ambient = mix(light.groundRad.mul(vec3(.36, .52, .76)), light.skyRad, crest)
+    const key = light.sunRad.mul(crest.mul(.91).add(.035).add(rim.mul(.94)))
+    const silver = vec3(.76, .88, 1.08).mul(fill.x).mul(crest.add(.34).add(rim.mul(.55)))
     const warm = vec3(1.4, .81, .45).mul(fill.y).mul(smoothstep(0, .18, age).oneMinus())
     const rgb = ambient.add(key).add(silver).add(warm).mul(glint.add(1))
     result.assign(vec4(rgb, cover))

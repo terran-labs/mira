@@ -69,7 +69,7 @@ export class SnowSpray {
     const power = saturate((speed - 1) / 28 + slide * .36)
     const density = Math.min(1.3, Math.sqrt(load)) * Math.sqrt(rate)
     const sprayRate = cushion ? 0 : (rear ? look.jets : look.front) * power * rate
-    const samples = Math.min(sprayRate > 1 ? 4 : 6, distance * density * (rear ? 2.95 + slide : 1.9 + slide * .6))
+    const samples = Math.min(sprayRate > 1 ? 4 : 6, distance * density * (rear ? 2.35 + slide : 1.6 + slide * .6))
     const total = this.fraction + samples
     const scale = (.54 + .54 * power) * Math.min(1.2, Math.pow(load, .3))
     const dx = motion.x / speed, dz = motion.z / speed
@@ -91,7 +91,7 @@ export class SnowSpray {
       const spread = side * (rear ? -1.45 * power + .95 * roll : 1.35 + slide) + .46 * roll
       const back = (.7 + power * 2.8) * (.8 + world.noise() * .4)
       const rise = (rear ? .68 + 1.64 * power : .42 + .58 * power) * (1 + .39 * roll) * look.rise
-      const life = (rear ? .52 + .58 * power : .32) * look.linger * (.83 + world.noise() * .32)
+      const life = (rear ? .48 + .5 * power : .27) * look.linger * (.83 + world.noise() * .32)
       const width = scale * (rear ? 1 : .72) * look.width * (.88 + world.noise() * .26 + .1 * roll)
       birth.lerpVectors(this.previous, point, u)
       birth.y += .12 * width
