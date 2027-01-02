@@ -20,7 +20,11 @@ import type { GeographyKind } from './geography'
 export type FindGroup = 'creature' | 'driver' | 'cave' | 'peak' | 'base' | 'water' | 'landmark' | 'exit'
 
 /** Live wildlife IDs whose members can leave their round and travel with Rey. */
-const FRIENDS = new Map([['arctic-foxes', { name: 'Arctic Foxes', hint: 'Walk up slowly as Rey and wave' }]])
+const FRIEND_HINT = 'Walk up slowly as Rey and wave'
+const FRIENDS = new Map([
+  ['arctic-foxes', { name: 'Arctic Foxes', hint: FRIEND_HINT }],
+  ['alpine-red-tailed-hawk', { name: 'Red-tailed Hawk', hint: FRIEND_HINT }],
+])
 
 export interface WorldFind {
   friend?: boolean

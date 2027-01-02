@@ -10,7 +10,8 @@
  *
  *  - The eagles circle the thermals off the granite together, one a little below and behind the
  *    other, then cross the valley in a row of long swoops (the sky-dance) and sit side by side.
- *  - The hawk works low over the open ground and stops to hang motionless on the wind.
+ *  - The hawk works low over the open ground and stops to hang motionless on the wind. It comes along with
+ *    somebody on foot who waits below it or waves (`hawkCompany.ts`, #2050).
  *  - The peregrine climbs high and dives through empty air for the speed of it.
  *  - The ravens go about in a gang between seats, and roll over in the air for no reason.
  */
@@ -39,7 +40,10 @@ import { keepsake } from '../keepsakes'
 import { FaunaBatch } from '../worldFauna/batch'
 import { joint, materials, randomStream, smooth } from '../worldFauna/sculpt'
 import { faunaFrameOf, type WorldFaunaContext } from '../worldFauna'
+import { worldVehicles } from '../../people'
+import { activeCompany, showCompany } from '../iceFauna/activeCompany'
 import type { Way } from '../ways'
+import { HawkCompany, type HawkLand } from './hawkCompany'
 import { alpineAirSteps } from './ridge'
 import { RAPTOR_BONES } from './birds/raptor'
 import { goldenEagle } from './birds/goldenEagle'
@@ -54,6 +58,10 @@ export const ALPINE_CANOPY = 38
 const EAGLE_TALL = .8
 /** An eagle as she is drawn, metres, and how high over her a link's lens looks from, radians. */
 const EAGLE_SIZE = { span: 2.7, length: 1.1 }, EAGLE_OVER = .73
+/** The hawk's place in the cast, and how tall and long a link takes it for, metres. */
+const HAWK = 2, HAWK_TALL = .6, HAWK_LONG = .75
+/** A stop a link may send somebody to lasts this long, seconds. */
+const HAWK_STAYS = 8
 /** How far from the lake the birds range, metres. */
 export const ALPINE_SKY_RANGE = 460
 
@@ -284,6 +292,19 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     plan = perches.length === laid.perches.length ? original : { ...laid, paths, perches }
   }
   if (ctx.data.made) yield* settle()
+  // The hawk in company. Its legs are laid on the land as it was made; only whoever it goes with looks at the land as it is.
+  const company = new HawkCompany()
+  let asMade: HawkLand, asItIs: HawkLand | undefined
+  const landOf = (world: FlightWorld): HawkLand => ({
+    size: size > 0 && Number.isFinite(size) ? size : 0, canopy: world.canopy, clear: world.clear,
+    surface: (x, z) => Math.max(world.ground(x, z), world.water?.(x, z) ?? -Infinity),
+  })
+  function lands() {
+    const first = asItWasMade(ctx)
+    asMade = landOf(skyWorld(first))
+    asItIs = first === ctx && !ctx.unbuilt ? undefined : landOf(skyWorld(ctx))
+  }
+  lands()
   // A world with no lookout to begin with has soaring birds. A pair displaced from its last rock stays away.
   const present = (i: number) => !laid.paths[i].perches.length || !!plan.paths[i].perches.length
   const flying: (FlightPath | undefined)[] = plan.paths.map((path, i) => present(i) ? path : undefined)
@@ -349,7 +370,8 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     // Search may ask before they have bodies. They are where their plan has them, about a metre each way.
     if (!bodies.done) for (const [i, kind] of ALPINE_SKY_CAST.entries()) {
       if (!present(i)) continue
-      const { x, y, z } = flightPose(plan.paths[i], dayNow(), asked)
+      if (i !== HAWK || !company.sample(dayNow(), asked)) flightPose(plan.paths[i], dayNow(), asked)
+      const { x, y, z } = asked
       visit(x + group.position.x, y, z + group.position.z, 1, undefined, speciesId(kind.name), kind.name, true, 0)
     }
     for (const [i, bird] of birds.entries()) {
@@ -391,6 +413,9 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     flying[i] = next
   }
 
+  /** The circuit the hawk may leave with somebody: its own, whole, with a seat to come home to. */
+  const settled = () => flying[HAWK] && flying[HAWK] === plan.paths[HAWK] && !offset[HAWK] ? flying[HAWK] : undefined
+
   function update(seconds: number): void {
     if (disposed) return
     ctx.game.camera.getWorldPosition(eye)
@@ -413,7 +438,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     if (!bodies.done && ctx.game.worldInView) void bodies.sliced()
     const reach = faunaRange.value
     group.visible = reach > 0
-    if (!group.visible) return
+    if (!group.visible) { company.inviting = false; return }
     // The world wraps: draw the birds in the copy of it nearest the eye.
     if (size > 0 && Number.isFinite(size)) {
       const ox = nearestImage(home.x, eye.x, size) - home.x, oz = nearestImage(home.z, eye.z, size) - home.z
@@ -423,14 +448,18 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
         group.updateMatrixWorld(true)
       }
     }
-    const far = 1400 * reach
+    const far = 1400 * reach, circuit = flying[HAWK]
+    if (!circuit) company.inviting = false
+    else if (!frozen) company.update(circuit, asMade, shown, dt, worldVehicles()[0], asItIs, !!settled()?.perches.length)
     for (let i = 0; i < birds.length; i++) {
       const bird = birds[i]
       const next = present(i) ? plan.paths[i] : undefined
-      if (!ctx.game.isPaused && (next !== flying[i] || offset[i])) changeFlight(i, next)
+      // In company it comes home to the circuit it left, and only then changes to another.
+      if (!ctx.game.isPaused && (next !== flying[i] || offset[i]) && !(i === HAWK && company.away)) changeFlight(i, next)
       const path = flying[i]
       if (!path) { bird.root.visible = false; continue }
-      const f = flightPose(path, shown + offset[i], bird.flight)
+      const f = bird.flight, together = i === HAWK && company.sample(shown, f)
+      if (!together) flightPose(path, shown + offset[i], f)
       const d = Math.hypot(f.x + group.position.x - eye.x, f.y - eye.y, f.z + group.position.z - eye.z)
       bird.root.visible = d < far
       bird.root.position.set(f.x, f.y, f.z)
@@ -440,9 +469,14 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       const gx = size > 0 && Number.isFinite(size) ? nearestImage(f.x, gazeEye.x, size) : f.x + group.position.x
       const gz = size > 0 && Number.isFinite(size) ? nearestImage(f.z, gazeEye.z, size) : f.z + group.position.z
       const gd = Math.hypot(gx - gazeEye.x, f.y - gazeEye.y, gz - gazeEye.z)
+      // Somebody it travels with has its eye. That look is the same on every screen, so the camera's is left out.
+      if (together) {
+        const { yaw, weight } = company.gaze(shown, f)
+        pose.headYaw += (yaw - pose.headYaw) * weight
+      }
       const angle = f.perched && gd < bird.glance.notices
         ? f.yaw + Math.atan2(gazeEye.z - gz, gazeEye.x - gx) : 0
-      bird.glance.look(pose, shown, gd, angle)
+      if (!together) bird.glance.look(pose, shown, gd, angle)
       if (!bird.root.visible) continue
       bird.root.rotation.set(f.roll, f.yaw, f.pitch * f.level)
       bird.root.userData.level = d < 16 ? 0 : d < 110 ? 1 : 2
@@ -454,12 +488,14 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   const stays: NonNullable<CastMember['stays']> = (after, _spared, untouched) => {
     ctx = after
     water = skyWorld(ctx).water
+    lands()
     return untouched(sites)
   }
 
   function reseat(after: WorldFaunaContext) {
     ctx = after
     water = skyWorld(ctx).water
+    lands()
     const previous = plan
     drain(settle())
     if (plan === previous) return
@@ -477,6 +513,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   function dispose(): void {
     if (disposed) return
     disposed = true
+    if (activeCompany === company) showCompany()
     bodies.drop()
     unregisterWildlife()
     if (warming) game.remove(warmUp)
@@ -485,8 +522,36 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     group.removeFromParent()
   }
 
+  /** The hawk, for a link: with whoever it travels with, or where it sits or hangs next. Nobody is put below a bird that is on its way past. */
+  function hawkAbouts(t: number): Whereabouts | undefined {
+    const path = plan.paths[HAWK], f = newFlightPose()
+    if (disposed || !present(HAWK) || !path.perches.length || !Number.isFinite(t)) return undefined
+    if (!company.sample(t, f)) {
+      const within = (((t + path.phase) % path.period) + path.period) % path.period
+      let wait = Infinity
+      for (const [i, a] of path.knots.entries()) {
+        const b = path.knots[i + 1]
+        // Long enough still to walk up to it.
+        if (!b?.still || !a.still || b.t - a.t < HAWK_STAYS) continue
+        const from = a.t + 1 - within, to = b.t - HAWK_STAYS / 2 - within
+        wait = Math.min(wait, from <= 0 && to >= 0 ? 0 : from > 0 ? from : from + path.period)
+      }
+      if (wait === Infinity) return undefined
+      flightPose(path, t + wait, f)
+    }
+    if (!Number.isFinite(f.x + f.y + f.z)) return undefined
+    const x = size > 0 ? wrapCoord(f.x, size) : f.x, z = size > 0 ? wrapCoord(f.z, size) : f.z, { perched } = f
+    const from = (aspect: number) => aspect > 1 ? perched ? 3.4 : 4 : perched ? 4.4 : 7, over = .5
+    return {
+      x, y: f.y - HAWK_TALL / 2 * (1 - perched), z, hx: Math.cos(f.yaw), hz: -Math.sin(f.yaw), tall: HAWK_TALL, long: HAWK_LONG,
+      film: { back: aspect => from(aspect) * Math.cos(over), sides: [.45, .7, .25, 1.15, -.45, -.7, -1.15], up: aspect => from(aspect) * Math.sin(over), shore: { x, z } },
+      about: () => ({ home: x, hour: 11, way: [] }),
+    }
+  }
+
   /** The eagles, for a link (`golden-eagle`, and `golden-eagle:1` the mate): by their plan, high over the valley or on their crag. */
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
+    if (animal === 'red-tailed-hawk') return hawkAbouts(t)
     const which = memberOf(animal, 'golden-eagle')
     if (which === undefined || which > 1 || disposed || !present(which) || !Number.isFinite(t)) return undefined
     const place = (i: number) => {
@@ -512,6 +577,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
 
   made.drop = dispose
   update(0)
+  showCompany(company)
   return { update, stays, reseat, dispose, whereabouts, get plan() { return plan }, birds, ways: () => seatsOf(laid), round: () => plan }
 }
 

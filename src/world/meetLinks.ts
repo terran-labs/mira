@@ -60,6 +60,7 @@ export const MEET = {
   dolphin: { planet: 'archipelago', lives: 'Spinner dolphins live' },
   turtle: { planet: 'archipelago', lives: 'Green sea turtles live' },
   'golden-eagle': { planet: 'alpine', lives: 'A pair of golden eagles lives' },
+  'red-tailed-hawk': { planet: 'alpine', lives: 'A red-tailed hawk lives' },
   beluga: { planet: 'ice', lives: 'A beluga family lives' },
   booby: { planet: 'archipelago', lives: 'Blue-footed boobies dance' },
   frigatebird: { planet: 'archipelago', lives: 'Frigatebirds ride the wind' },

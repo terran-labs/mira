@@ -294,6 +294,8 @@ function turnBank(knots: readonly Knot[], i: number, t: number) {
 // Sample the slope on a clock fixed to the circuit. A steep pull up
 // begins a little before the bend, even on a seek straight into the turn.
 const PITCH_RATE = 4.5
+/** How many looks at the slope one circuit has. A curve that stands in for part of another shares them. */
+export const pitchSteps = (period: number) => Math.max(1, Math.floor(period * 4 * PITCH_RATE / Math.PI))
 const pitchSample = {} as FlightSample
 const pitchCache = new WeakMap<FlightPath, { index: number; start: number; end: number }>()
 
@@ -319,7 +321,7 @@ function pitchAt(path: FlightPath, index: number, step: number) {
 
 function climbPitch(path: FlightPath, t: number) {
   // Four steps allow a full half turn, the largest possible slope difference.
-  const count = Math.max(1, Math.floor(path.period * 4 * PITCH_RATE / Math.PI))
+  const count = pitchSteps(path.period)
   const step = path.period / count, at = t / step, i = Math.min(count - 1, Math.floor(at))
   let cell = pitchCache.get(path)
   if (!cell) {
