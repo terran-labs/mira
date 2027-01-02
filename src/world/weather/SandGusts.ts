@@ -483,7 +483,7 @@ export function sandGustVariantVertexAt(params: {
 
   if (params.look === SAND_GUST_LOOKS.filaments) {
     halfLen = Math.min(10.0, (4.5 + params.h3 * 4.5) * (0.94 + 0.12 * params.storm))
-    halfThick = (0.24 + params.h2 * 0.30) * (0.86 + 0.60 * params.storm)
+    halfThick = (0.28 + params.h2 * 0.34) * (0.88 + 0.58 * params.storm)
     meanderAmp = 0.35 + params.h2 * 0.35
     meanderFreq = 2.6
     slantAmt = (0.55 + params.h1 * 0.50) * slantSign
@@ -495,7 +495,7 @@ export function sandGustVariantVertexAt(params: {
   } else if (params.look === SAND_GUST_LOOKS.saltationBillow) {
     if (isBillow === 0) {
       halfLen = Math.min(9.5, (4.0 + params.h3 * 3.5) * (0.92 + 0.16 * params.storm))
-      halfThick = (0.14 + params.h2 * 0.15) * (0.90 + 0.50 * params.storm)
+      halfThick = (0.16 + params.h2 * 0.16) * (0.90 + 0.50 * params.storm)
       meanderAmp = 0.22 + params.h2 * 0.22
       meanderFreq = 3.0
       slantAmt = (0.95 + params.h1 * 0.65) * slantSign
@@ -505,7 +505,7 @@ export function sandGustVariantVertexAt(params: {
         + params.hop * (0.03 + params.storm * 0.14)
     } else {
       halfLen = Math.min(10.0, (5.2 + params.h3 * 4.2) * (0.92 + 0.12 * params.storm))
-      halfThick = (0.62 + params.h2 * 0.58) * (0.88 + 0.48 * params.storm)
+      halfThick = (0.72 + params.h2 * 0.66) * (0.90 + 0.48 * params.storm)
       meanderAmp = 0.50 + params.h2 * 0.45
       meanderFreq = 2.1
       slantAmt = (0.55 + params.h1 * 0.55) * slantSign
@@ -879,13 +879,13 @@ export class SandGusts implements System {
 
     // Look 1 (Variant A): 9 to 18 m silky Spindrift-grade dune-crest filament ribbons.
     const veilLen1 = min(float(10.0), float(4.5).add(h3.mul(4.5)).mul(float(0.94).add(storm.mul(0.12))))
-    const veilThick1 = float(0.24).add(h2.mul(0.30)).mul(float(0.86).add(storm.mul(0.60)))
+    const veilThick1 = float(0.28).add(h2.mul(0.34)).mul(float(0.88).add(storm.mul(0.58)))
 
     // Look 2 (Variant B): dual-layer — razor-low saltation ribbons (8 to 15 m) + taller rolling billows (10.4 to 18.8 m).
     const veilLen2Salt = min(float(9.5), float(4.0).add(h3.mul(3.5)).mul(float(0.92).add(storm.mul(0.16))))
-    const veilThick2Salt = float(0.14).add(h2.mul(0.15)).mul(float(0.90).add(storm.mul(0.50)))
+    const veilThick2Salt = float(0.16).add(h2.mul(0.16)).mul(float(0.90).add(storm.mul(0.50)))
     const veilLen2Billow = min(float(10.0), float(5.2).add(h3.mul(4.2)).mul(float(0.92).add(storm.mul(0.12))))
-    const veilThick2Billow = float(0.62).add(h2.mul(0.58)).mul(float(0.88).add(storm.mul(0.48)))
+    const veilThick2Billow = float(0.72).add(h2.mul(0.66)).mul(float(0.90).add(storm.mul(0.48)))
     const veilLen2 = mix(veilLen2Salt, veilLen2Billow, isBillow)
     const veilThick2 = mix(veilThick2Salt, veilThick2Billow, isBillow)
 
@@ -1098,46 +1098,47 @@ export class SandGusts implements System {
         .sub(flow.mul(0.32).mul(look2).mul(billow))
       const nDetail = fastNoise3(vec3(detX, detY, seedH0.mul(53.0))).toVar()
 
-      // Variant A: silky Spindrift-grade parallel filaments + fine hair-strands + saltation grain shimmer.
-      const uEnvA = smoothstep(0.0, 0.20, u).mul(float(1).sub(smoothstep(0.42, 1.0, u)))
-      const vEnvA = smoothstep(0.0, 0.16, v).mul(pow(clamp(float(1).sub(v), 0, 1), float(1.55)))
-      const threadsA = smoothstep(-0.24, 0.56, nMain)
-      const fineA = sin(v.mul(34.0).add(nWarp.mul(11.0)).add(xFlow.mul(1.4))).mul(0.20).add(0.80)
-      const sparkleA = smoothstep(0.28, 0.72, nDetail)
-      const shapeA = uEnvA.mul(vEnvA).mul(threadsA).mul(fineA).mul(sparkleA.mul(0.32).add(0.84))
+      // Variant A: silky Spindrift-grade parallel filaments + crisp fine hair-strands + saltation grain shimmer.
+      // Calibrated to `fastNoise3`'s +/-0.55 amplitude so crisp silk threads read unmistakably with clean air gaps.
+      const uEnvA = smoothstep(0.0, 0.16, u).mul(float(1).sub(smoothstep(0.56, 1.0, u)))
+      const vEnvA = min(float(1.0), smoothstep(0.0, 0.14, v).mul(pow(clamp(float(1).sub(v), 0, 1), float(1.10))).mul(1.48))
+      const threadsA = smoothstep(-0.34, 0.32, nMain)
+      const fineA = sin(v.mul(34.0).add(nWarp.mul(10.5)).add(xFlow.mul(1.5))).mul(0.28).add(0.80)
+      const sparkleA = smoothstep(0.14, 0.50, nDetail)
+      const shapeA = uEnvA.mul(vEnvA).mul(clamp(threadsA.mul(fineA).add(sparkleA.mul(threadsA).mul(0.45)), 0, 1.2))
 
       // Variant B: dual-layer — razor-crisp low saltation streaks + tattered turbulent rolling dust billows.
-      const uEnvBs = smoothstep(0.0, 0.16, u).mul(float(1).sub(smoothstep(0.48, 1.0, u)))
-      const vEnvBs = smoothstep(0.0, 0.14, v).mul(pow(clamp(float(1).sub(v), 0, 1), float(1.75)))
-      const streaksBs = smoothstep(-0.14, 0.52, nMain)
-        .mul(sin(v.mul(44.0).add(nWarp.mul(9.0)).add(xFlow.mul(2.0))).mul(0.24).add(0.76))
-        .mul(smoothstep(0.30, 0.74, nDetail).mul(0.42).add(0.82))
-      const shapeBs = uEnvBs.mul(vEnvBs).mul(streaksBs)
+      const uEnvBs = smoothstep(0.0, 0.14, u).mul(float(1).sub(smoothstep(0.54, 1.0, u)))
+      const vEnvBs = min(float(1.0), smoothstep(0.0, 0.12, v).mul(pow(clamp(float(1).sub(v), 0, 1), float(1.35))).mul(1.55))
+      const threadsBs = smoothstep(-0.28, 0.30, nMain)
+      const fineBs = sin(v.mul(42.0).add(nWarp.mul(8.5)).add(xFlow.mul(2.0))).mul(0.28).add(0.80)
+      const sparkleBs = smoothstep(0.16, 0.52, nDetail)
+      const shapeBs = uEnvBs.mul(vEnvBs).mul(clamp(threadsBs.mul(fineBs).add(sparkleBs.mul(threadsBs).mul(0.40)), 0, 1.2))
 
-      const uEnvBb = smoothstep(0.0, 0.26, u).mul(float(1).sub(smoothstep(0.45, 1.0, u)))
-      const vEnvBb = smoothstep(0.0, 0.22, v).mul(pow(clamp(float(1).sub(v), 0, 1), float(1.30)))
+      const uEnvBb = smoothstep(0.0, 0.22, u).mul(float(1).sub(smoothstep(0.52, 1.0, u)))
+      const vEnvBb = min(float(1.0), smoothstep(0.0, 0.18, v).mul(pow(clamp(float(1).sub(v), 0, 1), float(1.05))).mul(1.42))
       const billowField = nMain.mul(0.65).add(nDetail.mul(0.35))
-      // Erode the billow silhouette with turbulent noise inside soft margins so zero oval/semi-circle outlines form.
-      const erodedBb = smoothstep(0.06, 0.56, uEnvBb.mul(vEnvBb).add(billowField.mul(0.36)).sub(0.08))
-      const marginBb = smoothstep(0.0, 0.12, u).mul(float(1).sub(smoothstep(0.86, 1.0, u)))
-        .mul(smoothstep(0.0, 0.10, v)).mul(float(1).sub(smoothstep(0.82, 1.0, v)))
-      const shapeBb = erodedBb.mul(smoothstep(-0.34, 0.58, billowField)).mul(marginBb)
+      // Turbulent wind-eroded rolling billow silhouette inside soft margins: lush curls, zero smooth oval/semi-circle.
+      const erodedBb = smoothstep(-0.14, 0.38, uEnvBb.mul(vEnvBb).add(billowField.mul(0.58)).sub(0.16))
+      const marginBb = smoothstep(0.0, 0.10, u).mul(float(1).sub(smoothstep(0.88, 1.0, u)))
+        .mul(smoothstep(0.0, 0.08, v)).mul(float(1).sub(smoothstep(0.84, 1.0, v)))
+      const shapeBb = erodedBb.mul(marginBb)
       const shapeB = mix(shapeBs, shapeBb, billow)
 
       // Variant C: high-contrast diagonal wind-shear ribbons + asymmetric surging gust front.
       const uEnvC = pow(smoothstep(0.0, 0.48, u), float(0.75)).mul(float(1).sub(smoothstep(0.74, 1.0, u)))
       const vEnvC = smoothstep(0.0, 0.15, v).mul(pow(clamp(float(1).sub(v), 0, 1), float(1.35)))
-      const shearMain = smoothstep(-0.10, 0.50, nMain)
-      const whipSub = smoothstep(0.02, 0.60, nDetail)
-      const shapeC = uEnvC.mul(vEnvC).mul(clamp(shearMain.mul(0.85).add(whipSub.mul(0.45)), 0, 1.15))
+      const shearMain = smoothstep(-0.18, 0.42, nMain)
+      const whipSub = smoothstep(-0.02, 0.52, nDetail)
+      const shapeC = uEnvC.mul(vEnvC).mul(clamp(shearMain.mul(0.88).add(whipSub.mul(0.42)), 0, 1.15))
 
       const newShape = shapeA.mul(look1).add(shapeB.mul(look2)).add(shapeC.mul(look3))
       // Return (newShape, coreDensity, sparkle/whip detail, look0 flag).
       const coreDens = threadsA.mul(look1)
-        .add(mix(smoothstep(-0.14, 0.52, nMain), smoothstep(-0.20, 0.58, billowField), billow).mul(look2))
+        .add(mix(threadsBs, smoothstep(-0.22, 0.44, billowField), billow).mul(look2))
         .add(shearMain.mul(look3))
       const fineAccent = sparkleA.mul(look1)
-        .add(mix(smoothstep(0.30, 0.74, nDetail), smoothstep(0.10, 0.65, billowField), billow).mul(look2))
+        .add(mix(sparkleBs, smoothstep(0.06, 0.54, billowField), billow).mul(look2))
         .add(whipSub.mul(look3))
       return vec4(newShape, coreDens, fineAccent, look0)
     })
@@ -1215,14 +1216,16 @@ export class SandGusts implements System {
     const grainBase = mix(float(SAND_GRAIN_BASE_ALPHA_CALM), float(SAND_GRAIN_BASE_ALPHA_STORM), this.uStorm.x)
     const veilBase0 = mix(float(0.105), float(0.145), this.uStorm.x).mul(float(1).add(calmVeilFrag.mul(SAND_CALM_VEIL_OPACITY_MUL - 1)))
 
-    // Calibrated filament/billow/streamer peak alpha (carved with crisp air gaps so average density stays airy).
-    const veilBase1 = mix(float(0.34), float(0.46), this.uStorm.x).mul(float(1).add(calmVeilFrag.mul(0.24)))
+    // Calibrated filament/billow/streamer peak alpha (carved with crisp air gaps so average density stays airy),
+    // with gentle night grounding (`nightRestrain`) so night wisps stay delicate and moonlit instead of chalky.
+    const nightRestrain = mix(float(0.42), float(1.0), dayAmt)
+    const veilBase1 = mix(float(0.44), float(0.56), this.uStorm.x).mul(float(1).add(calmVeilFrag.mul(0.32))).mul(nightRestrain)
     const veilBase2 = mix(
-      mix(float(0.36), float(0.48), this.uStorm.x).mul(float(1).add(calmVeilFrag.mul(0.22))),
-      mix(float(0.25), float(0.36), this.uStorm.x).mul(float(1).add(calmVeilFrag.mul(0.18))),
+      mix(float(0.46), float(0.58), this.uStorm.x).mul(float(1).add(calmVeilFrag.mul(0.30))),
+      mix(float(0.38), float(0.50), this.uStorm.x).mul(float(1).add(calmVeilFrag.mul(0.28))),
       fragBillow,
-    )
-    const veilBase3 = mix(float(0.40), float(0.52), this.uStorm.x).mul(float(1).add(calmVeilFrag.mul(0.26)))
+    ).mul(nightRestrain)
+    const veilBase3 = mix(float(0.40), float(0.52), this.uStorm.x).mul(float(1).add(calmVeilFrag.mul(0.26))).mul(nightRestrain)
     const veilBase = veilBase0.mul(fragLook0).add(veilBase1.mul(fragLook1)).add(veilBase2.mul(fragLook2)).add(veilBase3.mul(fragLook3))
 
     const veilShape = mix(fragField.x, veilSoft0.mul(wisp0), fragLook0)
