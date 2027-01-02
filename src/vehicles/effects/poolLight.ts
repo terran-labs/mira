@@ -20,6 +20,7 @@ import {
   Fn, If, cameraViewMatrix, clamp, diffuseColor, dot, float, inverseSqrt, max, min, mix,
   normalView, positionWorld, renderGroup, select, smoothstep, uniform, vec3, vec4,
 } from 'three/tsl'
+import { fromLightBar } from './lightBar'
 import { BEAM_COLOUR } from './lamps'
 import { LAMP_DARK_GAIN_MAX, headlightDarkGround, lampGroundGain } from './lampDarkGround'
 import {
@@ -61,6 +62,7 @@ export const POOL_MAX_SHAPE = 2.5
 export const POOL_INV_DIST_MAX = 2
 
 export interface PoolLightState {
+  bar?: T.Vector3
   lampX: number
   lampY: number
   lampZ: number
@@ -93,7 +95,9 @@ export interface PoolLightSample {
   dirZ: number
 }
 
+const activeBar = new T.Vector3()
 const activeState: PoolLightState = {
+  bar: activeBar,
   lampX: 0,
   lampY: 0,
   lampZ: 0,
@@ -133,11 +137,14 @@ export function setActivePoolLight(
   near1: number = RIDE_LAMP_OFF.near1,
   farRatio: number = RIDE_LAMP_OFF.farRatio,
   graze: number = RIDE_LAMP_OFF.graze,
+  bar?: T.Vector3,
 ): void {
   if (!(strength > 0.002) || !(reach > 0) || !Number.isFinite(strength + reach + lampX + lampY + lampZ)) {
     clearActivePoolLight()
     return
   }
+  if (bar) activeBar.copy(bar)
+  else activeBar.setScalar(0)
   activeState.lampX = lampX
   activeState.lampY = lampY
   activeState.lampZ = lampZ
@@ -170,6 +177,7 @@ const lampVec = new T.Vector4(0, 0, 0, 1)
 const axisVec = new T.Vector4(0, 0, -1, 0)
 const paramsVec = new T.Vector4(0, 1, RIDE_LAMP_OFF.near0, RIDE_LAMP_OFF.near1)
 
+export const uPoolBar = uniform(activeBar).setGroup(renderGroup)
 const uPoolLamp: N = uniform(lampVec).setGroup(renderGroup).onRenderUpdate(() =>
   lampVec.set(activeState.lampX, activeState.lampY, activeState.lampZ, activeState.cosSpread))
 const uPoolAxis: N = uniform(axisVec).setGroup(renderGroup).onRenderUpdate(() =>
@@ -188,9 +196,9 @@ export const poolLightActiveNode: N = uPoolParams.x.greaterThan(1e-5)
 // Pass renderGroup uniforms as explicit parameters so WGSLNodeBuilder binds them in
 // main()'s render struct rather than referencing an undeclared member in a helper Fn.
 // Returns vec4(lightDirWorld.xyz, scalarIrradiance).
-const evalPoolLightFn = Fn(([worldPos, lamp, axis, params, farRatio]: [N, N, N, N, N]) => {
+const evalPoolLightFn = Fn(([worldPos, lamp, axis, params, farRatio, bar]: [N, N, N, N, N, N]) => {
   const out = vec4(0, 1, 0, 0).toVar()
-  const toLamp = lamp.xyz.sub(worldPos).toVar()
+  const toLamp = fromLightBar(lamp.xyz.sub(worldPos), bar).toVar()
   const distSq = dot(toLamp, toLamp).toVar()
   const dRatio2 = distSq.mul(axis.w).toVar()
   If(dRatio2.lessThan(float(1)), () => {
@@ -218,6 +226,7 @@ const evalPoolLightFn = Fn(([worldPos, lamp, axis, params, farRatio]: [N, N, N, 
   axis: 'vec4',
   params: 'vec4',
   farRatio: 'float',
+  bar: 'vec3',
   return: 'vec4',
 })
 
@@ -253,7 +262,7 @@ export function withPoolHeadlight(
   const albedo = options?.albedo ?? diffuseColor.rgb
   const asPainted = options?.asPainted ?? false
   If(poolLightActiveNode, () => {
-    const hit = evalPoolLightFn(worldPos, uPoolLamp, uPoolAxis, uPoolParams, uPoolFarRatio).toVar()
+    const hit = evalPoolLightFn(worldPos, uPoolLamp, uPoolAxis, uPoolParams, uPoolFarRatio, uPoolBar).toVar()
     If(hit.w.greaterThan(1e-5), () => {
       const lightDir = cameraViewMatrix.mul(vec4(hit.xyz, 0)).xyz.normalize().toVar()
       const lightCol = poolLightColorNode(hit.w, albedo, asPainted).toVar()
@@ -300,9 +309,12 @@ export function evalPoolLightAt(
   if (!(state.intensity > 1e-5)) {
     return { irradiance: 0, lightR: 0, lightG: 0, lightB: 0, dirX: 0, dirY: 1, dirZ: 0 }
   }
-  const dx = state.lampX - px
-  const dy = state.lampY - py
-  const dz = state.lampZ - pz
+  let dx = state.lampX - px, dy = state.lampY - py, dz = state.lampZ - pz
+  const bar = state.bar
+  if (bar && bar.lengthSq() > 0) {
+    const t = T.MathUtils.clamp((dx * bar.x + dy * bar.y + dz * bar.z) / bar.lengthSq(), -1, 1)
+    dx -= t * bar.x; dy -= t * bar.y; dz -= t * bar.z
+  }
   const distSq = dx * dx + dy * dy + dz * dz
   const dRatio2 = distSq * state.invReachSq
   if (!(dRatio2 < 1)) {

@@ -43,8 +43,8 @@ export const CYBER_HALF_LENGTH = 2.84145
 export const CYBER_FRONT = CYBER_HALF_LENGTH - 0.8783
 export const CYBER_REAR = CYBER_HALF_LENGTH - 1.1696
 export const CYBER_HEIGHT = 1.7938
-// Offroad datum at the bumper centre. The projector sits behind the two
-// swept corners of the light bar. Both the lens and the beam read this.
+// Offroad datum at the bumper centre. The beam starts at the front strip,
+// above the recessed lower projectors.
 export const OFFROAD_NOSE = 2.80
 export const OFFROAD_TAIL = 2.84
 // The 6x6 stretches the cabin vertically. Recess its bar in the drawing

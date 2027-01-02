@@ -257,11 +257,10 @@ it.each([knobby, tracks, leviathan])('keeps the cabin, lights and gear aligned o
     expect(hit(rear.x, rear.y, 1)).toBeCloseTo(rear.z, 3)
     const pose = lampPoseFor('cyber', config)
     expect(pose.restHeight).toBeCloseTo(spec.baseRest + pose.y, 5)
-    for (const side of [-1, 1]) {
-      const gap = hit(side * pose.x, pose.y, -1) - pose.z
-      expect(gap).toBeGreaterThanOrEqual(0)
-      expect(gap).toBeLessThan(0.015)
-    }
+    expect(pose.x).toBe(0)
+    const gap = hit(pose.x, pose.y, -1) - pose.z
+    expect(gap).toBeGreaterThanOrEqual(0)
+    expect(gap).toBeLessThan(0.015)
     expect(skin.mapGlbMaterial('CyberGlass').side).toBe(T.FrontSide)
     expect(base.getObjectByName('Shared_Thruster')).toBeUndefined()
     expect(spec.hasThrusters).toBe(false)
@@ -278,9 +277,11 @@ it.each([knobby, tracks, leviathan])('keeps the cabin, lights and gear aligned o
     // The light ends in a steel return at each wing. Cast from ahead
     // to catch a missing end cap or an exposed strip of backing.
     for (const side of [-1, 1]) {
-      for (const [x, role] of [[0.97, 'CyberHeadLamp'], [0.992, 'CyberSteel']] as const) {
+      for (const [x, role] of [[0, 'CyberHeadLamp'], [0.97, 'CyberHeadLamp'], [0.992, 'CyberSteel']] as const) {
         const origin = new T.Vector3(side * x, roof(offroadNoseAt(x)) - 0.027, -5).applyMatrix4(carry)
         origin.y -= spec.shape.ground
+        if (role === 'CyberHeadLamp') expect(pose.barHalfWidth).toBeGreaterThan(Math.abs(origin.x))
+        else expect(pose.barHalfWidth).toBeLessThan(Math.abs(origin.x))
         const [hit] = new T.Raycaster(origin, new T.Vector3(0, 0, 1)).intersectObject(near, true)
         const mesh = hit.object as T.Mesh<T.BufferGeometry, T.Material>
         const id = mesh.geometry.attributes.surfaceId?.getX(hit.face!.a)

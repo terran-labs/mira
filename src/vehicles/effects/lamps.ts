@@ -22,7 +22,7 @@ import * as T from 'three/webgpu'
 import { defineParam, params } from '../../../shared/params'
 import { seaLevel } from '../../world/seaLevel'
 import { headlampOptics, underwaterReachScale } from '../../../shared/previewParams'
-import { CYBER_DRAWING_GROUND, LEVIATHAN_DRAWING_GROUND, OFFROAD_PROJECTOR, offroadNoseAt, TRACK_LAMP_RISE } from '../cyber/shape'
+import { CYBER_DRAWING_GROUND, LEVIATHAN_DRAWING_GROUND, OFFROAD_SHAPE, offroadNoseAt } from '../cyber/shape'
 import { CYBER_CONFIG } from '../cyber/params'
 import { LEVIATHAN_CARRY } from '../cyber/leviathanCarry'
 import { NACELLE } from '../buggygen/nacelle'
@@ -31,6 +31,8 @@ import { JET_RIBBON } from '../jetgen/headlightBay'
 export interface LampPose {
   /** The right-hand lamp in the vehicle's frame at design size, metres (the left mirrors x). */
   readonly x: number; readonly y: number; readonly z: number
+  /** Half the emitting strip in metres. A strip has one beam centred at x = 0. */
+  readonly barHalfWidth?: number
   /** The lamp's height above flat ground with the vehicle at rest, metres: aims the axis. */
   readonly restHeight: number
   /** Where the axis meets flat ground with the vehicle at rest, metres ahead of the lamp. */
@@ -63,20 +65,18 @@ const SPREAD = Math.PI / 6
  *   - tank: the middle pair of the Sherpa's six nose lamps (tank/kit.ts panelHull headlamps),
  *     raised by the model's offset (Tank.ts GROUND). It had borrowed the buggy's point,
  *     2 m inside the hull.
- *   - omega: the squared lamp each side of the lit bar on its nose (omega/omegaBody.ts
- *     headlamps), on the standard build's 0.95 m stance. A lifted build's lamps sit higher by
- *     its lift, and its beam lands that much further out.
+ *   - cyber and omega: the full front strip, centred on the nose.
  *   - rey: one chest lantern. The rest pose sets the aim. The animated lens supplies the
  *     actual origin to the spot, indirect light and ground pools (#1985).
  */
 export const LAMP_POSES: Readonly<Record<'buggy' | 'hovercraft' | 'jet' | 'tank' | 'cyber' | 'omega' | 'rey', LampPose>> = {
-  // Lower projector row, just ahead of the lens in blender/standard.py.
-  cyber: { x: .785, y: .642 - CYBER_DRAWING_GROUND, z: -2.699, restHeight: .642, landing: 7, spread: SPREAD, reach: 55 },
+  // Centre of the upper ribbon in cyber/blender/standard.py, just clear of the nose.
+  cyber: { x: 0, barHalfWidth: .994, y: .985 - CYBER_DRAWING_GROUND, z: -2.842, restHeight: .985, landing: 7, spread: SPREAD, reach: 55 },
   buggy: { x: NACELLE.x, y: NACELLE.y, z: NACELLE.z, restHeight: 1.05, landing: 6, spread: SPREAD, reach: 50 },
   hovercraft: { x: .6, y: .216, z: -1.84, restHeight: 1.09, landing: 14, spread: SPREAD, reach: 50 },
   jet: { x: 1, y: -.423, z: -3.2756, restHeight: .92, landing: 9, spread: SPREAD, reach: 60 },
   tank: { x: .575, y: .735, z: -3.84, restHeight: 1.43, landing: 8, spread: SPREAD, reach: 50 },
-  omega: { x: .84, y: .14, z: -2.42, restHeight: 1.15, landing: 9, spread: SPREAD, reach: 55 },
+  omega: { x: 0, barHalfWidth: .90, y: .143, z: -2.42, restHeight: 1.153, landing: 9, spread: SPREAD, reach: 55 },
   rey: { x: 0, y: .405, z: -.14, restHeight: 1.325, landing: 7, spread: SPREAD, reach: 40 },
 }
 
@@ -94,13 +94,15 @@ export const JET_RIBBON_POSE: LampPose = {
 
 const cachedBuggyPose = { ...LAMP_POSES.buggy }
 
-const projector = new T.Vector3(OFFROAD_PROJECTOR.x, OFFROAD_PROJECTOR.h,
-  OFFROAD_PROJECTOR.inset - offroadNoseAt(OFFROAD_PROJECTOR.x) - 0.006)
-const cyberBaja = { ...LAMP_POSES.cyber, x: projector.x, y: projector.y - CYBER_DRAWING_GROUND,
-  z: projector.z, restHeight: projector.y + 0.2165 }
-const cyberTracks = { ...cyberBaja, y: cyberBaja.y + TRACK_LAMP_RISE, restHeight: projector.y + TRACK_LAMP_RISE + 0.275 }
-const carried = projector.clone().applyMatrix4(LEVIATHAN_CARRY)
-const cyberSix = { ...LAMP_POSES.cyber, x: carried.x, y: carried.y - LEVIATHAN_DRAWING_GROUND,
+// The front ribbon in variantFascia.ts ends 21 mm inside each wing and
+// spans 10 to 42 mm below the hood at the centre. Tracks raises only the
+// lower projectors. The suspension lift still changes the aim at rest.
+const strip = new T.Vector3(1 - .021, OFFROAD_SHAPE.stations[0].top[1] - .026, -offroadNoseAt(0) - .002)
+const cyberBaja = { ...LAMP_POSES.cyber, barHalfWidth: strip.x, y: strip.y - CYBER_DRAWING_GROUND,
+  z: strip.z, restHeight: strip.y + 0.2165 }
+const cyberTracks = { ...cyberBaja, restHeight: strip.y + 0.275 }
+const carried = strip.clone().applyMatrix4(LEVIATHAN_CARRY)
+const cyberSix = { ...LAMP_POSES.cyber, barHalfWidth: carried.x, y: carried.y - LEVIATHAN_DRAWING_GROUND,
   z: carried.z, restHeight: carried.y }
 
 /** The pose for a vehicle kind (the buggy's landing from the registry; the Jet's ribbon with physical optics on). */
@@ -130,6 +132,7 @@ const cavePosed: { -readonly [K in keyof LampPose]: LampPose[K] } = { ...LAMP_PO
 export function caveLampPose(pose: LampPose, inCave: number): LampPose {
   if (!(inCave > 0) || pose.spread >= CAVE_LAMP_SPREAD) return pose
   Object.assign(cavePosed, pose)
+  cavePosed.barHalfWidth = pose.barHalfWidth
   cavePosed.spread = pose.spread + (CAVE_LAMP_SPREAD - pose.spread) * Math.min(1, inCave)
   cavePosed.openSpread = pose.spread
   return cavePosed

@@ -332,7 +332,7 @@ The froxel volume (`post.froxelSlices`, setting `post.froxelFog`, issue #403 sta
 
 Stage 2b (8 December 2026) uses the same four atlas allocations (three active per frame) and preset slice counts. With both `post.froxelFog` and `post.froxelSun` enabled, the injection pass also lights occupied cells from the sky and the active sun or moon. It reads the existing terrain shadow ceiling, sun cascades and cloud shadow inputs in the post pass. Terrain and sky materials gain no bindings. The combined path omits the separate sunlight march and its two filter targets. In air with mist the atlas runs even with the lamps off. In a vacuum its materials can warm behind the entry cover, then skip both passes during play. A world change invalidates the accumulated light in place.
 
-Headlight beams summed along the line of sight (`post.beamSum`, issue #860, default since 25 December 2026; `src/fx/post/beamSum.ts`) run inside the post chain's existing output shader where the froxel volume runs on a desktop, at Cinematic and Ultra. They add no pass, render target or texture: one uniform array of four rows for each of at most eight lamps, and a loop over the lit lamps at each pixel. The volume's cells then hold no lamp light. With no lamp lit the loop is skipped. Phones and tablets hold the setting at 0 (`MOBILE_PRESET_OVERRIDES`), which builds none of it. Its frame cost has not been measured.
+Headlight beams summed along the line of sight (`post.beamSum`, issue #860, default since 25 December 2026; `src/fx/post/beamSum.ts`) run inside the post chain's existing output shader where the froxel volume runs on a desktop, at Cinematic and Ultra. They add no pass, render target or texture: one uniform array of five rows for each of at most eight lamps, and a loop over the lit lamps at each pixel. The volume's cells then hold no lamp light. With no lamp lit the loop is skipped. Phones and tablets hold the setting at 0 (`MOBILE_PRESET_OVERRIDES`), which builds none of it. Its frame cost has not been measured.
 
 On 8 December 2026, native Chrome on the M2 Max drew both Ultra Volcanic sky fragment variants with four sampled textures and four samplers. Terrain fragment variants used either 14 or 16 of each. With the same production build command on the base and candidate, the game entry grew by 5,967 bytes raw and 1,880 bytes gzip. The matched Cinematic captures established the lighting change; they did not establish a GPU frame-time delta.
 
@@ -999,6 +999,8 @@ the part's own material, read live, so no second material or pipeline exists, an
 while the part and the camera are both clearly on one side of the sea. One more draw per part
 only near the water. Each fragment pays the half weight (the sea's swell, skipped outside its
 band). `tests/water/canopy-waterline.test.ts` holds this. Not measured on any device.
+
+Cyber and Omega use one strip per truck (#2036). The second spotlight stays attached at zero intensity so a vehicle swap keeps the light count stable. The strip adds three floats per ground pool vertex and cone instance. The existing fog passes read its direction and width from uniforms. Frame cost is unmeasured.
 
 Vehicle headlight fades and underwater range changes reuse the local spotlights and the
 shared cone, glare and ground-pool batches. Switching the lamps or crossing the surface

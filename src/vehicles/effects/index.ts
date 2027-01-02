@@ -417,6 +417,7 @@ class EffectWorld implements System {
       // Each only if it changed: most beams hold their colour and water state (fx/updateRanges.ts uploadChanged).
       uploadChanged(this.cones.instanceMatrix,n)
       uploadChanged(this.cones.geometry.getAttribute('coneColour') as T.InstancedBufferAttribute,n)
+      uploadChanged(this.cones.geometry.getAttribute('lampBar') as T.InstancedBufferAttribute,n)
       const lampEye=this.cones.geometry.getAttribute('lampEye') as T.InstancedBufferAttribute | undefined
       if(lampEye)uploadChanged(lampEye,n)
       const lampWater=this.cones.geometry.getAttribute('lampWater') as T.InstancedBufferAttribute | undefined
@@ -806,6 +807,7 @@ export function samplePlanktonSources(game:Game, slots:readonly PlanktonSource[]
 /** Keep the existing road lights in the scene when ride view hides their vehicle.
  * Sample the final drawn pose and visibility after the vehicle and camera have updated. */
 class HeadlightRig extends T.Group {
+  barHalfWidth=0
   private readonly beamDirection = new T.Vector3()
   beamIntensity=0
   constructor(private readonly anchor:T.Object3D,private readonly lens?:T.Object3D){
@@ -826,6 +828,15 @@ class HeadlightRig extends T.Group {
     super.updateMatrixWorld(force)
     const spot = this.children[0]
     if (spot instanceof T.SpotLight) {
+      // Consolidate the pair's power after the normal per-lamp update. The
+      // shared slots stay attached and the next vehicle clears the strip.
+      if(spot instanceof HeadlightSpot)spot.bar.setFromMatrixColumn(this.matrixWorld,0).multiplyScalar(this.barHalfWidth)
+      if(this.barHalfWidth)for(const other of this.children){
+        if(other instanceof T.SpotLight && other!==spot){
+          spot.intensity+=other.intensity
+          other.intensity=0
+        }
+      }
       const d = this.beamDirection.subVectors(spot.target.position, spot.position).transformDirection(this.matrixWorld)
       fishLamp.set(d.x, d.y, d.z, Math.min(1, intensity / 100))
     }
@@ -977,6 +988,7 @@ class VehicleEffects {
         world.headlightEverAttached=true
         world.game.scene.add(this.headlightRig)
       }
+      this.headlightRig.barHalfWidth=(pose.barHalfWidth??0)*s
       // Syn3h prefab range50, cone60 degrees. Unity intensity is not candela.
       // Aim farther down the road and use candela suitable for inverse-square falloff.
       // Each buggy lamp casts its own beam. Split the old total intensity between them
@@ -1140,7 +1152,7 @@ class VehicleEffects {
     const pose=lampPoseFor(this.vehicle.kind, this.vehicle.config)
     this.root.getWorldQuaternion(coneQuat)
     const gain=Math.min(1,light*(this.buggy?headlightScale().beam:1))
-    for(let i=0;i<2&&2*i<this.lampPoints.length;i++){
+    for(let i=0;i<(pose.barHalfWidth?1:2)&&2*i<this.lampPoints.length;i++){
       this.lampPoints[2*i].getWorldPosition(coneOrigin)
       const {x,y,z}=coneOrigin
       if(this.terrain.liquidKindAt?.(x,z)!=='water')continue
@@ -1206,7 +1218,7 @@ class VehicleEffects {
     // reach (where it has faded out) when it misses: a jet high up points at nothing it lights.
     this.root.getWorldQuaternion(coneQuat)
     const lampFloor=batch.geometry.getAttribute('lampFloor') as T.InstancedBufferAttribute | undefined
-    for(let i=0,k=0;i<this.lampPoints.length;i+=2,k++){
+    for(let i=0,k=0;i<this.lampPoints.length&&(!pose.barHalfWidth||k===0);i+=2,k++){
       this.lampPoints[i].getWorldPosition(coneOrigin)
       // A beam from the air ends at the water; from under it, at the bed (#277). The end eases
       // from one to the other over the lamp's first half metre of depth (lamps.ts lampWetness).
@@ -1245,7 +1257,7 @@ class VehicleEffects {
     this.root.updateWorldMatrix(true,true)
     const pose=lampPoseFor(this.vehicle.kind, this.vehicle.config)
     let wet=false
-    for(let i=0,k=0;i<this.lampPoints.length;i+=2,k++){
+    for(let i=0,k=0;i<this.lampPoints.length&&(!pose.barHalfWidth||k===0);i+=2,k++){
       this.lampPoints[i].getWorldPosition(coneOrigin)
       this.coneDepths[k]=this.lampWaterDepth(coneOrigin.x,coneOrigin.y,coneOrigin.z)
       if(this.coneDepths[k]>0)wet=true

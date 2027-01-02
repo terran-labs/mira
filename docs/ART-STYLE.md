@@ -422,6 +422,8 @@ Daytime haze should leave mid-distance terrain readable. At night, mist is warm 
 - With the switch on, land above a bank takes the mist its sight line crosses, as the sky beside it does. The rule that fades a surface standing above the banks out of them is off: with it, a peak stood dark against the misty sky round it (Alpine and Volcanic at night, Chrome, 7 December 2026).
 - Land, sea, vehicles and transparent surfaces keep the base fog their materials draw. The post pass knows the opaque depth behind a transparent surface.
 
+**Truck light bars (#2036).** Every Cyber and Omega build casts one continuous fan from the full front strip. Keep the centre lit from the base of the fan across the road, in mist and under water. Buggy keeps two separate headlights.
+
 **Headlights are light in the mist (owner, 6 December 2026, `#403` stage 2a; `post.froxelFog`, Cinematic and Ultra).** The owner approved a froxel volume as the second phase of the unified fog. Its first stage draws what the march below cannot: a lamp's light scattered in the air it shines through, in three dimensions (`src/fx/post/froxelFog.ts`).
 
 - A beam is bright where the mist is thick (a fog bank, valley mist, the night's haze), thin in clear air and gone in none. Mist between the eye and the beam dims it.

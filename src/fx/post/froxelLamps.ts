@@ -28,8 +28,8 @@ export function beginFroxelLamps(x: number, y: number, z: number): void {
 }
 
 /** Add a lamp at (x, y, z) pointing along the unit vector (dx, dy, dz). A dark or broken one is left out. */
-export function addFroxelLamp(x: number, y: number, z: number, dx: number, dy: number, dz: number, reach: number, slope: number, r: number, g: number, b: number, waterY = FROXEL_NO_WATER_CEIL): void {
-  if (!(reach > 0) || !(r + g + b > 0) || !Number.isFinite(x + y + z + dx + dy + dz + reach + slope + r + g + b)) return
+export function addFroxelLamp(x: number, y: number, z: number, dx: number, dy: number, dz: number, reach: number, slope: number, r: number, g: number, b: number, waterY = FROXEL_NO_WATER_CEIL, barX = 0, barY = 0, barZ = 0): void {
+  if (!(reach > 0) || !(r + g + b > 0) || !Number.isFinite(x + y + z + dx + dy + dz + reach + slope + r + g + b + barX + barY + barZ)) return
   const d = (x - eyeX) * (x - eyeX) + (y - eyeY) * (y - eyeY) + (z - eyeZ) * (z - eyeZ)
   let at = count
   if (count === FROXEL_LAMPS) {
@@ -42,6 +42,7 @@ export function addFroxelLamp(x: number, y: number, z: number, dx: number, dy: n
   lamp.x = x; lamp.y = y; lamp.z = z; lamp.dx = dx; lamp.dy = dy; lamp.dz = dz
   lamp.reach = reach; lamp.slope = Math.max(0, slope); lamp.r = r; lamp.g = g; lamp.b = b
   lamp.waterY = Number.isFinite(waterY) ? waterY : FROXEL_NO_WATER_CEIL
+  lamp.barX = barX; lamp.barY = barY; lamp.barZ = barZ
   distance[at] = d
 }
 

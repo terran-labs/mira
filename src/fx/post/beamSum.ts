@@ -13,7 +13,7 @@
  * beam answers to the same air at every graphics level.
  */
 import { Vector3, Vector4 } from 'three/webgpu'
-import { Break, Fn, If, Loop, acos, atan, clamp, cos, dot, float, inverseSqrt, max, min, mix, sin, smoothstep, sqrt, tan, uniform, uniformArray, vec3 } from 'three/tsl'
+import { Break, Fn, If, Loop, acos, atan, clamp, cos, cross, dot, float, inverseSqrt, max, min, mix, sin, smoothstep, sqrt, tan, uniform, uniformArray, vec3 } from 'three/tsl'
 import { fogValleyFalloff, lightTwilightReadability } from '../../../shared/previewParams'
 import { curveOffset } from '../../world/curve'
 import { hazeNow } from '../../world/weather/fog'
@@ -38,7 +38,10 @@ export const BEAM_HEAD_ON = 0.75
 const GAUSS = 0.288675
 
 /** A lamp as the sum needs it: its place from the eye and its aim as drawn, its reach, the cosine of its half angle, its softness squared and its glow near and far. */
-export interface BeamLamp { x: number; y: number; z: number; reach: number; ax: number; ay: number; az: number; edge: number; near: number; far: number; soft: number }
+export interface BeamLamp { x: number; y: number; z: number; reach: number; ax: number; ay: number; az: number; edge: number; near: number; far: number; soft: number; bar?: Vector3 }
+
+/** Weight given to the closest point when the beam and strip overlap in projection. */
+const EDGE_ON = .01
 
 /** The glow of a beam in mist of this density per metre: 0 in none, levelling off in thick fog. */
 export function beamGlow(density: number): number {
@@ -47,8 +50,18 @@ export function beamGlow(density: number): number {
 
 /** The light of one beam along the unit ray (rx, ry, rz) from the eye out to `stop` metres. The shader's sum, for checks. */
 export function beamAlong(l: BeamLamp, rx: number, ry: number, rz: number, stop: number): number {
-  const s0 = l.x * rx + l.y * ry + l.z * rz
-  const cx = rx * s0 - l.x, cy = ry * s0 - l.y, cz = rz * s0 - l.z
+  let { x, y, z } = l
+  if (l.bar) {
+    const ray = new Vector3(rx, ry, rz), origin = new Vector3(x, y, z)
+    const normal = new Vector3().crossVectors(ray, new Vector3(l.ax, l.ay, l.az))
+    const projected = l.bar.clone().addScaledVector(ray, -l.bar.dot(ray))
+    const weight = normal.multiplyScalar(normal.dot(l.bar)).addScaledVector(projected, EDGE_ON)
+    const u = origin.dot(weight) / Math.max(l.bar.dot(weight), 1e-6)
+    origin.addScaledVector(l.bar, -Math.max(-1, Math.min(1, u)))
+    x = origin.x; y = origin.y; z = origin.z
+  }
+  const s0 = x * rx + y * ry + z * rz
+  const cx = rx * s0 - x, cy = ry * s0 - y, cz = rz * s0 - z
   const q = cx * cx + cy * cy + cz * cz
   const p = (l.ax * cx + l.ay * cy + l.az * cz) / Math.sqrt(q + 1e-4), along = l.ax * rx + l.ay * ry + l.az * rz
   const r2 = p * p + along * along
@@ -90,8 +103,8 @@ function mistAt(x: number, y: number, z: number): number {
 export class BeamSum {
   /** Beams with any light this frame. */
   readonly count = uniform(0)
-  /** Four rows a lamp: place and reach; aim and edge; light; near glow, far glow and softness. One array, so one binding. */
-  private readonly rows = Array.from({ length: FROXEL_LAMPS * 4 }, () => new Vector4())
+  /** Five rows per lamp include the vector from the centre to one end of the strip. One array, so one binding. */
+  private readonly rows = Array.from({ length: FROXEL_LAMPS * 5 }, () => new Vector4())
   private readonly rowsU: N = uniformArray(this.rows, 'vec4')
 
   /**
@@ -120,11 +133,15 @@ export class BeamSum {
         const gain = strength * BEAM_MATCH * BEAM_GAIN * Math.exp(-0.5 * (here + mist) * distance)
         if (!(near + far > 0) || !(long > 0) || !(gain > 1e-6) || !Number.isFinite(distance + long)) continue
         ax /= long; ay /= long; az /= long
-        const soft = SOFT + SOFT_FAR * distance, row = n * 4
+        const soft = SOFT + SOFT_FAR * distance, row = n * 5
         this.rows[row].set(x, y, z, l.reach)
         this.rows[row + 1].set(ax, ay, az, 1 / Math.sqrt(1 + l.slope * l.slope))
         this.rows[row + 2].set(l.r * gain, l.g * gain, l.b * gain, 0)
-        this.rows[row + 3].set(near, far, soft * soft, 0)
+        const bx = l.barX ?? 0, by = l.barY ?? 0, bz = l.barZ ?? 0
+        const widthSq = bx * bx + by * by + bz * bz
+        // Spread the near glow over the strip (mean squared offset of a uniform line).
+        this.rows[row + 3].set(near, far, soft * soft + widthSq / 3, 0)
+        this.rows[row + 4].set(bx, by, bz, widthSq)
         n++
       }
     }
@@ -137,10 +154,25 @@ export class BeamSum {
       const out = vec3(0).toVar()
       Loop(FROXEL_LAMPS, ({ i }: { i: N }) => {
         If(float(i).greaterThanEqual(this.count), () => { Break() })
-        const row = i.mul(4).toVar()
+        const row = i.mul(5).toVar()
         const place = this.rowsU.element(row).toVar(), aim = this.rowsU.element(row.add(1)).toVar()
-        const s0 = dot(place.xyz, ray).toVar()
-        const across = ray.mul(s0).sub(place.xyz).toVar()
+        // Pick the parallel beam whose axis meets this sight line. Picking the
+        // nearest lens point instead puts oblique rays outside the cone in
+        // the middle of the strip, leaving bright spots at both ends.
+        const bar = this.rowsU.element(row.add(4)).toVar()
+        const origin = place.xyz.toVar()
+        If(bar.w.greaterThan(0), () => {
+          const normal = cross(ray, aim.xyz).toVar()
+          const span = dot(bar.xyz, normal).toVar()
+          // When the fan is edge-on, ease back to the closest point on the
+          // strip. Both projections are zero looking along the strip itself.
+          const projected = bar.xyz.sub(ray.mul(dot(bar.xyz, ray))).toVar()
+          const weight = normal.mul(span).add(projected.mul(EDGE_ON)).toVar()
+          const u = dot(place.xyz, weight).div(max(dot(bar.xyz, weight), 1e-6))
+          origin.subAssign(bar.xyz.mul(clamp(u, -1, 1)))
+        })
+        const s0 = dot(origin, ray).toVar()
+        const across = ray.mul(s0).sub(origin).toVar()
         const q = dot(across, across).toVar()
         const p = dot(aim.xyz, across).mul(inverseSqrt(q.add(1e-4))).toVar()
         const along = dot(aim.xyz, ray).toVar()

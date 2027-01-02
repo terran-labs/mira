@@ -18,7 +18,8 @@ import * as THREE from 'three/webgpu'
 import { clamp, diffuseColor, dot, float, If, inverseSqrt, max, min, mix, normalWorld, renderGroup, smoothstep, uniform, vec3 } from 'three/tsl'
 import { headlightDarkGround, LAMP_DARK_GAIN_MAX, lampGroundGain } from '../../../vehicles/effects/lampDarkGround'
 import { HEADLIGHT_GRAZING_RELIEF_END, grazingHeadlightNormalFactor } from '../../../vehicles/effects/headlightSpot'
-import { POOL_BEAM_COLOUR, POOL_PEAK, POOL_REFERENCE } from '../../../vehicles/effects/poolLight'
+import { fromLightBar } from '../../../vehicles/effects/lightBar'
+import { POOL_BEAM_COLOUR, POOL_PEAK, POOL_REFERENCE, uPoolBar } from '../../../vehicles/effects/poolLight'
 import { MAX_SPREAD } from '../../../vehicles/effects/lamps'
 import { RIDE_LAMP_OFF, rideNearFade } from '../../../vehicles/effects/rideLamp'
 import type { GroundNode as N } from '../material'
@@ -64,7 +65,7 @@ export const caveHeadlightDarkFloor = uniform(headlightDarkGround.value)
 export function addCaveHeadlight(out: N, p: N, smooth: N | null = null, where: N | null = null): void {
   const on = caveHeadlightParams.x.greaterThan(1e-5)
   If(where ? where.and(on) : on, () => {
-    const toLamp = caveHeadlightPos.xyz.sub(p).toVar()
+    const toLamp = fromLightBar(caveHeadlightPos.xyz.sub(p), uPoolBar).toVar()
     const d2 = dot(toLamp, toLamp).toVar()
     const dRatio2 = d2.mul(caveHeadlightAxis.w).toVar()
     If(dRatio2.lessThan(float(1)), () => {
