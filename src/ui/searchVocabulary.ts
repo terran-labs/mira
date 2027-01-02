@@ -178,6 +178,7 @@ const settings: Record<string, string> = {
   'hud.units': 'mph kph kmh metric imperial miles kilometers feet meters',
   'hud.reticle': 'crosshair target aiming',
   'hud.guideArrow': 'waypoint directions compass navigation marker',
+  'hud.driverTrails': 'anonymous routes yesterday tracks paths lights',
   'hud.nameplates': 'labels player names tags',
   'sky.aurora': 'aurora borealis northern lights southern lights polar lights',
   'sky.meteors': 'shooting stars shooting star meteor shower falling stars',

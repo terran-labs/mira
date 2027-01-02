@@ -426,6 +426,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Subalpine and tree-limit turf, cushions and willow on the Alpine lake world (#762), on top of
   // the undergrowth row.
   'cover.tundra': [0, 0, 1, 1, 1, 1],
+  'gfx.driverTrailReach': [0, 55, 75, 95, D, D],
   // Tyre marks: none at Minimal, shorter lived at Low (src/vehicles/effects/markParams.ts).
   'gfx.tyreMarks.strength': [0, D, D, D, D, D],
   'gfx.tyreMarks.life': [0.4, 0.6, D, D, D, D],

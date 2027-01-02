@@ -109,6 +109,7 @@ import { seededRandom } from '../bots/random'
 import { playWithMe } from '../bots/play/PlayDirector'
 import { BoundsGuard } from '../modes/Tag'
 // The "it" marker: one draw, and shown over the local player's own vehicle too.
+import { DriverTrails } from '../world/DriverTrails'
 import { ItMarker as TagMarker } from './ItMarker'
 import { raceAuto, gameMode, kothKnockBonus, kothLaserPush, kothRespawnDelay, kothTargetScore, kothZoneRadius } from '../modes/params'
 import { type HillTerrain, computeHillZone } from '../modes/hill'
@@ -671,6 +672,7 @@ export class NetClient implements System {
     // Whatever we measured while paused (or before) says nothing about now: start over.
     resumed: () => this.onResumed(),
   })
+  private trails?: DriverTrails
   private readonly marker: TagMarker
   /** The guard and lava rescue built around the vehicle we drive; see LocalSeat.ts. */
   private readonly seat: LocalSeat<Vehicle, BoundsGuard, LocalRescue>
@@ -1108,6 +1110,8 @@ export class NetClient implements System {
     g.add(this.bigRed, 'Vehicle gear')
     g.add(this.pesters, 'Vehicle gear')
     g.add(this.portals, 'Vehicle gear')
+    this.trails = new DriverTrails(g.scene, this.ctx.terrain, g.camera.position,
+      () => this.clock.synced ? this.clock.now() * 1000 : Date.now())
     g.add(this.marker)
     this.seat.start()
     g.add(this.hill)
@@ -1916,7 +1920,11 @@ export class NetClient implements System {
     }
   }
 
+  precompileMeshes(): Iterable<THREE.Mesh> { return this.trails?.precompileMeshes() ?? [] }
+  precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.trails?.precompileQualityMeshes() ?? [] }
+
   update(dt: number): void {
+    this.trails?.update()
     if (this.pendingPadStack && this.padWaitOver()) this.finishPadStack()
     this.arrivals?.update()
     this.raceBridge.update()
@@ -2166,6 +2174,8 @@ export class NetClient implements System {
     for (const id of [...this.remotes.keys()]) this.removeRemote(id)
     this.finishRemoteDepartures()
     this.tags.dispose()
+    this.trails?.dispose()
+    this.trails = undefined
   }
 
   // -------------------------------------------------------------------------------------
@@ -3785,7 +3795,11 @@ export class NetClient implements System {
       case 'build-edit': roomBuild.onEdit(msg); break
       case 'build-ok': roomBuild.onOk(msg); break
       case 'build-no': roomBuild.onNo(msg); break
+      case 'driver-trails':
+        this.trails?.receive(msg.trails, msg.world)
+        break
       case 'welcome': {
+        this.trails?.clear()
         this.micsRevision++
         this.mics.clear() // the room says again, after this, if anyone is in voice
         const room = this.ctx.room
@@ -4477,6 +4491,7 @@ export class NetClient implements System {
   private disconnectedAt = 0
 
   private onDisconnect(retrying = true): void {
+    this.trails?.clear()
     // A dropped connection that is retrying keeps the room's build on show; the next welcome renews it.
     if (!retrying) { roomBuild.onClose(); this.droppedFrom = null }
     else if (this.welcomed) this.droppedFrom = this.game.builder === undefined ? null : { room: this.ctx.room, started: this.game.builder === this.id }
