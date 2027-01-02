@@ -15,8 +15,9 @@ import { presetCell, QualityGovernor } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import '../../src/world/terrain/settings'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
-import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import type { TerrainData } from '../../src/world/terrain/generate'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { sharedTerrain } from './sharedTerrain'
 import { CHUNK_CELLS, MAX_FINEST_CELLS, RTIN_LEVELS, buildRtinChunks } from '../../src/world/terrain/rtin/rtinMesh'
 import { RtinTerrain, imageRange } from '../../src/world/terrain/rtin/RtinTerrain'
 import { rtinDrawn, rtinFinest, rtinOn, rtinPixels } from '../../src/world/terrain/rtin/rtinParams'
@@ -30,9 +31,7 @@ afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
 function world(planet: string, seed: number): TerrainData {
   applyPlanet(planet, seed, { nameSeed: 1, fresh: true })
-  const data = generateTerrain(seed, { ...currentTerrainSettings(), alpineRevision: 1 })
-  sealSeam(data)
-  return data
+  return sharedTerrain(seed, { ...currentTerrainSettings(), alpineRevision: 1 }, { sealed: true })
 }
 
 describe('far terrain RTIN chunks (#762)', () => {

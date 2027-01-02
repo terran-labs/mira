@@ -26,7 +26,8 @@ import { terrainCaves } from '../../shared/previewParams'
 import '../../src/world/terrain/settings'
 import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import type { TerrainData } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../../src/core/physics'
 import { safeResumePosition, type ResumeSnapshot } from '../../src/core/resume'
@@ -62,7 +63,7 @@ afterEach(() => {
 function mireWorld(): TerrainData {
   applyPlanet('swamp', MIRE_SEED, { nameSeed: 1 })
   params.set(terrainCaves.def.id, 1)
-  return generateTerrain(MIRE_SEED, currentTerrainSettings())
+  return structuredClone(sharedTerrain(MIRE_SEED, currentTerrainSettings()))
 }
 
 describe('real terrain openings and stacked crossing rollout (#705)', () => {
@@ -71,7 +72,7 @@ describe('real terrain openings and stacked crossing rollout (#705)', () => {
     const seed = canonicalSeed('alpine')
     applyPlanet('alpine', seed, { nameSeed: canonicalNameSeed('alpine'), fresh: true })
     params.set(terrainCaves.def.id, 1)
-    const data = generateTerrain(seed, currentTerrainSettings())
+    const data = structuredClone(sharedTerrain(seed, currentTerrainSettings()))
     applyRealHoleOpenings(data)
     const shafts = data.caverns!.flatMap(c => c.realHole ? c.skylights ?? [] : [])
     expect(shafts.length).toBeGreaterThan(0)
@@ -148,7 +149,7 @@ describe('real terrain openings and stacked crossing rollout (#705)', () => {
     ] as const) {
       applyPlanet(planet, seed, { nameSeed: 1, fresh: true })
       params.set(terrainCaves.def.id, 1)
-      const data = generateTerrain(seed, { ...currentTerrainSettings(), caves: 1, ...extra })
+      const data = structuredClone(sharedTerrain(seed, { ...currentTerrainSettings(), caves: 1, ...extra }))
       const before = data.heights.slice()
       const state = applyRealHoleOpenings(data)
       expect(state, `${planet} ${seed}`).not.toBeNull()
@@ -475,7 +476,7 @@ describe('real terrain openings and stacked crossing rollout (#705)', () => {
     for (const [id, seed] of worlds) {
       applyPlanet(id, seed, { nameSeed: 1 })
       params.set(terrainCaves.def.id, 1)
-      const data = generateTerrain(seed, currentTerrainSettings())
+      const data = structuredClone(sharedTerrain(seed, currentTerrainSettings()))
       applyRealHoleOpenings(data)
       for (const c of data.caverns ?? []) {
         if (!c.realHole) continue
@@ -495,7 +496,7 @@ describe('real terrain openings and stacked crossing rollout (#705)', () => {
     for (const [id, seed] of [['desert', 1], ['swamp', 9], ['alpine', 373048]] as const) {
       applyPlanet(id, seed, { nameSeed: 1 })
       params.set(terrainCaves.def.id, 1)
-      const data = generateTerrain(seed, currentTerrainSettings())
+      const data = structuredClone(sharedTerrain(seed, currentTerrainSettings()))
       applyRealHoleOpenings(data)
       const c = (data.caverns ?? []).find(x => x.realHole === true && !x.shelter)!
       expect(c, `${id}.${seed}`).toBeDefined()
@@ -531,7 +532,7 @@ describe('real terrain openings and stacked crossing rollout (#705)', () => {
     for (const [id, seed] of [['desert', 1], ['volcanic', 1], ['swamp', 1], ['alpine', 4]] as const) {
       applyPlanet(id, seed, { nameSeed: 1 })
       params.set(terrainCaves.def.id, 1)
-      const data = generateTerrain(seed, currentTerrainSettings())
+      const data = structuredClone(sharedTerrain(seed, currentTerrainSettings()))
       applyRealHoleOpenings(data)
       for (const c of data.caverns ?? []) {
         if (!c.realHole) continue
@@ -576,7 +577,7 @@ describe('real terrain openings and stacked crossing rollout (#705)', () => {
     // cave floor instead of falling through to the uncarved mountain roof overhead.
     applyPlanet('desert', 1, { nameSeed: 1 })
     params.set(terrainCaves.def.id, 1)
-    const desert = generateTerrain(1, currentTerrainSettings())
+    const desert = structuredClone(sharedTerrain(1, currentTerrainSettings()))
     applyRealHoleOpenings(desert)
     const c0 = desert.caverns![0]
     toWorld(c0, 35, 0.9, pt)
