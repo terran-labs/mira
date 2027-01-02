@@ -854,7 +854,7 @@ export class Rey extends Vehicle {
       clearWater = landing.isLiquid && landing.liquidY - landing.surfaceY > 2 &&
         this.terrain.liquidKindAt?.(x, z) !== 'lava'
     }
-    this.highDive.step(dt, height, v.y, g, clearWater, parkour.state === 'cartwheel' || parkour.bootPulse > 0)
+    this.highDive.step(dt, height, v.y, g, clearWater, parkour.state === 'cartwheel' || parkour.bootPulse > 0, v.x, v.z)
     this.setDivePreparation(this.highDive.cape, this.highDive.breath)
     const eligible = this.isLocal && !this.object.userData.autopilot && !this.boardActive && !this.gliderOpen &&
       !this.ledge.active && this.ledge.parkour.state !== 'vault' &&

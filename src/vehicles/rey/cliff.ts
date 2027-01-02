@@ -205,10 +205,10 @@ export class Cliff {
     out.copy(v).projectOnPlane(n).lerp(dir.multiplyScalar(rate), Math.min(1, dt * (rope ? 10 : 21)))
     const speed = out.length()
     this.effort = Math.min(1, speed / (reyRunSpeed.value * .18))
-    const span = rope ? .12 : fast ? .38 : .31
+    const span = rope ? .12 : fast ? .445 : .31
     // A plant covers twice the reach. Fast entries bound between grips
     // instead of spinning the limbs faster than the sustained sprint.
-    const cycle = rope ? 1.6 : Math.max(span * 4, speed / 3.5)
+    const cycle = rope ? 1.6 : Math.max(span * 4, speed / 2.65)
     this.phase = (this.phase + dt * speed / cycle) % 1
     const bound = Math.sin(this.phase * Math.PI * 2) ** 2 * this.effort
     const gap = Math.max(clearance(n.y), rope ? .73 + .085 * bound : 0)

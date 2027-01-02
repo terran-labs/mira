@@ -17,15 +17,15 @@ export function chooseAerial(x: number, y: number, w: number, duck: boolean): Ae
 
 /** Keep the spring open on launch and spot the landing before the feet
  * finish coming around. Only the rig spins, never the camera or capsule. */
-export function airPose(rig: ReyRig, move: Aerial, side: number, u: number, held: boolean) {
+export function airPose(rig: ReyRig, move: Aerial, side: number, u: number, held: number) {
   const turn = tau * smoothstep(u, 0, 1)
   const envelope = smoothstep(u, 0, .18) * (1 - smoothstep(u, .71, 1))
-  const fold = held && u >= 1 ? 1 : envelope
+  const fold = u >= 1 ? held : envelope
   const twist = move === 'corkscrew'
   const aerial = move === 'aerial'
   const spring = move === 'handspring'
   const pike = move === 'pike'
-  const tuck = move === 'tuck' || (held && u >= 1)
+  const tuck = move === 'tuck' || u >= 1
   const extension = spring || move === 'layout' || twist
   const { pelvis, torso, head } = rig
   if (u < 1) {

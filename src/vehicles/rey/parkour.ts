@@ -51,6 +51,7 @@ export class Parkour {
   private speed = 0
   private tucked?: RAPIER.Collider
   private trickTime = 0
+  private coilBlend = 0
   aerial: Aerial = 'layout'
   private readonly wheel = new Cartwheel()
   private wheelHeld = false
@@ -113,7 +114,7 @@ export class Parkour {
   reset() {
     this.uncoil()
     this.stand()
-    this.trickTime = this.kickTime = 0
+    this.trickTime = this.kickTime = this.coilBlend = 0
     this.spentNormal.set(0, 0, 0)
     this.state = 'air'
     this.elapsed = this.buffered = this.grace = this.cooldown = this.brace = this.landing = 0
@@ -265,6 +266,7 @@ export class Parkour {
       this.setLowSoles()
     }
     this.coil(body, !grounded && duck && !this.low && this.state === 'air')
+    this.coilBlend = grounded || this.trickTime ? 0 : MathUtils.damp(this.coilBlend, this.tucked ? 1 : 0, 18, dt)
     this.elapsed += dt
     this.cooldown = Math.max(0, this.cooldown - dt)
     this.buffered = this.pressed ? .14 : Math.max(0, this.buffered - dt)
@@ -449,7 +451,7 @@ export class Parkour {
       return
     }
     if (this.state === 'air') {
-      if (this.tucked || this.trickTime) airPose(rig, this.aerial, this.side, 1 - this.trickTime / .52, !!this.tucked)
+      if (this.coilBlend > .001 || this.trickTime) airPose(rig, this.aerial, this.side, 1 - this.trickTime / .52, this.coilBlend)
       return
     }
     if (this.state === 'ground' || this.state === 'sprint') return

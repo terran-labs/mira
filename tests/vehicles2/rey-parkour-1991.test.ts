@@ -1,4 +1,4 @@
-import { PerspectiveCamera, Vector3 } from 'three/webgpu'
+import { PerspectiveCamera, Quaternion, Vector3 } from 'three/webgpu'
 import { beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { Rey } from '../../src/vehicles/rey/Rey'
@@ -248,7 +248,9 @@ it('cartwheels off real rock, tucks above deep water and seats the rebreather be
     tick()
     const gap = rey.body.translation().y - 7
     if (gap > 0 && rey.highDive.active) {
-      swan ||= Math.abs(rey.rig.rightArm.shoulder.rotation.z) > 1 && rey.rig.pelvis.rotation.x < -.8
+      const spine = new Vector3(0, 1, 0).applyQuaternion(rey.rig.pelvis.getWorldQuaternion(new Quaternion()))
+      // Travel is along positive X. Turn into the flight path before folding.
+      swan ||= Math.abs(rey.rig.rightArm.shoulder.rotation.z) > 1 && spine.x > .7
       folded ||= swan && rey.rig.rightLeg.knee.rotation.x < -1.5
       equipped ||= rey.rig.rebreather.seated
       retracted ||= rey.highDive.cape > .95

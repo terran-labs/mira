@@ -13,7 +13,9 @@ export function entryTime(height: number, vertical: number, gravity: number) {
 
 export class HighDive {
   private readonly target = new Quaternion()
+  private readonly parent = new Quaternion()
   private readonly angles = new Euler()
+  private bearing?: number
   private wet = false
   private splash = 0
   private phase = 0
@@ -25,12 +27,14 @@ export class HighDive {
   active = false
 
   reset() {
+    this.bearing = undefined
     this.wet = this.active = false
     this.splash = 0
     this.phase = this.pike = this.tuck = this.weight = this.cape = this.breath = 0
   }
 
-  step(dt: number, height: number, vy: number, gravity: number, clearWater: boolean, busy: boolean) {
+  step(dt: number, height: number, vy: number, gravity: number, clearWater: boolean, busy: boolean,
+    vx = 0, vz = 0) {
     const time = entryTime(height, vy, gravity)
     const eligible = clearWater && time < Infinity && !this.wet
     // A late crossing from a beach cannot buy the half second needed
@@ -50,6 +54,9 @@ export class HighDive {
     this.breath = this.splash > 0 ? 1 : approach
     this.cape = this.wet ? 1 : this.active ? 1 - smoothstep(time, .09, .62) : 0
     const enter = this.active && (!busy || time < .32)
+    // A cartwheel can leave the cliff sideways. Pick the flight direction
+    // at takeoff and keep it as the water slows the capsule.
+    if (enter && !this.weight) this.bearing = Math.hypot(vx, vz) > .5 ? Math.atan2(-vx, -vz) : undefined
     this.weight = damp(this.weight, enter ? 1 : 0, enter ? 13 : 9, dt)
     if (enter) {
       this.phase = 1 - smoothstep(time, .01, .94)
@@ -60,7 +67,7 @@ export class HighDive {
   }
 
   private set(joint: Object3D, x: number, y = 0, z = 0) {
-    this.target.setFromEuler(this.angles.set(x, y, z))
+    this.target.setFromEuler(this.angles.set(x, y, z, 'XYZ'))
     joint.quaternion.slerp(this.target, this.weight)
   }
 
@@ -70,7 +77,13 @@ export class HighDive {
     if (!this.weight) return
     const { pike, tuck, phase } = this
     const reach = smoothstep(phase, .83, 1)
-    this.set(rig.pelvis, lerp(-1.18, -3.04, phase))
+    const pitch = lerp(-1.18, -3.04, phase)
+    if (this.bearing === undefined) this.set(rig.pelvis, pitch)
+    else {
+      this.target.setFromEuler(this.angles.set(pitch, this.bearing, 0, 'YXZ'))
+      this.target.premultiply(rig.object.getWorldQuaternion(this.parent).invert())
+      rig.pelvis.quaternion.slerp(this.target, this.weight)
+    }
     this.set(rig.torso, .12 - .61 * pike - .72 * tuck)
     this.set(rig.head, .57 * (1 - phase) - .35 * tuck)
     for (const side of [-1, 1]) {

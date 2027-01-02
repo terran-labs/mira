@@ -173,7 +173,12 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
 .touch-controls[data-vehicle="rey"] .touch-actions { grid-template-areas: "zorb fire special" "throttleDown throttleUp brakes"; }
 .touch-controls[data-vehicle="rey"][data-hand="left"] .touch-actions { grid-template-areas: "zorb fire special" "throttleUp throttleDown brakes"; }
 .touch-controls[data-vehicle="rey"] .touch-actions button {
-  font-size: 11px; letter-spacing: .04em;
+  font-size: 11px; letter-spacing: .04em; padding-inline: 0;
+}
+@media (max-width: 700px) {
+  .touch-controls[data-vehicle="rey"] .touch-stick-hint {
+    bottom: max(calc(var(--map-top, 192px) + 12px), calc(var(--thumb-top) + var(--thumb-gap) + var(--thumb-size) + 12px));
+  }
 }
 /* WAVE sits beside Panels. The gear column and the aim cancel ring have priority. */
 .touch-controls[data-vehicle="rey"] .touch-actions [data-action="wave"] {
