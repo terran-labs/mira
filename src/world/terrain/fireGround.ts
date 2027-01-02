@@ -34,6 +34,15 @@ function fireEarth(floor: FireFloor, soil: GroundNode, slope: GroundNode,
       const crumb = smoothstep(.26, .73, stain.add(fleck.mul(.34)))
       const humus = vec3(...fireGroundLook.colour[2]).mul(vec3(1.46, 1.33, 1.2))
       const earth = mix(humus, vec3(.076, .036, .021), crumb).toVar()
+      // Cross the swales with a longer wave bent by the broad terrain noise.
+      // Its half cycle spans 20 m. Crests dry first and hollows hold water.
+      const patch = sin(at.xz.dot(vec2(.14, -.073)).add(big.mul(4)).add(swale.mul(.82)))
+      const drainage = patch.mul(.42).add(swale.mul(.28)).add(mid.mul(.19)).sub(hollow).toVar()
+      const dry = smoothstep(.09, .53, drainage)
+      const damp = smoothstep(.14, .6, drainage.negate())
+      const crest = smoothstep(.03, .28, hollow.negate())
+      const lightness = mix(damp.mul(-.19).add(1), float(1.18), crest)
+      earth.mulAssign(vec3(.2, .07, .03).mul(dry).add(lightness))
       const leaves = smoothstep(.17, .54, fleck.add(mid.mul(.15))).mul(litter).mul(grain)
       earth.assign(mix(earth, vec3(.153, .115, .068), leaves))
 
