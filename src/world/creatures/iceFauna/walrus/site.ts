@@ -1,6 +1,6 @@
 import { wrapCoord, wrapDelta, wrapDistance } from '../../../../../shared/wrap'
 import type { SliceStep } from '../../../../core/sliced'
-import type { FloePlan } from '../../../terrain/floes/plan'
+import { onTongueWay, type FloePlan } from '../../../terrain/floes/plan'
 import { currentSeaLeads, seaLeadWalls } from '../../../terrain/seaIce'
 import { leadEdgeAt, RAGGED_AMP, shelfSampler, WALL_TILE, type WallTile } from '../../../terrain/seaLeads'
 import type { HomeRecipe } from '../../home'
@@ -118,6 +118,7 @@ export function walrusRecipe(
 ): HomeRecipe<Bank[]> & { fits: (bank: Bank, ctx: WorldFaunaContext) => boolean } {
   const free = (ctx: WorldFaunaContext, x: number, z: number) => {
     const { size } = ctx.data
+    if (floes && onTongueWay(floes, x, z, WALRUS_ROOM)) return false
     if (whales && wrapDistance(x, z, whales.x, whales.z, size) < WALRUS_ROOM + Math.max(BELUGA_RADIUS, whales.advance) + 4) return false
     return apart(x, z, size, pod, floes, WALRUS_ROOM) && clearOfRoutes(ctx, plan, crossings, x, z)
   }

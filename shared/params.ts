@@ -179,6 +179,15 @@ export const voiceDuckHold = defineParam<number>({
   id: 'audio.voiceDuckHold', label: 'Voice dip: hold after speech (ms)', group: 'Audio', scope: 'client',
   default: 600, min: 100, max: 2000, step: 10, hidden: true,
 })
+/**
+ * Nearby speech is muffled while the listener is under a liquid and rings inside a cavern, as
+ * engines do (#868). On for everyone: the owner's choice, 1 January 2027. The Everyone
+ * channel stays clear whatever this says.
+ */
+export const voiceWorld = defineParam({
+  id: 'audio.voiceWorld', label: 'Nearby voices follow water and caves', group: 'Audio', scope: 'client',
+  default: true,
+})
 export const voiceRange = defineParam<number>({
   id: 'audio.voiceRange', label: 'Spatial voice range (m)', group: 'Audio', scope: 'client',
   default: 800, min: 100, max: 1600, step: 10,
@@ -518,6 +527,35 @@ export const vehicleEbrakeDriftTrial = defineParam<boolean>({
   id: 'vehicle.ebrakeDriftTrial', label: 'Longer e-brake drift (trial)', group: 'Vehicle', scope: 'world',
   default: false,
 })
+/**
+ * Brake and steer spins on ice and snow (#2059, src/vehicles/chassis/BrakeSpin.ts). Holding the brake
+ * with steering turns every vehicle in flat circles as it slides. 0 is the old braking everywhere.
+ */
+const SPIN = { group: 'Vehicle', scope: 'world' as const }
+export const vehicleSpin = defineParam({ ...SPIN, id: 'vehicle.spin', label: 'Brake and steer spins on ice', default: 1, min: 0, max: 1, step: 0.05 })
+/** Surface grip at and below which the spin is whole, and at and above which there is none (land ice 0.55, wet ground 0.85). */
+export const vehicleSpinGripFull = defineParam({ ...SPIN, id: 'vehicle.spinGripFull', label: 'Full spins at this surface grip or less', default: 0.6, min: 0.05, max: 1.5, step: 0.05 })
+export const vehicleSpinGripFrom = defineParam({ ...SPIN, id: 'vehicle.spinGripFrom', label: 'No spins at this surface grip or more', default: 0.85, min: 0.1, max: 1.5, step: 0.05 })
+/** Turn rate (deg/s) a spin at full steering settles at. */
+export const vehicleSpinRate = defineParam({ ...SPIN, id: 'vehicle.spinRate', label: 'Spin turn rate (deg/s)', default: 180, min: 45, max: 360, step: 5 })
+/** Share of its sideways grip a tyre keeps while it pushes against the spin: the rear tyres as it starts. */
+export const vehicleSpinLooseGrip = defineParam({ ...SPIN, id: 'vehicle.spinLooseGrip', label: 'Grip of a tyre that fights the spin', default: 0.18, min: 0, max: 1, step: 0.01 })
+/** How much the brakes work the inside wheels alone, and the throttle the outside wheels alone. */
+export const vehicleSpinBrakeBias = defineParam({ ...SPIN, id: 'vehicle.spinBrakeBias', label: 'Inside wheel braking in a spin', default: 1, min: 0, max: 1, step: 0.05 })
+export const vehicleSpinDriveBias = defineParam({ ...SPIN, id: 'vehicle.spinDriveBias', label: 'Outside wheel drive in a spin', default: 1, min: 0, max: 1, step: 0.05 })
+/** Share of its grip an outside wheel's motor pulls with off the throttle while the spin builds: heavy trucks need it to come round. */
+export const vehicleSpinAssist = defineParam({ ...SPIN, id: 'vehicle.spinAssist', label: 'Outside wheel pull in a spin, off the throttle', default: 0.2, min: 0, max: 1, step: 0.05 })
+/** Share of its grip a wheel brakes with once the spin is up to speed: more stops sooner, less slides and turns for longer. */
+export const vehicleSpinDrag = defineParam({ ...SPIN, id: 'vehicle.spinDrag', label: 'Braking once a spin is up to speed', default: 0.3, min: 0, max: 1, step: 0.05 })
+/** Steering (0 to 1) that asks for a spin; less is straight braking. */
+export const vehicleSpinSteer = defineParam({ ...SPIN, id: 'vehicle.spinSteer', label: 'Steering that starts a spin', default: 0.15, min: 0.05, max: 0.9, step: 0.05 })
+/** Speed (m/s) below which the brake only stops the vehicle. */
+export const vehicleSpinMinSpeed = defineParam({ ...SPIN, id: 'vehicle.spinMinSpeed', label: 'Slowest spin (m/s)', default: 3, min: 0.5, max: 15, step: 0.5 })
+/**
+ * Most rear grip a brake, throttle and steer drift keeps, under each vehicle's own handbrake setting. At 1 every
+ * vehicle drifts on dry ground as tuned. Lower is looser: at 0.5 Omega Tracks circles, and a Balanced Buggy stays sideways.
+ */
+export const vehicleSpinDryGrip = defineParam({ ...SPIN, id: 'vehicle.spinDryGrip', label: 'Most rear grip in a handbrake turn', default: 1, min: 0.1, max: 1.5, step: 0.05 })
 /**
  * Omni-angle tire-to-terrain collision and rotational self-righting torque (#1270).
  * Gives every wheeled vehicle physical omni-directional tire support when rolled, inverted, or

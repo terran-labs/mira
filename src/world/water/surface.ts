@@ -2853,7 +2853,10 @@ export function* riverSurfaceSteps(
     const p = path[i]
     if (i) {
       const prev = path[i - 1], pdx = p.x - prev.x, pdy = options.alongSurface ? p.y - prev.y : 0, pdz = p.z - prev.z
-      distances[i] = distances[i - 1] + Math.sqrt(pdx * pdx + pdy * pdy + pdz * pdz)
+      // Compress the distance coordinate, never the clock. A crest of
+      // molten glass speeds up through the throat without a phase jump.
+      const squeeze = ((p.fall?.spill?.squeeze ?? 0) + (prev.fall?.spill?.squeeze ?? 0)) * .5
+      distances[i] = distances[i - 1] + Math.sqrt(pdx * pdx + pdy * pdy + pdz * pdz) * (1 - .2 * squeeze)
     }
     // Smooth the slope over neighbours so white water does not flicker segment to segment.
     const slope = (path[i > 0 ? i - 1 : 0].slope + p.slope * 2 + path[i + 1 < pathLen ? i + 1 : pathLen - 1].slope) * 0.25
@@ -2929,7 +2932,7 @@ export function* riverSurfaceSteps(
     // most of a steep hillside. Cool the shoulders before the split so
     // the molten centre narrows into the lip without moving the banks.
     let upstream = 0, inset = 0
-    if (section && section.t < 0) {
+    if (section && !section.spill && section.t < 0) {
       if (i > lip) {
         lip = i
         while (lip < pathLen - 1 && (path[lip].fall?.t ?? 0) < 0) lip++
@@ -2969,7 +2972,8 @@ export function* riverSurfaceSteps(
       let edgeVal: number
       if (fall && fitted) {
         vy = fitted.xyz[3 * ci + 1]
-        edgeVal = fall.t < 0 && vy <= g ? 0 : Math.max(0, fall.half - absOff)
+        const bank = fall.spill ? (offset < 0 ? fall.spill.left : fall.spill.right) : fall.half
+        edgeVal = fall.t < 0 && vy <= g ? 0 : Math.max(0, bank - absOff)
       } else if (bankTucked) {
         if (!isSkirt) {
           // Flat hydraulic water plane across the recessed channel (matching physics).
@@ -3079,7 +3083,8 @@ export function* riverSurfaceSteps(
       // Negative blend marks the fitted lava strip. Its second component
       // carries negative metres upstream, then flight time from 0 to 1.
       confluence[v2] = fall ? -Math.min(1, 2 * (1 + fall.t)) : row >= flowingFrom ? 0 : p.blend
-      confluence[v2 + 1] = upstream ? -upstream : fall ? fall.t : p.fade
+      // Above one, the same narrowing warms the molten surface.
+      confluence[v2 + 1] = fall?.spill ? 1 + .12 * fall.spill.squeeze : upstream ? -upstream : fall ? fall.t : p.fade
       vi++
     }
     if (i) {

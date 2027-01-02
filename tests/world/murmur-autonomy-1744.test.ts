@@ -1,13 +1,14 @@
 import { expect, it } from 'vitest'
-import { Scene, Vector3, type Mesh } from 'three/webgpu'
+import { Color, Scene, Vector3, type Mesh } from 'three/webgpu'
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { LOOK_MARS } from '../../src/world/terrain/marsRegolith'
-import { mountMurmur } from '../../src/world/murmur/mount'
+import { featherLight, mountMurmur } from '../../src/world/murmur/mount'
+import { usesAirVolume } from '../../src/world/weather/fog'
 import {
-  Errand, Flight, MAX_ACCELERATION, MAX_SPEED, MIMIC_INTERVAL, RADIUS, STEP_SECONDS,
-  habitat, relativeVisitor,
+  AIR_FLOOR, Errand, Flight, MAX_ACCELERATION, MAX_SPEED, MIMIC_INTERVAL, RADIUS, STEP_SECONDS,
+  habitat, perches, PERCH_HEIGHT, relativeVisitor,
 } from '../../src/world/murmur/flight'
 
 const home = { x: 2028, y: 50, z: -124, seed: 295906 }
@@ -15,7 +16,7 @@ const height = (x: number, z: number) => 7 * Math.sin(x * .1) + 4 * Math.cos(z *
 const visitor = { id: 5, x: 54, y: -40, z: 33 }
 const model = { points: new Float32Array([1, 1, 1, -1, 0, .5, .25, .5, -.5]) }
 const terrain = (seed: number) => ({
-  seed, size: 4096, settings: { look: LOOK_MARS },
+  seed, size: 4096, cell: 4, settings: { look: LOOK_MARS },
   layout: { spawns: [{ x: 2030, z: 432, dirX: 0, dirZ: 1 }, { x: -1800, z: -550 }] },
   riftStart: { x: 935.2, z: -999, heading: seed * .01 },
 }) as TerrainData
@@ -32,7 +33,7 @@ it('keeps the entire flight volume clear of pads and off the actual Rift approac
     const dx = wrapDelta(start.x, a.x, data.size), dz = wrapDelta(start.z, a.z, data.size)
     const forward = -Math.sin(start.heading) * dx - Math.cos(start.heading) * dz
     expect(forward + RADIUS).toBeLessThan(Math.hypot(dx, dz) * .5)
-    expect(a.y - RADIUS).toBeGreaterThan(height(a.x, a.z))
+    expect(a.y + AIR_FLOOR).toBeGreaterThan(height(a.x, a.z))
   }
   expect(relativeVisitor(home, 4096, 4, { ...home, x: -2040 })?.x).toBe(28)
 })
@@ -41,11 +42,14 @@ it('keeps the actual draw buffers fixed when the camera whips around and a dista
   const data = terrain(home.seed), scene = new Scene(), camera = { position: new Vector3() }
   const at = new Vector3()
   const flock = mountMurmur({ scene, camera } as Game, {
+    light: { sunColor: new Color(), hemiSky: new Color(), lightDirection: new Vector3(0, 1, 0) },
     data: () => data, heightAt: height, others: () => [],
     self: () => ({ id: 0, vehicle: { object: scene, body: { translation: () => at } } }),
   })
   try {
     const [mesh] = [...flock.precompileMeshes!()] as Mesh[]
+    expect(mesh.material).toMatchObject({ fog: true, depthTest: true, forceSinglePass: true })
+    expect(usesAirVolume(mesh.material)).toBe(false)
     const a = mesh.userData.home
     const points = () => Array.from({ length: 4 }, (_, i) => mesh.geometry.getAttribute('murmur' + i).array.slice())
     const first = points()
@@ -67,6 +71,85 @@ function sample(f: Flight, i: number, w: number[], out: Vector3) {
   }
   return out.set(axis(i * 4), axis(i * 4 + 1), axis(i * 4 + 2))
 }
+
+it('finds usable rock beside a peak too steep to land on', () => {
+  const data = terrain(522585)
+  const peak = habitat(data, () => 10, 0)
+  const rock = (x: number, z: number) => Math.max(10, 100 - 4 * Math.hypot(x - peak.x, z - peak.z))
+  const a = habitat(data, rock, 0)
+  expect(perches(a, 128, rock, 0).some(n => n !== 0)).toBe(true)
+})
+
+it('lands each bird on dry terrain and holds still through the spline', () => {
+  const ground = (x: number, z: number) => x < 0 ? -12 : 8 + .12 * x + .07 * z
+  for (const seed of [805110, 102488, 238933]) {
+    const a = { x: 0, y: 32, z: 0, seed }
+    const f = new Flight(a, 256, 0, ground, 0)
+    const p = new Vector3(), velocity = new Vector3()
+    let landed = 0, gap = 0, speed = 0, clearance = Infinity
+    for (let tick = 0; tick < 36 * 4; tick++) {
+      f.advance(STEP_SECONDS / 4, (tick + 1) * STEP_SECONDS / 4, () => undefined, () => null, 34)
+      for (let i = 0; i < f.count; i++) {
+        sample(f, i, f.weights, p)
+        const y = ground(p.x, p.z)
+        clearance = Math.min(clearance, a.y + p.y - y)
+        if (!f.controls.every(b => b[i * 4 + 3] === -1)) continue
+        landed++
+        if (y <= 0) throw Error('landed in water')
+        gap = Math.max(gap, Math.abs(a.y + p.y - y - PERCH_HEIGHT))
+        speed = Math.max(speed, sample(f, i, f.velocity, velocity).length())
+      }
+    }
+    expect(landed).toBeGreaterThan(0)
+    expect(clearance).toBeGreaterThan(0)
+    expect(gap).toBeLessThan(1e-4)
+    expect(speed).toBeLessThan(1e-5)
+  }
+})
+
+it('breaks up rows and equal clumps even on a perfectly level shelf', () => {
+  const a = { x: 0, y: 18, z: 0, seed: 805110 }
+  const seats = perches(a, 1024, () => 0, -1)
+  expect(perches(a, 128, () => 0, -1)).toEqual(seats.slice(0, 128 * 3))
+  const remaining = new Set<number>()
+  for (let i = 0; i < seats.length; i += 3) if (seats[i + 1]) remaining.add(i)
+  // Recover clumps from adjacent birds, independently of the planner.
+  const sizes: number[] = [], centres: number[] = []
+  for (const first of remaining) {
+    const group = [first]
+    remaining.delete(first)
+    let x = 0
+    for (const i of group) {
+      x += seats[i]
+      for (const j of remaining) {
+        if ((seats[i] - seats[j]) ** 2 + (seats[i + 2] - seats[j + 2]) ** 2 < 1) {
+          group.push(j)
+          remaining.delete(j)
+        }
+      }
+    }
+    sizes.push(group.length)
+    centres.push(x / group.length)
+  }
+  expect(new Set(sizes).size).toBeGreaterThan(1)
+  centres.sort((a, b) => a - b)
+  const gaps = centres.slice(1).map((x, i) => Math.round(x - centres[i]))
+  expect(new Set(gaps).size).toBeGreaterThan(1)
+  expect(perches(a, 128, () => -5, 0).every(n => n === 0)).toBe(true)
+})
+
+it('reflects the live key and sky with no self illumination at night', () => {
+  const light = { sunColor: new Color(3, 2, 1), hemiSky: new Color(.2, .3, .4), lightDirection: new Vector3(0, 1, 0) }
+  const out = new Color(), day = featherLight(out, light).r
+  light.sunColor.setRGB(.03, .04, .05)
+  light.hemiSky.setRGB(.01, .02, .03)
+  featherLight(out, light)
+  expect(out.r).toBeLessThan(day)
+  expect(out.b).toBeGreaterThan(out.r)
+  light.hemiSky.setRGB(0, 0, 0)
+  light.lightDirection.y = -1
+  expect(featherLight(out, light).toArray()).toEqual([0, 0, 0])
+})
 
 it('bounds every bird through rapid visitor motion, clock changes, gathering and release', () => {
   const count = 1024, f = new Flight(home, count, 0, height)

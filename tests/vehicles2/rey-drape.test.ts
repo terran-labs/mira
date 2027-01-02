@@ -136,6 +136,26 @@ it('keeps the moving hem and tail continuous through both live detail switches',
   switchTo(1, 0)
 })
 
+it('lets the cape fall below the shoulder seam after a running turn and stop (#1985)', () => {
+  const { rig, drape } = fixture(0)
+  const hem = new T.Vector3(), shoulder = new T.Vector3()
+  for (let frame = 0; frame < 120; frame++) {
+    const speed = frame < 60 ? 8 : .4
+    const steer = frame >= 45 && frame < 70 ? 1 : 0
+    rig.object.rotation.y += steer * .08
+    rig.object.translateZ(-speed * idle.dt)
+    rig.object.updateMatrixWorld(true)
+    const pose = { ...idle, speed, forwardSpeed: speed, steer, reset: frame === 0 }
+    rig.update(pose)
+    drape.update(pose)
+    if (frame >= 105) {
+      rig.object.localToWorld(drape.hemCenter(hem))
+      rig.torso.getWorldPosition(shoulder)
+      expect(hem.y).toBeLessThan(shoulder.y + rig.leftArm.shoulder.position.y)
+    }
+  }
+})
+
 it('applies the cloth and skin palettes independently', () => {
   const { drape, geometry } = fixture(1)
   const color = geometry.getAttribute('color')

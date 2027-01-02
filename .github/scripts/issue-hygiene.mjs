@@ -5,7 +5,13 @@ export const STALE_CLOSED_LABELS = [
   "ready-to-merge",
   "factory:ready",
   "factory:running",
+  "coordinator:accepted",
 ];
+
+export function staleClosedLabels(labels) {
+  const names = labels.map((label) => typeof label === "string" ? label : label.name);
+  return [...new Set(names)].filter((name) => name.startsWith("stage:") || STALE_CLOSED_LABELS.includes(name));
+}
 
 // A list of numbers ends with its line. The next line can begin with the number of an issue that stays open (#1110).
 const EXPLICIT_CLOSE_RE =
@@ -85,9 +91,7 @@ async function githubRequest(token, method, path, body) {
 }
 
 async function stripStaleLabels(token, repo, issueNumber, currentLabels) {
-  const present = new Set(currentLabels.map((l) => (typeof l === "string" ? l : l.name)));
-  for (const label of STALE_CLOSED_LABELS) {
-    if (!present.has(label)) continue;
+  for (const label of staleClosedLabels(currentLabels)) {
     await githubRequest(
       token,
       "DELETE",

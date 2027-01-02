@@ -1838,7 +1838,23 @@ export class Volcanics implements System {
         if (lines[ri].length < 2) continue
         const riverLine = lavaFeeders.get(lines[ri])?.ribbon
           ?? clipRiverAboveLevel(confluenceLine(lines[ri], stillAt), hotSeaLevel)
-        strips.push({ points: lines[ri], half: (r.width + 1.5) * 0.5, impacts: r.glassLips?.length ? fallImpacts(riverLine) : undefined })
+        const strip = { points: lines[ri], half: (r.width + 1.5) * 0.5, impacts: r.glassLips?.length ? fallImpacts(riverLine) : undefined }
+        const spill = lavaFeeders.get(lines[ri])?.banks
+        if (spill) {
+          // Keep the existing bank glow and crust beside the actual wet
+          // edges. The route can sit off-centre between the two shoulders.
+          const at = (p: { x: number; z: number }) => strip.points.findIndex(q => Math.abs(q.x - p.x) + Math.abs(q.z - p.z) < .001)
+          const bank = spill.map(p => {
+            const side = (p.right - p.left) / 2
+            return { x: p.x - p.dz * side, y: p.y, z: p.z + p.dx * side, width: p.left + p.right }
+          })
+          strips.push({ half: strip.half, points: strip.points.slice(0, at(spill[0]) + 1) })
+          for (let k = 1; k < bank.length; k++) {
+            const a = bank[k - 1], b = bank[k]
+            strips.push({ points: [a, b], half: (a.width + b.width) / 4 + .75 })
+          }
+          strips.push({ ...strip, points: strip.points.slice(at(spill[spill.length - 1])) })
+        } else strips.push(strip)
         if (riverLine.length < 2) continue
         const name = this.nameBody('stream', r.points[0], r.width)
         if (defer) {

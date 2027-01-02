@@ -221,6 +221,7 @@ it('seats the handle inside the drawn fingers through a late aim solve and docks
   const { wrist } = rig.rightArm
   const { position, skinIndex } = body.geometry.attributes
   const bones = body.skeleton.bones
+  const z = new Vector3(0, 0, 1)
   const hand = bones.findIndex(b => b.matrix.elements[13] === wrist.position.y && b.matrixWorld.elements[12] > 0)
   expect(hand).toBeGreaterThan(0)
   const vertices = Array.from({ length: position.count }, (_, i) => i).filter(i => skinIndex.getX(i) === hand)
@@ -236,7 +237,8 @@ it('seats the handle inside the drawn fingers through a late aim solve and docks
     // handle must touch pads on both sides and run under the curled tips.
     const contacts = new Set<string>()
     for (const i of vertices) {
-      gun.worldToLocal(body.localToWorld(body.getVertexPosition(i, v)))
+      // Measure along the handle, which slopes 45 degrees through the bore.
+      gun.worldToLocal(body.localToWorld(body.getVertexPosition(i, v))).applyAxisAngle(z, Math.PI / 4)
       expect(Number.isFinite(v.lengthSq())).toBe(true)
       if (Math.abs(v.x) > .042 || Math.hypot(v.y, v.z) > .017) continue
       if (v.z > .010) contacts.add('palm')

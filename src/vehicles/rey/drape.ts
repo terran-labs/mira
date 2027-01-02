@@ -179,6 +179,7 @@ export class ReyDrape {
   private breezePhase = 0
 
   private rest = 0
+  private restingDrop = 0
   private tailPhase = 0
   private phase = 0
   private lift = 0
@@ -866,6 +867,16 @@ export class ReyDrape {
     const maxDev = lerp(.16, .004, cab)
     for (let i = n * 3; i < n * n * 3; i += 3) {
       const v = this.point.fromArray(pos, i)
+      // Braking can flip the hem over the shoulder seam. As the rider settles,
+      // restore a downward hang along each thread before resolving body contacts.
+      // Keep lateral swing and leave the cloth free on the board and in the air.
+      if (this.restingDrop > 0) {
+        const pin = i % (n * 3), row = Math.floor(i / (n * 3))
+        const length = row * this.segV[pin / 3]
+        const drop = this.cross.subVectors(v, this.separation.fromArray(pos, pin)).dot(this.gravity)
+        const minimum = length * lerp(-1, .45, this.restingDrop)
+        if (drop < minimum) v.addScaledVector(this.gravity, minimum - drop)
+      }
       this.project(v)
       if (!seat && (!transferring || gather < .25)) {
         const gap = this.cross.subVectors(v, this.groundPointTorso).dot(this.groundNormalTorso)
@@ -976,6 +987,7 @@ export class ReyDrape {
       band.trail = trail
     }
     const rest = this.rest * loose
+    this.restingDrop = p.grounded && !p.swimming && !seat && !hearth ? rest : 0
     // Tension draws the two forward folds back before the shoulders turn.
     // Leave the collar stitches fixed. Resolve the air stream in the same
     // torso frame so it cannot drag a loose row back through the rider.

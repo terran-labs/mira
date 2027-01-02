@@ -68,7 +68,10 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
 
   function animate(t: number, v: YetiLook) {
     const sit = clamp(v.sit, 0, 1), pace = clamp(v.pace, 0, 1)*(1-sit), carry = clamp(v.carry, 0, 1)
-    const huddle = v.huddle*(1-carry), play = v.play*(1-sit)*(1-pace)*(1-carry), wave = v.wave*(1-pace)*(1-carry)
+    const huddle = v.huddle*(1-carry), play = v.play*(1-sit)*(1-pace)*(1-carry)
+    // A direct reply may use the free arm at a walk. A spontaneous wave
+    // still fades out as the family leaves a stop.
+    const wave = v.wave * (v.replyBeat === undefined ? 1-pace : 1) * (1-carry)
     const beat = v.replyBeat ?? 0
     const reply = v.replyBeat === undefined ? 0 : wave
     const step = 2*PI*v.stride, sway = sin(step+.43)*pace, twist = cos(step-.29)*pace

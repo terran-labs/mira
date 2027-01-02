@@ -13,6 +13,7 @@ import { bootForms, farBoard, farCape, farTail, handForms, headForms, limbForms,
 export { REY_SCULPT_SOLE_Y } from './sculptForms'
 
 export interface ReySculptJoints {
+  readonly chestLight?: T.Object3D
   readonly pelvis: T.Group
   readonly torso: T.Group
   readonly head: T.Group
@@ -29,8 +30,9 @@ export interface ReySculpt {
   readonly object: T.Group
   /** Copies joint matrices after animation. Call for the active LOD and when switching to a new one. */
   /** `grip` closes the left hand, `gripRight` the right. Leave the second out to close both alike. */
-  update(boardBlend?: number, blink?: number, gaze?: number, grip?: number, elevation?: number, gripRight?: number, holding?: boolean): void
+  update(boardBlend?: number, blink?: number, gaze?: number, grip?: number, elevation?: number, gripRight?: number, holding?: boolean, supportGrip?: number): void
   setCollarLight(strength: number): void
+  setFlashlight(strength: number): void
   /** Sets visibility of both the body and any separately mounted head. */
   setVisible(visible: boolean): void
   setColors(body: string, skinHex: string, trim?: string): void
@@ -129,7 +131,7 @@ interface FormSpan {
 }
 
 /** Update only affected vertices in the existing draw, using the neutral form on every edit. */
-function applyProportion(geometry: T.BufferGeometry, spans: FormSpan[], scale: T.Vector3, followFoot = false, gripLeft = 0, gripRight = gripLeft, holding = false): void {
+function applyProportion(geometry: T.BufferGeometry, spans: FormSpan[], scale: T.Vector3, followFoot = false, gripLeft = 0, gripRight = gripLeft, holding = false, supportGrip = 0): void {
   const { position, normal } = geometry.attributes
   const stretch = new T.Matrix4().makeScale(scale.x, scale.y, scale.z)
   const transform = new T.Matrix4()
@@ -145,13 +147,14 @@ function applyProportion(geometry: T.BufferGeometry, spans: FormSpan[], scale: T
     const start = span.offset * 3, end = start + span.count * 3
     span.position ??= new Float32Array(position.array.subarray(start, end))
     span.normal ??= new Float32Array(normal.array.subarray(start, end))
-    if (holding && span.held) {
+    const grasp = span.side === 1 ? Number(holding) : supportGrip
+    if (grasp === 1 && span.held) {
       position.array.set(span.held.position, start)
       normal.array.set(span.held.normal, start)
       continue
     }
     const grip = span.side === 1 ? gripRight : gripLeft
-    if (!grip && scale.x === 1 && scale.y === 1 && scale.z === 1) {
+    if (!grasp && !grip && scale.x === 1 && scale.y === 1 && scale.z === 1) {
       position.array.set(span.position, span.offset * 3)
       normal.array.set(span.normal, span.offset * 3)
       continue
@@ -178,10 +181,12 @@ function applyProportion(geometry: T.BufferGeometry, spans: FormSpan[], scale: T
           curl.makeRotationAxis(axis, bend)
         }
       }
+      if (grasp && span.held) vector.lerp(rest.fromArray(span.held.position, i), grasp)
       if (fixed) vector.lerp(rest.fromArray(span.position, i), fixed)
       position.setXYZ(vertex, vector.x, vector.y, vector.z)
       vector.fromArray(span.normal, i).applyNormalMatrix(normalTransform)
       if (bend > 0) vector.transformDirection(curl)
+      if (grasp && span.held) vector.lerp(rest.fromArray(span.held.normal, i), grasp).normalize()
       if (fixed) vector.lerp(rest.fromArray(span.normal, i), fixed).normalize()
       normal.setXYZ(vertex, vector.x, vector.y, vector.z)
     }
@@ -323,7 +328,16 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   if (bakedBoard) farBoard(at(bakedBoard))
   const boardIndices = bodyParts[0]?.index?.count ?? 0
   pelvisForms(at(pelvis), level)
-  torsoForms(at(torso), level)
+  const addTorso = at(torso)
+  torsoForms((surface, geometry, ...args) => {
+    // The innermost ring of the lens ends at its centre. Sample it before skinning
+    // moves the vertices into bind space, so a new breastplate moves the lamp too.
+    if (surface === 'core' && level === 0 && joints.chestLight) {
+      const vertices = geometry.getAttribute('position')
+      joints.chestLight.position.fromBufferAttribute(vertices, vertices.count - 1)
+    }
+    addTorso(surface, geometry, ...args)
+  }, level)
   if (level === 2) {
     farCape(at(torso))
     farTail(at(pelvis))
@@ -387,20 +401,21 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
     palette.metal.color.set(trim ?? DUNE.metal)
   }
   const scale = new T.Vector3()
-  let faceDepth = 1, fingerLength = 1, bootSize = 1, handGrip = 0, handGripRight = 0, heldPose = false
-  const update = (boardBlend = 0, blink = 0, gaze = 0, grip = 0, elevation = 0, gripRight = grip, holding = false) => {
+  let faceDepth = 1, fingerLength = 1, bootSize = 1, handGrip = 0, handGripRight = 0, heldPose = false, supportPose = 0
+  const update = (boardBlend = 0, blink = 0, gaze = 0, grip = 0, elevation = 0, gripRight = grip, holding = false, supportGrip = 0) => {
     updateBones()
     if (faceDepth !== reyFaceDepth.value) {
       faceDepth = reyFaceDepth.value
       applyProportion(headMesh?.geometry ?? bodyGeometry, tunable.face, scale.set(1, 1, faceDepth))
     }
     if (headMesh) eyes?.update(headMesh.geometry, blink, gaze, faceDepth, elevation)
-    if ((fingerLength !== reyFingerLength.value || grip !== handGrip || gripRight !== handGripRight || holding !== heldPose) && tunable.fingers.length) {
+    if ((fingerLength !== reyFingerLength.value || grip !== handGrip || gripRight !== handGripRight || holding !== heldPose || supportGrip !== supportPose) && tunable.fingers.length) {
       handGrip = grip
       handGripRight = gripRight
       heldPose = holding
+      supportPose = supportGrip
       fingerLength = reyFingerLength.value
-      applyProportion(bodyGeometry, tunable.fingers, scale.set(1, fingerLength, 1), false, handGrip, handGripRight, holding)
+      applyProportion(bodyGeometry, tunable.fingers, scale.set(1, fingerLength, 1), false, handGrip, handGripRight, holding, supportGrip)
     }
     if (bootSize !== reyBootSize.value) {
       bootSize = reyBootSize.value
@@ -416,6 +431,9 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   let disposed = false
   return {
     object, update, setColors, setCollarLight,
+    setFlashlight(strength) {
+      palette.core.emissive.copy(palette.core.color).multiplyScalar(strength)
+    },
     setVisible(visible) {
       object.visible = visible
       if (headMesh) headMesh.visible = visible

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { legacyTier, qualityLevel } from '../../src/core/quality'
+import { Shell } from '../../src/ui/Shell'
 import {
   appearModal,
   cancelModalDissolve,
@@ -204,6 +205,50 @@ describe('#1697 vertical-wipe dissolve wiring and BiomeBanner hygiene', () => {
 })
 
 describe('#1693 center-outward overlay modal dissolve lifecycle', () => {
+  it('keeps the one original Leave world card in its themed wrapper through Stay, reopen and ascent (#1987)', async () => {
+    const root = makeFakeEl(), dialog = makeFakeEl(), card = makeFakeEl()
+    root.append(dialog)
+    dialog.append(card)
+    dialog.hidden = true
+    root.classList.add('is-playing')
+    root.classList.toggle = (name: string, on: boolean) => on ? root.classList.add(name) : root.classList.remove(name)
+    const stay = { focus: vi.fn() }
+    root.querySelector = (selector: string) => {
+      if (selector === '.exit-confirm:not([hidden])') return dialog.hidden ? null : dialog
+      return selector === '.exit-confirm' ? dialog : stay
+    }
+    dialog.querySelector = (selector: string) => selector === '.exit-confirm-card' ? card : stay
+    vi.stubGlobal('document', {
+      documentElement: { dataset: { glassMaterial: 'holodeck', gfx: '2' } },
+      createElement: (tag: string) => makeFakeEl(tag.toUpperCase()),
+    })
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    vi.stubGlobal('getComputedStyle', () => ({ backgroundColor: 'rgba(2, 8, 14, 0.72)' }))
+    const ascent = vi.fn(() => root.classList.remove('is-playing'))
+    const shell = Object.assign(Object.create(Shell.prototype), {
+      started: true, element: root, game: { input: {} }, roomInput: { value: '' },
+      syncWorldBiome: vi.fn(), sessionNet: () => undefined, ascent,
+    })
+    for (const leave of [false, true]) {
+      shell.askExit()
+      expect(dialog.inert).toBe(false)
+      shell.answerExit(leave)
+      expect(root.children).toEqual([dialog])
+      expect(dialog.children).toEqual([card])
+      expect(card.cloneNode).not.toHaveBeenCalled()
+      expect(dialog.hidden).toBe(false)
+      expect(dialog.inert).toBe(true)
+      expect(root.classList.contains('is-exit-asking')).toBe(true)
+    }
+    shell.answerExit(true)
+    expect(ascent).toHaveBeenCalledOnce()
+    expect(root.classList.contains('is-playing')).toBe(false)
+    card._anims.at(-1).finish()
+    await Promise.resolve()
+    expect(dialog.hidden).toBe(true)
+    expect(root.classList.contains('is-exit-asking')).toBe(false)
+  })
+
   it('runs center-outward appear and inverted center-outward dissolve with zero slide, non-interactive ghosts, and clean rapid cancellation', async () => {
     const strip = { mask: 'url("blob:r-mask")', sparks: 'url("blob:r-sparks")' }
     const shell = makeFakeEl('DIV')

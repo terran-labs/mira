@@ -491,12 +491,13 @@ describe('overhead board glider: when it opens (#1753)', () => {
     expect(stepGliderDeploy(s, ask({ jumpHeld: true, eligible: false }))).toBe(false)
   })
 
-  it('latches on a press of the board key in the air and hands over higher onto a live board', () => {
+  it('mounts in the air without latching the wing and hands over higher onto a live board', () => {
     const s = newGliderDeployState()
     stepGliderDeploy(s, ask())
-    expect(stepGliderDeploy(s, ask({ special: true }))).toBe(true)
-    expect(stepGliderDeploy(s, ask({ special: true }))).toBe(true)
-    expect(stepGliderDeploy(s, ask({ special: true, altitude: GLIDER_BOARD_HANDOFF + 0.1 }))).toBe(true)
+    expect(stepGliderDeploy(s, ask({ special: true }))).toBe(false)
+    expect(stepGliderDeploy(s, ask({ special: true }))).toBe(false)
+    expect(stepGliderDeploy(s, ask({ special: true, jumpHeld: true }))).toBe(true)
+    expect(stepGliderDeploy(s, ask({ special: true, jumpHeld: true, altitude: GLIDER_BOARD_HANDOFF + 0.1 }))).toBe(true)
     expect(stepGliderDeploy(s, ask({ special: true, altitude: GLIDER_BOARD_HANDOFF - 0.1 }))).toBe(false)
     // On foot it stays open nearly to the ground.
     const f = newGliderDeployState()

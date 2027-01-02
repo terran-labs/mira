@@ -464,7 +464,7 @@ export function handForms(add: AddForm, level: SculptLevel, side: number): void 
   if (level === 2) return
   add('skin', oval([0, -.263, -.003], [.043, .039, .026], near ? 10 : 6, near ? 5 : 3))
   if (!near) {
-    const grip = side > 0 ? oval([0, -.302, -.040], [.043, .021, .035], 6, 3) : undefined
+    const grip = oval([0, -.302, -.040], [.043, .021, .035], 6, 3)
     add('skin', oval([0, -.312, -.006], [.041, .031, .017], 6, 3),
       new T.Matrix4().makeTranslation(0, -.278, -.005), undefined, grip)
     return
@@ -472,7 +472,7 @@ export function handForms(add: AddForm, level: SculptLevel, side: number): void 
   // The opposing thumb meets the far side of the index pad around the grip.
   const thumb = loft([[-.057, 0, 0], [-.052, .010, .010], [-.035, .014, .013],
     [-.015, .015, .014], [.003, 0, 0]], 7)
-  const held = side > 0 ? thumb.clone().rotateX(1.21).rotateZ(-.24).translate(.026, -.251, -.010) : undefined
+  const held = thumb.clone().rotateX(1.21).rotateZ(-.24 * side).translate(.026 * side, -.251, -.010)
   add('skin', thumb.rotateZ(.58 * side).rotateX(.48).translate(.026 * side, -.25, -.011),
     new T.Matrix4().makeTranslation(.026 * side, -.25, -.011), undefined, held)
   // Three matching fingers rotate out from evenly spaced knuckles.
@@ -481,6 +481,6 @@ export function handForms(add: AddForm, level: SculptLevel, side: number): void 
     const digit = loft([[-.069, 0, 0], [-.064, .012, .010, -.008], [-.054, .015, .012, -.006],
       [-.041, .014, .013, -.003], [-.021, .013, .013], [-.004, .015, .013], [.006, .010, .009], [.01, 0, 0]], 8)
       .rotateZ(finger * .33).translate(finger * .026, -.278, -.005)
-    add('skin', digit, frame, undefined, side > 0 ? heldDigit(digit, finger) : undefined)
+    add('skin', digit, frame, undefined, heldDigit(digit, finger, side))
   }
 }
