@@ -58,7 +58,7 @@ import { SKY_SUN_FROM, SKY_SUN_INV_SPAN, cloudGroundLight, skySunCurve } from '.
 import {
   postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudDetailFootprint, postCloudFill, postCloudUpsample,
   postCloudFogBridge, postCloudFromGround, postCloudFromSpace, postCloudGround, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudPowder, postCloudSilver, postCloudStarlight, postCloudSun, postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
-  postCloudBillowDomes, postCloudBillowLumps, postCloudBillowOutline, postCloudBody, postCloudBodySun, postCloudSelfShadow, postCloudSilverEdge, postCloudSoftEdge,
+  postCloudBillowDomes, postCloudBillowLumps, postCloudBillowOutline, postCloudBody, postCloudBodySun, postCloudSelfShadow, postCloudSilverEdge, postCloudSoftEdge, postCloudThinAir, postCloudThinEdge,
 } from './params'
 import {
   BASE_DARK, BLEED_LESS, CELL_FADE, CREASE_CUT, CREASE_FADE, CREASE_FROM, CREASE_TO, FILL_LESS, FOLD_FLAT, FOLD_FROM, FOLD_SKY, FOLD_SUN, FOLD_TO, FOLD_WEIGHTS, HEAD_GAIN,
@@ -422,6 +422,8 @@ export function cloudVolumeStrata(
   const outlined = billowy !== null && marchSteps >= OUTLINE_STEPS
   /** Whether the outline takes shape 3's knobs too (KNOB_STEPS). */
   const knobby = billowy === 3 && marchSteps >= KNOB_STEPS
+  /** Whether the plain cloud is drawn as vapour where it is thin (#1053). */
+  const vapour = atlasLook && !relief && options.softEdge === true
   const live = (read: () => number): N => uniform(0).setGroup(renderGroup).onRenderUpdate(read)
 
   // Everything a frame's light and layout need, worked out once a render and read by the
@@ -840,6 +842,10 @@ export function cloudVolumeStrata(
   const billowLight: N = billowy ? vec2(tuned(() => postCloudBillowDomes.value), tuned(() => postCloudBillowLumps.value)) : null
   /** How far into the body, in the units it is cut in, its density goes on building up from the thin cloud's (post.cloudSoftEdge). */
   const softEdge: N = outlined && options.softEdge ? live(() => Math.max(1e-3, postCloudSoftEdge.value * SOFT_SLOPE)) : null
+  /** How much wider the plain cloud's edge is, in the units its shape is cut in, for the eye and the sun taps alike (post.cloudThinEdge). */
+  const thinEdge: N = vapour ? frameNumber(f => postCloudThinEdge.value * SOFT_SLOPE * solidShare(f.density)) : null
+  /** How much of a cloud at the horizon is lost in the air in front of it (post.cloudThinAir). */
+  const thinAir: N = vapour ? frameNumber(f => postCloudThinAir.value * solidShare(f.density)) : null
   const billowOutline: N = outlined ? billowLight.mul(tuned(() => postCloudBillowOutline.value)) : null
   const evShape = evolve.mul(0.004)
   const evDetail = evolve.mul(0.02)
@@ -916,7 +922,8 @@ export function cloudVolumeStrata(
         const placeXZ = horizontal.mul(tileScale).add(driftTile).add(moved).toVar()
         // A sheet's noise is flatter than a head's and a tower's taller: each kind has its own proportions.
         const upward = float(1).add(breakup.mul(sheet.mul(SHEET_FLATTEN).sub(tower.mul(TOWER_STRETCH)))).toVar()
-        const needUse = float(need).toVar()
+        // Half of that edge lies outside the plain outline: all of it inside made Glacial's small clouds half as large.
+        const needUse = float(thinEdge ? need.sub(thinEdge.mul(0.5)) : need).toVar()
         If(mireMorph.x.greaterThan(0.001), () => {
           // Cross-horizon layered vapour shelves with gentle organic wave tearing (#1321).
           const invSt = float(1).div(mireExtras.z.max(0.5)).toVar()
@@ -961,7 +968,7 @@ export function cloudVolumeStrata(
         /** The body's density here: the deck's, or on the way to it from the thin cloud's at the rim. */
         const solidHere = (): N => softEdge ? mix(density, deckDensity, smoothstep(0, softEdge, billowBody.sub(needUse))) : deckDensity
         if (useF16) {
-          const soften = tapSoft ?? (coarse ? float(0) : blur.mul(1.5))
+          const soften = tapSoft ?? (coarse ? thinEdge ?? float(0) : thinEdge ? blur.mul(1.5).add(thinEdge) : blur.mul(1.5))
           const dense = (billowBody
             ? smoothstep(needUse, needUse.add(w.mul(0.03).add(0.025).add(soften)), billowBody)
             : cloudAtlasShapeF16({ shape, needIn: needUse, wIn: w, blur15: soften }) as N).toVar()
@@ -983,7 +990,8 @@ export function cloudVolumeStrata(
             // The base shape with creases cut into it by the cell noise.
             const body = billowBody ?? shape.r.sub(float(1).sub(dot(shape.gba, OCTAVE_WEIGHTS)).mul(CREASE_CUT)).add(CREASE_CUT * 0.5).toVar()
             If(body.greaterThan(needUse), () => {
-              const edge = tapSoft ? w.mul(0.03).add(0.025).add(tapSoft) : coarse ? w.mul(0.03).add(0.025) : w.mul(0.03).add(0.025).add(blur.mul(1.5))
+              const crisp = tapSoft ? w.mul(0.03).add(0.025).add(tapSoft) : coarse ? w.mul(0.03).add(0.025) : w.mul(0.03).add(0.025).add(blur.mul(1.5))
+              const edge = thinEdge ? crisp.add(thinEdge) : crisp
               const dense = smoothstep(needUse, needUse.add(edge), body).toVar()
               if (coarse) {
                 result.assign(dense.mul(sunDensity))
@@ -1493,6 +1501,13 @@ export function cloudVolumeStrata(
           If(glacialDaylight.greaterThan(0.001), () => {
             const deckAlpha = float(1).sub(transmission.clamp(0, 1)).toVar()
             radiance.assign(glacialFill(radiance, deckAlpha, hazeColour, deckSun, deckNight, direction))
+          })
+          // Low in the sky nearly all of the glow behind a cloud is really air in front of it, which a cloud cannot block (#1053).
+          // So far cloud gives way to the sky there, light and shade alike.
+          if (vapour) If(thinAir.greaterThan(0.001), () => {
+            const kept = float(1).sub(smoothstep(0.1, 0.5, direction.y).oneMinus().mul(underDeck).mul(thinAir)).toVar()
+            radiance.mulAssign(kept)
+            transmission.assign(mix(float(1), transmission, kept))
           })
           // Apply the limb weight and ground/space visibility to the deck's premultiplied contribution.
           If(deckVisibility.lessThan(1), () => {

@@ -71,7 +71,11 @@ import {
   STRATA_BIG, STRATA_FREQUENCY, STRATA_HEIGHT, STRATA_MID, STRATA_RATE,
 } from '../terrain/macroRelief'
 import { KALRAITH_OBSIDIAN_COLORS, KALRAITH_OBSIDIAN_GLOSS, LOOK_KALRAITH } from '../terrain/regionalGeology'
+import { skyNoise } from '../sky/AlienSkyMesh'
+import { fireGalaxyNode } from '../sky/fireGalaxy'
+import { fireStarNode } from '../sky/fireStar'
 import { galacticSkyNode } from '../sky/galacticSky'
+import { FIRE_COSMIC_VAULT } from '../weather/volcanicSky'
 import { SUN_DISC_COS, SUN_DISC_EDGE } from '../sky/marsSky'
 import { milkyWayLook } from '../sky/milkyWayParams'
 import { MONUMENT_ACCENT_HEX, mixc, monumentColours } from '../terrain/monumentShapes'
@@ -488,6 +492,7 @@ export class FarView {
   private readonly uExpose: N = uniform(0.3)
   /** What that world's hills take of its light where they stand before the sun (farShade.ts `farHill`). */
   private readonly uHill: N = uniform(new THREE.Vector4(0, 0, 5, 1))
+  private readonly uHillBelow: N = uniform(0)
   private readonly uCloudLight: N = uniform(new THREE.Vector3())
   private readonly uCloudSky: N = uniform(new THREE.Vector3())
   private readonly uClouds: N = uniform(0)
@@ -552,6 +557,8 @@ export class FarView {
   private readonly starFrame = new THREE.Matrix3()
   /** Gain, size in its cell, twinkle, clearness of the air; and size in pixels, Milky Way, boost. */
   private readonly uStars: N = uniform(new THREE.Vector4(0, 0.12, 0, 0))
+  /** How strongly Fire's violet galactic clouds stand in the far sky: 0 on every other world. */
+  private readonly uGalaxy: N = uniform(0)
   private readonly uStarLook: N = uniform(new THREE.Vector3(1.8, 0.4, 2.2))
   private readonly uFill: N = uniform(0)
   /** The light of a vehicle's passing: where in the opening it began, how far on it is (0 to 1), and its strength (0: none). */
@@ -1550,7 +1557,7 @@ export class FarView {
     const next = this.pendingWorld?.world, land = next ? { heights: next.shade, size: next.size } : this.phase === 'show' || this.phase === 'idle' ? this.shadeLand : null
     if (!land) return null
     const { key, casts } = this.day?.sky.light ?? { key: this.dayNow.at.key, casts: this.dayNow.at.casts[0] }
-    return farHill(key, casts)[0] > 0 && !this.shade.has(land.heights, key) ? { ...land, key } : null
+    return farHill(key, casts, 1)[0] > 0 && !this.shade.has(land.heights, key) ? { ...land, key } : null
   }
 
   /** One stage of that shade. It is shown with its day or its land; where both are on show already, as when a setting brings it, as soon as it is whole. */
@@ -1600,10 +1607,10 @@ export class FarView {
   private takeSettings(): void {
     const detail = archFarDetail.value, share = own('light.skyReflection', 0.15), rock = own('terrain.cliffRelief', 0.35), all = own('terrain.relief', 0.2), ledges = own('terrain.cliffGeologyRelief', 1)
     const beds = geologyTier(own('terrain.cliffGeology', 1), own('terrain.cliffGeologyDetail', 2)), r = this.uRelief.value, { dayNow: { at: now }, dayWas: { at: was } } = this
-    const hill = farHill(now.key, now.casts[0])
+    const hill = farHill(now.key, now.casts[0], now.sunUp[0])
     if (this.dayShown && hill.some((v, i) => v !== now.hill[i])) {
       now.hill = hill
-      was.hill = farHill(was.key, was.casts[0])
+      was.hill = farHill(was.key, was.casts[0], was.sunUp[0])
       if (this.fade >= 1 || this.tier === FAR_VIEW_PAINTED) this.lightScene(1)
       this.lightAnew()
     }
@@ -1675,7 +1682,7 @@ export class FarView {
     this.uBelow.value.fromArray(at.below)
     this.uExpose.value = at.exposure[0]
     this.uLamps.value = at.lamps[0]
-    this.uHill.value.fromArray(at.hill)
+    this.uHill.value.fromArray(at.hill); this.uHillBelow.value = at.hill[4]
     this.shade.blend = k
   }
 
@@ -1689,7 +1696,7 @@ export class FarView {
     this.farExposure = this.uOpenExpose.value = at.exposure[0]
     this.uClouds.value = at.clouds[0]
     this.uCloudLight.value.fromArray(at.cloudLight); this.uCloudSky.value.fromArray(at.cloudSky)
-    this.uStars.value.fromArray(at.stars); this.uStarLook.value.fromArray(at.starLook)
+    this.uStars.value.fromArray(at.stars); this.uStarLook.value.fromArray(at.starLook); this.uGalaxy.value = at.galaxy[0]
   }
 
   /** The light goes on from the last day shown toward the newest: the sky and all else in the opening, and the land with them. One not begun waits while a crossing is close. */
@@ -1980,9 +1987,9 @@ export class FarView {
     return round.add(this.uSunlight.mul(gleam))
   }
 
-  /** As in Environment's hemisphere light, a hill takes skylight but leaves the ground bounce. */
-  private fillLight(n: N, sky: N): N {
-    return mix(this.uFillGround, this.uFillSky.mul(sky), n.y.mul(0.5).add(0.5)).add(this.around(n).mul(Math.PI))
+  /** As in Environment's hemisphere light: a hill takes of the sky's light, and by day of the light from below (#1842). */
+  private fillLight(n: N, hill: N): N {
+    return mix(this.uFillGround.mul(hill.z), this.uFillSky.mul(hill.y), n.y.mul(0.5).add(0.5)).add(this.around(n).mul(Math.PI))
   }
 
   /**
@@ -2063,8 +2070,8 @@ export class FarView {
     return float(1).sub(max(a.solid, b.solid).mul(float(1).sub(a.hole.mul(b.hole))).mul(this.uSunUp))
   }
 
-  /** What that world's hills leave of the sun (x) and of the sky's fill (y) at a place in the far scene. Call inside an `Fn`. */
-  private hillShade(world: N): N { return this.shade.left(world.add(vec3(this.uTile.x, 0, this.uTile.y)), this.uTile.z, this.uHill) }
+  /** What that world's hills leave of the sun (x), of the sky's fill (y) and of the light from below (z) at a place in the far scene. Call inside an `Fn`. */
+  private hillShade(world: N): N { return this.shade.left(world.add(vec3(this.uTile.x, 0, this.uTile.y)), this.uTile.z, this.uHill, this.uHillBelow) }
   /** And of the colour of open water, whose light is not told apart (`water/surface.ts`). `sun`: what is left of the sun there. */
   private waterShade(sun: N): N { return sun.mul(1 - LAND_SHADE_SEA).add(LAND_SHADE_SEA) }
 
@@ -2118,7 +2125,7 @@ export class FarView {
       const rough: N = clamp(mix(mix(mid.mul(0.04).add(fine.mul(0.03)).add(plate.mul(0.07)).add(groove.mul(0.3)).add(0.39), this.uWeather.w, settled), float(0.96), soil).sub(soaked.mul(0.62)), 0.06, 1)
       // A shadow within a shadow is no darker: the ring's or the hill's, whichever leaves less.
       const hill: N = this.hillShade(world), shade: N = min(this.archShade(at), hill.x).toVar()
-      const fill = this.fillLight(n, hill.y)
+      const fill = this.fillLight(n, hill)
       // A little of the stone is metal (`metalnessNode`), which has no colour of its own but in its reflection.
       const lit: N = albedo.mul(0.87).mul(this.uSunlight.mul(max(dot(n, this.uKey), 0)).mul(shade).add(fill)).div(Math.PI).toVar()
       lit.addAssign(this.polish(n, normalize(world.sub(cameraPosition)), rough, shade))
@@ -2147,7 +2154,7 @@ export class FarView {
       // Walls are single sheets: the side in view is the one that is lit. A crown is lit as the round thing it is.
       const n: N = own.mul(select(dot(own, sight).greaterThan(0).and(leaf.lessThan(0.5) as N), float(-1), float(1)))
       const albedo = pow(tint.rgb, vec3(2.2)).mul(fastNoise3(world.mul(0.12)).mul(0.1).add(fastNoise3(world.mul(0.7).add(5.1)).mul(0.07)).add(1)).toVar()
-      const hill: N = this.hillShade(world), fill = this.fillLight(n, hill.y)
+      const hill: N = this.hillShade(world), fill = this.fillLight(n, hill)
       // Leaves pass light round and through: a crown is never black on its far side, and glows with the sun behind it.
       const facing = dot(n, this.uKey), through = pow(max(dot(sight, this.uKey), 0), 4).mul(0.35)
       const sun = mix(max(facing, 0), max(facing.mul(0.75).add(0.25), 0).add(through), leaf)
@@ -2178,7 +2185,15 @@ export class FarView {
     const read: N = this.skyRead(dir, this.openSky).toVar()
     // The sun's disc, the game's own size (AlienSkyMesh.ts). Its glow is the sky model's own.
     const disc = clamp(dot(dir, this.uOpenSun).sub(SUN_DISC_COS).mul(SUN_DISC_EDGE), 0, 1).mul(40)
-    const sky: N = read.rgb.add(this.uOpenDisc.mul(disc).mul(planets.past))
+    const sky: N = read.rgb.add(this.uOpenDisc.mul(disc).mul(planets.past)).toVar()
+    // Fire's living star, the game's own (#1994), in place of that disc, and only for Fire.
+    If(this.uGalaxy.greaterThan(0.001), () => {
+      const star = fireStarNode(skyNoise, this.uTime, dir, this.uOpenSun, dot(dir, this.uOpenSun), true)
+      sky.assign(sky.mul(mix(float(1), star.clear, planets.past)).add(star.body.add(star.air).mul(min(this.uGalaxy, 1)).mul(smoothstep(-0.02, 0.02, dir.y)).mul(planets.past)))
+    })
+    // Fire's violet galactic clouds, the game's own (#1813): too fine for the sky's table, so they are worked out here, and only for Fire.
+    const gas: N = smoothstep(FIRE_COSMIC_VAULT.nebulaLo, FIRE_COSMIC_VAULT.nebulaHi, dir.y).mul(this.uGalaxy).toVar()
+    If(gas.greaterThan(0.001), () => { sky.addAssign(fireGalaxyNode(skyNoise, dir, resolvedQualityProfile() === 'mobile').mul(gas).mul(planets.past)) })
     // High thin cloud from the recipe's cover: still, and lit as `farLight` says.
     const puff = texture(this.puffs.texture, vec2(atan(dir.z, dir.x).div(Math.PI * 2), sqrt(asin(clamp(dir.y, 0, 1)).div(Math.PI / 2))), float(0)).r
     const cover = smoothstep(float(1.02).sub(this.uClouds.mul(0.75)), float(1.32).sub(this.uClouds.mul(0.75)), puff.add(0.25))
@@ -2232,7 +2247,7 @@ export class FarView {
       // Lit as the game lights its ground: the sun's light by the angle it strikes at, the sky's
       // hemisphere fill and its map, all over pi for a matt surface. No strength of its own to tune.
       const sun = max(dot(n, this.uKey), 0)
-      const hill: N = this.hillShade(world), fill = this.fillLight(n, hill.y)
+      const hill: N = this.hillShade(world), fill = this.fillLight(n, hill)
       const open: N = coarse ? hill.x : min(this.archShade(vec3(dot(world, this.uSiteR), world.y.sub(this.uSill), dot(world, this.uSiteN))), hill.x).toVar()
       const shaded = sun.mul(open)
       const lit = albedo.mul(this.uSunlight.mul(shaded).add(fill)).div(Math.PI).toVar()

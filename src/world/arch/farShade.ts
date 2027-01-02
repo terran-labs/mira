@@ -17,9 +17,9 @@
  * without. The worker sends the heights they need (`FarWorld.shade`).
  */
 import * as THREE from 'three/webgpu'
-import { If, float, mix, smoothstep, texture, uniform, vec2 } from 'three/tsl'
+import { If, float, mix, smoothstep, texture, uniform, vec3 } from 'three/tsl'
 import {
-  LAND_EDGE_FROM, LAND_EDGE_TO, blurShade, landEdgeSpan, landShadow, landShadowAmount, landShadowSky, landShadowSoftHeight, landShadowSoftness, landShadowStrength, sweepTerrainShade,
+  LAND_EDGE_FROM, LAND_EDGE_TO, blurShade, landEdgeSpan, landShadow, landShadowAmount, landShadowGround, landShadowSky, landShadowSoftHeight, landShadowSoftness, landShadowStrength, sweepTerrainShade,
 } from '../weather/terrainShade'
 import { shaftLook } from '../weather/shaftLooks'
 import { FAR_SHADE_CELLS } from './farWorld'
@@ -30,13 +30,14 @@ const COUNT = FAR_SHADE_CELLS * FAR_SHADE_CELLS
 
 /**
  * What hills take of a day's light, as `TerrainShade.cast` has it: the share of the sun, the share of
- * the sky's fill, the height over which the shade's top fades, and the clearance its edge spans, metres.
- * `key`: toward the light. `casts`: how much of a full shadow that light throws, 1 for the sun (FarLight.casts).
+ * the sky's fill, the height over which the shade's top fades, the clearance its edge spans, metres, and the
+ * share of the light from below, which only the sun's shade takes.
+ * `key`: toward the light. `casts`: how much of a full shadow that light throws, 1 for the sun (FarLight.casts). `sunUp`: 1 by day.
  */
-export function farHill(key: readonly number[], casts: number): number[] {
-  const strength = landShadowStrength.value, soft = landShadowSoftness.value
+export function farHill(key: readonly number[], casts: number, sunUp: number): number[] {
+  const strength = landShadowStrength.value, soft = landShadowSoftness.value, of = (share: number) => Math.min(1, Math.max(0, share) / Math.max(0.05, strength))
   const sun = casts > 0 ? landShadowAmount(landShadow.value, strength, key[1], shaftLook().land) * Math.min(1, casts) : 0
-  return [sun, sun * Math.min(1, Math.max(0, landShadowSky.value) / Math.max(0.05, strength)), landShadowSoftHeight(soft, key[1]), landEdgeSpan(soft, key[1])]
+  return [sun, sun * of(landShadowSky.value), landShadowSoftHeight(soft, key[1]), landEdgeSpan(soft, key[1]), sun * sunUp * of(landShadowGround.value)]
 }
 
 const shadeTexture = (side: number): THREE.DataTexture => {
@@ -127,15 +128,15 @@ export class FarShade {
 
   /**
    * What hills leave of the light at a place `at` on that world, metres: x of the sun, y of the sky's
-   * fill. `hill`: the day's numbers (`farHill`); `invSize`: 1 / the tile's size. The game's own sums
+   * fill, z of the light from below. `hill`, `below`: the day's numbers (`farHill`); `invSize`: 1 / the tile's size. The game's own sums
    * (`landSunlightAt`), and as there one read, or none where there is no shade. Call inside an `Fn`.
    */
-  left(at: N, invSize: N, hill: N): N {
-    const out: N = vec2(1, 1).toVar()
+  left(at: N, invSize: N, hill: N, below: N): N {
+    const out: N = vec3(1, 1, 1).toVar()
     If(hill.x.mul(this.uAt.y).greaterThan(0.001), () => {
       const two: N = this.map.sample(at.xz.mul(invSize).add(0.5)).level(float(0)).toVar(), now: N = mix(two.xy, two.zw, this.uAt.x).toVar()
       const edge = smoothstep(LAND_EDGE_FROM, LAND_EDGE_TO, now.y.div(hill.w)), under = smoothstep(0, 1, now.x.add(hill.z).sub(at.y).div(hill.z))
-      out.subAssign(hill.xy.mul(edge.mul(under)))
+      out.subAssign(vec3(hill.xy, below).mul(edge.mul(under)))
     })
     return out
   }

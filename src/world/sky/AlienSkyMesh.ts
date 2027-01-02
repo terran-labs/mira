@@ -52,6 +52,7 @@ import { volcanicSky, type VolcanicSky } from '../weather/volcanicSky'
 import { volcanicDeck } from './volcanicNodes'
 import { FIRE_COSMIC_VAULT } from '../weather/volcanicSky'
 import { fireGalaxyNode } from './fireGalaxy'
+import { fireStarNode } from './fireStar'
 import { seaLeadsWanted } from '../../../shared/seaLeadParams'
 import { autoQuality, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { enableF16, fastNoise2, useShaderF16 } from '../../core/shaderF16'
@@ -134,6 +135,8 @@ const noiseFp32 = Fn(([p]: [N]) => {
   return mix(mix(a, b, u.x), mix(cc, d, u.x), u.y).mul(1.6)
 }, { p: 'vec2', return: 'float' }) as (p: N) => N
 const noise = (p: N): N => fastNoise2(p, noiseFp32)
+/** The sky's own pattern, for what shows this sky somewhere else (`arch/FarView.ts`). */
+export const skyNoise = noise
 const hash3 = Fn(([q]: [N]) => {
   const p = fract(q.mul(vec3(0.1031, 0.103, 0.0973))).toVar() as N
   p.addAssign(dot(p, p.yxz.add(33.33)))
@@ -2098,7 +2101,8 @@ export class AlienSkyMesh extends Mesh {
           // The broad solar corona lives in sundiscColor, outside the daylight
           // and twilight terms. Clear it above the rim but preserve the core.
           const upper = smoothstep(-0.12, 0.27, direction.y)
-          const keep = smoothstep(0.994, 1, cosTheta)
+          // Left open round the sun, this showed Fire's plain grey air as a solid ball (#1994): there the dome closes.
+          const keep = smoothstep(0.994, 1, cosTheta).mul(float(1).sub((this.volcanicCosmic as N).x)).toVar()
           const tint = mix(vec3(0.68, 0.34, 0.23), vec3(0.018, 0.065, 0.25), upper)
           const bounce = vec3(0.105, 0.026, 0.012).mul(exp(abs(direction.y).mul(-11)))
           const strength = volcanic === 1 ? float(1) : (this.volcanicObsidian as N).mul(volcanic === 4 ? 0.76 : 1)
@@ -2145,6 +2149,20 @@ export class AlienSkyMesh extends Mesh {
             night.mulAssign(mix(vec3(1), vec3(0.84, 0.56, 1.12), cAmt.mul(cUpper)))
             sundiscColor.mulAssign(cClear)
             sunItself.mulAssign(cClear)
+            // The star in place of the sun's small disc: behind storm ash, in the dark of an eclipse and above the air it is gone.
+            const shows = cosmic.x.mul((this.volcanicVent as N).w).mul(open).mul(float(1).sub(cStorm)).mul(float(1).sub(min(eclipseU.y, 1))).toVar()
+            If(shows.greaterThan(0.001), () => {
+              const star = fireStarNode(noise, time, direction, sunDir, cosTheta, leanMilkyWay)
+              // The disc is thousands of times brighter than the star's face: a trace of it is a white dot there. So it stays
+              // out until the star is a faint one, and comes up steeply as that goes.
+              const faint = float(1).sub(min(shows.mul(1 / 0.35), 1)).toVar()
+              const left = mix(faint.mul(faint).mul(faint).mul(faint).mul(faint).mul(faint), 1, star.clear)
+              // Low over the rim it reddens as the air between takes its light.
+              const through = mix(min(Fex.mul(1.5), vec3(1)), vec3(1), smoothstep(0.02, 0.14, sunDir.y)).mul(shows).toVar()
+              const body = star.body.mul(through).mul(this.showSunDisc).toVar()
+              sundiscColor.assign(sundiscColor.mul(left).add(body).add(star.air.mul(through)))
+              sunItself.assign(sunItself.mul(left).add(body))
+            })
           })
         }
         texColor.assign(graded.add(sundiscColor.mul(airOnly)).add(night))

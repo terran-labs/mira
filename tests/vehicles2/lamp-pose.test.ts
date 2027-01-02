@@ -8,7 +8,7 @@ import * as T from 'three/webgpu'
 import { createConeBatch, createConeHaze, hasCone, writeVehicleCones } from '../../src/vehicles/effects/cones'
 import { headlampMounts } from '../../src/vehicles/effects/headlampOptics'
 import { GroundPools } from '../../src/vehicles/effects/pools'
-import { CAVE_LAMP_SPREAD, LAMP_POSES, MAX_SPREAD, caveLampPose, groundHit, lampAxis, lampPoseFor, lampRangeScale, poseSpot, underwaterBeam } from '../../src/vehicles/effects/lamps'
+import { LAMP_POSES, MAX_SPREAD, groundHit, lampAxis, lampHere, lampInCave, lampPoseFor, lampRangeScale, lampWideAngle, poseSpot } from '../../src/vehicles/effects/lamps'
 import { ReyRig } from '../../src/vehicles/rey/ReyRig'
 import { REY_REST_HEIGHT } from '../../src/vehicles/rey/params'
 import { VEHICLE_KINDS } from '../../shared/protocol'
@@ -113,58 +113,66 @@ describe('one lamp pose for every view of a headlight', () => {
   })
 
   // Bug: a jet high in the air drew a pool (or a cone ending at a pool) on ground its lamps cannot reach.
-  it('opens wider in a cave, evenly on the way in, and stays exactly as it is in the open (#1028)', () => {
+  it('opens wider in a cave and under water, evenly on the way in, and is exactly as it was in the open (#1028, #1549)', () => {
+    const wide = Number(lampWideAngle.value) * Math.PI / 180
     for (const pose of Object.values(LAMP_POSES)) {
-      for (const open of [0, -1, NaN]) expect(caveLampPose(pose, open)).toBe(pose)
-      let spread = pose.spread
-      for (let inCave = 0.01; inCave < 1.05; inCave += 0.01) {
-        const wide = caveLampPose(pose, inCave)
-        expect(wide.spread).toBeGreaterThanOrEqual(spread)
-        expect(wide.spread - spread, 'no visible step').toBeLessThan(0.01)
-        spread = wide.spread
-        // Only the width: the light still leaves the same lamp for the same place on the road.
-        expect({ ...wide, spread: 0 }).toEqual({ ...pose, spread: 0, openSpread: pose.spread })
+      for (const open of [0, -1, NaN]) expect(lampInCave(pose, open, { ...pose })).toBe(pose)
+      for (const depth of [-Infinity, -1, 0]) expect({ ...lampHere(pose, depth) }).toEqual({ spread: pose.spread, reach: pose.reach, gain: 1, aim: 1 })
+      // Bug: in a flooded cave the lamps narrowed from their width in the cave to the smaller one under water as the car dived.
+      for (const [from, to] of [[[0, 0], [1, 0]], [[0, 0], [0, 20]], [[1, 0], [1, 20]], [[0, 20], [1, 20]], [[0, 0], [1, 20]]]) {
+        let last = 0
+        for (let k = 0; k <= 400; k++) {
+          const t = k / 400, inCave = from[0] + (to[0] - from[0]) * t, depth = from[1] + (to[1] - from[1]) * t
+          const { spread } = lampHere(lampInCave(pose, inCave, { ...pose }), depth)
+          if (k) { expect(spread, 'never narrower further in or down').toBeGreaterThanOrEqual(last - 1e-9); expect(spread - last, 'no visible step').toBeLessThan(0.05) }
+          last = spread
+        }
+        expect(last, 'one width, never one on top of the other').toBeCloseTo(wide, 9)
       }
-      expect(spread).toBeCloseTo(CAVE_LAMP_SPREAD, 9)
-      expect(spread).toBeLessThan(MAX_SPREAD)
-      // Under water a lamp may be wider already: a cave never narrows it.
-      const wide = { ...pose, spread: CAVE_LAMP_SPREAD + 0.1 }
-      expect(caveLampPose(wide, 1)).toBe(wide)
+      // Only water throws the light farther and brighter.
+      const cave = lampInCave(pose, 1, { ...pose })
+      expect({ ...lampHere(cave, -Infinity), spread: 0 }).toEqual({ ...lampHere(pose, -Infinity), spread: 0 })
+      expect({ ...lampHere(cave, 9), spread: 0 }).toEqual({ ...lampHere(pose, 9), spread: 0 })
+    }
+    expect(lampWideAngle.def.max! * Math.PI / 180).toBeLessThanOrEqual(MAX_SPREAD)
+  })
+  // Bug: under water a phone's ground patch stayed at the width it has in air while the visible beam opened (#1549).
+  it('lights ground, water and walls with one width wherever the vehicle is (#1549)', () => {
+    const pools = new GroundPools(1), mesh = createConeBatch(createConeHaze()), spot = new T.SpotLight(), object = new T.Group(), lamp = new T.Object3D()
+    onTestFinished(() => pools.dispose())
+    object.add(lamp)
+    for (const kind of ['buggy', 'hovercraft', 'jet', 'tank'] as const) for (const inCave of [0, 0.5, 1]) for (const depth of [0, 0.6, 1.5, 9]) {
+      const pose = lampInCave(LAMP_POSES[kind], inCave, { ...LAMP_POSES[kind] })
+      object.position.set(3, pose.restHeight - pose.y, -7); lamp.position.set(0, pose.y, pose.z); object.updateMatrixWorld(true)
+      const surface = () => pose.restHeight + depth
+      pools.update([{ object, pose, size: 1, strength: 1 }], object.position, depth ? surface : flat, (_x, _z, out) => { out.r = out.g = out.b = 0.2 }, 4, 0, flat)
+      writeVehicleCones(mesh, 0, object, [lamp, lamp], new T.Color(1, 1, 1), 1, new T.Matrix4(), object.position, pose, [6], [0, 0], [depth || -Infinity])
+      poseSpot(spot, pose, 0, 1, depth || -Infinity)
+      const at = `${kind}, ${inCave} in a cave, ${depth} m under water`, patch = Math.acos(pools.mesh.geometry.getAttribute('poolLamp').getW(pools.mesh.geometry.index!.getX(0)))
+      expect(patch, `ground: ${at}`).toBeCloseTo(spot.angle, 4)
+      expect(Math.atan(mesh.geometry.getAttribute('lampEye').getW(0)), `visible beam: ${at}`).toBeCloseTo(spot.angle, 4)
     }
   })
-  // Bug: in a flooded cave the lamps narrowed from their width in the cave to the smaller one under water as the car dived.
-  it('never narrows as it dives in a flooded cave, and widens in open water as before (#1028)', () => {
-    const spot = new T.SpotLight()
-    for (const pose of Object.values(LAMP_POSES)) for (const inCave of [0, 0.3, 1]) {
-      const dry = caveLampPose(pose, inCave).spread, boost = { spread: 1, reach: 1, gain: 1 }
-      let angle = dry
-      for (let depth = -0.5; depth < 6; depth += 0.1) {
-        poseSpot(spot, caveLampPose(pose, inCave), 0, 1, depth)
-        const water = pose.spread * underwaterBeam(depth, boost).spread
-        expect(spot.angle).toBeGreaterThanOrEqual(angle - 1e-9)
-        expect(spot.angle, 'the wider of the two, not both together').toBeCloseTo(Math.max(dry, water), 9)
-        angle = spot.angle
-      }
-    }
-  })
-  it('lays a patch over all the ground a lamp lights, however wide it opens (#1028)', () => {
+  it('lays a patch over all the ground a lamp lights, however wide it opens (#1028, #1549)', () => {
     const pools = new GroundPools(1), object = new T.Group(), axis = new T.Vector3(), g = pools.mesh.geometry
     onTestFinished(() => pools.dispose())
-    for (const inCave of [0, 0.4, 1]) for (let turn = 0; turn < 12; turn++) {
-      const pose = caveLampPose(lampPoseFor('buggy'), inCave)
+    for (const inCave of [0, 0.4, 1]) for (const depth of [0, 0.8, 6]) for (let turn = 0; turn < 12; turn++) {
+      const pose = lampInCave(lampPoseFor('buggy'), inCave, { ...LAMP_POSES.buggy }), { spread, aim } = { ...lampHere(pose, depth || -Infinity) }
       object.position.set(3, pose.restHeight - pose.y, -7); object.rotation.y = turn * Math.PI / 6 + 0.1; object.updateMatrixWorld(true)
-      pools.update([{ object, pose, size: 1, strength: 1 }], object.position, flat, (_x, _z, out) => { out.r = out.g = out.b = 0.2 }, 4, 0)
+      pools.update([{ object, pose, size: 1, strength: 1 }], object.position, depth ? () => pose.restHeight + depth : flat, (_x, _z, out) => { out.r = out.g = out.b = 0.2 }, 4, 0, flat)
       const lamp = new T.Vector3(0, pose.y, pose.z).applyMatrix4(object.matrixWorld), pos = g.getAttribute('position'), index = g.index!
-      lampAxis(pose, axis).applyQuaternion(object.quaternion)
+      lampAxis(pose, axis, aim).applyQuaternion(object.quaternion)
       const covered = new Set<string>()
       for (let k = 0; k < g.drawRange.count; k += 3) {
         const x = [0, 1, 2].map((n) => pos.getX(index.getX(k + n))), z = [0, 1, 2].map((n) => pos.getZ(index.getX(k + n)))
-        covered.add(`${Math.floor(Math.min(...x) / 4 + 0.01)} ${Math.floor(Math.min(...z) / 4 + 0.01)}`)
+        // The long beams under water lie on larger cells.
+        for (let i = Math.min(...x); i < Math.max(...x) - 0.1; i += 4) for (let j = Math.min(...z); j < Math.max(...z) - 0.1; j += 4) covered.add(`${Math.floor(i / 4 + 0.01)} ${Math.floor(j / 4 + 0.01)}`)
       }
-      for (let x = -52; x < 60; x += 1.7) for (let z = -62; z < 50; z += 1.7) {
+      const reach = pose.reach * aim, step = 1.7 * aim
+      for (let x = -reach; x < reach + 10; x += step) for (let z = -reach - 12; z < reach; z += step) {
         const to = new T.Vector3(x, 0, z).sub(lamp), far = to.length()
-        if (far > pose.reach * 0.97 || to.dot(axis) / far < Math.cos(pose.spread * 0.97)) continue
-        expect(covered.has(`${Math.floor(x / 4)} ${Math.floor(z / 4)}`), `lit ground at ${x.toFixed(1)}, ${z.toFixed(1)}, lamp turned ${turn * 30} degrees, ${inCave} in a cave`).toBe(true)
+        if (far > reach * 0.97 || to.dot(axis) / far < Math.cos(spread * 0.97)) continue
+        expect(covered.has(`${Math.floor(x / 4)} ${Math.floor(z / 4)}`), `lit ground at ${x.toFixed(1)}, ${z.toFixed(1)}, lamp turned ${turn * 30} degrees, ${inCave} in a cave, ${depth} m under water`).toBe(true)
       }
     }
   })

@@ -16,7 +16,7 @@
  * Off (every ray open) with no water sea, with the sea frozen out of the frame, and with the
  * camera at or under the surface, where the lens passes have their own rules.
  */
-import { float, Fn, If, renderGroup, smoothstep, sqrt, uniform } from 'three/tsl'
+import { abs, float, Fn, If, max, min, renderGroup, select, smoothstep, sqrt, uniform } from 'three/tsl'
 import { curveFactor } from '../curve'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -82,6 +82,25 @@ const distanceFn = Fn(([camY, dirY]: [N, N]) => {
 
 /** seaShieldDistance as nodes: `camY` the camera's world height, `dirY` the unit world ray's vertical component. */
 export const seaShieldDistanceNode = (camY: N, dirY: N): N => distanceFn(camY, dirY)
+
+/**
+ * Metres to a wave that stands above the sea's limb (#1990), for a pixel known to be covered by water. The ball above is
+ * still water, so such a ray misses it and the air behind the wave was counted as well. The wave's own distance is not
+ * stored anywhere; a crest about as far over the eye as the eye is over the sea is the guess. It equals the ball's distance
+ * at the limb, so nothing steps there, and falls as the ray rises. SEA_SHIELD_NONE with the shield off.
+ */
+export function standingWaveDistance(camY: number, dirY: number, level: number | null, invR: number): number {
+  const h = level === null ? 0 : camY - level
+  if (!(h > LEAST_HEIGHT)) return SEA_SHIELD_NONE
+  return Math.min(2 * h / Math.max(Math.abs(dirY), 1e-5), invR > 0 ? Math.sqrt(h * (2 * (1 / invR + level!) + h)) : SEA_SHIELD_NONE)
+}
+
+/** standingWaveDistance as nodes, term for term. */
+export const standingWaveDistanceNode = (camY: N, dirY: N): N => {
+  const h = camY.sub(levelU)
+  const limb = select(invRU.greaterThan(0), sqrt(max(h.mul(float(1).div(max(invRU, 1e-9)).add(levelU).mul(2).add(h)), 0)), float(SEA_SHIELD_NONE))
+  return select(onU.greaterThan(0.5).and(h.greaterThan(LEAST_HEIGHT)), min(h.mul(2).div(max(abs(dirY), 1e-5)), limb), float(SEA_SHIELD_NONE))
+}
 
 /** 1 where a ray from the camera reaches the sky, 0 where the sea is in the way. */
 export const seaShieldOpen = (camY: N, dirY: N): N => (distanceFn(camY, dirY) as N).greaterThanEqual(SEA_SHIELD_NONE * 0.5).select(float(1), float(0))

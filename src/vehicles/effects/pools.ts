@@ -54,11 +54,12 @@ import * as T from 'three/webgpu'
 import { Fn, If, attribute, clamp, dot, float, inverseSqrt, max, min, mix, positionGeometry, uniform, varying, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { applyCurve } from '../../world/curve'
-import { cameraInWaterNode } from '../../world/water/daylight'
+import { cameraInPocket, cameraInWater, cameraInWaterNode } from '../../world/water/daylight'
+import { lampLightThroughWater, waterSight } from '../../world/water/sight'
 import type { LampCave } from '../../world/terrain/caves/lampCave'
 import { ICE_EDGE_FAR, type LampIce } from '../../world/terrain/lampIce'
-import { groundHit, lampAxis, lampRangeScale, lampWetness, type LampPose } from './lamps'
-import { underwaterReachScale } from '../../../shared/previewParams'
+import { groundHit, lampAxis, lampHere, lampWetness, type LampPose } from './lamps'
+import { DEEP_WATER } from './poolGround'
 import { headlightDarkGround, lampGroundGain } from './lampDarkGround'
 import { RIDE_GRAZE_GAIN_MAX, rideDistanceEnvelope, rideGrazingIncidence } from './rideLamp'
 import {
@@ -80,8 +81,9 @@ export const groundPools = defineParam({
   default: 1, min: 0, max: 2, step: 0.05,
 })
 
-// 56 cells holds 110 m at 2 m pitch (every vehicle's dry Ride beam on steep #1352 curved hills)
-// and 220 m at 4 m pitch (every vehicle's underwater beam), preventing coarse 8 m cutouts (#912).
+// Room for 56 by 56 cells, or as many in a wider and shorter patch: 110 m square at 2 m pitch (every
+// vehicle's dry Ride beam on steep #1352 curved hills), and at 4 m pitch the Jet's 272 by 150 m under
+// water, where the lamps open wide (lampHere). So none falls back to coarse 8 m cutouts (#912, #1372).
 const MAX_CELLS = 56
 const VERTS = (MAX_CELLS + 1) ** 2, INDICES = MAX_CELLS ** 2 * 6
 /** Metres above the ground the patch is laid, against flicker with the terrain's own surface. */
@@ -122,6 +124,8 @@ export interface PoolUpdateOptions {
   readonly cacheEpoch?: number
   /** Minimal-quality fast path (`gfx=0`): keeps native cell pitch on dunes, culls out-of-cone vertices, and interpolates dry ground tint along the beam axis. */
   readonly coarse?: boolean
+  /** The water's surface with its waves, where `heightAt` gives deep water its level at rest (poolGround.ts). */
+  readonly waveAt?: (x: number, z: number) => number
 }
 
 /** Preallocated per-source snapshot used for staging and lossless stationary pose caching (#1560). */
@@ -134,7 +138,7 @@ interface PoolSourceSnapshot {
   reach: number; strength: number
   near0: number; near1: number; farRatio: number; graze: number
   submerged: number; scale: number
-  local: boolean; skipCaveFloor: boolean; openSpread: boolean
+  local: boolean; skipCaveFloor: boolean;
   cave: LampCave | null; ice: LampIce | null; mouth: T.BufferGeometry | null
 }
 
@@ -148,7 +152,7 @@ function makeSnapshot(): PoolSourceSnapshot {
     reach: 0, strength: 0,
     near0: 0, near1: 0, farRatio: 1, graze: 0,
     submerged: 0, scale: 1,
-    local: false, skipCaveFloor: false, openSpread: false,
+    local: false, skipCaveFloor: false,
     cave: null, ice: null, mouth: null,
   }
 }
@@ -188,8 +192,6 @@ const FLOOR_END = FLOOR_START + FLOOR_FADE
 const POOL_RANGE_SQ = POOL_RANGE * POOL_RANGE
 const POOL_FADE_START_SQ = (POOL_RANGE - FADE_FAR) * (POOL_RANGE - FADE_FAR)
 const INV_FADE_FAR = 1 / FADE_FAR
-const INV_MAX_CELLS_M1 = 1 / (MAX_CELLS - 1)
-const INV_LN2 = 1 / Math.LN2
 const lamp = new T.Vector3(), lower = new T.Vector3()
 let cachedSpread = NaN, cachedCosSpread = 1, cachedSinSpread = 0, cachedTanSpread = 0
 
@@ -218,15 +220,14 @@ const MOUTH_AT = 4
 /** A mouth's rock: what stays the same about each corner, the corners and triangles chosen last, and each corner's place among them. */
 interface Mouth { readonly rock: T.BufferGeometry; readonly corners: Float32Array; readonly at: Int32Array; readonly chosen: Int32Array; readonly triangles: Uint32Array }
 const inCave = { s: 0, t: 0, floor: 0 }
+const seen: [number, number, number] = [1, 1, 1]
 /**
  * How far along an axis a light gets that leans `along` it (a cosine), as a share of its reach. It ends at its reach in every
- * direction; the flat end of its cone lies further out, and in a cave, where the lamps open wide (caveLampPose), would spread
- * the same cells twice as thin. `flat`: up to that flat end all the same, which sets the cells of the long beams under water.
+ * direction; the flat end of its cone lies further out, and where the lamps open wide (lampHere) would spread the same cells
+ * twice as thin.
  */
-const lightExtent = (along: number, cos: number, sin: number, flat: boolean): number => {
-  const edge = Math.max(0, along * cos + sin * Math.sqrt(Math.max(0, 1 - along * along)))
-  return flat ? edge / cos : along >= cos ? 1 : edge
-}
+const lightExtent = (along: number, cos: number, sin: number): number =>
+  along >= cos ? 1 : Math.max(0, along * cos + sin * Math.sqrt(Math.max(0, 1 - along * along)))
 const away2 = (v: T.Vector3, x: number, y: number, z: number): number => (v.x - x) ** 2 + (v.y - y) ** 2 + (v.z - z) ** 2
 
 /**
@@ -330,7 +331,7 @@ class MouthLight {
         d[o + AXIS] = ax; d[o + AXIS + 1] = ay; d[o + AXIS + 2] = az
       }
     }
-    // A light that opens as the car drives in (caveLampPose) uses up the same spare angle as one that turns.
+    // A light that opens as the car drives in (lampHere) uses up the same spare angle as one that turns.
     const spread = Math.acos(cosSpread), spare = MOUTH_TURN - Math.abs(spread - this.chosenSpread)
     if (this.lit && this.whole && this.reach === reach && this.wet === wet && this.dark === headlightDarkGround.value && spare > 0
       && away2(this.chosenLamp, lx, ly, lz) < MOUTH_MOVE * MOUTH_MOVE && this.chosenAxis.x * ax + this.chosenAxis.y * ay + this.chosenAxis.z * az > Math.cos(spare)) return
@@ -500,6 +501,8 @@ export class GroundPools {
     const cacheEpoch = options?.cacheEpoch
     const coarse = options?.coarse === true
     const hasGroundAt = groundAt !== undefined
+    // A camera in the water sees the lit bed through it. From above, and from a seabed dome's air, the surface drawn over it does that.
+    const throughWater = cameraInWater.value > 0.5 && cameraInPocket.value === 0
     const darkGround = headlightDarkGround.value
     let localUpdated = false
     let activeCount = 0
@@ -524,16 +527,12 @@ export class GroundPools {
       const lx = s.origin?.x ?? o.position.x + uyX * py + uzX * pz
       const ly = s.origin?.y ?? o.position.y + uyY * py + uzY * pz
       const lz = s.origin?.z ?? o.position.z + uyZ * py + uzZ * pz
-      let scale = 1
-      let submerged = 0
+      let depth = -Infinity
       if (groundAt) {
         const level = heightAt(lx, lz)
-        if (level > ly && level > groundAt(lx, lz) + .01) {
-          const depth = level - ly
-          submerged = lampWetness(depth)
-          if (underwaterReachScale.value > 1) scale = lampRangeScale(depth)
-        }
+        if (level > ly && level > groundAt(lx, lz) + .01) depth = level - ly
       }
+      const submerged = lampWetness(depth), { spread, aim: scale } = lampHere(pose, depth)
       const dryShare = 1 - submerged
       const farRatio = 1 + (rawFarRatio - 1) * dryShare
       const graze = rawGraze * dryShare
@@ -542,10 +541,10 @@ export class GroundPools {
       const lay = lower.y, laz = lower.z
       const ax = uyX * lay + uzX * laz, ay = uyY * lay + uzY * laz, az = uyZ * lay + uzZ * laz
       const ice = iceAt ? iceAt(lx, ly, lz, reach) : null
-      if (pose.spread !== cachedSpread) {
-        cachedSpread = pose.spread
-        cachedCosSpread = Math.cos(pose.spread)
-        cachedSinSpread = Math.sin(pose.spread)
+      if (spread !== cachedSpread) {
+        cachedSpread = spread
+        cachedCosSpread = Math.cos(spread)
+        cachedSinSpread = Math.sin(spread)
         cachedTanSpread = cachedSinSpread / cachedCosSpread
       }
       const cosSpread = cachedCosSpread, sinSpread = cachedSinSpread, tanSpread = cachedTanSpread
@@ -574,7 +573,7 @@ export class GroundPools {
       st.reach = reach; st.strength = strength
       st.near0 = near0; st.near1 = near1; st.farRatio = farRatio; st.graze = graze
       st.submerged = submerged; st.scale = scale
-      st.local = s.local === true; st.skipCaveFloor = s.skipCaveFloor === true; st.openSpread = pose.openSpread !== undefined
+      st.local = s.local === true; st.skipCaveFloor = s.skipCaveFloor === true;
       st.cave = cave; st.ice = ice; st.mouth = mouth
     }
     if (!localUpdated) clearActivePoolLight()
@@ -593,6 +592,7 @@ export class GroundPools {
       && this.cachedHeightAt === heightAt
       && this.cachedTintAt === tintAt
       && this.cachedGroundAt === groundAt
+      && !throughWater
     ) {
       let same = true
       for (let k = 0; k < activeCount; k++) {
@@ -614,7 +614,6 @@ export class GroundPools {
           || st.scale !== pv.scale
           || st.local !== pv.local
           || st.skipCaveFloor !== pv.skipCaveFloor
-          || st.openSpread !== pv.openSpread
         ) {
           same = false
           break
@@ -669,9 +668,8 @@ export class GroundPools {
           alongX *= invAlong; alongZ *= invAlong
         }
         // Bound the light projected onto the horizontal plane, including a lamp aimed down.
-        const wet = submerged > 0 && !st.openSpread
-        const minX = lx - reach * lightExtent(-ax, cosSpread, sinSpread, wet), maxX = lx + reach * lightExtent(ax, cosSpread, sinSpread, wet)
-        const minZ = lz - reach * lightExtent(-az, cosSpread, sinSpread, wet), maxZ = lz + reach * lightExtent(az, cosSpread, sinSpread, wet)
+        const minX = lx - reach * lightExtent(-ax, cosSpread, sinSpread), maxX = lx + reach * lightExtent(ax, cosSpread, sinSpread)
+        const minZ = lz - reach * lightExtent(-az, cosSpread, sinSpread), maxZ = lz + reach * lightExtent(az, cosSpread, sinSpread)
         // Near a cave mouth (unsealed), refine both hill and floor sheets to half-cell pitch (2 m
         // on a 4 m world) on the exact same lattice so a steep 3 m mouth opening never falls
         // between 4 m vertices and both sheets cross-fade cleanly with zero dark band (#1254).
@@ -717,8 +715,8 @@ export class GroundPools {
         // lift minimal (polygonOffset provides depth clearance) so steep silhouette edges never
         // overhang and double-draw with AdditiveBlending onto ground behind them (#912).
         const patchLift = steepTerrain && !onFloor ? 0.004 : LIFT
-        const minPitch = Math.max(maxX - minX, maxZ - minZ) * INV_MAX_CELLS_M1
-        const pitch = minPitch <= basePitch ? basePitch : basePitch * (1 << Math.ceil(Math.log(minPitch / basePitch) * INV_LN2))
+        let pitch = basePitch
+        while ((Math.ceil((maxX - minX) / pitch) + 2) * (Math.ceil((maxZ - minZ) / pitch) + 2) > VERTS) pitch *= 2
         const invPitch = 1 / pitch
         const left = origin + pitch * Math.floor((minX - origin) * invPitch)
         const back = origin + pitch * Math.floor((minZ - origin) * invPitch)
@@ -834,6 +832,12 @@ export class GroundPools {
               tintAt(x, z, this.tint, isUnder, false, onIce && iceEdge < 0, bank && !isUnder ? bank * cave!.bankRock : 0)
               const lift = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, darkGround)
               tr = this.tint.r * lift; tg = this.tint.g * lift; tb = this.tint.b * lift
+              if (throughWater) {
+                // A bank that rises out of the water is seen through it too, up to where the sight line leaves the surface.
+                const level = waterSight.level, wet = y > level && camera.y < level ? (level - camera.y) / (y - camera.y) : 1
+                lampLightThroughWater(Math.hypot(x - camera.x, y - camera.y, z - camera.z) * wet, distV * (1 - 1 / scale) * smooth01((distV - 3) / 9), seen)
+                tr *= seen[0]; tg *= seen[1]; tb *= seen[2]
+              }
             }
             d[o + TINT] = tr; d[o + TINT + 1] = tg; d[o + TINT + 2] = tb
             d[o + LAMP] = lx; d[o + LAMP + 1] = ly; d[o + LAMP + 2] = lz; d[o + LAMP + 3] = cosSpread
@@ -851,6 +855,7 @@ export class GroundPools {
             d[o + EDGE] = edge
           }
         }
+        if (anyWater && !onFloor && options?.waveAt) this.shoreWaves(first, cols, rows, useConeCull, patchLift, options.waveAt)
         // Match the terrain's anti-diagonal. Interpolate the slope between vertices so the
         // falloff of a grazing light is continuous across each shared triangle edge.
         // On a hill sheet near a cave mouth (#1254), sample the true local terrain slope (+/-0.5 m)
@@ -1138,7 +1143,8 @@ export class GroundPools {
       vertexCount = 1; indexCount = 3
     } else {
       this.empty = false
-      if (cacheEpoch !== undefined && !anySpecial && !anyWater && !kept.lit && kept.corners === 0) {
+      // Light seen through water is dimmed corner by corner for where the camera stands, so those patches are laid again every frame.
+      if (cacheEpoch !== undefined && !anySpecial && !anyWater && !throughWater && !kept.lit && kept.corners === 0) {
         const prev = this.cached
         this.cached = this.staged
         this.staged = prev
@@ -1174,10 +1180,31 @@ export class GroundPools {
     index.needsUpdate = true
   }
 
+  /**
+   * Deep water beside dry ground: the waterline between two corners follows the wave, so these few are asked for it where `heightAt`
+   * gave the level at rest.
+   */
+  private shoreWaves(first: number, cols: number, rows: number, culled: boolean, lift: number, waveAt: (x: number, z: number) => number): void {
+    const d = this.data, map = culled ? this.gridMap : null
+    for (let j = 0, g = 0; j < rows; j++) for (let i = 0; i < cols; i++, g++) {
+      const v = map ? map[g] : first + g, o = v * STRIDE
+      if (v < 0 || !(d[o + WATER_DELTA] > DEEP_WATER)) continue
+      const w = i > 0, e = i + 1 < cols, n = j > 0, s = j + 1 < rows
+      if (!(w && dryAt(d, map, first, g - 1) || e && dryAt(d, map, first, g + 1) || n && dryAt(d, map, first, g - cols) || s && dryAt(d, map, first, g + cols)
+        || e && n && dryAt(d, map, first, g - cols + 1) || w && s && dryAt(d, map, first, g + cols - 1))) continue
+      d[o + WATER_DELTA] = waveAt(d[o + POS], d[o + POS + 2]) - (d[o + POS + 1] - lift)
+    }
+  }
+
   dispose(): void {
     clearActivePoolLight()
     this.mesh.removeFromParent(); this.beyond.removeFromParent(); this.mesh.dispose(); this.beyond.dispose(); this.mesh.geometry.dispose(); (this.mesh.material as T.Material).dispose()
   }
+}
+
+function dryAt(d: Float32Array, map: Int32Array | null, first: number, g: number): boolean {
+  const v = map ? map[g] : first + g
+  return v >= 0 && d[v * STRIDE + BENEATH] < 0.5
 }
 
 /**

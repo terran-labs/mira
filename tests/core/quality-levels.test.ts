@@ -678,8 +678,10 @@ describe('levels, fine-tuning and the governor', () => {
     const { c } = await boot({ adapter: 'available' })
     c.setLevel(4); c.setPostActive(true)
     expect(c.getQualityState().easing).toBeNull()
-    play(c, 13000, 40); expect(c.getQualityState()).toMatchObject({ level: 4, easing: 'post' })
-    play(c, 6000, 40); expect(c.getQualityState()).toMatchObject({ level: 4, easing: 'resolution' })
+    // Picked by hand on a computer: sharpness goes first, the effects after it (#1835).
+    play(c, 13000, 40); expect(c.getQualityState()).toMatchObject({ level: 4, easing: 'resolution' })
+    for (let i = 0; i < 20 && c.getQualityState().easing !== 'post'; i++) play(c, 1000, 40)
+    expect(c.getQualityState()).toMatchObject({ level: 4, easing: 'post' })
     // A hand-set level is never left, however slow it gets.
     play(c, 60000, 40); expect(c.getQualityState().level).toBe(4)
     c.dispose()

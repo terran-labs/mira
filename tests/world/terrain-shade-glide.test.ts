@@ -10,7 +10,7 @@ import type { Param } from '../../shared/params'
 import { shaftLook } from '../../src/world/weather/shaftLooks'
 import {
   LAND_EDGE_REACH, RESWEEP_DEG, RESWEEP_DEG_LOW, RESWEEP_MS, RESWEEP_MS_LOW, SHADE_CELLS, blurShade, createTerrainShade, landShadow,
-  landEdgeSpan, landShadowAmount, landShadowSky, landShadowSoftHeight, landShadowSoftness, landShadowStrength, landSunlightAt, resweepStep, sampleShadeGround, shadeEdge, sweepTerrainShade,
+  landEdgeSpan, landShadowAmount, landShadowGround, landShadowSky, landShadowSoftHeight, landShadowSoftness, landShadowStrength, landSunlightAt, resweepStep, sampleShadeGround, shadeEdge, sweepTerrainShade,
 } from '../../src/world/weather/terrainShade'
 
 const size = 2048, cells = SHADE_CELLS
@@ -188,7 +188,7 @@ describe('land shadows glide', () => {
       const light = sun(8), all = new Float32Array(cells * cells), metres = landShadowSoftness.value, strength = landShadowStrength.value
       shade.cast(light)
       sunlightNow(shade.state, landShadowSoftHeight(metres, light.y), landEdgeSpan(metres, light.y), all)
-      const amount = landShadowAmount(1, strength, light.y, shaftLook().land), sky = amount * landShadowSky.value / strength
+      const amount = landShadowAmount(1, strength, light.y, shaftLook().land), sky = amount * landShadowSky.value / strength, below = amount * landShadowGround.value / strength
       const middle = (n: number) => (n + 0.5) * size / cells - size / 2
       const place = (i: number) => ({ x: middle(i % cells), y: ground[i], z: middle(Math.floor(i / cells)) })
       const cellOf = (x: number) => (cells / 2) * cells + Math.floor((x / size + 0.5) * cells)
@@ -200,14 +200,19 @@ describe('land shadows glide', () => {
         const at = place(i), left = shade.lightLeft(at)
         expect(left.sun).toBeCloseTo(1 - amount * (1 - all[i]), 5)
         expect(left.sky).toBeCloseTo(1 - sky * (1 - all[i]), 5)
+        expect(left.ground).toBeCloseTo(1 - below * (1 - all[i]), 5)
         // Once round the world is the same place.
         expect(shade.lightLeft({ ...at, x: at.x + size }).sun).toBeCloseTo(left.sun, 5)
         // Over the shadow's top it is in the sun.
-        expect(shade.lightLeft({ ...at, y: 400 })).toEqual({ sun: 1, sky: 1 })
+        expect(shade.lightLeft({ ...at, y: 400 })).toEqual({ sun: 1, sky: 1, ground: 1 })
       }
+      // Under the moon the light from below stays whole (#1842): the owner chose the night's shade without it.
+      shade.cast(light, 1, false, 0)
+      expect(shade.lightLeft(place(behind))).toMatchObject({ ground: 1 })
+      expect(shade.lightLeft(place(behind)).sky).toBeCloseTo(1 - sky, 5)
       ;(landShadow as Param<number>).value = 0
       shade.cast(light)
-      expect(shade.lightLeft(place(behind))).toEqual({ sun: 1, sky: 1 })
+      expect(shade.lightLeft(place(behind))).toEqual({ sun: 1, sky: 1, ground: 1 })
     })
   })
   it('holds nothing non-finite whatever the light, and a new world starts clean', () => {
