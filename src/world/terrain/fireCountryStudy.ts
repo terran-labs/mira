@@ -23,7 +23,7 @@ const clamp = (v: number, lo: number, hi: number) => v < lo ? lo : v > hi ? hi :
 
 /** A single wrapped exclusion field. Protect the ground the player already
  * drives, including both approaches and the whole gap under each glass lip. */
-export function reserves(d: TerrainData, fitted = false, openOutlets = false) {
+export function reserves(d: TerrainData, fitted = false) {
   const { size, cell, resolution: n, layout, lava, heights } = d
   const m = n - 1, half = size / 2
   const free = new Float32Array(heights.length).fill(1)
@@ -67,7 +67,7 @@ export function reserves(d: TerrainData, fitted = false, openOutlets = false) {
   for (const p of lava.pools) keep(p, p.radius + 10)
   for (const r of lava.rivers) {
     if (r.source) keep(r.source, r.source.radius + 10)
-    const trim = openOutlets && r.seaMouth
+    const trim = fitted && r.seaMouth
     if (r.pool && !trim) keep(r.pool, r.pool.radius + 10)
     const end = r.points.length - (trim ? 6 : 0)
     for (let i = 0; i < end; i++) keep(r.points[i], r.width * .5 + 10)
@@ -81,11 +81,10 @@ export function reserves(d: TerrainData, fitted = false, openOutlets = false) {
   }
   // An open hillside in the district can carry loam. Never regrade any
   // part of that district, including the ground between its towers.
-  const ground = free.slice()
-  if (fitted && !openOutlets) {
+  const ground = fitted ? new Float32Array(heights.length).fill(1) : free.slice()
+  if (fitted) {
     // Collision reservations are circular. Only the cave glass and
     // active lava need to keep that whole setback in the material.
-    ground.fill(1)
     function stone(p: Point, r: number, dx = 1, dz = 0, hard = false) {
       const cx = (p.x + half) / cell,
         cz = (p.z + half) / cell
@@ -104,6 +103,10 @@ export function reserves(d: TerrainData, fitted = false, openOutlets = false) {
             across = Math.abs(v)
           const core = hard ? length2D(u, v) : Math.max(along * 0.89, across * 1.11, (along + across) * 0.69)
           if (core > r + 47) continue
+          if (core < r - (hard ? 0 : 27)) {
+            ground[k] = 0
+            continue
+          }
           const fracture = perlin(u / 29, v / 18, salt) * 13 + perlin(u / 44, v / 9, salt + 1) * 6
           const tongue = hard ? 0 : 18 * ease(17, 4, across) * ease(0, r, u)
           const edge = core - r - tongue - (hard ? Math.max(0, fracture) : fracture)
@@ -136,7 +139,14 @@ export function reserves(d: TerrainData, fitted = false, openOutlets = false) {
     }
     for (const c of grade.cuts) for (const [x,,z] of c.pts) keep({x,z}, c.halfWidth + 12)
   }
-  return { free, ground }
+  // Only the receiver may cut through the last six points of a flow.
+  // Snapshot its mask here instead of stamping all other obstacles twice.
+  const terminal = fitted ? free.slice() : free
+  if (fitted) for (const r of lava.rivers) if (r.seaMouth) {
+    if (r.pool) keep(r.pool, r.pool.radius + 10)
+    for (let i = Math.max(0, r.points.length - 6); i < r.points.length; i++) keep(r.points[i], r.width * .5 + 10)
+  }
+  return { free, ground, terminal }
 }
 
 // Rift's raceWall(t, true) (#1807), shortened vertically so that the
@@ -165,7 +175,7 @@ export function fanHeight(back: number) {
   return 6.3585 + (u - 21.5) * .51 * (1 - (u - 21.5) / 5)
 }
 
-export function makeCountry(data: TerrainData, mix: Mix, district?: ReturnType<typeof reserves>) {
+export function makeCountry(data: TerrainData, mix: Mix, district?: Pick<ReturnType<typeof reserves>, 'ground' | 'free'>) {
   const { heights, roadDist, size, cell, resolution: n, layout, seed } = data
   const half = size * .5, m = n - 1
   const { free, ground } = district ?? reserves(data)
@@ -183,6 +193,7 @@ export function makeCountry(data: TerrainData, mix: Mix, district?: ReturnType<t
   for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
     const k = j * n + i, y = heights[k]
     if (y > 0) dry++
+    if (!ground[k] && !free[k]) continue
     const open = ease(1.3, 4, y) * (district ? ease(116, 82, y) : ease(95, 53, y))
     ground[k] *= open * ease(5, 9, roadDist[k])
     free[k] *= open * ease(ROAD_FLAT_HALF + 1, 21, roadDist[k])
