@@ -1,13 +1,15 @@
 /**
  * Bufferless `@builtin(instance_index)` / TSL wind-transport sand gusts for Desert and Mars (#1430).
  *
- * Complements Glacial/Alpine `Spindrift.ts` (never duplicates snow streams) and Mars `DustDevils.ts`:
+ * Complements Glacial/Alpine `Spindrift.ts` (never duplicates snow streams) and Mars `DustDevils.ts`.
+ * Texture counts below cover gust generation. The shared contact fade samples opaque depth
+ * separately on devices that support a depth copy.
  *  - Zero CPU per-particle updates and zero per-frame JS vertex-buffer uploads.
  *  - One static 4-vertex / 6-index unit quad geometry (`StaticDrawUsage`, 1 vertex buffer slot)
  *    instanced via `instanceCount` (`0` off, `480` light, `1280` full); every particle's position,
  *    wind-aligned saltation hop, gust front surge, and grain/veil shape is reconstructed purely on
  *    the GPU from `instanceIndex`.
- *  - Only shared opaque depth in the fragment shader. Vertex-stage terrain hugging reads a
+ *  - Zero fragment textures and zero fragment samplers; vertex-stage terrain hugging reads a
  *    lazily baked `256x256` `R32F` world heightfield (`textureLoad`, zero samplers) allocated ONLY
  *    when Desert or Mars is active with `weather.sandGusts > 0` (`0 B` VRAM on all other biomes
  *    and on Mobile Minimal..Medium).
@@ -410,7 +412,7 @@ export class SandGusts implements System {
   }
 
   private buildMaterial(): void {
-    // 4-tap toroidal bilinear heightfield lookup using `load` (0 vertex samplers).
+    // 4-tap toroidal bilinear heightfield lookup using `load` (0 samplers in vertex AND fragment).
     const sampleGroundY = (wx: N, wz: N): N => Fn(() => {
       const res = this.uWorld.w
       const u = wx.mul(this.uWorld.y).add(0.5).mul(res).sub(0.5)
