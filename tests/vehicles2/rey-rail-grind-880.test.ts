@@ -64,7 +64,7 @@ describe('hoverboard rail grind (#880)', () => {
     expect(defaultForChannel(reyRailGrind.def, 'production')).toBe(1)
   })
 
-  it('only queries rails with a deployed, enabled board', () => {
+  it('leaves ordinary falls on foot alone and honours the grind setting', () => {
     const h = harness()
     const query = h.terrain.railsNear = vi.fn(() => [straight])
     const rey = new Rey(h.game, h.terrain, new Vector3(40, 5.5 - REY_BOARD_Y, 20))
@@ -172,7 +172,7 @@ describe('hoverboard rail grind (#880)', () => {
     }
   })
 
-  it('stops supporting the board past either open end and never catches a diagonal crossing', () => {
+  it('stops supporting the board past either open end and rejects nearly perpendicular crossings', () => {
     for (const direction of [-1, 1]) {
       const state = newGrindState()
       const q = { x: 40, y: 5.3, z: direction > 0 ? 29.9 : 0.1,
@@ -181,8 +181,94 @@ describe('hoverboard rail grind (#880)', () => {
       q.z += q.vz * DT
       expect(stepGrind(state, [straight], q)).toMatchObject({ active: false, ix: 0, iy: 0, iz: 0 })
       expect(stepGrind(newGrindState(), [straight], q).active).toBe(false)
-      expect(stepGrind(newGrindState(), [straight], { ...q, z: 12, vx: 8 }).active).toBe(false)
+      expect(stepGrind(newGrindState(), [straight], { ...q, z: 12, vx: 8, vz: direction }).active).toBe(false)
     }
+  })
+
+  const approach: GrindInput = { x: 41, y: 5.4, z: 18, vx: -8, vy: -1, vz: -5,
+    mass: MASS, gravity: G, dt: DT, jump: false, steer: 0, airborne: true }
+
+  it('centres an oblique landing and turns its momentum along the rail over several steps', () => {
+    const first = stepGrind(newGrindState(), [straight], approach)
+    expect(first.active).toBe(true)
+    expect(Math.abs(first.balance)).toBeLessThanOrEqual(.15)
+    const body = { ...approach }
+    const ride = run(body, [straight], .7)
+    expect(ride.state.rail).toBe(straight)
+    expect(ride.maxSide).toBeLessThanOrEqual(GRIND_SIDE_LIMIT + 1e-6)
+    expect(Math.abs(body.vx)).toBeLessThan(Math.abs(body.vz))
+    expect(body.vz).toBeLessThan(approach.vz)
+    expect(Math.abs(body.x - 40)).toBeLessThan(.2)
+  })
+
+  it('supports a slow hop still rising from just below the lip', () => {
+    const body = { ...approach, x: 40.3, y: 4.85, vx: 0, vy: 2, vz: -1.5 }
+    expect(run(body, [straight], .6).state.rail).toBe(straight)
+    expect(body.vz).toBeLessThan(-1.5)
+  })
+
+  it('pulls in an airborne near miss and respects steering away, the ground and the reach limit', () => {
+    const pull = (extra: Partial<GrindInput>) => stepGrind(newGrindState(), [straight],
+      { ...approach, x: 41.4, vx: -.5, ...extra }).ix
+    const passive = pull({})
+    expect(passive).toBeLessThan(0)
+    expect(pull({ steer: 1 })).toBe(0)
+    expect(pull({ vx: 3 })).toBe(0)
+    expect(pull({ airborne: false, tuck: true })).toBe(0)
+    expect(pull({ tuck: true })).toBeLessThan(passive)
+    expect(pull({ x: 42, vx: -14 })).toBe(0)
+    expect(pull({ x: 42, vx: -14, tuck: true })).toBeLessThan(0)
+    expect(pull({ x: 43, tuck: true })).toBe(0)
+  })
+
+  it('blocks only the rail just left and can immediately catch a neighbour', () => {
+    const other: RailLine = { points: new Float32Array([42, 5, 0, 42, 5, 30]), closed: false }
+    const state = newGrindState()
+    stepGrind(state, [straight], approach)
+    expect(stepGrind(state, [straight], { ...approach, jump: true }).hopped).toBe(true)
+    expect(stepGrind(state, [straight], approach)).toMatchObject({ active: false, ix: 0 })
+    expect(stepGrind(state, [straight, other], { ...approach, vx: 8 }).active).toBe(true)
+    expect(state.rail).toBe(other)
+    expect(stepGrind(state, [straight, other], approach).active).toBe(true)
+  })
+
+  it('deploys on a running jump from the ground and leaves the board under the rider', () => {
+    const h = harness()
+    const rail: RailLine = { points: new Float32Array([.6, 1.2, -50, .6, 1.2, 20]), closed: false }
+    h.terrain.railsNear = () => [rail]
+    const rey = new Rey(h.game, h.terrain, new Vector3(0, 1, 10))
+    try {
+      const input = h.game.input.state
+      input.y = 1
+      h.step(rey, 30)
+      expect(rey.isHoverboarding).toBe(false)
+      const move = vi.spyOn(rey.body, 'setTranslation')
+      input.brakes = true
+      h.step(rey)
+      input.brakes = false
+      for (let i = 0; i < 2 / DT && !rey.railGrinding; i++) h.step(rey)
+      expect(input.special).toBe(true)
+      h.step(rey, 10)
+      expect(rey.isHoverboarding && rey.railGrinding).toBe(true)
+      expect(rey.railLocks).toBe(1)
+      expect(move).not.toHaveBeenCalled()
+    } finally { rey.dispose(); h.world.free() }
+  })
+
+  it('unhooks a grapple exactly once when the rail takes over', () => {
+    const h = harness()
+    h.terrain.railsNear = () => [straight]
+    const rey = new Rey(h.game, h.terrain, new Vector3(41, 5.4 - REY_BOARD_Y, 18))
+    try {
+      const release = vi.fn()
+      rey.body.setLinvel({ x: -8, y: -1, z: -5 }, true)
+      rey.traversal.hook(rey.body.translation(), new Vector3(40, 10, 0), 0, 1, 100, release)
+      h.step(rey, 5)
+      expect(release).toHaveBeenCalledOnce()
+      expect(rey.traversal.attached).toBe(false)
+      expect(rey.isHoverboarding && rey.railGrinding).toBe(true)
+      expect(rey.railLocks).toBe(1)
+    } finally { rey.dispose(); h.world.free() }
   })
 
   it('carries a board that lands on a rail while travelling along it', () => {

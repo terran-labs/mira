@@ -1,13 +1,18 @@
 /** Rail contact and balance for Rey's hoverboard (#880, #1753). All outputs are bounded impulses or steering targets. */
 import type { RailLine } from '../../world/Terrain'
-import { REY_BOARD_WIDTH } from './boardContact'
 export type { RailLine }
 
-export const GRIND_CAPTURE = REY_BOARD_WIDTH * 0.85
-export const GRIND_HOLD = REY_BOARD_WIDTH * 1.5
+export const GRIND_CAPTURE = 1.1
+export const GRIND_HOLD = GRIND_CAPTURE + 0.35
 export const GRIND_RIDE = 0.13
-export const GRIND_MIN_SPEED = 3
-export const GRIND_SIDE_LIMIT = 26
+export const GRIND_MIN_SPEED = 1.2
+export const GRIND_SIDE_LIMIT = 48
+const ENTRY_ANGLE = Math.tan(65 * Math.PI / 180)
+const TUCK_ANGLE = Math.tan(80 * Math.PI / 180)
+const ENTRY_LOW = -0.25, ENTRY_HIGH = 1, ENTRY_RISE = 2.5
+const PASSIVE_REACH = 1.75, TUCK_REACH = 2.2
+const PASSIVE_PULL = 9, TUCK_PULL = 24
+const ENTRY_TIME = 0.45
 export const GRIND_COOLDOWN = 0.45
 /** The rail keeps a rider moving at least this fast along it (m/s), unless the rider brakes. */
 export const GRIND_SUSTAIN_SPEED = 9
@@ -33,6 +38,8 @@ export interface GrindState {
   balanceVel: number
   /** Seconds on this rail. The wobble grows with it. */
   time: number
+  /** Speed available to redirect along the rail during entry. */
+  entrySpeed: number
   /** Where the wobble starts, from where the board met the rail. */
   phase: number
   stance: GrindStance
@@ -44,7 +51,7 @@ export interface GrindState {
 
 export const newGrindState = (): GrindState => ({
   rail: null, cooldown: 0, released: null,
-  balance: 0, balanceVel: 0, time: 0, phase: 0, stance: 'fifty', slide: 0, stanceHeld: false,
+  balance: 0, balanceVel: 0, time: 0, entrySpeed: 0, phase: 0, stance: 'fifty', slide: 0, stanceHeld: false,
 })
 
 export interface GrindInput {
@@ -53,6 +60,10 @@ export interface GrindInput {
   vx: number; vy: number; vz: number
   mass: number; gravity: number; dt: number
   jump: boolean; steer: number
+  airborne?: boolean
+  tuck?: boolean
+  /** Board right in plan. Defaults to the right of the travel direction. */
+  rightX?: number; rightZ?: number
   /** Edge key, -1 to 1. A press swaps between 50-50 and boardslide. */
   stance?: number
   /** True while the rider brakes: the rail stops topping up the speed. */
@@ -154,33 +165,56 @@ export function stepGrind(state: GrindState, rails: readonly RailLine[], q: Grin
     out.carve = Math.sign(steer)
     return leave(state)
   }
-  if (state.released && (!rails.includes(state.released)
-    || nearestOnRail(state.released, q.x, q.y, q.z).side > GRIND_HOLD)) state.released = null
   state.cooldown = Math.max(0, state.cooldown - q.dt)
-  if (state.cooldown > 0) return out
+  // Stay clear of the takeoff rail through a vertical ollie. Never block another rail.
+  if (state.released && state.cooldown === 0 &&
+    (!rails.includes(state.released) || nearestOnRail(state.released, q.x, q.y, q.z).side > GRIND_HOLD)) {
+    state.released = null
+  }
 
   let rail = state.rail
   const caught = !rail
   if (!rail) {
-    let best = Infinity
+    const speed = Math.hypot(q.vx, q.vz)
+    if (speed < GRIND_MIN_SPEED) return out
+    const tuck = q.airborne && q.tuck
+    const reach = tuck ? TUCK_REACH : PASSIVE_REACH
+    let best = Infinity, pullDistance = reach
     for (const candidate of rails) {
       if (candidate === state.released) continue
       const h = nearestOnRail(candidate, q.x, q.y, q.z)
       const dy = q.y - h.y
-      if (h.side > GRIND_CAPTURE || h.end || dy < 0 || dy > 0.72) continue
+      if (h.side > reach || h.end || dy < ENTRY_LOW || dy > GRIND_RIDE + reach) continue
       const along = q.vx * h.tx + q.vz * h.tz
       const across = q.vz * h.tx - q.vx * h.tz
-      if (Math.abs(along) < GRIND_MIN_SPEED || Math.abs(across) > Math.abs(along) * 0.45
-        || q.vy - along * h.slope > 0.3) continue
+      if (Math.abs(across) > Math.abs(along) * (tuck ? TUCK_ANGLE : ENTRY_ANGLE)) continue
+      const dx = h.x - q.x, dz = h.z - q.z
+      const rise = q.vy - along * h.slope
+      if (rise > ENTRY_RISE) continue
       const d2 = h.side ** 2 + (dy - GRIND_RIDE) ** 2
-      if (d2 < best) { best = d2; rail = candidate }
+      const away = steer * (dx * (q.rightX ?? -q.vz / speed) + dz * (q.rightZ ?? q.vx / speed))
+      if (q.airborne && !tuck && away < -0.65 * h.side) continue
+      if (h.side <= GRIND_CAPTURE && dy <= ENTRY_HIGH) {
+        if (d2 < best) { best = d2; rail = candidate }
+        continue
+      }
+      // Only the nearest eligible guide pulls. Fade to zero at the edge of its reach.
+      if (!q.airborne || d2 >= pullDistance ** 2 ||
+        (!tuck && dx * q.vx + dz * q.vz < -0.1 * h.side)) continue
+      pullDistance = Math.sqrt(d2)
+      const f = Math.min(1, (reach - pullDistance) / (reach - GRIND_CAPTURE))
+      const impulse = q.mass * q.dt * (tuck ? TUCK_PULL : PASSIVE_PULL) * f * f * (3 - 2 * f) / pullDistance
+      out.ix = dx * impulse
+      out.iy = (GRIND_RIDE - dy) * impulse
+      out.iz = dz * impulse
     }
     if (!rail) return out
   }
   const h = nearestOnRail(rail, q.x, q.y, q.z)
   const dy = q.y - h.y
   const along = q.vx * h.tx + q.vz * h.tz
-  if (h.end || h.side > GRIND_HOLD || dy < -0.1 || dy > 0.95 || Math.abs(along) < GRIND_MIN_SPEED / 2) return leave(state)
+  if (h.end || h.side > GRIND_HOLD || dy < ENTRY_LOW - 0.35 || dy > ENTRY_HIGH + 0.4 ||
+    (!caught && state.time > ENTRY_TIME && Math.abs(along) < GRIND_MIN_SPEED / 2)) return leave(state)
   state.rail = rail
   const nx = -h.tz, nz = h.tx
   const offset = (q.x - h.x) * nx + (q.z - h.z) * nz
@@ -193,9 +227,8 @@ export function stepGrind(state: GrindState, rails: readonly RailLine[], q: Grin
     state.stance = 'fifty'
     state.slide = 0
     state.stanceHeld = Math.abs(q.stance ?? 0) > 0.5
-    // An off-centre or drifting catch starts off balance, toward the side it came from.
-    state.balance = Math.max(-0.6, Math.min(0.6, dir * (offset / GRIND_CAPTURE * 0.5 + vSide * 0.05)))
-    state.balanceVel = 0
+    state.entrySpeed = Math.hypot(q.vx, q.vz)
+    state.balance = state.balanceVel = 0
     const seed = Math.sin(h.x * 12.9898 + h.z * 78.233) * 43758.5453
     state.phase = (seed - Math.floor(seed)) * Math.PI * 2
   }
@@ -208,7 +241,7 @@ export function stepGrind(state: GrindState, rails: readonly RailLine[], q: Grin
   const difficulty = Math.max(0, Number.isFinite(q.difficulty) ? q.difficulty! : 1)
   state.time += q.dt
   if (difficulty > 0) {
-    const hard = difficulty * (1 + 0.35 * state.slide)
+    const hard = Math.min(1, state.time / ENTRY_TIME) * difficulty * (1 + 0.35 * state.slide)
     const wobble = (0.22 + 0.10 * Math.min(6, state.time)) * Math.sin(1.9 * state.time + state.phase)
     const accel = hard * (BALANCE_TIP * state.balance + wobble) + BALANCE_STEER * steer - BALANCE_DAMP * state.balanceVel
     state.balanceVel += accel * q.dt
@@ -230,8 +263,12 @@ export function stepGrind(state: GrindState, rails: readonly RailLine[], q: Grin
   // Top the speed up toward the sustain speed, gently, and never against a braking rider.
   const speed = Math.abs(along)
   const sustain = q.brake || speed >= GRIND_SUSTAIN_SPEED ? 0 : Math.min(6, (GRIND_SUSTAIN_SPEED - speed) * 2.5)
-  out.ix = q.mass * (side * nx + sustain * dir * h.tx) * q.dt
-  out.iz = q.mass * (side * nz + sustain * dir * h.tz) * q.dt
+  // Recover the incoming speed over several ticks. Cap the combined horizontal push.
+  const redirect = q.brake || state.time > ENTRY_TIME ? 0 : Math.max(0, (state.entrySpeed - speed) * 9)
+  const drive = Math.max(sustain, redirect)
+  const scale = q.mass * q.dt * GRIND_SIDE_LIMIT / Math.max(GRIND_SIDE_LIMIT, Math.hypot(side, drive))
+  out.ix = scale * (side * nx + drive * dir * h.tx)
+  out.iz = scale * (side * nz + drive * dir * h.tz)
   out.iy = q.mass * Math.max(0, Math.min(Math.max(60, 4 * q.gravity), lift)) * q.dt
   out.active = true
   out.tx = dir * h.tx; out.tz = dir * h.tz

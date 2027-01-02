@@ -2083,7 +2083,11 @@ export class GameAudio implements System {
     } else this.events.set(v, next)
     if (v.kind === 'rey') {
       const rider = v as Rey
-      const history: typeof next & { waving?: boolean; greetings?: number; jumps?: number; landings?: number; helloAt?: number; breathAt?: number } = next
+      const history: typeof next & { waving?: boolean; greetings?: number; jumps?: number; landings?: number; helloAt?: number; breathAt?: number; railLocks?: number } = next
+      if (v === this.local && v.railContact && rider.railLocks > (history.railLocks ?? 0)) {
+        this.cue('reyRailLock', v.railContact)
+      }
+      history.railLocks = rider.railLocks
       const hello = (!history.waving && rider.waving) || rider.greetings > (history.greetings ?? rider.greetings)
       const jump = rider.jumps > (history.jumps ?? rider.jumps)
       const land = rider.landings > (history.landings ?? rider.landings)
