@@ -2096,7 +2096,7 @@ export class Shell implements System {
       if (this.playerName !== this.lastGameSumName || current !== this.lastGameSumVehicle || this.activeVehicleConfig !== this.lastGameSumConfig || playing !== this.lastGameSumMode) {
         this.lastGameSumName = this.playerName; this.lastGameSumVehicle = current; this.lastGameSumConfig = this.activeVehicleConfig; this.lastGameSumMode = playing
         const vLabel = playVehicles().find(vehicle => vehicle.id === current)?.label ?? ''
-        const cfgName = this.activeVehicleConfig ? vehicleConfigs(this.activeVehicleKind).find(c => c.id === this.activeVehicleConfig)?.name : undefined
+        const cfgName = this.activeVehicleConfig || current === 'cyber' ? vehicleConfigs(this.activeVehicleKind).find(c => c.id === this.activeVehicleConfig)?.name : undefined
         this.lastGameSumText = [this.playerName, cfgName ? `${vLabel} (${cfgName})` : vLabel, modeName(playing)].filter(Boolean).join(' · ')
       }
       return this.lastGameSumText
@@ -2168,7 +2168,7 @@ export class Shell implements System {
           if (this.started && !this.transitioning) {
             const lookupId = canonical === 'buggy' ? 'buggy-syn3h' : canonical
             const label = playVehicles().find(vehicle => vehicle.id === lookupId)?.label ?? canonical
-            const cfgName = this.activeVehicleConfig ? vehicleConfigs(canonical).find(c => c.id === this.activeVehicleConfig)?.name : undefined
+            const cfgName = this.activeVehicleConfig || canonical === 'cyber' ? vehicleConfigs(canonical).find(c => c.id === this.activeVehicleConfig)?.name : undefined
             this.toast?.(vehicleSwitchToastText(label, cfgName), { key: 'vehicle', durationMs: 2600 })
           }
           this.audio.cue('click')

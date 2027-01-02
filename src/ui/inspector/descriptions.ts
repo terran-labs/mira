@@ -207,7 +207,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'buggy.springRate': 'Scales the Buggy main coil spring stiffness (lower is plusher over desert washboard, higher is firmer for heavy landings).',
   'buggy.bumpDamp': 'Progressive hydraulic bump-stop damping near full compression, turning hard drop energy into damped heat instead of elastic pogo bounce.',
   'buggy.travel': 'Buggy suspension droop travel at low speed in metres. Longer travel keeps tyres planted across rough ground and cushions larger drops.',
-  'cyber.thrusterBurn': 'Seconds of lift or boost from a full tank on Cyber Standard. Rotating uses less gas. A landing flare uses extra.',
+  'cyber.thrusterBurn': 'Seconds of lift or boost from a full tank on Cyber Rocketman. Rotating uses less gas. A landing flare uses extra.',
   'cyber.airRoll': 'Continuous cooperative midair roll control on non-thruster Cyber builds when holding steer with throttle or reverse, with extra recovery leverage toward level and zero hands-off auto-levelling.',
   'audio.omegaAirWhine': 'How strongly the Omega electric motor pitch and inverter harmonic resonance spool up when free-revving wheels in midair.',
   'world.seaCaves': 'Carves explorable underwater sea caves and coastal tide-grottos directly into submarine cliffs, seamounts, and sea cliffs on ocean worlds.',

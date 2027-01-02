@@ -8,7 +8,7 @@ import * as T from 'three/webgpu'
 import { createConeBatch, createConeHaze, hasCone, writeVehicleCones } from '../../src/vehicles/effects/cones'
 import { headlampMounts } from '../../src/vehicles/effects/headlampOptics'
 import { GroundPools } from '../../src/vehicles/effects/pools'
-import { CAVE_LAMP_SPREAD, LAMP_POSES, MAX_SPREAD, caveLampPose, groundHit, lampAxis, lampPoseFor, lampRangeScale, poseSpot, underwaterBeam } from '../../src/vehicles/effects/lamps'
+import { CAVE_LAMP_SPREAD, CYBER_STOPS, LAMP_POSES, MAX_SPREAD, caveLampPose, groundHit, lampAxis, lampPoseFor, lampRangeScale, poseSpot, underwaterBeam } from '../../src/vehicles/effects/lamps'
 import { ReyRig } from '../../src/vehicles/rey/ReyRig'
 import { REY_REST_HEIGHT } from '../../src/vehicles/rey/params'
 import { VEHICLE_KINDS } from '../../shared/protocol'
@@ -89,6 +89,26 @@ describe('one lamp pose for every view of a headlight', () => {
     expect(new T.Vector3(axisA.getX(0), axisA.getY(0), axisA.getZ(0)).distanceTo(axis)).toBeLessThan(1e-5)
     expect(lampA.getW(0)).toBeCloseTo(Math.cos(pose.spread), 6); expect(axisA.getW(0)).toBe(pose.reach)
     pools.dispose()
+  })
+
+  it('casts a red reflection behind the turning Cyber and clears it on release', () => {
+    const pools = new GroundPools(1), object = new T.Object3D()
+    onTestFinished(() => pools.dispose())
+    object.position.y = CYBER_STOPS.restHeight - CYBER_STOPS.y
+    object.rotation.y = Math.PI / 2
+    const camera = new T.Vector3(0, 3, 6)
+    const tint = (_x: number, _z: number, out: { r: number; g: number; b: number }) => {
+      out.r = out.g = out.b = .5
+    }
+    pools.update([{ object, pose: CYBER_STOPS, size: 1, strength: 1, brake: true }], camera, flat, tint, 1)
+    expect(pools.drawn).toBe(1)
+    const { poolAxis, poolLamp, poolTint } = pools.mesh.geometry.attributes
+    expect(poolLamp.getX(0)).toBeCloseTo(CYBER_STOPS.z)
+    expect(poolAxis.getX(0)).toBeGreaterThan(0)
+    expect(poolAxis.getY(0)).toBeLessThan(0)
+    expect(poolTint.getX(0)).toBeGreaterThan(poolTint.getY(0))
+    pools.update([], camera, flat, tint, 1)
+    expect(pools.drawn).toBe(0)
   })
 
   it('keeps the light on the ground across a diagonal ridge when the vehicle turns', () => {

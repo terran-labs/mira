@@ -27,6 +27,7 @@ const aliases: Record<string, readonly string[]> = {
   behemoth: ['monster truck', 'monstertruck', 'lifted', 'big wheels', 'knobby', 'monster'],
   leviathan: ['6x6', 'six wheel', 'six wheels', 'six wheeler', '6 wheel', '6 wheels', 'three axles'],
   standard: ['stock', 'original build', 'default build'],
+  rocketman: ['rocket man', 'rocket', 'cold gas', 'thrusters', 'standard', 'stock', 'original build', 'default build'],
   palette: [
     'paint', 'color', 'colors', 'colour', 'colours', 'livery', 'skin', 'skins', 'body color', 'accent',
     'trim', 'repaint', 'saved colors',

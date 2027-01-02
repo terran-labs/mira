@@ -121,7 +121,7 @@ describe('#482: Omega public selectability, in-game Tracks removal, and Solar La
       ['cfg-3', 'Leviathan'],
     ])
     expect(cyberDesigns.map(d => [d.id, d.name])).toEqual([
-      ['game', 'Standard'],
+      ['game', 'Rocketman'],
       ['cfg-1', 'Behemoth'],
       ['cfg-2', 'Tracks'],
       ['cfg-3', 'Leviathan'],

@@ -1,6 +1,6 @@
 /**
  * Issue #1371: Fleet-wide airborne roll control invariants for every registered wheeled vehicle
- * and configuration (Buggy, Omega Standard/Behemoth/Leviathan, Cyber Standard/Behemoth/Leviathan).
+ * and configuration (Buggy, Omega Standard/Behemoth/Leviathan, Cyber Rocketman/Behemoth/Leviathan).
  *
  * Regression caught: Omega previously snapped airborne `rimSpeed` to `airCmd * top` on the first
  * airborne tick, freezing `wheelSpin` to 0 whenever the driver lifted off throttle in midair and
@@ -124,13 +124,13 @@ describe('fleet-wide wheeled airborne roll control (#1371)', () => {
     expect(labels).toContain('Omega Standard')
     expect(labels).toContain('Omega Behemoth')
     expect(labels).toContain('Omega Leviathan')
-    expect(labels).toContain('Cyber Standard')
+    expect(labels).toContain('Cyber Rocketman')
     expect(labels).toContain('Cyber Behemoth')
     expect(labels).toContain('Cyber Leviathan')
   })
 
   it.each(fleet)('$label rolls cleanly left and right while airborne after a ramp launch (coasting and under throttle)', entry => {
-    // Cyber Standard's cold-gas thrusters moved roll from Q/E to A/D in #1406; probe the live axis.
+    // Cyber Rocketman's cold-gas thrusters moved roll from Q/E to A/D in #1406; probe the live axis.
     const thrusterRollsOnSteer = entry.usesThrusterRoll
       && new ThrusterPack().step({ y: 0, x: 1, w: 0, space: false }, false, FIXED_DT, 1, { x: 1, y: 1, z: 1 }).tz !== 0
     const useQE = entry.usesThrusterRoll && !thrusterRollsOnSteer
@@ -151,7 +151,7 @@ describe('fleet-wide wheeled airborne roll control (#1371)', () => {
     expect(driveRight.rollDeg, `${entry.label} throttle roll right`).toBeLessThan(-35)
     expect(driveLeft.rollDeg, `${entry.label} throttle roll left`).toBeGreaterThan(35)
 
-    // 3. Cyber Standard with an empty thruster tank falls back to wheel-gyro A/D roll cleanly.
+    // 3. Cyber Rocketman with an empty thruster tank falls back to wheel-gyro A/D roll cleanly.
     if (entry.usesThrusterRoll) {
       const dryRight = simulateRampLaunchRoll(entry.kind, entry.config, { dir: 1, holdThrottle: false, useQE: false, drainThrusters: true })
       const dryLeft = simulateRampLaunchRoll(entry.kind, entry.config, { dir: -1, holdThrottle: false, useQE: false, drainThrusters: true })

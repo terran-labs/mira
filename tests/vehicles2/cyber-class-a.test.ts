@@ -10,11 +10,11 @@ import { CYBER_WHEELS } from '../../src/vehicles/cyber/Cyber'
 import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { lampPoseFor } from '../../src/vehicles/effects/lamps'
-import { CYBER_SHAPE, CYBER_HALF_LENGTH } from '../../src/vehicles/cyber/shape'
+import { CYBER_SHAPE, CYBER_HALF_LENGTH, CYBER_THRUSTER_SPEC } from '../../src/vehicles/cyber/shape'
 import { roleOf, tyreBumpScale } from '../../src/vehicles/skins/showroom'
 import { parseMeshoptGlb } from '../../src/vehicles/skins/meshoptGlb'
 
-it('decodes the shipped Standard Cyber with micro-AO and fits each assembled LOD', async () => {
+it('decodes the shipped Cyber Rocketman with micro-AO and fits each assembled LOD', async () => {
   const path = resolve(import.meta.dirname, '../../src/vehicles/cyber/meshes/cyber-base.glb')
   const { scene } = await parseMeshoptGlb(readFileSync(path))
   expect(scene.getObjectByName('Studio_Tread')).toBeUndefined()
@@ -23,6 +23,11 @@ it('decodes the shipped Standard Cyber with micro-AO and fits each assembled LOD
     expect(source.getObjectByName(name)?.children.length, name).toBeGreaterThan(0)
   }
   const box = (name: string) => new T.Box3().setFromObject(source.getObjectByName(name)!)
+  // The complete cladding must stay between the fender edges, including
+  // any hardware near the quarter lights.
+  const shell = box('LOD0_Cladding')
+  const halfWidth = Math.max(...CYBER_SHAPE.stations.map(s => s.belt[0]))
+  expect(Math.max(-shell.min.x, shell.max.x)).toBeLessThanOrEqual(halfWidth + 0.001)
   expect(box('Shared_FrontLight').max.z).toBeLessThan(-2)
   expect(box('Shared_RearLight').min.z).toBeGreaterThan(2)
   // Cast into the decoded faces in drawing coordinates. A winch behind
@@ -35,6 +40,25 @@ it('decodes the shipped Standard Cyber with micro-AO and fits each assembled LOD
   }
   expect(faceZ('LOD0_Cladding', 0, 0.535, -1)).toBeCloseTo(-CYBER_HALF_LENGTH, 3)
   expect(faceZ('LOD0_Cladding', 0, 0.4125, 1)).toBeCloseTo(CYBER_HALF_LENGTH - 0.012, 3)
+  // Cast along the actual exhaust axes. The center must see down into a
+  // throat, with the exit ring on the emitter plane in all four quadrants.
+  const { rear, retro, yaw } = CYBER_THRUSTER_SPEC
+  const bumper = source.getObjectByName('LOD0_Cladding')!
+  for (const port of [...rear, ...retro, ...yaw]) {
+    const inward = new T.Vector3(...port.dir)
+    const center = new T.Vector3(port.x, port.y + CYBER_SHAPE.ground, port.z)
+    const up = new T.Vector3(0, 1, 0), across = inward.clone().cross(up)
+    const depth = (offset: T.Vector3) => {
+      const origin = center.clone().add(offset).addScaledVector(inward, -1)
+      const [hit] = new T.Raycaster(origin, inward).intersectObject(bumper, true)
+      expect(hit, `No bumper at ${center.toArray()}`).toBeDefined()
+      return hit.distance - 1
+    }
+    expect(depth(new T.Vector3())).toBeGreaterThan(port.r)
+    for (const axis of [up, across]) for (const sign of [-1, 1]) {
+      expect(Math.abs(depth(axis.clone().multiplyScalar(sign * port.r)))).toBeLessThan(0.001)
+    }
+  }
   const lamp = lampPoseFor('cyber')
   for (const sign of [-1, 1]) {
     const lens = faceZ('Shared_FrontLight', sign * lamp.x, lamp.y + CYBER_SHAPE.ground, -1)
@@ -94,6 +118,16 @@ it('decodes the shipped Standard Cyber with micro-AO and fits each assembled LOD
     try {
       other.attachGlbAssets(source, source)
       assertShading(other)
+      const strip = other.mapGlbMaterial('CyberRunningLamp')
+      const stops = other.mapGlbMaterial('CyberTailLamp')
+      for (const night of [0, 1]) {
+        other.setLights(false, true, night)
+        const idle = stops.emissive.r
+        expect(strip.emissive.r).toBeGreaterThan(idle)
+        other.setLights(true, true, night)
+        expect(stops.emissive.r).toBeGreaterThan(strip.emissive.r)
+        expect(stops.emissive.r).toBeGreaterThan(idle)
+      }
       other.setLights(true, true)
       expect(other.tailGlow.r).toBeGreaterThan(skin.tailGlow.r)
     } finally {

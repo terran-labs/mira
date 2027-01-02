@@ -7,7 +7,7 @@ import {hotExposureDim} from '../skins/hotExposure'
 import {HeadlightFade,headlightScale,headlightsEnabled,headlightBrightness,headlightDrl} from './headlights'
 import {beginFroxelLamps,froxelBeamKeep,froxelBeamShare,froxelBeamsCross,isFroxelVolumeEnabled} from '../../fx/post/froxelLamps'
 import {type ConeHaze,MAX_CONES,NO_CONE_FLOOR,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,setConeHandoff,writeVehicleCones,writeVehicleFroxelLamps} from './cones'
-import {BEAM_COLOUR,MAX_SPREAD,SPOT_MATCH,caveLampPose,groundHit,lampAxis,lampDepth,lampPoseFor,lampRangeScale,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
+import {BEAM_COLOUR,CYBER_STOPS,MAX_SPREAD,SPOT_MATCH,caveLampPose,groundHit,lampAxis,lampDepth,lampPoseFor,lampRangeScale,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
 import {HeadlightSpot} from './headlightSpot'
 import {rideLampPose,rideLampView} from './rideLamp'
 import {CAMERA_MODE,normalizeCameraMode} from '../../core/cameraModes'
@@ -725,6 +725,12 @@ class EffectWorld implements System {
         if(level>0){const pool=item.poolSource(level*poolGain*openNightLampGain(skyAccessLight.night,0));if(pool)sources.push(pool)}
       }
     }
+    // Let the headlamps take the available patches first. A stop reflection
+    // uses the same cached ground grid and adds no scene light or draw.
+    if(terrain&&poolGain>0&&nightRamp>0)for(const item of list){
+      const stop=item.stopReflection(nightRamp*poolGain)
+      if(stop)sources.push(stop)
+    }
     if(terrain&&(sources.length>0||this.pools.drawn>0)){
       this.poolSampleX=Number.NaN
       const look=terrain.lookIndex?.()??0
@@ -955,6 +961,7 @@ class VehicleEffects {
     const pose=lampPoseFor(vehicle.kind, vehicle.config)
     const width=pose.x*s,front=-pose.z*s,lampY=pose.y*s
     this.pool={object:vehicle.object,pose,size:s,strength:0,near0:0,near1:0,farRatio:1,graze:0,local:false,skipCaveFloor:false}
+    if(vehicle.kind==='cyber'&&vehicle.config===0)this.stopPool={object:vehicle.object,pose:CYBER_STOPS,size:s,strength:0,brake:true}
     this.lampAt.set(pose.x,pose.y,pose.z)
     this.mounts=headlampMounts(vehicle.kind,pose,s)
     for(const sign of [-1,1]){
@@ -1117,6 +1124,13 @@ class VehicleEffects {
     }
   }
   get isLocal():boolean{return this.local}
+  private readonly stopPool?:PoolSource & {strength:number}
+  stopReflection(gain:number):PoolSource|null{
+    const pool=this.stopPool
+    if(!pool||this.vehicle.zorbed||!pool.object.userData.brakeLamps||pool.object.userData.transferring)return null
+    pool.strength=0.32*gain
+    return pool
+  }
   /**
    * Other vehicles by default (your own vehicle uses real spot lights when enabled), plus the
    * local vehicle when real-time SpotLights are off and #549 twilight readability supplies a

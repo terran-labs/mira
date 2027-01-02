@@ -16,7 +16,10 @@ describe('vehicle controls', () => {
   })
 
   it('omits cold-gas thruster controls for non-thruster Cyber configs (Behemoth, Tracks, Leviathan)', () => {
-    // Standard config 0 retains cold-gas thruster controls
+    // Saved config 0 still has the cold-gas controls under its new name.
+    expect(vehicleHelp('cyber', false, 0).join(' ')).toContain('Rocketman')
+    expect(touchHelp('cyber', false, 0)).toContain('Rocketman')
+    expect(quickHelp('cyber', false, false, 0).join(' ')).toContain('Rocketman')
     expect(vehicleHelp('cyber', false, 0).join(' ')).toContain('vertical pop')
     expect(touchHelp('cyber', false, 0)).toContain('THRUST')
     expect(touchHelp('cyber', false, 0)).toContain('YAW L / YAW R')

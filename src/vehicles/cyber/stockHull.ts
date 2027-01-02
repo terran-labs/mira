@@ -665,7 +665,8 @@ function* claddingSteps(hull: Solid, level: number, shape = stockCladding): Gene
         )
       )
     }
-  if (!level && bells) {
+  // Rocketman's generated fallback now exhausts through the bumper.
+  if (!level && bells && shape !== stockCladding) {
     const angle = (20 * Math.PI) / 180,
       d = v(0, -Math.cos(angle), -Math.sin(angle))
     for (const x of [-0.6, -0.2, 0.2, 0.6]) {

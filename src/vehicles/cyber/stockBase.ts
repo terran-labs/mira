@@ -4,7 +4,7 @@ import { CYBER_CONFIG } from './params'
 import { drain, runBreathing, type SliceStep } from '../../core/sliced'
 import { cyberVariant } from './cyberVariant'
 import { cyberHullSteps } from './stockHull'
-import { aeroWheel, bumperJets, cyberSharedHardwareSteps } from './stockHardware'
+import { aeroWheel, bumperJets, cyberSharedHardwareSteps, fallbackRearLight, standardThrusters } from './stockHardware'
 
 let shared: { scene: Group; hardware: Group[] } | undefined
 let standard: Group | undefined
@@ -27,7 +27,13 @@ function* sharedBaseSteps(): Generator<SliceStep, NonNullable<typeof shared>> {
 /** Standard and variants share the immutable cabin, glass and lights. */
 function* stockCyberBaseSteps(): Generator<SliceStep, Group> {
   if (!standard) {
-    const { hardware, scene: source } = yield* sharedBaseSteps()
+    const shared = yield* sharedBaseSteps()
+    // Keep the variant diffuser separate from the ten Rocketman ports.
+    const hardware = shared.hardware.map(node => {
+      if (node.name === 'Shared_Thruster') return standardThrusters()
+      if (node.name === 'Shared_RearLight') return fallbackRearLight()
+      return node.clone()
+    })
     yield
     const jets = bumperJets()
     yield
@@ -35,8 +41,8 @@ function* stockCyberBaseSteps(): Generator<SliceStep, Group> {
     yield
     const hull = yield* cyberHullSteps(hardware)
     if (!standard) {
-      const scene = source.clone()
-      scene.add(jets, ...wheel, ...hull)
+      const scene = new Group()
+      scene.add(...hardware, jets, ...wheel, ...hull)
       standard = scene
     }
   }

@@ -1,5 +1,5 @@
 /**
- * Post-Wave-3 Cyber & Omega loadout lineup, Standard-only Cyber thrusters, lab-only Tracks,
+ * Post-Wave-3 Cyber & Omega loadout lineup, Rocketman-only Cyber thrusters, lab-only Tracks,
  * and role tuning delta (#450, #451).
  */
 import { beforeAll, describe, expect, it } from 'vitest'
@@ -19,16 +19,16 @@ beforeAll(initPhysics)
 const makeCyber = (h: ReturnType<typeof harness>, config: number) =>
   createVehicle(h.game, h.terrain, 'cyber', new THREE.Vector3(0, 2, 0), 0, config) as Cyber
 
-describe('Cyber & Omega unified loadouts, Standard-only thrusters, and lab-only Tracks (#450, #451)', () => {
-  it('exposes identical live-play loadout names (Standard, Behemoth, Leviathan) on Cyber and Omega while keeping Tracks lab-only', () => {
+describe('Cyber & Omega unified loadouts, Rocketman-only thrusters, and lab-only Tracks (#450, #451)', () => {
+  it('keeps the base slot for Rocketman on Cyber and Standard on Omega while keeping Tracks lab-only', () => {
     const cyberLive = vehicleConfigs('cyber').map(c => [c.id, c.name])
     const omegaLive = vehicleConfigs(OMEGA_KIND).map(c => [c.id, c.name])
-    expect(cyberLive).toEqual([[0, 'Standard'], [1, 'Behemoth'], [3, 'Leviathan']])
+    expect(cyberLive).toEqual([[0, 'Rocketman'], [1, 'Behemoth'], [3, 'Leviathan']])
     expect(omegaLive).toEqual([[0, 'Standard'], [1, 'Behemoth'], [3, 'Leviathan']])
 
     const cyberLab = vehicleConfigs('cyber', { includeLabOnly: true }).map(c => [c.id, c.name])
     const omegaLab = vehicleConfigs(OMEGA_KIND, { includeLabOnly: true }).map(c => [c.id, c.name])
-    expect(cyberLab).toEqual([[0, 'Standard'], [1, 'Behemoth'], [2, 'Tracks'], [3, 'Leviathan']])
+    expect(cyberLab).toEqual([[0, 'Rocketman'], [1, 'Behemoth'], [2, 'Tracks'], [3, 'Leviathan']])
     expect(omegaLab).toEqual([[0, 'Standard'], [1, 'Behemoth'], [2, 'Tracks'], [3, 'Leviathan']])
 
     // Sanitizer blocks Tracks (id 2) in normal live play back to Standard (id 0).
@@ -38,7 +38,7 @@ describe('Cyber & Omega unified loadouts, Standard-only thrusters, and lab-only 
     expect(sanitizeInGameConfig('cyber', 3)).toBe(3)
   })
 
-  it('enables cold-gas thrusters and the THRUSTERS HUD row strictly on Standard Cyber only', () => {
+  it('enables cold-gas thrusters and the THRUSTERS HUD row strictly on Cyber Rocketman only', () => {
     const h = harness()
     try {
       const std = makeCyber(h, CYBER_CONFIG.standard)

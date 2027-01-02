@@ -2,7 +2,7 @@
  * The Cyber truck (kind 'cyber', issues 450, 570): a first-class standalone `Vehicle` composing
  * `src/vehicles/chassis/` directly (`WheelSuspension`, `BrushDrivetrain`, `SteeringRig`,
  * `ChassisStability`, and `ThrusterPack`), with four live configurations:
- *   0  Standard     Oversized all-terrain tyres, 4x4, 4WS, cold-gas thrusters
+ *   0  Rocketman    Oversized all-terrain tyres, 4x4, 4WS, cold-gas thrusters
  *   1  Behemoth     Deeply-lugged off-road tyres + long-travel Baja suspension, 4x4
  *   2  Tracks       Articulated triangular rubber-track pods (podRock, wall climbing, crab walk)
  *   3  Leviathan    Stretched 6x6 mega-chassis with triple axle, tandem rear steer, solar canopy
@@ -390,7 +390,7 @@ export class Cyber extends Vehicle {
   readonly chassis: ChassisSpec
   readonly wheels: readonly WheelSpec[]
   readonly wheelCount: number
-  /** Strictly Standard (config 0) Cyber carries cold-gas thrusters (#450). */
+  /** Only Cyber Rocketman (config 0) carries cold-gas thrusters (#450). */
   readonly hasThrusters: boolean
   /** Cyber never has wings (kept as constant 0 for accessory/UI readers). */
   readonly wingState = 0
@@ -522,7 +522,7 @@ export class Cyber extends Vehicle {
   }
   /** Space is the thruster trigger on every Cyber that has them. */
   get thrustersOnSpace(): boolean { return this.hasThrusters }
-  /** True while Cyber Standard is past the near-ground window so airborne Shift/LIFT and multi-axis thrusters apply. */
+  /** True while Cyber Rocketman is past the near-ground window so airborne Shift/LIFT and multi-axis thrusters apply. */
   get thrusterAirborne(): boolean { return this.hasThrusters && !this.zorbed && this.airTime >= NEAR_GROUND_S }
 
   /** Live tyre radius (m), scaling cleanly with `cyber.tireScale`. */
@@ -748,7 +748,7 @@ export class Cyber extends Vehicle {
   }
 
   override fixedUpdate(dt: number): void {
-    // Space and pad Y are holds on Standard. The Zorb still owns its hop toggle.
+    // Space and pad Y are holds on Rocketman. The Zorb still owns its hop toggle.
     if (this.isLocal && this.hasThrusters) this.game.input?.syncHeldSpecial?.()
     super.fixedUpdate(dt)
   }
@@ -772,7 +772,7 @@ export class Cyber extends Vehicle {
       this.skin.setTyreScale(this.tyre, 1 + (this.tyre / build.tyreMul - 1) * 0.5)
     }
 
-    // Q and E own thruster yaw (Standard) or crab walk (Tracks): read live w directly for local humans.
+    // Q and E own thruster yaw (Rocketman) or crab walk (Tracks): read live w directly for local humans.
     if (this.isLocal && !this.botDriven && !this.object.userData.autopilot && !this.zorbed && this.ownsQE) {
       this.input.w = this.game.input.state?.w ?? this.input.w
     }
@@ -1335,7 +1335,7 @@ export class Cyber extends Vehicle {
     const thrArmed = armedAirInput(this.thrusterArming, ARM_IN, ARM_OUT)
     const armedThrThrottle = thrArmed.throttle !== 0 ? heldThrottle : 0
 
-    // Cold-gas thrusters via shared chassis ThrusterPack (Standard config 0 only).
+    // Cold-gas thrusters via shared chassis ThrusterPack (Rocketman, config 0 only).
     const thr = this.stepThrusters(dt, false, r00, r10, r20, r01, r11, r21, r02, r12, r22, avx, avy, avz, armedThrThrottle, thrArmed.brakes, flare)
     fx += thr.fx; fy += thr.fy; fz += thr.fz
     tx += thr.tx; ty += thr.ty; tz += thr.tz
@@ -1581,6 +1581,8 @@ export class Cyber extends Vehicle {
     const skin = this.skin
     if (skin) {
       const brakes = this.launch.lamp(this.input.brakes)
+      // Ground spill follows the same launch pulse and reduced-motion state as the lenses.
+      if (this.hasThrusters) this.object.userData.brakeLamps = brakes
       // Launch mode (#922): the drawn body trembles while the armed motor spins up. The picture only.
       skin.object.position.y += this.launch.trembleStep(this.game.time)
       const headOn = !this.zorbed
@@ -1787,7 +1789,7 @@ export class Cyber extends Vehicle {
 export const CYBER_EYE_Y = 1.40
 
 registerVehicleConfigs('cyber', [
-  { id: CYBER_CONFIG.standard, name: 'Standard', about: 'Fastest top speed and sharpest turning: oversized all-terrain tyres, 4WS, and cold-gas thrusters.' },
+  { id: CYBER_CONFIG.standard, name: 'Rocketman', about: 'Cold-gas thrusters for lift, boost and air braking. Four-wheel steering and all-terrain tyres.' },
   { id: CYBER_CONFIG.knobby, name: 'Behemoth', about: 'Deeply-lugged oversized off-road tyres on long-travel suspension: slightly lower top speed, built to climb anything.' },
   { id: CYBER_CONFIG.tracks, name: 'Tracks', labOnly: true, about: 'Articulated industrial rubber-track pods with 4-track steering, Q or E crab walk, and steep wall climbing.' },
   { id: CYBER_CONFIG.leviathan, name: 'Leviathan', about: 'Stretched six-wheel mega-chassis with tandem rear steering, wider turning circle, heavy torque, and deployable solar canopy.' },

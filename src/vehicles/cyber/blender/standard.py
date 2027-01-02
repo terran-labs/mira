@@ -202,37 +202,12 @@ def sides(steel, trim, windows, level):
             top.append((t1, high(t1)))
             sheet(role, [(y0, low(y0))]+top+[(y1, low(y1))], depth, 0.008)
 
-        pane(TRIM, back, -0.87, -0.806, -0.798, 0.001)
+        pane(TRIM, back, -0.87, -0.806, -0.798, -0.002)
         pane(GLASS, -0.806, -0.798, 0.062, 0.030, -0.001)
-        pane(TRIM, 0.062, 0.030, 0.215, 0.165, 0.001)
+        pane(TRIM, 0.062, 0.030, 0.215, 0.165, -0.002)
         pane(GLASS, 0.215, 0.165, 1.327, 1.254, -0.001)
-        pane(TRIM, 1.327, 1.254, 1.353, 1.282, 0.001)
+        pane(TRIM, 1.327, 1.254, 1.353, 1.282, -0.002)
         sheet(GLASS, [(1.353, low(1.353)), (1.282, high(1.282)), (tip, low(tip))], -0.001)
-        for y0, y1 in ((-0.868, PEAK), (PEAK, tip)):
-            sheet(DARK, [(y0, high(y0)+0.002), (y1, high(y1)+0.002), (y1, high(y1)-0.012),
-                        (y0, high(y0)-0.012)], 0.003, 0.006)
-        sill_end = tip-0.078
-        sheet(DARK, [(back, low(back)-0.002), (sill_end, low(sill_end)-0.002), (sill_end, low(sill_end)+0.010),
-                    (back, low(back)+0.010)], 0.003, 0.006)
-        for top_y, base_y in ((0.031, 0.063), (0.164, 0.214)):
-            sheet(SATIN, [(base_y, low(base_y)+0.012), (top_y, high(top_y)-0.014),
-                         (top_y+0.003, high(top_y)-0.014), (base_y+0.003, low(base_y)+0.012)], 0.003, 0.004)
-
-        # Forward camera and deployed, triangular mirror housing with a black foot.
-        trim.loft(TRIM, [[(s*x, y, z) for y, z in yz] for x, yz in (
-            (0.922, [(1.10, 1.215), (1.325, 1.215), (1.32, 1.255), (1.12, 1.27)]),
-            (1.053, [(1.11, 1.243), (1.307, 1.246), (1.30, 1.304), (1.12, 1.30)]))])
-        mirror = [(0.982, 1.268), (1.195, 1.278), (1.20665, 1.322), (1.028, 1.448), (0.982, 1.43)]
-        # Sweep the trailing face back towards the outer tip. The foot stays
-        # flush with the quarter light and the raised corner points inboard.
-        def trailing(x):
-            return 1.035 + (1.20665-x)*0.76
-
-        trim.loft(TRIM, [[(s*x, trailing(x), z) for x, z in mirror],
-                         [(s*(1.06+(x-1.06)*0.96), trailing(x)+0.057, z-0.004) for x, z in mirror],
-                         [(s*(1.067+(x-1.067)*0.32), 1.323, 1.282+(z-1.282)*0.34) for x, z in mirror]])
-        inset = [(1.081+(x-1.081)*0.89, 1.33+(z-1.33)*0.85) for x, z in mirror]
-        trim.sheet(SATIN, [(s*x, trailing(x)-0.002, z) for x, z in inset], (0, 0.004, 0))
 
 
 def top(steel, trim, windows, level, runtime=False):
@@ -598,14 +573,14 @@ def distant(api, mats):
 
 
 def dimensions(body, wheel_copies):
-    """Measure the evaluated assembly, excluding the mirror pods from sheet width."""
+    """Measure the full assembly so outboard hardware cannot hide in the report."""
     points = [obj.matrix_world @ v.co for obj in body for v in obj.data.vertices]
     hubs = [o.matrix_world.translation for o in wheel_copies]
     def span(values):
         return round(1000 * (max(values)-min(values)), 2)
     return dict(length=span([v.y for v in points]), track=span([p.x for p in hubs]),
-                wheelbase=span([p.y for p in hubs]), width=span([v.x for v in points if v.z < 1.2]),
-                width_mirrors=span([v.x for v in points]), height=round(1000*max(v.z for v in points), 2),
+                wheelbase=span([p.y for p in hubs]), width=span([v.x for v in points]),
+                height=round(1000*max(v.z for v in points), 2),
                 clearance=round(1000*min(v.z for v in points), 2))
 
 
@@ -638,6 +613,13 @@ def build(api, mats, runtime=False):
     body = steel.finish(api, mats, "LOD0_Steel", 0.0010)
     cladding = trim.finish(api, mats, "LOD0_Cladding")
     shared = api.cabin_furniture(mats)
+    # All interior trim corners must clear the inward glass and door skins.
+    cabin = shared["Shared_Trim"]
+    for vertex in cabin.data.vertices:
+        x, y, z = cabin.matrix_world @ vertex.co
+        wall = glass_x(y, z) if z >= belt(y) else side_x(y, z)
+        if abs(x) >= wall - 0.012:
+            raise ValueError(f"Exposed cabin trim at {(x, y, z)}")
     shared.update(Shared_Window=glass.finish(api, mats, "Shared_Window"),
                   Shared_FrontLight=lights.finish(api, mats, "Shared_FrontLight"),
                   Shared_RearLight=tails.finish(api, mats, "Shared_RearLight"))

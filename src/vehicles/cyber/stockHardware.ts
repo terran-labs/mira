@@ -33,7 +33,8 @@ function cabin() {
   for (const z of [1.382, 1.058]) box(trim, 'CyberInteriorLight', [1.14, 0.014, 0.024], [0, -0.946, z])
   for (const side of [-1, 1]) {
     box(trim, 'CyberInteriorLight', [0.024, 0.014, 0.33], [side * 0.57, -0.946, 1.22])
-    box(trim, 'CyberInteriorLight', [0.03, 0.1, 0.44], [side * 0.86, -0.075, 1.3], [0, side * 0.36, 0])
+    // The generated shell has an 80 mm pillar. Follow its inward rake.
+    box(trim, 'CyberInteriorLight', [0.03, 0.07, 0.44], [side * 0.81, -0.08, 1.3], [0, -side * 0.36, 0])
     const x = side * 0.42
     box(seats, 'CyberSeat', [0.5, 0.5, 0.13], [x, 0.54, 0.62])
     const dst = side < 0 ? driver : seats,
@@ -202,8 +203,10 @@ function doorCards(parts: StockParts, matte: string, satin: string, dashEdge: nu
 export function bumperJets() {
   const parts = new StockParts()
   const segments = 12
-  const section = [[-0.14, 0.081], [-0.01, 0.081], [0, 0.071], [0, 0.055], [-0.022, 0.043]]
-  for (const port of [...CYBER_THRUSTER_SPEC.yaw, ...CYBER_THRUSTER_SPEC.retro]) {
+  const { rear, retro, yaw } = CYBER_THRUSTER_SPEC
+  for (const port of [...yaw, ...retro, ...rear]) {
+    const lip = port.r * 1.28
+    const section = [[-0.2, lip], [-0.01, lip], [0, port.r * 1.16], [0, port.r], [-0.022, port.r * 0.67]]
     const dx = -port.dir[0], dy = port.dir[2]
     const points: Point[] = [], faces: number[][] = [], roles: string[] = []
     for (const [depth, radius] of section) {
@@ -221,10 +224,22 @@ export function bumperJets() {
       }
     }
     faces.push(Array.from({ length: segments }, (_, i) => points.length - segments + i))
-    roles.push('CyberLiner')
+    faces.push(Array.from({ length: segments }, (_, i) => segments - 1 - i))
+    roles.push('CyberLiner', 'CyberLiner')
     parts.surface(roles, points, faces, 0)
   }
   return named('Standard_BumperJets', parts)
+}
+
+/** Split the fallback lens without changing the shared variant models. */
+export function fallbackRearLight() {
+  const parts = new StockParts()
+  parts.box('CyberLiner', [1.98, 0.061, 0.077], [0, -2.808, 1.309])
+  parts.box('CyberRunningLamp', [1.66, 0.012, 0.014], [0, -2.836, 1.327])
+  parts.box('CyberTailLamp', [0.41, 0.012, 0.019], [0, -2.836, 1.301])
+  for (const side of [-1, 1])
+    parts.box('CyberTailLamp', [0.131, 0.012, 0.068], [side * 0.92, -2.836, 1.309])
+  return named('Shared_RearLight', parts)
 }
 
 export function standardThrusters() {
@@ -277,7 +292,6 @@ function thrusters(standard = false) {
     parts.surface(roles, points, faces, 0)
   }
   if (standard) {
-    for (const p of CYBER_THRUSTER_SPEC.rear) bell([p.x, -p.z, p.y + CYBER_SHAPE.ground], -1, 0, 14, 1, 1, 0.119)
     for (const p of CYBER_THRUSTER_SPEC.lift) bell([p.x, -p.z, p.y + CYBER_SHAPE.ground], 0, -1, 16, 1.35, 0.8, 0.119 * 0.8)
     return named('Shared_Thruster', parts)
   }

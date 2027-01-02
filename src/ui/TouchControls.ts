@@ -687,7 +687,7 @@ export class TouchControls {
     this.labelSpecial()
     this.syncBrakesLabel()
   }
-  /** Morph BRAKE to LIFT while Cyber Standard is airborne so touch matches Shift belly VTOL lift (#778). */
+  /** Morph BRAKE to LIFT while Cyber Rocketman is airborne so touch matches Shift belly VTOL lift (#778). */
   private syncBrakesLabel(): void {
     const button = this.brakesButton
     if (!button) return
@@ -722,7 +722,7 @@ export class TouchControls {
       else if (kind === 'cyber') special.setAttribute('aria-label', 'Hold to lift, push forward to boost or pull back to brake in flight')
       else if (kind === 'rey') special.setAttribute('aria-label', 'Toggle energy hoverboard')
       else special.removeAttribute('aria-label')
-      // Tank has nothing on Space; only Standard Cyber (config 0) carries cold-gas thrusters (#450).
+      // Tank has nothing on Space; only Cyber Rocketman (config 0) carries cold-gas thrusters (#450).
       const hideSpecial = kind === 'tank' || (kind === 'cyber' && this.config !== 0)
       special.hidden = hideSpecial
       if (hideSpecial) this.buttonReleasers?.get(special)?.()
@@ -828,7 +828,7 @@ export class TouchControls {
     this.launchArmed = armed
     this.syncBrakesLabel()
   }
-  /** Morph BRAKE into LIFT while Cyber Standard is airborne past its near-ground window (#778). */
+  /** Morph BRAKE into LIFT while Cyber Rocketman is airborne past its near-ground window (#778). */
   setAirLiftReady(ready: boolean): void {
     if (ready === this.airLiftReady || !this.available) return
     this.airLiftReady = ready

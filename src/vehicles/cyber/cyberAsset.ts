@@ -1,7 +1,7 @@
 import { BufferAttribute, Group, Mesh, type Object3D } from 'three/webgpu'
 import { breathe } from '../../core/sliced'
 import { bakeMeshoptGeometry } from '../skins/meshoptGlb'
-import { bumperJets, standardThrusters } from './stockHardware'
+import { standardThrusters } from './stockHardware'
 
 /** gltfpack puts its position decode transform on each named assembly. Bake
  * once, before batching the hull or instancing a wheel about its own origin. */
@@ -34,6 +34,7 @@ export async function cyberSource(scene: Object3D): Promise<Group> {
   for (const name of ['LOD0_Steel', 'LOD0_Cladding', 'LOD1', 'LOD2', 'Shared_Window', 'Shared_FrontLight', 'Shared_RearLight', 'Wheel_Spin', 'Wheel_Caliper']) {
     if (!source.getObjectByName(name)?.children.length) throw new Error(`Missing Cyber assembly ${name}`)
   }
-  source.add(bumperJets(), standardThrusters())
+  // All ten bumper exits are in the shell. Only the belly kit is procedural.
+  source.add(standardThrusters())
   return source
 }

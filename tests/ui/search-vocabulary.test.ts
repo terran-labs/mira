@@ -63,6 +63,7 @@ it.each([
   ['hovercraft', 'boat|float|ufo|glide'], ['buggy-syn3h', 'dune buggy'], ['cyber', 'ev|cybertruck|tracks|pickup'],
   ['omega', 'suv|hummer|4x4|offroad'], ['behemoth', 'monster truck|lifted'], ['leviathan', '6x6|six wheel'],
   ['standard', 'stock'], ['palette', 'paint|livery|skin|color'], ['randomize', 'random paint'],
+  ['rocketman', 'rocket|rocket man|cold gas|thrusters|standard|stock'],
   ['flip', 'unstuck|upside down|rollover|recover'], ['zorb', 'bubble|shield|hamster ball'], ['horn', 'h|horn key|honk|beep'],
   ['roof', 'sunroof|convertible'], ['crab', 'sideways|diagonal'], ['bungee', 'tow|rope|pull|grapple'],
   ['yoink', 'fling'], ['daydream', 'autopilot|cinematic|cruise'], ['pause', 'menu'],

@@ -7,6 +7,7 @@
  * sill and glass break of blender/standard.py. The other builds keep their wider arches.
  */
 import { CYBER_CONFIG } from './params'
+import { rear, retro, yaw } from './bumperPorts.json'
 
 /**
  * Reference ground offset baked into the unlifted sculpted GLB drawings (metres below the physics
@@ -122,14 +123,19 @@ export const BAJA_WHEEL_OUTSET = 0.14 - (CYBER_BAJA_TYRE_HALF_WIDTH - OFFROAD_SH
  * (cyberMaxHubY); the 6x6's two rear axles share one well.
  */
 export interface ArchOutline { readonly axleZ: readonly number[]; readonly points: readonly (readonly [z: number, y: number])[] }
-/** Standard exhaust mouths, in body space. dir is the force on the truck. */
+/** Rocketman exhaust mouths. Blender shares the drawing above ground.
+ * Subtract the suspension datum once. dir is the force on the truck. */
 export const CYBER_THRUSTER_SPEC = {
-  rear: [-0.60, -0.20, 0.20, 0.60].map(x => ({ x, y: 0.445 - CYBER_SHAPE.ground, z: 2.838, r: 0.075, dir: [0, 0, -1] as const })),
+  rear: [...rear.x.map(x => -x).reverse(), ...rear.x].map(x => ({
+    x, y: rear.height - CYBER_SHAPE.ground, z: rear.z, r: rear.radius, dir: [0, 0, -1] as const,
+  })),
   lift: [[-0.60, -0.997], [0.60, -0.997], [-0.60, 0.889], [0.60, 0.889]].map(([x, z]) => ({ x, y: 0.254 - CYBER_SHAPE.ground, z, r: 0.115, dir: [0, 1, 0] as const })),
-  yaw: [-1, 1].flatMap(side => [-2.65, 2.685].map(z => ({
-    x: side * 1.008, y: 0.51 - CYBER_SHAPE.ground, z, dir: [-side, 0, 0] as const,
+  yaw: [-1, 1].flatMap(side => yaw.z.map(z => ({
+    x: side * yaw.x, y: yaw.height - CYBER_SHAPE.ground, z, r: yaw.radius, dir: [-side, 0, 0] as const,
   }))),
-  retro: [-0.60, 0.60].map(x => ({ x, y: 0.475 - CYBER_SHAPE.ground, z: -2.811, dir: [0, 0, 1] as const })),
+  retro: [-retro.x, retro.x].map(x => ({
+    x, y: retro.height - CYBER_SHAPE.ground, z: retro.z, r: retro.radius, dir: [0, 0, 1] as const,
+  })),
 } as const
 
 const ARCH_FRONT = [[-0.627, 0.414], [-0.627, 0.587], [-0.321, 1.053], [0.376, 0.991], [0.518, 0.701], [0.518, 0.647]] as const
@@ -212,6 +218,12 @@ export function cyberHullPoints(shape: CyberShape): number[] {
         side * s.top[0], s.top[1] - shape.ground, s.z,
       )
     }
+  }
+  if (shape === CYBER_SHAPE) {
+    // Carry the recessed bumper contacts through the same mouth centers
+    // as the plume roots, preserving the outer ramp at the two ends.
+    const { rear, retro, yaw } = CYBER_THRUSTER_SPEC
+    for (const p of [...rear, ...retro, ...yaw]) out.push(p.x, p.y, p.z)
   }
   return out
 }

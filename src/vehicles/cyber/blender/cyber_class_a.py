@@ -918,7 +918,8 @@ def cabin_furniture(mat_lib):
     for xx in (-0.562, 0.562):
         trim_light.append(box(f"rearframe_v_{xx}", (0.024, 0.014, 0.30), (xx, CAB_BACK + 0.014, 1.22), "CyberInteriorLight", mat_lib))
     for side in (-1, 1):
-        trim_light.append(box(f"pillartrim{side}", (0.03, 0.10, 0.44), (side * 0.768, -0.075, 1.30), "CyberInteriorLight", mat_lib, (0.0, side * 0.36, 0.0)))
+        # Follow the inward rake of the B-pillar, behind the ceramic border.
+        trim_light.append(box(f"pillartrim{side}", (0.03, 0.09, 0.44), (side * 0.810, 0.12, 1.30), "CyberInteriorLight", mat_lib, (0.0, -side * 0.36, 0.0)))
         interior.append(box(f"doorcard{side}", (0.03, 1.10, 0.40), (side * 0.90, 0.26, 0.83), "CyberInterior", mat_lib))
         trim_light.append(box(f"doortop{side}", (0.03, 1.60, 0.05), (side * 0.91, 0.30, 1.055), "CyberInteriorLight", mat_lib))
         screen_parts.append(box(f"doorglow{side}", (0.008, 1.00, 0.008), (side * 0.884, 0.26, 0.99), "CyberScreen", mat_lib))

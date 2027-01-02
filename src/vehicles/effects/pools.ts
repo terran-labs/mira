@@ -96,6 +96,8 @@ const BEAM = POOL_BEAM_COLOUR
 
 /** One vehicle's pool to draw this frame. */
 export interface PoolSource {
+  /** A short red reflection behind a vehicle. Shares the existing terrain mesh and water split. */
+  readonly brake?: boolean
   readonly object: T.Object3D
   /** The vehicle's one lamp pose (lamps.ts), and the scale its lamp points are drawn at. */
   readonly pose: LampPose
@@ -132,7 +134,7 @@ interface PoolSourceSnapshot {
   reach: number; strength: number
   near0: number; near1: number; farRatio: number; graze: number
   submerged: number; scale: number
-  local: boolean; skipCaveFloor: boolean; openSpread: boolean
+  local: boolean; skipCaveFloor: boolean; openSpread: boolean; brake: boolean
   cave: LampCave | null; ice: LampIce | null; mouth: T.BufferGeometry | null
 }
 
@@ -146,7 +148,7 @@ function makeSnapshot(): PoolSourceSnapshot {
     reach: 0, strength: 0,
     near0: 0, near1: 0, farRatio: 1, graze: 0,
     submerged: 0, scale: 1,
-    local: false, skipCaveFloor: false, openSpread: false,
+    local: false, skipCaveFloor: false, openSpread: false, brake: false,
     cave: null, ice: null, mouth: null,
   }
 }
@@ -538,7 +540,9 @@ export class GroundPools {
       const reach = pose.reach * scale
       lampAxis(pose, lower, scale)
       const lay = lower.y, laz = lower.z
-      const ax = uyX * lay + uzX * laz, ay = uyY * lay + uzY * laz, az = uyZ * lay + uzZ * laz
+      // Mirror both the axis and its lower edge, keeping the source at the rear lens.
+      const direction = s.brake ? -1 : 1
+      const ax = uyX * lay + uzX * laz * direction, ay = uyY * lay + uzY * laz * direction, az = uyZ * lay + uzZ * laz * direction
       const ice = iceAt ? iceAt(lx, ly, lz, reach) : null
       if (pose.spread !== cachedSpread) {
         cachedSpread = pose.spread
@@ -552,7 +556,7 @@ export class GroundPools {
         localUpdated = true
       }
       const lowLocalY = lay * cosSpread + laz * sinSpread
-      const lowLocalZ = -lay * sinSpread + laz * cosSpread
+      const lowLocalZ = (-lay * sinSpread + laz * cosSpread) * direction
       const lowX = uyX * lowLocalY + uzX * lowLocalZ
       const lowY = uyY * lowLocalY + uzY * lowLocalZ
       const lowZ = uyZ * lowLocalY + uzZ * lowLocalZ
@@ -567,7 +571,8 @@ export class GroundPools {
       st.lx = lx; st.ly = ly; st.lz = lz
       st.ax = ax; st.ay = ay; st.az = az
       st.lowX = lowX; st.lowY = lowY; st.lowZ = lowZ
-      st.uzX = uzX; st.uzZ = uzZ
+      st.uzX = uzX * direction; st.uzZ = uzZ * direction
+      st.brake = s.brake === true
       st.cosSpread = cosSpread; st.sinSpread = sinSpread; st.tanSpread = tanSpread
       st.reach = reach; st.strength = strength
       st.near0 = near0; st.near1 = near1; st.farRatio = farRatio; st.graze = graze
@@ -611,6 +616,7 @@ export class GroundPools {
           || st.graze !== pv.graze
           || st.scale !== pv.scale
           || st.local !== pv.local
+          || st.brake !== pv.brake
           || st.skipCaveFloor !== pv.skipCaveFloor
           || st.openSpread !== pv.openSpread
         ) {
@@ -833,7 +839,7 @@ export class GroundPools {
               const lift = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, darkGround)
               tr = this.tint.r * lift; tg = this.tint.g * lift; tb = this.tint.b * lift
             }
-            d[o + TINT] = tr; d[o + TINT + 1] = tg; d[o + TINT + 2] = tb
+            d[o + TINT] = tr; d[o + TINT + 1] = st.brake ? tg * .002 : tg; d[o + TINT + 2] = st.brake ? tb * .006 : tb
             d[o + LAMP] = lx; d[o + LAMP + 1] = ly; d[o + LAMP + 2] = lz; d[o + LAMP + 3] = cosSpread
             d[o + AXIS] = ax; d[o + AXIS + 1] = ay; d[o + AXIS + 2] = az; d[o + AXIS + 3] = reach
             let edge = iceEdge

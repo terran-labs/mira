@@ -2,13 +2,13 @@
  * Carry matching vehicle loadout/configuration names across vehicle switches (#544).
  *
  * When switching from vehicle A to vehicle B (e.g. Cyber Leviathan -> Omega), if vehicle B
- * offers a configuration with the same display name (case-insensitive, plus Stock/Standard
+ * offers a configuration with the same display name (case-insensitive, plus Stock/Standard/Rocketman
  * equivalence), select it automatically; otherwise fall back to vehicle B's saved or default build.
  */
 import type { VehicleKind } from '../vehicles'
 import { resolveVehicleConfig, vehicleConfigs, type VehicleConfigOptions } from '../vehicles/configs'
 
-const BASE_NAMES = new Set(['stock', 'standard'])
+const BASE_NAMES = new Set(['stock', 'standard', 'rocketman'])
 const normName = (name: string): string => name.trim().toLowerCase()
 
 function canonicalVehicleKind(kind: VehicleKind | string): VehicleKind {
@@ -17,7 +17,7 @@ function canonicalVehicleKind(kind: VehicleKind | string): VehicleKind {
 
 /**
  * Resolve the target configuration id when switching from `(fromKind, fromConfig)` to `toKind`.
- * Preserves matching loadout names (e.g. Leviathan, Tracks, Stock/Standard) and falls back to
+ * Preserves matching loadout names (e.g. Leviathan, Tracks, Stock/Standard/Rocketman) and falls back to
  * `savedToConfig` (or 0) when no match exists on the target vehicle.
  */
 export function carryOverVehicleConfig(

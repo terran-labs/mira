@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { CYBER_WHEELS, LEVIATHAN_WHEELS } from '../../src/vehicles/cyber/Cyber'
 import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
+import { stockCyberEnvelope } from '../../src/vehicles/cyber/stockHull'
 import { loadCyberShape } from '../../src/vehicles/cyber/stockBase'
 import { loadTrackPod } from '../../src/vehicles/trackPod'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
@@ -23,7 +24,7 @@ function countTriangles(root: THREE.Object3D): number {
 const KNOWN_MATS = new Set([
   'CyberSteel', 'CyberGlass', 'CyberCladding', 'CyberLiner', 'CyberTonneau',
   'CyberAlloy', 'CyberRotor', 'CyberTyre', 'CyberTrack',
-  'CyberHeadLamp', 'CyberTailLamp', 'CyberAmberLamp', 'CyberAccent', 'CyberInterior',
+  'CyberHeadLamp', 'CyberTailLamp', 'CyberRunningLamp', 'CyberAmberLamp', 'CyberAccent', 'CyberInterior',
   'CyberSeat', 'CyberDriverSeat', 'CyberScreen', 'CyberInteriorLight',
 ])
 
@@ -83,7 +84,7 @@ describe('Cyber procedural base and configuration meshes', () => {
   )
 
   it.each([
-    ['Standard', CYBER_CONFIG.standard, CYBER_WHEELS, CYBER_SHAPE, 35000],
+    ['Rocketman', CYBER_CONFIG.standard, CYBER_WHEELS, CYBER_SHAPE, 35000],
     ['Behemoth', CYBER_CONFIG.knobby, CYBER_WHEELS, CYBER_SHAPE, 35000],
     ['Tracks', CYBER_CONFIG.tracks, CYBER_WHEELS, CYBER_SHAPE, 35000],
     ['Leviathan 6x6', CYBER_CONFIG.leviathan, LEVIATHAN_WHEELS, LEVIATHAN_SHAPE, 40000],
@@ -96,6 +97,23 @@ describe('Cyber procedural base and configuration meshes', () => {
     const wheels = pod ?? wheelSource!
     base.updateMatrixWorld(true)
     body.updateMatrixWorld(true)
+
+    // Cabin and glazing move together on the long chassis. Check the
+    // authored frame before that transform, including every pillar corner.
+    const trim = base.getObjectByName('Shared_Trim')!
+    const point = new THREE.Vector3()
+    let outside = -Infinity
+    const { cabin } = stockCyberEnvelope()
+    trim.traverse(part => {
+      if (!(part instanceof THREE.Mesh)) return
+      const p = part.geometry.attributes.position
+      for (let i = 0; i < p.count; i++) {
+        point.set(p.getX(i), -p.getZ(i), p.getY(i))
+        for (const { plane } of cabin) outside = Math.max(outside, plane.distanceToPoint(point))
+      }
+    })
+    expect(Number.isFinite(outside)).toBe(true)
+    expect(outside).toBeLessThan(0)
 
     // Verify canonical modular nodes and discrete LOD1/LOD2 budgets.
     expect(body.getObjectByName('LOD0_Steel')).toBeDefined()

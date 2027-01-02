@@ -22,7 +22,7 @@ import * as T from 'three/webgpu'
 import { defineParam, params } from '../../../shared/params'
 import { seaLevel } from '../../world/seaLevel'
 import { headlampOptics, underwaterReachScale } from '../../../shared/previewParams'
-import { CYBER_DRAWING_GROUND } from '../cyber/shape'
+import { CYBER_DRAWING_GROUND, CYBER_HALF_LENGTH } from '../cyber/shape'
 import { NACELLE } from '../buggygen/nacelle'
 import { JET_RIBBON } from '../jetgen/headlightBay'
 
@@ -82,6 +82,12 @@ export const LAMP_POSES: Readonly<Record<'buggy' | 'hovercraft' | 'jet' | 'tank'
 
 /** Former nose mounts retained for the Forge comparison. */
 export const JET_POD_POSE: LampPose = { x: .345, y: -.03, z: -2.75, restHeight: 1.26, landing: 9, spread: SPREAD, reach: 60 }
+
+/** One broad, short pool from the stop lamps at the tailgate. */
+export const CYBER_STOPS: LampPose = {
+  x: .92, y: 1.293 - CYBER_DRAWING_GROUND, z: CYBER_HALF_LENGTH,
+  restHeight: 1.293, landing: 1.24, spread: .76, reach: 3.85,
+}
 
 /** The approved ribbon opens on the plane of the inner wing's swept leading edge. */
 export const JET_RIBBON_POSE: LampPose = {
