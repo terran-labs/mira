@@ -372,17 +372,17 @@ export class CrossingLook {
       const halfH: N = depth.mul(tanHalfFov).toVar()
       const halfW: N = halfH.mul(aspect).toVar()
 
-      // Smoothly ease the tunnel axis from screen center at the ring edge round the car and toward the vista.
+      // Smoothly ease the tunnel axis from screen center at the ring edge round the car and lift gently on release so ribbons clear the deck.
       const carWeight: N = sin(sFlow.mul(Math.PI)).mul(0.76).toVar()
       const cx: N = this.uCarView.x.mul(carWeight)
-      const cy: N = this.uCarView.y.mul(mix(float(0.16), float(0.84), carWeight))
+      const cy: N = this.uCarView.y.mul(mix(float(0.14), float(0.76), carWeight)).add(easeRel.mul(1.55))
 
       // Radial envelope: hugs the screen border near s=0, wraps round the car mid-way, tapers ahead.
       const live: N = float(1).sub(calm)
       const breathe: N = live.mul(sin(t.mul(0.67).mul(spd).add(sFlow.mul(3.6))).mul(0.035).add(sin(t.mul(1.13).sub(sFlow.mul(2.3))).mul(0.02)))
       const envNear: N = mix(float(0.95), float(0.56), smoothstep(0.0, 0.46, sFlow))
       const envFar: N = mix(envNear, float(0.32), smoothstep(0.42, 1.0, sFlow)).toVar()
-      const openOut: N = float(1).add(easeRel.mul(1.65))
+      const openOut: N = float(1).add(easeRel.mul(1.85))
       const rxRaw: N = halfW.mul(envFar.add(breathe)).mul(openOut)
       const ryRaw: N = halfH.mul(envFar.add(breathe)).mul(openOut)
       // Keep generous clearance around the car body while staying inside narrow portrait phone edges.
@@ -415,7 +415,8 @@ export class CrossingLook {
       const offDir: N = rad.mul(ct).add(tan.mul(st)).toVar()
       const widthDir: N = rad.mul(st.negate()).add(tan.mul(ct)).add(vec3(0, 0, ct.mul(0.28))).toVar()
 
-      const halfWidth: N = mix(float(1.05), float(0.46), strand).mul(scaleUnit).mul(float(1).add(easeRel.mul(0.35)))
+      const tipTaper: N = smoothstep(0.0, 0.08, sAttr).mul(float(1).sub(smoothstep(0.78, 1.0, sAttr))).mul(0.78).add(0.22)
+      const halfWidth: N = mix(float(1.05), float(0.46), strand).mul(scaleUnit).mul(tipTaper).mul(float(1).add(easeRel.mul(0.25)))
       const pos: N = vec3(spineX, spineY, z).add(offDir.mul(splitOffset)).add(widthDir.mul(vAttr.mul(halfWidth)))
       return cameraProjectionMatrix.mul(vec4(pos, 1))
     })()
@@ -432,14 +433,14 @@ export class CrossingLook {
       // First 0.3 s grows forward from the ring touch point at the car's entry speed.
       const entryProgress: N = float(1).sub(exp(t.mul(-3.8).mul(spd))).toVar()
       const leadEdge: N = smoothstep(s.sub(0.16), s.add(0.06), entryProgress.mul(1.22))
-      const entryFade: N = smoothstep(0.0, 0.12, t)
-      const relClear: N = float(1).sub(smoothstep(0.0, 0.92, easeRel))
-      const relSweep: N = smoothstep(easeRel.mul(0.9).sub(0.14), easeRel.mul(0.9).add(0.18), s)
-      const ends: N = smoothstep(0.0, 0.09, s).mul(float(1).sub(smoothstep(0.78, 1.0, s)))
+      const entryFade: N = smoothstep(0.0, 0.10, t)
+      const relClear: N = float(1).sub(smoothstep(0.0, 0.80, easeRel))
+      const relSweep: N = smoothstep(easeRel.mul(0.85).sub(0.14), easeRel.mul(0.85).add(0.18), s)
+      const ends: N = smoothstep(0.0, 0.10, s).mul(float(1).sub(smoothstep(0.66, 0.98, s)))
       const envelope: N = leadEdge.mul(entryFade).mul(relClear).mul(relSweep).mul(ends).toVar()
 
       // Soft feathered width profile: zero hard edges, crisp Helix inlay filament inside a silken aura.
-      const edgeMask: N = float(1).sub(smoothstep(0.62, 1.0, abs(v)))
+      const edgeMask: N = float(1).sub(smoothstep(0.60, 1.0, abs(v)))
       const silk: N = exp(v.mul(v).mul(-4.2)).mul(edgeMask).toVar()
       const inlayPos: N = mix(float(0.32), float(0.0), strand)
       const inlayDist: N = v.sub(inlayPos)
@@ -454,15 +455,19 @@ export class CrossingLook {
       const stream: N = w1.mul(0.24).add(w2.mul(0.18)).add(w3.mul(0.12)).add(0.76).toVar()
       const pulse: N = clamp(w1.mul(0.5).add(0.5), 0, 1).mul(clamp(w2.mul(0.5).add(0.5), 0, 1)).toVar()
 
-      // Hue shifts from the departing world's ring glow to the destination world's ring glow.
-      const hue: N = mix(this.uFromColor, this.uToColor, smoothstep(0.16, 0.84, s)).toVar()
-      const coreTint: N = mix(hue, mix(this.uFromSky, this.uToSky, s).add(vec3(0.45)), 0.48)
+      // Hue shifts cleanly from the departing world's ring inlay + sky to the destination world's colors.
+      const worldMix: N = smoothstep(0.14, 0.86, s).toVar()
+      const ringHue: N = mix(this.uFromColor, this.uToColor, worldMix)
+      const skyHue: N = mix(this.uFromSky, this.uToSky, worldMix)
+      const hue: N = mix(ringHue, skyHue, 0.24).toVar()
+      const coreTint: N = mix(ringHue, this.uSunTint, 0.36)
 
       const strandGain: N = mix(float(1.0), float(0.74), strand)
-      const bodyLight: N = hue.mul(silk.mul(0.40).add(subThread.mul(0.32))).mul(stream)
-      const coreLight: N = coreTint.mul(core.mul(float(1.38).add(pulse.mul(0.52))))
-      const rgb: N = bodyLight.add(coreLight).mul(envelope).mul(strandGain).mul(this.uGain)
-      const alpha: N = clamp(silk.mul(0.22).add(core.mul(0.14)).mul(envelope).mul(strandGain), 0, 0.40)
+      const bodyLight: N = hue.mul(silk.mul(0.42).add(subThread.mul(0.32))).mul(stream)
+      const coreLight: N = coreTint.mul(core.mul(float(1.05).add(pulse.mul(0.38))))
+      const preGain: N = clamp(bodyLight.add(coreLight).mul(envelope).mul(strandGain), vec3(0), vec3(2.2))
+      const rgb: N = preGain.mul(this.uGain)
+      const alpha: N = clamp(silk.mul(0.22).add(core.mul(0.14)).mul(envelope).mul(strandGain), 0, 0.38)
       return vec4(rgb, alpha)
     })().toVar()
 
@@ -512,71 +517,76 @@ export class CrossingLook {
       const rW: N = r.add(warp).toVar()
 
       // 1. Expanding primary impact wave starting at the car's touch point at t = 0 with entry speed.
-      const impactR: N = float(1).sub(exp(t.mul(-2.35).mul(spd))).mul(maxSpan.mul(1.18)).add(t.mul(0.18).mul(spd)).toVar()
+      const impactR: N = float(1).sub(exp(t.mul(-1.75).mul(spd))).mul(maxSpan.mul(1.16)).add(t.mul(0.16).mul(spd)).toVar()
       const distFront: N = rW.sub(impactR).toVar()
-      const entryMask: N = smoothstep(0.0, 0.06, t)
-      const frontAlive: N = float(1).sub(smoothstep(maxSpan.mul(0.75), maxSpan.mul(1.35), impactR)).mul(live)
+      const entryMask: N = smoothstep(0.0, 0.05, t)
+      const frontAlive: N = float(1).sub(smoothstep(maxSpan.mul(0.78), maxSpan.mul(1.32), impactR)).mul(live)
 
       // Outside the wave front: lingering vertical mirror surface of the departing world, swept cleanly away.
-      const outsideMask: N = smoothstep(float(-0.10), float(0.14), distFront).mul(frontAlive).toVar()
-      // Right on the expanding wave crest: dark refractive trough + bright Fresnel sky ridge + trailing ripples.
-      const crestBand: N = exp(distFront.mul(distFront).div(0.0048)).mul(frontAlive).toVar()
-      const troughBand: N = exp(distFront.sub(0.055).mul(distFront.sub(0.055)).div(0.0065)).mul(frontAlive).toVar()
-      const trailEnv: N = smoothstep(float(-0.42), float(-0.02), distFront).mul(float(1).sub(smoothstep(float(-0.06), float(0.04), distFront))).mul(frontAlive)
-      const trailRipples: N = sin(distFront.mul(28.0)).mul(0.5).add(0.5).mul(trailEnv).toVar()
+      const outsideMask: N = smoothstep(float(-0.08), float(0.14), distFront).mul(frontAlive).toVar()
+      // Right on the expanding wave crest: dark refractive trough + sunlit Fresnel ridge + trailing capillary ripples.
+      const crestBand: N = exp(distFront.mul(distFront).div(-0.0042)).mul(frontAlive).toVar()
+      const troughBand: N = exp(distFront.sub(0.055).mul(distFront.sub(0.055)).div(-0.0068)).mul(frontAlive).toVar()
+      const trailEnv: N = smoothstep(float(-0.46), float(-0.03), distFront).mul(float(1).sub(smoothstep(float(-0.05), float(0.03), distFront))).mul(frontAlive)
+      const trailRipples: N = pow(max(sin(distFront.mul(30.0)).mul(0.5).add(0.5), 0.0001), 2.2).mul(trailEnv).toVar()
 
       // 2. Continuous outward-traveling swells behind the front so a 10 s hold stays vividly alive.
       // The center around the car and road ahead stays clear; swells strengthen smoothly toward the edges.
-      const rimWeight: N = smoothstep(0.20, maxSpan.mul(0.78), r).toVar()
-      const swell1Phase: N = rW.mul(7.2).sub(flowT.mul(2.15)).add(wA.mul(0.85))
+      const rimWeight: N = smoothstep(0.22, maxSpan.mul(0.78), r).toVar()
+      const swell1Phase: N = rW.mul(7.6).sub(flowT.mul(2.35)).add(wA.mul(0.85))
       const swell1: N = sin(swell1Phase).toVar()
-      const swell1Crest: N = pow(clamp(swell1.mul(0.5).add(0.5), 0, 1), 3.0).toVar()
-      const swell2Phase: N = dot(p, vec2(0.39, 0.92)).mul(5.8).sub(flowT.mul(1.34)).add(wB.mul(0.75))
+      const swell1Crest: N = pow(max(swell1.mul(0.5).add(0.5), 0.0001), 3.0).toVar()
+      const swell2Phase: N = dot(p, vec2(0.39, 0.92)).mul(5.8).sub(flowT.mul(1.42)).add(wB.mul(0.75))
       const swell2: N = sin(swell2Phase).toVar()
-      const swell2Crest: N = pow(clamp(swell2.mul(0.5).add(0.5), 0, 1), 3.2).toVar()
-      const swell3Crest: N = mobile ? float(0) : pow(clamp(sin(dot(p, vec2(-0.84, 0.54)).mul(4.7).add(flowT.mul(0.87))).mul(0.5).add(0.5), 0, 1), 3.5)
+      const swell2Crest: N = pow(max(swell2.mul(0.5).add(0.5), 0.0001), 3.2).toVar()
+      const swell3Crest: N = mobile ? float(0) : pow(max(sin(dot(p, vec2(-0.84, 0.54)).mul(4.7).add(flowT.mul(0.87))).mul(0.5).add(0.5), 0.0001), 3.5)
 
+      // Directional 2D wave-slope lighting gives the standing water real 3D liquid relief.
+      const radialFace: N = smoothstep(-0.35, 0.95, dot(dir, this.uSun2d)).toVar()
       const slope2d: N = dir.mul(cos(swell1Phase).mul(0.65)).add(vec2(0.39, 0.92).mul(cos(swell2Phase).mul(0.35))).toVar()
       const sunFace: N = smoothstep(0.15, 0.95, dot(normalize(slope2d.add(vec2(0.001, 0.001))), this.uSun2d).mul(0.5).add(0.5)).toVar()
 
       // 3. Release peel: a thin luminous film peels outward from the car's point past the screen corners.
-      const peelR: N = mix(float(0.05), maxSpan.mul(1.22), easeRel).toVar()
+      const peelR: N = mix(float(0.08), maxSpan.mul(1.22), easeRel).toVar()
       const peelDelta: N = rW.sub(peelR).toVar()
       const stillCovered: N = select(rel.greaterThan(0.001), smoothstep(float(-0.07), float(0.11), peelDelta), float(1)).toVar()
-      const peelFade: N = float(1).sub(smoothstep(0.72, 0.98, easeRel))
+      const peelFade: N = float(1).sub(smoothstep(0.68, 0.96, easeRel))
       const peelAngle: N = atan(p.y, p.x)
-      const peelBreak: N = sin(peelAngle.mul(7.0).add(flowT.mul(2.1))).mul(0.25).add(sin(peelAngle.mul(13.0).sub(r.mul(9.0))).mul(0.18)).add(0.82)
-      const peelLip: N = select(rel.greaterThan(0.001), exp(peelDelta.mul(peelDelta).div(0.0052)).mul(peelFade).mul(peelBreak), float(0)).toVar()
-      const globalFade: N = entryMask.mul(float(1).sub(smoothstep(0.86, 1.0, easeRel))).toVar()
+      const peelBreak: N = sin(peelAngle.mul(7.0).add(flowT.mul(2.1))).mul(0.24).add(sin(peelAngle.mul(13.0).sub(r.mul(9.0))).mul(0.16)).add(0.80)
+      const peelLip: N = select(rel.greaterThan(0.001), exp(peelDelta.mul(peelDelta).div(-0.0046)).mul(peelFade).mul(peelBreak), float(0)).toVar()
+      const globalFade: N = entryMask.mul(float(1).sub(smoothstep(0.84, 1.0, easeRel))).toVar()
 
       // World-derived liquid palette: departing sky outside the front, transitioning to destination sky and ring accents.
-      const toShare: N = smoothstep(0.0, 2.2, t)
+      const toShare: N = smoothstep(0.0, 2.0, t)
       const skyHue: N = mix(this.uFromSky, this.uToSky, toShare).toVar()
       const ringHue: N = mix(this.uFromColor, this.uToColor, toShare).toVar()
-      const waterTint: N = mix(skyHue, ringHue, 0.35).toVar()
+      const waterTint: N = mix(skyHue, ringHue, 0.38).toVar()
 
       // Outer meniscus film clinging gently to the frame edge during hold (and the calm state for reduced motion).
-      const edgeFilm: N = smoothstep(maxSpan.mul(0.42), maxSpan.mul(0.95), rW).toVar()
-      const activeSwells: N = swell1Crest.mul(0.46).add(swell2Crest.mul(0.32)).add(swell3Crest.mul(0.22)).mul(rimWeight).mul(live).toVar()
-      const calmFilm: N = edgeFilm.mul(0.45).mul(calm)
+      const edgeFilm: N = smoothstep(maxSpan.mul(0.45), maxSpan.mul(0.96), rW).toVar()
+      const activeSwells: N = swell1Crest.mul(0.48).add(swell2Crest.mul(0.32)).add(swell3Crest.mul(0.20)).mul(rimWeight).mul(live).toVar()
+      const calmFilm: N = edgeFilm.mul(0.42).mul(calm)
 
-      // Combine light in restrained exposed radiance units (never blowing out at day or night).
-      const frontSpec: N = mix(waterTint, this.uSunTint, sunFace.mul(0.55).add(0.25)).mul(crestBand.mul(1.32).add(trailRipples.mul(0.34)))
-      const outsideSheen: N = mix(this.uFromSky, this.uFromColor, 0.28).mul(outsideMask.mul(0.32).mul(wA.mul(0.2).add(0.85)))
-      const holdWaves: N = waterTint.mul(activeSwells.mul(0.55).add(edgeFilm.mul(0.14)).add(calmFilm))
-        .add(this.uSunTint.mul(activeSwells.mul(sunFace).mul(0.48)))
-      const peelGlow: N = mix(this.uToSky, this.uToColor, 0.5).add(this.uSunTint.mul(0.35)).mul(peelLip.mul(1.18))
+      // Restrained exposed radiance: glassy departing mirror sheen, sculpted sunlit wave crest, delicate peeling rim.
+      const crestLit: N = mix(waterTint.mul(0.38), mix(waterTint, this.uSunTint, 0.55), radialFace.mul(0.75).add(0.25))
+      const frontSpec: N = crestLit.mul(crestBand.mul(0.88).add(trailRipples.mul(0.32)))
+      const mirrorRipple: N = wA.mul(0.16).add(wB.mul(0.12)).add(0.82)
+      const outsideSheen: N = mix(this.uFromSky, this.uFromColor, 0.35).mul(outsideMask.mul(0.18).mul(mirrorRipple))
+      const holdWaves: N = waterTint.mul(activeSwells.mul(0.38).add(edgeFilm.mul(0.08)).add(calmFilm.mul(0.22)))
+        .add(this.uSunTint.mul(activeSwells.mul(sunFace).mul(0.34)))
+      const peelGlow: N = mix(this.uToColor, this.uSunTint, radialFace.mul(0.45).add(0.15)).mul(peelLip.mul(0.68))
 
-      const rgb: N = frontSpec.add(outsideSheen).add(holdWaves).mul(stillCovered).add(peelGlow).mul(globalFade).mul(this.uGain)
-      // Subtle refractive trough darkening on the wave crest and delicate translucent surface tint on the rim.
+      const preGain: N = clamp(frontSpec.add(outsideSheen).add(holdWaves).mul(stillCovered).add(peelGlow).mul(globalFade), vec3(0), vec3(2.0))
+      const rgb: N = preGain.mul(this.uGain)
+      // Refractive trough darkening on the wave crest and delicate translucent tint on the departing mirror film.
       const alpha: N = clamp(
-        troughBand.mul(0.26).add(outsideMask.mul(0.24)).add(crestBand.mul(0.14))
-          .add(edgeFilm.mul(0.16).add(activeSwells.mul(0.12)).add(calmFilm.mul(0.22)))
+        troughBand.mul(0.34).add(outsideMask.mul(0.30)).add(crestBand.mul(0.16))
+          .add(edgeFilm.mul(0.14).add(activeSwells.mul(0.11)).add(calmFilm.mul(0.20)))
           .mul(stillCovered)
           .add(peelLip.mul(0.16))
           .mul(globalFade),
         0,
-        0.52,
+        0.54,
       )
       return vec4(rgb, alpha)
     })().toVar()
@@ -658,7 +668,7 @@ export class CrossingLook {
 
         // Subtle ocean/ice specular glint facing sun + viewer.
         const halfVec: N = normalize(sunDir3.add(vec3(0, 0, 1)))
-        const spec: N = pow(max(dot(n, halfVec), 0), 28.0).mul(mix(float(0.65), surf.z, landMask)).mul(float(1).sub(cloudMask)).mul(max(ndl, 0)).mul(0.42)
+        const spec: N = pow(max(dot(n, halfVec), 0.0001), 28.0).mul(mix(float(0.65), surf.z, landMask)).mul(float(1).sub(cloudMask)).mul(max(ndl, 0)).mul(0.42)
 
         // Night-side volcanic lava or mire bioluminescence (lobbyLook.night).
         const darkSide: N = float(1).sub(smoothstep(-0.18, 0.12, ndl))
@@ -666,7 +676,7 @@ export class CrossingLook {
         const nightGlow: N = mix(vec3(1.0, 0.34, 0.08), vec3(0.35, 0.85, 0.55), smoothstep(1.2, 1.8, surf.w)).mul(lavaVein).mul(0.55)
 
         // Atmospheric Fresnel limb scattering (lobbyLook.air & airDepth).
-        const fresnel: N = pow(float(1).sub(clamp(n.z, 0, 1)), 2.6).toVar()
+        const fresnel: N = pow(max(float(1).sub(clamp(n.z, 0, 1)), 0.0001), 2.6).toVar()
         const limbLight: N = airVec.xyz.mul(fresnel).mul(airDepth.mul(0.85).add(0.12)).mul(smoothstep(-0.35, 0.35, ndl).mul(0.85).add(0.15))
 
         col.assign(diffuse.add(this.uSunTint.mul(spec)).add(nightGlow).add(limbLight))
@@ -695,35 +705,44 @@ export class CrossingLook {
       const openR: N = float(1).sub(exp(t.mul(-3.6).mul(spd))).mul(maxSpan.mul(1.35)).toVar()
       const entryOpen: N = float(1).sub(smoothstep(openR.sub(0.18), openR.add(0.14), fromCar)).mul(smoothstep(0.0, 0.08, t)).toVar()
 
-      // Release sweep: the destination sky expands outward from the destination globe until it covers everything.
-      const relFade: N = float(1).sub(smoothstep(0.15, 0.94, easeRel)).toVar()
+      // Release sweep: the cosmic chart fades smoothly as the destination sky opens above the horizon.
+      const relFade: N = float(1).sub(smoothstep(0.06, 0.68, easeRel)).toVar()
       const spaceFade: N = entryOpen.mul(relFade).toVar()
 
-      // Translucent deep-space veil (deepest in upper sky/edges, softer over the car and lower road so the next world stays readable).
-      const skyBias: N = smoothstep(-0.78, 0.42, ndc.y).mul(0.55).add(0.45)
-      const edgeBias: N = smoothstep(0.15, maxSpan.mul(0.85), fromCar).mul(0.35).add(0.65)
-      const veilAlpha: N = clamp(skyBias.mul(edgeBias).mul(0.66).mul(spaceFade), 0, 0.72).toVar()
+      // Keep the lower foreground road deck crisp and un-stippled while deepening the cosmic sky above the horizon.
+      const skyLift: N = smoothstep(-0.74, 0.18, ndc.y).toVar()
+      const edgeBias: N = smoothstep(0.15, maxSpan.mul(0.85), fromCar).mul(0.30).add(0.70)
+      const veilAlpha: N = clamp(skyLift.mul(edgeBias).mul(0.68).mul(spaceFade), 0, 0.72).toVar()
       // Deep space tinted gently by both worlds' sky air rather than fixed blue/violet.
-      const spaceTint: N = mix(this.uFromAir.xyz, this.uToAir.xyz, 0.5).mul(0.045).add(vec3(0.012, 0.015, 0.022)).toVar()
+      const spaceTint: N = mix(this.uFromAir.xyz, this.uToAir.xyz, 0.5).mul(0.042).add(vec3(0.010, 0.013, 0.020)).toVar()
 
-      // Forward-streaming parallax starlight so a 10 s hold feels continuously in motion along the drive.
-      const vanish: N = vec2(0.0, 0.14)
+      // Crisp screen-scale pinpoint parallax starlight (never stretched into fuzzy bokeh dots near edges).
+      const vanish: N = vec2(0.0, 0.16)
       const relP: N = p.sub(vanish).toVar()
       const starAng: N = atan(relP.y, relP.x)
-      const starRad: N = max(length(relP), 0.03)
-      const starLogR: N = sqrt(starRad).mul(11.0).sub(t.mul(0.65).mul(spd).mul(live))
-      const starGrid: N = vec2(starAng.mul(16.0 / Math.PI), starLogR).toVar()
+      const starRad: N = max(length(relP), 0.04).toVar()
+      const angBins: N = float(28.0 / Math.PI)
+      const starLogR: N = sqrt(starRad).mul(14.0).sub(t.mul(0.82).mul(spd).mul(live))
+      const starGrid: N = vec2(starAng.mul(angBins), starLogR).toVar()
       const cellId: N = floor(starGrid)
       const cellF: N = fract(starGrid).sub(0.5)
       const hash: N = fract(sin(dot(cellId, vec2(127.1, 311.7))).mul(43758.5453)).toVar()
       const hash2: N = fract(sin(dot(cellId, vec2(269.5, 183.3))).mul(43758.5453))
-      const jitter: N = vec2(hash.sub(0.5).mul(0.55), hash2.sub(0.5).mul(0.55))
-      const starDist: N = length(cellF.sub(jitter))
-      const starPin: N = exp(starDist.mul(starDist).mul(-120.0)).mul(smoothstep(0.62, 0.96, hash)).mul(smoothstep(0.08, 0.32, starRad)).toVar()
-      const starsLight: N = mix(vec3(0.88, 0.92, 1.0), this.uSunTint, hash2.mul(0.45)).mul(starPin.mul(0.72)).mul(spaceFade)
+      const jitter: N = vec2(hash.sub(0.5).mul(0.58), hash2.sub(0.5).mul(0.58))
+      const deltaCell: N = cellF.sub(jitter)
+      // Convert angular and radial cell offsets back into true screen-space units for sharp 2 px pinpoints + subtle radial warp streak.
+      const dScreenAng: N = deltaCell.x.mul(starRad).div(angBins)
+      const dScreenRad: N = deltaCell.y.mul(sqrt(starRad)).div(7.0)
+      const streakScale: N = mix(float(1.0), float(0.45), live)
+      const starPin: N = exp(dScreenAng.mul(dScreenAng).mul(-24000.0).add(dScreenRad.mul(dScreenRad).mul(-24000.0).mul(streakScale)))
+        .mul(smoothstep(0.56, 0.96, hash))
+        .mul(smoothstep(0.08, 0.30, starRad))
+        .mul(skyLift)
+        .toVar()
+      const starsLight: N = mix(vec3(0.88, 0.92, 1.0), this.uSunTint, hash2.mul(0.45)).mul(starPin.mul(0.75)).mul(spaceFade)
 
       // Orbital plane layout anchored around the Sun in upper-left.
-      const sunPos: N = vec2(aspect.mul(-0.46), float(0.36)).toVar()
+      const sunPos: N = vec2(aspect.mul(-0.46), float(0.38)).toVar()
       const tiltCos: N = float(0.978)
       const tiltSin: N = float(-0.208)
       const orbitTiltY: N = float(0.38)
@@ -737,8 +756,8 @@ export class CrossingLook {
 
       // Sun corona (pure soft exponential optics, zero hard disc cutout).
       const dSun: N = length(ds).toVar()
-      const sunCore: N = exp(dSun.mul(dSun).mul(-420.0)).mul(1.85)
-      const sunCorona: N = exp(dSun.mul(-9.5)).mul(0.65).add(exp(dSun.mul(-3.0)).mul(0.18))
+      const sunCore: N = exp(dSun.mul(dSun).mul(-460.0)).mul(1.55)
+      const sunCorona: N = exp(dSun.mul(-9.5)).mul(0.52).add(exp(dSun.mul(-3.2)).mul(0.14))
       const sunLight: N = mix(this.uSunTint, vec3(1.0, 0.98, 0.92), clamp(sunCore, 0, 1)).mul(sunCore.add(sunCorona)).mul(spaceFade)
 
       // Keplerian solar orbit lines (using exact solarOrder lane count) + highlighted transfer lane.
@@ -746,10 +765,10 @@ export class CrossingLook {
       const laneCoord: N = ellR.sub(orbitBaseR).div(max(orbitSpanR, 0.1)).mul(laneCount).toVar()
       const inLanes: N = smoothstep(-0.08, 0.05, laneCoord).mul(float(1).sub(smoothstep(laneCount.sub(0.05), laneCount.add(0.08), laneCoord)))
       const toLine: N = abs(fract(laneCoord).sub(0.5))
-      const orbitArc: N = exp(toLine.mul(toLine).mul(-950.0)).mul(inLanes).mul(0.20)
+      const orbitArc: N = exp(toLine.mul(toLine).mul(-1650.0)).mul(inLanes).mul(0.18)
       const toLaneR: N = orbitBaseR.add(this.uOrbitLayout.y.mul(orbitSpanR))
-      const transferArc: N = exp(ellR.sub(toLaneR).mul(ellR.sub(toLaneR)).mul(-4200.0)).mul(0.32)
-      const orbitLines: N = mix(this.uFromColor, this.uToColor, 0.6).mul(orbitArc.add(transferArc)).mul(spaceFade)
+      const transferArc: N = exp(ellR.sub(toLaneR).mul(ellR.sub(toLaneR)).mul(-5200.0)).mul(0.28)
+      const orbitLines: N = mix(this.uFromColor, this.uToColor, 0.6).mul(orbitArc.add(transferArc)).mul(skyLift.mul(0.75).add(0.25)).mul(spaceFade)
 
       // Neighbor planets on their real solarOrder lanes (subtle sunlit context dots).
       const neighborLight: N = vec3(0).toVar()
@@ -762,20 +781,20 @@ export class CrossingLook {
         const oy: N = sin(nbAng).mul(nbR).mul(orbitTiltY)
         const nbPos: N = sunPos.add(vec2(ox.mul(tiltCos).add(oy.mul(tiltSin)), ox.mul(tiltSin.negate()).add(oy.mul(tiltCos))))
         const nbDist: N = length(p.sub(nbPos))
-        const nbRad: N = nb.z.mul(0.020)
-        const nbDot: N = exp(nbDist.mul(nbDist).div(max(nbRad.mul(nbRad), 0.0001)).mul(-1.8)).mul(nb.w)
-        neighborLight.addAssign(this.uNeighborColors[i].mul(nbDot.mul(0.85)).mul(spaceFade))
+        const nbRad: N = nb.z.mul(0.018)
+        const nbDot: N = exp(nbDist.mul(nbDist).div(max(nbRad.mul(nbRad), 0.0001)).mul(-2.2)).mul(nb.w)
+        neighborLight.addAssign(this.uNeighborColors[i].mul(nbDot.mul(0.82)).mul(spaceFade))
       }
 
-      // Travel progress: grows quickly in 1 s, keeps gliding smoothly even at 12 s without stopping or looping.
-      const approach: N = float(1).sub(exp(t.mul(-0.46).mul(spd))).mul(0.82).add(min(t.mul(0.015).mul(spd), 0.18)).mul(live).add(calm.mul(0.55)).toVar()
+      // Travel progress: noticeable motion within 0.4 s, keeps gliding smoothly through 12 s without looping.
+      const approach: N = float(1).sub(exp(t.mul(-0.85).mul(spd))).mul(0.78).add(min(t.mul(0.018).mul(spd), 0.22)).mul(live).add(calm.mul(0.55)).toVar()
 
       // Departing world (e.g. Alpine): starts left of center and recedes gently along its orbit.
       const fromPos: N = vec2(
-        aspect.mul(mix(float(-0.34), float(-0.52), approach)),
-        mix(float(-0.08), float(-0.22), approach),
+        aspect.mul(mix(float(-0.32), float(-0.48), approach)),
+        mix(float(-0.04), float(-0.14), approach),
       ).toVar()
-      const fromRad: N = this.uBodySizes.x.mul(mix(float(0.16), float(0.105), approach)).mul(float(1).sub(easeRel.mul(0.35))).toVar()
+      const fromRad: N = this.uBodySizes.x.mul(mix(float(0.165), float(0.11), approach)).mul(float(1).sub(easeRel.mul(0.30))).toVar()
       const fromSunDir: N = normalize(vec3(sunPos.sub(fromPos), float(0.55)))
       const fromGlobe = shadePlanet(
         p.sub(fromPos),
@@ -785,25 +804,25 @@ export class CrossingLook {
         this.uFromSea,
         this.uFromAir,
         this.uFromSurface,
-        t.mul(0.14).mul(live),
+        t.mul(0.16).mul(live),
         mobile,
       )
 
       // Lunar sub-orbit arc around departing planet when hopping between planet and its moon (e.g. Alpine -> Moon).
       const dFrom: N = p.sub(fromPos)
-      const lunarR: N = length(vec2(dFrom.x, dFrom.y.div(0.45)))
-      const lunarArc: N = exp(lunarR.sub(fromRad.mul(2.85)).mul(lunarR.sub(fromRad.mul(2.85))).mul(-2600.0))
-        .mul(this.uOrbitLayout.z).mul(0.28).mul(spaceFade)
+      const lunarR: N = length(vec2(dFrom.x, dFrom.y.div(0.42)))
+      const lunarArc: N = exp(lunarR.sub(fromRad.mul(2.45)).mul(lunarR.sub(fromRad.mul(2.45))).mul(-3200.0))
+        .mul(this.uOrbitLayout.z).mul(0.24).mul(spaceFade)
 
       // Destination world (e.g. Moon): rises ahead above the car, grows smoothly during hold,
-      // and on release expands outward until its sky/horizon limb sweeps past the screen edges.
+      // and on release opens into an expanding atmospheric horizon arc over the real destination sky.
       const toBasePos: N = vec2(
-        aspect.mul(mix(float(0.24), float(0.03), approach)),
-        mix(float(0.24), float(0.15), approach),
+        aspect.mul(mix(float(0.24), float(0.04), approach)),
+        mix(float(0.24), float(0.18), approach),
       )
-      const toPos: N = mix(toBasePos, vec2(0.0, 0.05), easeRel).toVar()
-      const toHoldRad: N = mix(float(0.115), float(0.33), approach).mul(mix(float(0.85), float(1.12), clamp(this.uBodySizes.y, 0.4, 1.2))).toVar()
-      const toRad: N = mix(toHoldRad, maxSpan.mul(1.65), easeRel.mul(easeRel)).toVar()
+      const toPos: N = mix(toBasePos, vec2(0.0, 0.14), easeRel).toVar()
+      const toHoldRad: N = mix(float(0.135), float(0.32), approach).mul(mix(float(0.88), float(1.12), clamp(this.uBodySizes.y, 0.4, 1.2))).toVar()
+      const toRad: N = mix(toHoldRad, maxSpan.mul(1.12), easeRel).toVar()
       const toSunDir: N = normalize(vec3(sunPos.sub(toPos), float(0.62)))
       const toGlobe = shadePlanet(
         p.sub(toPos),
@@ -813,35 +832,45 @@ export class CrossingLook {
         this.uToSea,
         this.uToAir,
         this.uToSurface,
-        t.mul(0.18).mul(live).add(0.8),
+        t.mul(0.20).mul(live).add(0.8),
         mobile,
       )
 
-      // During release, the interior of the expanding destination globe opens directly into the real destination sky!
-      const dToNorm: N = length(p.sub(toPos)).div(max(toRad, 0.001)).toVar()
-      const relOpenHole: N = select(
-        rel.greaterThan(0.001),
-        smoothstep(easeRel.mul(1.08).sub(0.12), easeRel.mul(1.08).add(0.12), dToNorm),
-        float(1),
-      ).toVar()
+      // Subtle transfer spark gliding along the straight-curved path from departing to destination world.
+      const segVec: N = toPos.sub(fromPos).toVar()
+      const segLenSq: N = max(dot(segVec, segVec), 0.01)
+      const projT: N = clamp(dot(p.sub(fromPos), segVec).div(segLenSq), 0, 1).toVar()
+      const curveLift: N = sin(projT.mul(Math.PI)).mul(0.10)
+      const pathPt: N = fromPos.add(segVec.mul(projT)).add(vec2(0, curveLift))
+      const pathDist: N = length(p.sub(pathPt))
+      const pathFade: N = smoothstep(0.12, 0.25, projT).mul(float(1).sub(smoothstep(0.75, 0.88, projT)))
+      const sparkPhase: N = fract(t.mul(0.65).mul(spd).mul(live).add(0.35))
+      const sparkPulse: N = exp(projT.sub(sparkPhase).mul(projT.sub(sparkPhase)).mul(-42.0))
+      const transferGlow: N = mix(this.uFromColor, this.uToColor, projT)
+        .mul(exp(pathDist.mul(pathDist).mul(-6500.0)).mul(float(0.14).add(sparkPulse.mul(0.45))).mul(pathFade).mul(spaceFade))
+
+      // During release, the solid globe dissolves quickly into light while a thin constant-width sky horizon sweeps outward.
+      const dToScreen: N = length(p.sub(toPos)).toVar()
+      const relDiscFade: N = float(1).sub(smoothstep(0.0, 0.44, easeRel)).toVar()
+      const relRimDelta: N = dToScreen.sub(toRad).toVar()
       const skyLimbSweep: N = select(
         rel.greaterThan(0.001),
-        exp(dToNorm.sub(easeRel.mul(1.02)).mul(dToNorm.sub(easeRel.mul(1.02))).mul(-32.0)).mul(float(1).sub(smoothstep(0.75, 0.98, easeRel))),
+        exp(relRimDelta.mul(relRimDelta).div(-0.0052)).mul(float(1).sub(smoothstep(0.45, 0.84, easeRel))).mul(skyLift),
         float(0),
       ).toVar()
 
-      // Keep the lower center around the car softly translucent so the real destination road remains readable underneath.
-      const toCover: N = toGlobe.coverage.mul(entryOpen).mul(relOpenHole).mul(float(1).sub(smoothstep(0.65, 0.96, easeRel))).toVar()
+      const toCover: N = toGlobe.coverage.mul(entryOpen).mul(relDiscFade).toVar()
       const fromCover: N = fromGlobe.coverage.mul(spaceFade).mul(float(1).sub(toCover)).toVar()
 
-      const bgColor: N = spaceTint.mul(veilAlpha).add(starsLight).add(sunLight).add(orbitLines).add(this.uToColor.mul(lunarArc)).add(neighborLight)
+      const bgColor: N = spaceTint.mul(veilAlpha).add(starsLight).add(sunLight).add(orbitLines).add(this.uToColor.mul(lunarArc)).add(transferGlow).add(neighborLight)
       const withFrom: N = mix(bgColor, fromGlobe.color, fromCover).add(fromGlobe.rimGlow.mul(spaceFade))
-      const withTo: N = mix(withFrom, toGlobe.color, toCover).add(toGlobe.rimGlow.mul(entryOpen).mul(float(1).sub(smoothstep(0.72, 0.98, easeRel))))
-      const limbTint: N = mix(this.uToColor, this.uToAir.xyz, clamp(this.uToAir.w, 0, 1))
-      const limbLight: N = limbTint.mul(skyLimbSweep.mul(0.92))
+      const withTo: N = mix(withFrom, toGlobe.color, toCover).add(toGlobe.rimGlow.mul(entryOpen).mul(relDiscFade))
+      const limbTint: N = mix(this.uToColor, this.uToAir.xyz, clamp(this.uToAir.w, 0.25, 1.0))
+      const limbLight: N = limbTint.mul(skyLimbSweep.mul(0.42))
 
-      const rgb: N = withTo.add(limbLight).mul(this.uGain)
-      const alpha: N = clamp(max(veilAlpha, max(fromCover.mul(0.92), toCover.mul(0.88))).mul(relOpenHole).add(skyLimbSweep.mul(0.22)), 0, 0.92)
+      const preGain: N = clamp(withTo.add(limbLight), vec3(0), vec3(2.2))
+      const rgb: N = preGain.mul(this.uGain)
+      const alpha: N = clamp(max(veilAlpha, max(fromCover.mul(0.90), toCover.mul(0.88))).add(skyLimbSweep.mul(0.16)), 0, 0.90)
       return vec4(rgb, alpha)
     })().toVar()
 
@@ -948,7 +977,6 @@ export class CrossingLook {
     const aspect = Number.isFinite(camera.aspect) && camera.aspect > 0.1 ? camera.aspect : 16 / 9
     const nearZ = Math.max(0.75, camera.near + 0.5)
     const farZ = Math.max(nearZ + 2, safeHold - 0.55)
-    this.uViewMetrics.value.set(aspect, tanHalfFov, nearZ, farZ)
 
     const expSafe = Number.isFinite(exposure) && exposure > 0.05 ? exposure : 0.3
     // Attenuate slightly when night exposure rises so glow stays rich in darkness and never burns out.
@@ -971,9 +999,14 @@ export class CrossingLook {
         )
       }
     } else {
-      this.uCarView.value.set(0, -1.0, -Math.min(8, farZ * 0.5))
+      this.carView.set(0, -1.0, -Math.min(8, farZ * 0.5))
+      this.uCarView.value.copy(this.carView)
       this.uCarNdc.value.set(0, -0.18)
     }
+
+    // Keep WRAP ribbons spanning from in front of the car to just behind it so hills never slice them on release.
+    const wrapFarZ = Math.min(farZ, Math.max(nearZ + 2.5, -this.carView.z + 2.4))
+    this.uViewMetrics.value.set(aspect, tanHalfFov, nearZ, wrapFarZ)
 
     mesh.visible = true
   }

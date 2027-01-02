@@ -173,6 +173,10 @@ export class WorldArch implements System {
   private shade = 0
   /** Optional crossing visual look (development switch `arch.crossingLook`, 0 by default). */
   private crossing: CrossingLook | null = null
+  /** Departing world recipe, look index, and recent driving speed cached before a crossing swaps the world. */
+  private lastRecipe = ''
+  private lastLook = 0
+  private lastSpeed = 16
   /** The arch was built since the last physics step: a vehicle may be inside it. */
   private built = false
   /** The far sun the picture was last drawn with, and the far site it was found for. */
@@ -304,11 +308,15 @@ export class WorldArch implements System {
       this.over?.restore()
       this.over = new DrawnOver(ARCH_SHEET_ORDER)
       const entryVel = this.options.vehicle?.()?.body.linvel()
+      const liveSpeed = entryVel ? Math.hypot(entryVel.x, entryVel.y, entryVel.z) : 0
+      const toRecipe = destination?.recipe ?? this.destination(front)?.recipe ?? ''
+      const currentRecipe = this.options?.world?.().recipe ?? ''
+      const fromRecipe = this.lastRecipe && this.lastRecipe !== toRecipe ? this.lastRecipe : currentRecipe
       this.crossing?.begin({
-        fromRecipe: this.options?.world?.().recipe ?? '',
-        toRecipe: destination?.recipe ?? this.destination(front)?.recipe ?? '',
-        fromLook: this.terrain?.lookIndex?.() ?? 0,
-        speed: entryVel ? Math.hypot(entryVel.x, entryVel.y, entryVel.z) : undefined,
+        fromRecipe,
+        toRecipe,
+        fromLook: this.lastRecipe && this.lastRecipe !== toRecipe ? this.lastLook : (this.terrain?.lookIndex?.() ?? 0),
+        speed: liveSpeed > 0.5 ? liveSpeed : this.lastSpeed,
       })
       return
     }
@@ -366,6 +374,11 @@ export class WorldArch implements System {
     this.ring?.hide()
     this.crossing?.hide()
     if (this.shadow) this.shadow.mesh.visible = false
+    const recipe = this.options?.world?.().recipe
+    if (recipe) {
+      this.lastRecipe = recipe
+      this.lastLook = this.terrain?.lookIndex?.() ?? this.lastLook
+    }
   }
 
   /**
@@ -494,6 +507,13 @@ export class WorldArch implements System {
       }
     }
     const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
+    if (!this.filling && !this.handingBack) {
+      const v = this.options.vehicle?.()?.body.linvel()
+      if (v) {
+        const sp = Math.hypot(v.x, v.y, v.z)
+        if (Number.isFinite(sp) && sp > 0.5) this.lastSpeed = sp
+      }
+    }
     // What a world shown at the limit still has to build is first drawn after its arrival too.
     if (!this.filling && this.hold && this.terrain.ready !== false && (this.late -= step) <= 0) {
       this.hold.stop()
@@ -861,6 +881,10 @@ export class WorldArch implements System {
     const p = site.pose.p
     const sill = p[1] - ARCH_OPENING_HEIGHT / 2
     const look = this.terrain.lookIndex?.() ?? 0
+    if (!this.filling && !this.handingBack) {
+      this.lastRecipe = world.recipe
+      this.lastLook = look
+    }
     // One material for every arch this session: a rebuild or a new world sets uniforms on it.
     this.material ??= createArchMaterial(look)
     const arch = buildArch(Math.max(0, Math.min(2, Math.round(Number(archLook.value) || 0))) as ArchLook, {
