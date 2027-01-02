@@ -37,6 +37,7 @@ import {
 } from '../terrain/regionalGeology'
 import { KIND_VOLCANIC } from '../terrain/settings'
 import { nightClouds, storminess } from '../weather/params'
+import { waterReflection } from '../water/params'
 import { volcanicSkyRegime } from '../../../shared/params'
 import { terrainMarsRealism } from '../../../shared/previewParams'
 import { marsRealismActive } from '../terrain/marsRegolith'
@@ -133,8 +134,8 @@ export interface FarWorld {
   depth: Uint8Array
   lowest: number
   highest: number
-  /** The sea. `level` is metres; `kind` is 'none' on a world with no sea. Colours are sRGB hex. */
-  liquid: { kind: FarLiquidKind; level: number; deep: number; shallow: number }
+  /** The sea. `level` is metres; `kind` is 'none' on a world with no sea. Colours are sRGB hex. `mirror`: how much of its sky that world's water gives back (`water.reflection`). */
+  liquid: { kind: FarLiquidKind; level: number; deep: number; shallow: number; mirror: number }
   /** Lakes and rivers are lava on a volcanic world. */
   inlandLava: boolean
   /** The cliffs' two colours, the two of basalt, and the mineral in their seams or streaks (0: none), sRGB hex. */
@@ -750,6 +751,7 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
       kind, level: seaLevel,
       deep: lavaSea ? 0x2a0703 : frozen ? SEA_ICE.old : pal.seaDeep,
       shallow: lavaSea ? 0xff7a1a : frozen ? SEA_ICE.floe : pal.seaShallow,
+      mirror: setting(recipe, waterReflection),
     },
     inlandLava,
     // A mineral that lies along the shore instead (accentShore) is not on the cliffs.

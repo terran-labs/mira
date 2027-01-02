@@ -64,6 +64,8 @@ import { shadowToeNow } from '../../fx/post/looks'
 import { rigidCurve } from '../../../shared/previewParams'
 import { orthonormalPortalFrame } from '../../gear/portal/portalMath'
 import { applyCurve, copyCurveState, curveOffsetAt, rigidCurveMatrix } from '../curve'
+import { LOOK_GLACIAL } from '../terrain/glacialFields'
+import { GLACIAL_SNOW_ROUGHNESS } from '../terrain/glacialMaterial'
 import { GRANITE_FACE, ROCK_NOISE } from '../terrain/rockCover'
 import { MATTE_SPECULAR_FROM, MATTE_SPECULAR_TO } from '../terrain/vegBlend'
 import { BED_CAST, BED_HARD, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, NOSE_HEIGHT, geologyStyle, geologyTier } from '../terrain/cliffGeology'
@@ -83,6 +85,8 @@ import { SUN_DISC_COS, SUN_DISC_EDGE, marsSunsetDisc } from '../sky/marsSky'
 import { milkyWayLook } from '../sky/milkyWayParams'
 import { monumentColours } from '../terrain/monumentShapes'
 import { paletteFor } from '../terrain/palettes'
+import { LOOK_ALPINE } from '../terrain/settings'
+import { calmLakeOptics } from '../water/calmOptics'
 import { LAND_SHADE_SEA } from '../weather/terrainShade'
 import { ARCH_WEATHER } from './archMaterial'
 import {
@@ -612,6 +616,9 @@ export class FarView {
   private readonly uRelief: N = uniform(new THREE.Vector4(0.35, 0.2, 1, 2))
   /** 1 where the ground is Fire's black glass; what it gives back of its sky at least, and the sun's share on its edges (`FarLight.glass`). */
   private readonly uGlassy: N = uniform(0)
+  /** How rough that world's open ground is, and the share of its sky its still water keeps. */
+  private readonly uSheen: N = uniform(1)
+  private readonly uStill: N = uniform(1)
   private readonly uGlass: N = uniform(new THREE.Vector2())
   private readonly uSettle: N = uniform(new THREE.Color())
   private readonly uSoil: N = uniform(new THREE.Color())
@@ -1895,6 +1902,8 @@ export class FarView {
     const mineral = new THREE.Color(world.rock.accent)
     this.uMineral.value.set(mineral.r, mineral.g, mineral.b, world.recipe === 'alpine' ? 3 : world.rock.accent === 0 ? 0 : 1)
     this.uGlassy.value = world.look === LOOK_KALRAITH ? 1 : 0
+    this.uSheen.value = world.look === LOOK_GLACIAL ? GLACIAL_SNOW_ROUGHNESS : 1
+    this.uStill.value = world.liquid.mirror * (world.look === LOOK_ALPINE ? calmLakeOptics.skyGlare : 1)
     const beds = geologyStyle(world.look)
     this.uBeds.value.set(beds.bed, beds.tone, beds.parting, beds.cast)
     this.uSilt.value = beds.silt
@@ -2113,7 +2122,9 @@ export class FarView {
    * What a polished face gives back, by the sums the game's own materials do (three's standard
    * shading, for a face that reflects 4% head on): its sky, spread as wide as the face is rough,
    * at the game's own strength (`light.skyReflection`), with the ground's light in its lower half
-   * as `SkyEnvironmentMap.ts` has it; and the highlight of the sun, or of the night's key.
+   * as `SkyEnvironmentMap.ts` has it; and the highlight of the sun, or of the night's key. Both go
+   * as the face turns matt (`useMatteDielectricSpecular`): dry soil and rock have no shine at all.
+   * The hemisphere light is not mirrored too: in the game it is for matt faces alone (#1897).
    * `shade`: the share of that direct light which reaches the face.
    */
   private polish(n: N, sight: N, rough: N, shade: N): N {
@@ -2127,14 +2138,15 @@ export class FarView {
     const a: N = rough.mul(rough).toVar(), a2: N = a.mul(a).toVar()
     // Karis' fit to how much of a sky a rough face returns, by the angle it is seen at.
     const r: N = float(1).sub(rough), dip: N = min(r.mul(r), exp2(nv.mul(-9.28))).mul(r).add(rough.mul(-0.0275).add(0.0425))
-    const share: N = dip.mul(0.9984).add(rough.mul(-0.00088).add(0.0016))
+    const keeps: N = float(1).sub(smoothstep(MATTE_SPECULAR_FROM, MATTE_SPECULAR_TO, rough)).toVar()
+    const share: N = dip.mul(0.9984).add(rough.mul(-0.00088).add(0.0016)).mul(keeps)
     const to: N = reflect(sight, n).toVar(), above: N = smoothstep(a.negate().sub(0.12), a, to.y)
     const sky: N = this.skyAt(normalize(vec3(to.x, max(to.y, 0).add(a.mul(0.6)), to.z))).toVar()
     const round: N = mix(this.uBelow, sky, above).mul(this.uSkyShare)
     const half: N = normalize(toEye.add(this.uKey)), nh: N = clamp(dot(n, half), 0, 1), peak: N = nh.mul(nh).mul(a2.sub(1)).add(1)
     const spread: N = nl.mul(sqrt(a2.add(nv.mul(nv).mul(float(1).sub(a2))))).add(nv.mul(sqrt(a2.add(nl.mul(nl).mul(float(1).sub(a2))))))
     const fresnel: N = pow(float(1).sub(clamp(dot(toEye, half), 0, 1)), 5).mul(0.96).add(0.04)
-    const gleam: N = a2.div(peak.mul(peak).mul(Math.PI)).mul(float(0.5).div(max(spread, 1e-4))).mul(fresnel).mul(nl).mul(shade)
+    const gleam: N = a2.div(peak.mul(peak).mul(Math.PI)).mul(float(0.5).div(max(spread, 1e-4))).mul(fresnel).mul(nl).mul(shade).mul(keeps)
     return { sky: round, share, gleam }
   }
 
@@ -2376,15 +2388,14 @@ export class FarView {
         n.assign(glass.normal)
         const rough: N = smoothed(glass.rough, n)
         const { sky, share, gleam } = this.shine(n, sight, rough, open)
-        // The game's materials let go of the shine as the surface turns matt, and its glass returns all of its sky.
-        const keeps: N = float(1).sub(smoothstep(MATTE_SPECULAR_FROM, MATTE_SPECULAR_TO, rough)).toVar(), mirrored: N = sky.mul(FIRE_REFLECTION).toVar()
-        const shown: N = this.uSunlight.mul(gleam).mul(keeps).toVar(), weights = vec3(0.2126, 0.7152, 0.0722)
+        const mirrored: N = sky.mul(FIRE_REFLECTION).toVar()
+        const shown: N = this.uSunlight.mul(gleam).toVar(), weights = vec3(0.2126, 0.7152, 0.0722)
         // The sun is white in the crests and the edges of the glass, whatever the hour gives its light.
         const spark: N = fireEdgeSpark(cross(vec3(glass.edge.x, 0, glass.edge.y), base).toVar(), normalize(this.uKey.sub(sight)), max(dot(base, this.uKey), 0))
         const flash: N = dot(this.uSunlight, weights).mul(open).mul(spark).add(dot(shown, weights).mul(glass.edge.z))
         shown.assign(shown.mul(float(1).sub(glass.edge.z)).add(vec3(...FIRE_SUN).mul(flash)))
         const least: N = vec3(0).toVar()
-        lit.assign(this.dusk.ground(matt(albedo, n).add(mirrored.mul(share).mul(keeps)).add(shown), albedo, n, sight, hill, null, least))
+        lit.assign(this.dusk.ground(matt(albedo, n).add(mirrored.mul(share)).add(shown), albedo, n, sight, hill, null, least))
         lit.addAssign(fireSkyFloor({
           irradiance: this.fillLight(n, hill.y), radiance: mirrored, colour: albedo, open: hill.y, back: this.uGlass.x,
           up: clamp(n.y, 0, 1), facing: dot(n, sight), seen: max(lit.sub(shown), 0),
@@ -2412,8 +2423,10 @@ export class FarView {
         })
         albedo.mulAssign(varied)
         n.assign(normalize(this.relieved(base, world, at, big, mid, shown, dist).sub(vec3(0, rise.mul(shown).mul(this.uRelief.z), 0))))
-        // Its shine: as rough as the game leaves rock and soil.
-        lit.assign(matt(albedo, n).add(this.polish(n, sight, smoothed(mix(float(0.87), float(0.72), shown), n), open)))
+        lit.assign(matt(albedo, n))
+        // Only Glacial's snow is smooth enough to shine: soil and rock are matt to the last degree.
+        const rough: N = smoothed(mix(this.uSheen, float(MATTE_SPECULAR_TO), shown), n)
+        If(rough.lessThan(MATTE_SPECULAR_TO), () => { lit.addAssign(this.polish(n, sight, rough, open)) })
         lit.assign(this.dusk.ground(lit, albedo, n, sight, hill))
       })
       // A lake, river or pool: molten where the world's inland liquid is, else a mirror of its sky.
@@ -2423,8 +2436,12 @@ export class FarView {
           lit.assign(mix(this.lava.inland(at.xz, this.uTile.z, tint.a, dist, this.uTime), lit, smoothstep(LAVA_EDGE[0], LAVA_EDGE[1], tint.a)))
         })
       }).Else(() => {
-        const mirror = this.skyAt(reflect(sight, vec3(0, 1, 0))).mul(0.55).add(albedo.mul(this.uFillSky).mul(0.25 / Math.PI).mul(this.waterShade(hill.x)))
-        lit.assign(mix(mirror, lit, tint.a))
+        If(tint.a.lessThan(1), () => {
+          // As much of its sky as the game's own still water gives back at that angle, over its dark body.
+          const body = albedo.mul(this.uFillSky).mul(0.25 / Math.PI).mul(this.waterShade(hill.x)), up = sight.y.negate()
+          const mirror = mix(body, this.skyAt(reflect(sight, vec3(0, 1, 0))).mul(this.uStill), calmLakeOptics.fresnel(up, float(1), float(1)))
+          lit.assign(mix(mirror, lit, tint.a))
+        })
       })
       // The far ground ends two tiles out: it melts into the horizon before its edge.
       const edge = smoothstep(this.uEdge.mul(0.7), this.uEdge.mul(0.97), length(world.xz))

@@ -4,6 +4,7 @@
  * world as the single call (a phone with no worker must see the same place), the far ground is the
  * destination's own ground, and a phone never gets a tier that redraws every frame.
  */
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { DataUtils, DirectionalLight, GLSLNodeBuilder, HalfFloatType, Matrix3, Matrix4, Mesh, MeshBasicMaterial, NodeFrame, PerspectiveCamera, PlaneGeometry, RenderPipeline, RenderTarget, Scene, Vector2, Vector3, Vector4, WGSLNodeBuilder, WebGPUCoordinateSystem, WebGPURenderer, type Material } from 'three/webgpu'
 import { mrt, output, uniform, velocity } from 'three/tsl'
@@ -392,6 +393,8 @@ describe('world arch far world', () => {
     // The sky alone, which the opening shows before the ground arrives, needs no terrain and is the same sky.
     const early = farSky(farRecipe({ recipe: 'desert', seed: 3 }))
     expect(Array.from(early.sky.dome)).toEqual(Array.from(buildFarWorld({ recipe: 'desert', seed: 3 }).sky.dome))
+    // A lake gives back its own world's share of the sky, whatever the water of the near world is set to.
+    expect(buildFarWorld({ recipe: 'alpine', seed: 7 }).liquid.mirror).toBe(ALPINE_SIERRA_SETTINGS['water.reflection'])
   })
 
   it('keeps the daylight sky of Fire the same through the ring at noon, dusk and night', () => {
