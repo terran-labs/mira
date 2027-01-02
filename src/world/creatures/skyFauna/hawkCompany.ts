@@ -393,8 +393,8 @@ function blockedNow(leg: HawkLeg, land: HawkLand, now: HawkLand): boolean {
     const n = Math.max(1, Math.ceil(gap(a, b) / 3))
     for (let j = 0; j <= n; j++) {
       const p = sampleSegment(knots, i, a.t + (b.t - a.t) * j / n, look), over = p.y - now.surface(p.x, p.z)
-      // On the round's own knots near its next seat the round itself has less.
-      if (a.t - phase < leg.leave && over < C.low * .7 && p.y - land.surface(p.x, p.z) >= C.low * .7) return true
+      // Near a seat it is lower than that on any land.
+      if (over < C.low * .7 && p.y - land.surface(p.x, p.z) >= C.low * .7) return true
       if (over < land.canopy * .8 && now.clear?.(p.x, p.z, 4) === false && land.clear?.(p.x, p.z, 4) !== false) return true
     }
   }

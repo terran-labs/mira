@@ -76,7 +76,7 @@ function jump(most: Jump, a: Look, b: Look) {
 interface Trip { records: CreatureEvent[]; refused: string[]; rows: string[]; most: Jump; apart: number; gone: number; walked: number; together: number; farFromRound: number; lowest: number; ended: number }
 
 /** One outing at 60 Hz. `walk` gives Rey's velocity by time since the hawk set off; a guest who has gone is undefined. */
-function outing(v: Valley, seat: { t: number; x: number; z: number }, walk: (since: number, walked: number) => { vx: number; vz: number; onFoot?: boolean } | undefined, late = Infinity): Trip {
+function outing(v: Valley, seat: { t: number; x: number; z: number }, walk: (since: number, walked: number) => { vx: number; vz: number; onFoot?: boolean } | undefined, late = Infinity, built?: HawkLand): Trip {
   const { round, land } = v, trip: Trip = { records: [], refused: [], rows: [], most: none(), apart: 0, gone: 0, walked: 0, together: 0, farFromRound: 0, lowest: Infinity, ended: NaN }
   const first = walk(0, 0)!, way = Math.hypot(first.vx, first.vz) || 1
   const rey: WorldPerson = { id: 1, onFoot: true, x: seat.x - first.vx / way * 6, z: seat.z - first.vz / way * 6, y: 0, vx: 0, vy: 0, vz: 0, heading: Math.atan2(-first.vx, -first.vz) }
@@ -111,7 +111,7 @@ function outing(v: Valley, seat: { t: number; x: number; z: number }, walk: (sin
       }
       let news = false
       while (sent.length && sent[0].at <= now) { receiveCreatureEvent(sent.shift()!.e); news = true }
-      mine.update(round, land, now, DT, here ? rey : undefined)
+      mine.update(round, land, now, DT, here ? rey : undefined, built)
       // Somebody who comes halfway knows only the room's records, and builds the hawk's whole way again from them.
       if (now - since >= late && (news || !theirs)) theirs = new HawkCompany()
       theirs?.update(round, land, now, DT)
@@ -122,7 +122,7 @@ function outing(v: Valley, seat: { t: number; x: number; z: number }, walk: (sin
       }
       if (last) jump(trip.most, last, seen)
       last = seen
-      const over = f.y - land.surface(f.x, f.z)
+      const over = f.y - (built ?? land).surface(f.x, f.z)
       if (mine.away && !f.perched) {
         const fromSeat = Math.min(...round.perches.map(p => Math.hypot(p.x - f.x, p.z - f.z)))
         if (fromSeat > 25) trip.lowest = Math.min(trip.lowest, over - (v.trees.overlaps(f.x, f.z, 4) && fromSeat > 90 ? ALPINE_CANOPY - HAWK_COMPANY.low : 0))
@@ -224,6 +224,22 @@ describe('the hawk in company', () => {
     expect(trip.apart).toBeLessThan(.01)
     // Home again, on its round, within the minute the room allows a leg.
     expect(trip.ended - trip.records.at(-1)!.start).toBeLessThan(65)
+  }, 60_000)
+
+  it('goes another way where somebody has built since, and both still see one hawk', () => {
+    const v = valley(WORLDS[0]), seat = seats(v.round)[0], angle = openWay(v, seat, a => course(a, 5, 0, 60))
+    const plain = outing(v, seat, course(angle, 5, 0, 60)), e = plain.records[0]
+    // A tower where it would hang first.
+    const way = e.heading! * Math.PI / 180, x = e.x / 4 - Math.sin(way) * HAWK_COMPANY.ahead, z = e.z / 4 - Math.cos(way) * HAWK_COMPANY.ahead
+    const at = (px: number, pz: number) => Math.hypot(nearestImage(px, x, v.land.size) - x, nearestImage(pz, z, v.land.size) - z) < 9
+    const built: HawkLand = { ...v.land, surface: (px, pz) => v.land.surface(px, pz) + (at(px, pz) ? 60 : 0) }
+    const trip = outing(v, seat, course(angle, 5, 0, 60), 3, built)
+    say(`\nTOWER: heading ${e.heading} became ${trip.records[0]?.heading}, lowest over what is there now ${trip.lowest.toFixed(1)}, second client apart ${trip.apart}`)
+    expect(trip.records.length).toBeGreaterThan(0)
+    expect(trip.refused).toEqual([])
+    expect(trip.records[0].heading).not.toBe(e.heading)
+    expect(trip.lowest).toBeGreaterThan(HAWK_COMPANY.low * .7 - .5)
+    expect(trip.apart).toBeLessThan(.01)
   }, 60_000)
 
   it.runIf(REPORT)('reports how far from its round it can go', () => {
