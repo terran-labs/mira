@@ -516,6 +516,9 @@ export class Omega extends Vehicle {
     this.retryFailures++
     console.warn(`Omega shell failed to load (attempt ${this.retryFailures}); retrying`, error)
     this.shellStatus?.markRetrying(error)
+    // Settle the initial covered-body wait so callers without a timeout never hang during an outage;
+    // capped-backoff retries continue in the background until mounted or disposed (#2085).
+    this.finishSculpting?.(false)
     this.retryTimer.schedule(shellRetryDelayMs(this.retryFailures), () => {
       if (!this.gone && !this.bodyReady) void this.retryBody()
     })
@@ -1546,7 +1549,11 @@ export class Omega extends Vehicle {
   }
 
   override update(dt: number, alpha: number): void {
-    if (typeof window !== 'undefined' && !this.bodyReady && this.seen && !this.retryingBody) this.ensureBody()
+    // Local/non-bot Omega falls back cleanly to generatedOmegaShape when seen even during GLB retries;
+    // bots stay hidden via VehicleHidden.unmounted (`seen === false`) until their shell mounts (#2085).
+    if (typeof window !== 'undefined' && !this.bodyReady && this.seen && (!this.retryingBody || !this.botDriven)) {
+      try { this.ensureBody() } catch (error) { this.scheduleBodyRetry(error) }
+    }
     super.update(dt, alpha)
     if (!this.object.visible && !this.isLocal) return
     this.wheelAlpha = alpha

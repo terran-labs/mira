@@ -502,6 +502,7 @@ export class Cyber extends Vehicle {
   private readonly mounting?: ReturnType<typeof mountSkin>
   override get mountsUnseen(): boolean { return !!this.mounting }
   override async waitForCoveredBody(): Promise<boolean> {
+    if (this.skinReady) return !this.disposed
     return !!(await this.mounting?.ready) && !this.disposed
   }
 

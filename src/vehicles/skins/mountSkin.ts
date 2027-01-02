@@ -56,6 +56,9 @@ export function mountSkin(
     failures++
     console.warn(`Vehicle skin (${kind}) failed to mount (attempt ${failures}); retrying`, error)
     shellStatus.markRetrying(error)
+    // Settle the initial covered-body wait so callers awaiting without a timeout never hang during an outage;
+    // capped-backoff retries continue in the background until mounted or cancelled (#2085).
+    finishSettle(false)
     retryTimer.schedule(shellRetryDelayMs(failures), () => {
       if (!cancelled) void attempt()
     })

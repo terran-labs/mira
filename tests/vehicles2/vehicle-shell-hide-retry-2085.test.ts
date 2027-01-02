@@ -360,6 +360,122 @@ describe('infinite capped-backoff retries & clean dispose() cancellation (#2085)
     expect(disposedCalls).toBe(1)
     h.world.free()
   })
+
+  it('settles waitForCoveredBody() immediately on load failure without hanging while background retries keep running', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.stubGlobal('window', globalThis)
+    const h = harness()
+    ;(h.game as unknown as { worldInView: boolean }).worldInView = true
+
+    let cyberCalls = 0
+    const cyberBot = new Cyber(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0, () => {
+      cyberCalls++
+      const stub = deferredSkin()
+      if (cyberCalls === 1) queueMicrotask(() => stub.reject(new Error('CDN 503')))
+      else queueMicrotask(() => stub.resolve())
+      return stub.skin
+    })
+    let buggyCalls = 0
+    const buggyBot = new MiraBuggy(h.game, h.terrain, new THREE.Vector3(6, 2, 0), 0, 'buggy', () => {
+      buggyCalls++
+      const stub = deferredSkin()
+      if (buggyCalls === 1) queueMicrotask(() => stub.reject(new Error('CDN 503')))
+      else queueMicrotask(() => stub.resolve())
+      return stub.skin
+    })
+
+    const [genBase, genDelta] = omegaShapes.generatedOmegaShape(3)
+    const sculpt = genBase.clone()
+    sculpt.name = 'omega-hybrid-source'
+    let omegaCalls = 0
+    vi.spyOn(omegaShapes, 'downloadOmegaShape').mockImplementation(async () => {
+      omegaCalls++
+      if (omegaCalls === 1) throw new Error('CDN 503')
+    })
+    vi.spyOn(omegaShapes, 'loadOmegaShape').mockImplementation(async () => {
+      if (omegaCalls === 1) throw new Error('CDN 503')
+      return [sculpt, genDelta]
+    })
+    const omegaBot = new Omega(h.game, h.terrain, new THREE.Vector3(12, 2, 0), 0, 3)
+
+    try {
+      for (const bot of [cyberBot, buggyBot, omegaBot]) {
+        bot.isLocal = false
+        bot.botDriven = true
+      }
+
+      // Initial failure settles waitForCoveredBody() to false right away (no hang for untimed callers).
+      const cyberWait = cyberBot.waitForCoveredBody()
+      const buggyWait = buggyBot.waitForCoveredBody()
+      const omegaWait = omegaBot.waitForCoveredBody()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(await cyberWait).toBe(false)
+      expect(await buggyWait).toBe(false)
+      expect(await omegaWait).toBe(false)
+
+      // All three bots stay hidden while retrying in the background.
+      for (const bot of [cyberBot, buggyBot, omegaBot]) {
+        expect(bot.bodyReady).toBe(false)
+        expect(bot.object.visible).toBe(false)
+      }
+      expect(getVehicleShellSnapshot().retrying).toBe(3)
+
+      // After the 1s backoff retry succeeds, all three mount cleanly off-screen and reveal.
+      await vi.advanceTimersByTimeAsync(1000)
+      for (const bot of [cyberBot, buggyBot, omegaBot]) {
+        expect(bot.bodyReady).toBe(true)
+        expect(bot.object.visible).toBe(true)
+        expect(bot.hiddenBy & VehicleHidden.unmounted).toBe(0)
+        expect(await bot.waitForCoveredBody()).toBe(true)
+      }
+      expect(getVehicleShellSnapshot().retrying).toBe(0)
+    } finally {
+      cyberBot.dispose()
+      buggyBot.dispose()
+      omegaBot.dispose()
+      h.world.free()
+    }
+  })
+
+  it('lets a local player Omega fall back via ensureBody() in view on GLB error while keeping a bot Omega hidden', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.stubGlobal('window', globalThis)
+    const h = harness()
+    ;(h.game as unknown as { worldInView: boolean }).worldInView = true
+
+    vi.spyOn(omegaShapes, 'downloadOmegaShape').mockRejectedValue(new Error('CDN 503'))
+    vi.spyOn(omegaShapes, 'loadOmegaShape').mockRejectedValue(new Error('CDN 503'))
+
+    const player = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0, 0)
+    const bot = new Omega(h.game, h.terrain, new THREE.Vector3(10, 2, 0), 0, 0)
+    try {
+      player.isLocal = true
+      player.botDriven = false
+      bot.isLocal = false
+      bot.botDriven = true
+
+      const playerWait = player.waitForCoveredBody()
+      const botWait = bot.waitForCoveredBody()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(await playerWait).toBe(false)
+      expect(await botWait).toBe(false)
+
+      // On the first visible frame in play, the local player Omega mounts generatedOmegaShape cleanly
+      // instead of staying stuck on the un-mounted stock box; the bot stays hidden and keeps retrying.
+      player.update(1 / 60, 1)
+      bot.update(1 / 60, 1)
+      expect(player.bodyReady).toBe(true)
+      expect(player.object.visible).toBe(true)
+      expect(bot.bodyReady).toBe(false)
+      expect(bot.object.visible).toBe(false)
+      expect(bot.hiddenBy & VehicleHidden.unmounted).toBe(VehicleHidden.unmounted)
+      expect(getVehicleShellSnapshot().retrying).toBe(1)
+    } finally {
+      player.dispose()
+      bot.dispose()
+      h.world.free()
+    }
+  })
 })
 
 describe('warning toast & Diagnostics telemetry (#2085)', () => {
