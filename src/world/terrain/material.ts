@@ -85,7 +85,7 @@ import {
 } from './macroRelief'
 import { caveAccessAt, daylightAt, setSunWall } from '../sky/terminatorNodes'
 import { caveInside, caveMinimumRadiance, setHillSkyShare, setTerrainSkyHeight } from './caves/skyAccessNodes'
-import { greenLook, mouthCover, mouthEarth, mouthEarthOf, mouthFresh, mouthMoss } from './caves/mouthGround'
+import { greenLook, mouthCover, mouthDust, mouthEarth, mouthEarthOf, mouthFresh, mouthMoss } from './caves/mouthGround'
 import { graniteSurfaceNodes, outdoorMinimum } from './alpineCliffs/surface'
 import { SNOW_SHARE, SNOW_TINT, subsurfaceU, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
 import { waterSeaFrozen } from '../water/params'
@@ -4504,7 +4504,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const mouthGround = biomeGreen && clipmap ? {
         cover: Fn(() => {
           const out = vec2(0).toVar()
-          If(clipmap.mouth.y.greaterThan(0.01).or(clipmap.under.greaterThan(0.05)), () => { out.assign(mouthCover(clipmap.mouth, clipmap.under, surfaceNormal.y, mid, fine)) })
+          If(clipmap.mouth.y.greaterThan(0.01).or(clipmap.under.greaterThan(0.05)), () => { out.assign(mouthCover(clipmap.mouth, clipmap.under, surfaceNormal.y, mid, fine, pN)) })
           return out.mul(natural)
         })().toVar(),
         earth: mouthEarth(uMouthEarth, mid, fine),
@@ -4642,7 +4642,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       }
       if (mouthGround && clipmap) {
         // Moss on the rock of the edge. Then the earth itself, where no pack of the world's own lays it (`pbrAlpineSurface`).
-        const rock = mix(mouthMoss(material.colorNode as GroundNode, clipmap.under, surfaceNormal.y, mid, fine), vec3(material.colorNode as GroundNode), natural.oneMinus())
+        const mossy = mouthMoss(material.colorNode as GroundNode, clipmap.under, surfaceNormal.y, mid, fine)
+        const rock = mix(mouthDust(mossy, mouthGround.earth, clipmap.mouth.x, clipmap.under, mid, fine), vec3(material.colorNode as GroundNode), natural.oneMinus())
         material.colorNode = mix(rock, usePbrAlpine ? vec3(material.colorNode as GroundNode) : mouthGround.earth.mul(mouthGround.cover.y.mul(0.3).oneMinus()), mouthGround.cover.x)
         if (!usePbrAlpine) material.roughnessNode = mix(float(material.roughnessNode as GroundNode), float(0.88), mouthGround.cover.x)
       }

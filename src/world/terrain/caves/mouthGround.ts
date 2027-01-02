@@ -8,6 +8,7 @@
  * texture is read for a mouth alone. The cave's stone has no pack bound and goes on with the same earth in plain tones.
  */
 import { dot, float, max, mix, select, smoothstep, vec2, vec3 } from 'three/tsl'
+import { fastNoise3 } from '../../../core/shaderF16'
 import { LOOK_ARCHIPELAGO } from '../routeSurface'
 import { LOOK_ALPINE } from '../settings'
 
@@ -28,8 +29,10 @@ export const MOUTH_GROUND = {
   steep: 0.6, level: 0.88,
   /** Bare ground: turf gives way by metres under the hill (`deep`) and along the way in (`way`), from `-from` on, over `span`. Two fields of noise break the edge. */
   deep: 0.45, way: 1.5, from: 1.05, span: 0.55, wander: 0.55, ragged: 0.4,
-  /** Broken stone at a wall's foot: metres out from it, and how far it climbs the wall as a share of that. */
-  foot: 0.58, climb: 0.55,
+  /** Broken stone at a wall's foot: metres out from it, how far it climbs the wall as a share of that, and by how much a ripple of `grit` per metre moves its edge. */
+  foot: 0.58, climb: 0.7, grit: 2.6, ripple: 0.5,
+  /** Earth on the rock above that: how far up it goes, metres, and how much of the rock it covers at the foot. */
+  dust: 1.05, dusty: 0.8,
   /** The rock of the edge: moss thins out over these metres under the hill, and the cave's own fresh stone comes in over those. */
   moss: [0.2, 2.6], fresh: [1.6, 4.2],
 } as const
@@ -50,17 +53,25 @@ export const mouthMoss = (rock: N, under: N, up: N, mid: N, fine: N): N => {
 /**
  * What covers a mouth's ground here: (bare ground of any kind, broken stone at a wall's foot), 0 to 1. `mark` is the vertex's own
  * (mouthMarks.ts): metres from the foot of the wall, and how near the middle of the way in. `under` is metres below the uncut
- * hill, `up` the slope as the normal's y, `mid` and `fine` the land's own noise.
+ * hill, `up` the slope as the normal's y, `mid` and `fine` the land's own noise, `at` the place they are read at.
  */
-export function mouthCover(mark: N, under: N, up: N, mid: N, fine: N): N {
+export function mouthCover(mark: N, under: N, up: N, mid: N, fine: N, at: N): N {
   const m = MOUTH_GROUND
   const bare = smoothstep(0, m.span, float(under).mul(m.deep).add(mark.y.mul(m.way)).sub(m.from).add(float(mid).mul(m.wander)).add(float(fine).mul(m.ragged)))
     .mul(smoothstep(m.steep, m.level, float(up).add(float(fine).mul(0.12))))
-  const wide = float(fine).mul(0.34).add(float(mid).mul(0.24)).add(m.foot).clamp(0.24, 1).toVar()
+  const wide = float(fine).mul(0.34).add(float(mid).mul(0.24)).add(fastNoise3(vec3(at).mul(m.grit)).mul(m.ripple)).add(m.foot).clamp(0.16, 1.15).toVar()
   const off = select(mark.x.greaterThan(0), mark.x.div(wide), mark.x.negate().div(wide.mul(m.climb)))
   // Nothing at the hill's own edge, where no wall stands yet.
   const broken = float(1).sub(smoothstep(0.4, 1.15, off)).mul(smoothstep(0.1, 0.7, under)).toVar()
   return vec2(max(bare, broken), broken)
+}
+
+/** The rock of a mouth's wall, `rock`, with the `earth` that rain and wheels throw at its foot: dark and brown there, and clear
+ * again a metre up. `foot` is metres from the wall's foot, below zero up the wall. Clean stone met the broken stone in a ruled line. */
+export const mouthDust = (rock: N, earth: N, foot: N, under: N, mid: N, fine: N): N => {
+  const m = MOUTH_GROUND, reach = float(fine).mul(0.6).add(float(mid).mul(0.5)).add(m.dust).clamp(0.4, 1.7)
+  const share = float(1).sub(smoothstep(0, 1, float(foot).negate().max(0).div(reach))).mul(float(1).sub(smoothstep(0.3, 1.2, foot))).mul(smoothstep(0.1, 0.7, under))
+  return mix(vec3(rock), vec3(rock).mul(0.3).add(vec3(earth).mul(0.4)), share.mul(m.dusty))
 }
 
 /**
@@ -89,7 +100,7 @@ export const mouthGravel = (earth: N, soil: N, stones: N, broken: N, mid: N, fin
   const grain = bright(stones).toVar()
   const share = gravelShare(broken, mid, fine).add(grain.sub(1).clamp(-0.8, 0.9).mul(0.22))
   const ground = vec3(earth).mul(mix(vec3(1), vec3(soil), 0.8)).mul(float(1).sub(float(broken).mul(0.24)))
-  const stone = mix(vec3(bright(earth)), vec3(earth), 0.6).mul(mix(vec3(grain), vec3(stones), 0.4).clamp(0.16, 2.1)).mul(float(1.06).sub(float(broken).mul(0.2)))
+  const stone = mix(vec3(bright(earth)), vec3(earth), 0.6).mul(mix(vec3(grain), vec3(stones), 0.4).clamp(0.3, 2.1)).mul(float(1.06).sub(float(broken).mul(0.06)))
   return mix(ground, stone, smoothstep(0.38, 0.62, share))
 }
 /** How much of the ground is gravel, before its stones break the edge. */
