@@ -128,6 +128,7 @@ import { PortVoice } from './portVoice'
 import { ChimeSong } from './song/ChimeSong'
 import { worldPeople } from '../world/people'
 import { chimeStage } from './song/chimeStage'
+import { recordChimeHorn } from '../world/chime/listen'
 import { HarpVoice } from './song/HarpVoice'
 import { drumStage, harpStage } from './song/harpStage'
 import { dropStage } from './song/sevenDrops'
@@ -1664,7 +1665,9 @@ export class GameAudio implements System {
     if (!running && !this.silenced) return
     this.hornUp()
     const hz = this.score?.hornHz ?? HORN_HZ
-    chimeStage.part?.choir?.horn(dayNow(), worldPeople()[0], hz)
+    const localAt = worldPeople()[0]
+    chimeStage.part?.choir?.horn(dayNow(), localAt, hz)
+    recordChimeHorn(dayNow(), localAt, hz)
     this.hornDownAt = performance.now()
     this.terrain?.geckoConcert?.honk()
     if (running) this.holdHorn(OWN_HORN, hz, this.hornVoice?.() ?? 0, HORN_LONGEST)
@@ -1701,6 +1704,7 @@ export class GameAudio implements System {
    */
   remoteHorn(position: Position, hz: number, voice = 0): void {
     wildlifeHorn(position)
+    recordChimeHorn(dayNow(), position, heardHorn(hz))
     if (this.context?.state !== 'running' || this.paused || !this.enabled) return
     convoyHorn(hornConvoy.value ? voice : 0, this.score?.hornHz ?? heardHorn(hz), this.score?.hornMinor === true, this.remoteHornOptions)
     this.remoteHornOptions.level = hornLevel.value
@@ -1772,7 +1776,9 @@ export class GameAudio implements System {
   remoteHornDown(from: number, at: () => Position | undefined, hz: number, voice = 0): void {
     const place = at()
     if (place) wildlifeHorn(place)
-    chimeStage.part?.choir?.horn(dayNow(), at(), heardHorn(hz))
+    const heard = heardHorn(hz)
+    chimeStage.part?.choir?.horn(dayNow(), place, heard)
+    recordChimeHorn(dayNow(), place, heard)
     if (this.context?.state !== 'running' || this.paused || !this.enabled) return
     this.holdHorn(from, heardHorn(hz), voice, HORN_HOLD_MS / 1000, at)
   }

@@ -34,14 +34,16 @@ import { freezeMatrix } from '../staticMatrix'
 import { pitchOf, plateTuning, wordFor, type PlateNote } from './figure'
 import { choirChord } from './choir'
 import { chimeStage } from '../../audio/song/chimeStage'
-import { resonanceStones, stoneSolids, type ChimeCourt } from './stone'
+import { resonanceStones, satelliteLabRig, stoneSolids, type ChimeCourt, type ChimeRig } from './stone'
 import { bindCourtView } from './courtView'
 import { PLATE_HALF, buildPlateGeometry, createChimeLook, type ChimeLook } from './look'
+import { LISTEN_SETTLE_SECONDS, frequencyTint, listenAtSite, type SiteListening } from './listen'
 import { chimeAshGrains, chimeGlow, chimeGrainPlates, chimePlates } from './params'
 import { CHIME_INTAKE } from './singer'
 import { AshPlate } from './plate'
 import { SITE_PLATES, SKIRT_DEPTH, TABLE_HEIGHT, chimeSites, type ChimeSite } from './sites'
 import { sameValue } from '../terrain/groundTiles'
+import { worldPeople, worldVehicles } from '../people'
 
 /** Metres within which a plate is drawn at all, drawn in full, and carries grains. */
 const DRAW_REACH = 420, APPROACH_REACH = DRAW_REACH + 80, NEAR_REACH = 70, GRAIN_REACH = 45
@@ -90,6 +92,8 @@ export class ChimePlates implements System {
   private words: number[][] = []
   private court?: ChimeCourt
   private courtSite = -1
+  private rigs: { site: number; rig: ChimeRig }[] = []
+  private readonly siteSignals = new Map<number, SiteListening>()
   private size = 0
   private seed = NaN
   /** The sites the plates were made for: the world's own, before anybody shaped it. */
@@ -115,6 +119,9 @@ export class ChimePlates implements System {
 
   /** The plates now standing, for diagnostics and captures. */
   get sites(): readonly Place[] { return this.places.filter(p => p.up) }
+
+  /** Current live acoustic listening state for a site index (diagnostics and tests, #1702). */
+  listeningAt(siteIndex: number): SiteListening | undefined { return this.siteSignals.get(siteIndex) }
 
   private withSolids(make: () => void): void {
     if (this.terrain.unseen) this.terrain.unseen.during(make)
@@ -178,6 +185,10 @@ export class ChimePlates implements System {
     }
     const court = this.ground[this.courtSite]
     if (this.court && court?.sanctuary) this.court.group.position.y = court.y
+    for (const { site: s, rig } of this.rigs) {
+      const g = this.ground[s]
+      if (g && g.plates.length) rig.group.position.y = g.y
+    }
   }
 
   private solid(site: ChimeSite): RAPIER.Collider[] {
@@ -256,6 +267,12 @@ export class ChimePlates implements System {
         this.court.group.visible = false
         this.courtSite = s
         this.root.add(this.court.group)
+      } else if (!site.sanctuary && index === SITE_PLATES - 1) {
+        yield
+        const rig = yield* satelliteLabRig(site, this.look!.plate)
+        rig.group.visible = false
+        this.rigs.push({ site: s, rig })
+        this.root.add(rig.group)
       }
     }
     // The ground may have been shaped while they were being made.
@@ -293,6 +310,7 @@ export class ChimePlates implements System {
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (this.court) yield* this.court.meshes
+    for (const { rig } of this.rigs) yield* rig.meshes
     for (const s of this.standing) yield* s.plate.meshes()
   }
 
@@ -317,6 +335,7 @@ export class ChimePlates implements System {
       s.plate.group.visible = true
       s.plate.prepareCovered()
     }
+    for (const { rig } of this.rigs) rig.group.visible = true
   }
 
   prepareWorldCapture(): void {
@@ -344,8 +363,24 @@ export class ChimePlates implements System {
     this.look.setFrame(Number(chimeGlow.value), now)
     const cam = this.game.camera.position
     const choir = chimeStage.part?.choir
-    this.court?.update(cam, this.size, now, choir?.pulse ?? 0, dt)
+    const vehicles = worldVehicles()
+    const listeners = vehicles.length ? vehicles : worldPeople()
+    this.siteSignals.clear()
+    for (const [s, site] of this.ground.entries()) {
+      if (!site || !site.plates.length) continue
+      this.siteSignals.set(s, listenAtSite(site, this.size, now, listeners))
+    }
+    const courtSignal = this.siteSignals.get(this.courtSite)
+    const courtPulse = Math.max(choir?.pulse ?? 0, courtSignal?.active ? courtSignal.energy : 0)
+    const courtTint = courtSignal?.active ? courtSignal.tint : 0.24
+    this.court?.update(cam, this.size, now, courtPulse, dt, courtTint)
     if (this.court && !this.ground[this.courtSite]?.sanctuary) this.court.group.visible = false
+    for (const { site: s, rig } of this.rigs) {
+      const g = this.ground[s]
+      if (!g || !g.plates.length) { rig.group.visible = false; continue }
+      const sig = this.siteSignals.get(s)
+      rig.update(cam, this.size, now, sig?.active ? sig.energy : 0.15, dt, sig?.active ? sig.tint : 0.22)
+    }
     const byDistance = this.byDistance
     byDistance.length = 0
     for (const s of this.standing) {
@@ -370,23 +405,37 @@ export class ChimePlates implements System {
     for (const s of this.standing) {
       // Out of reach nothing is drawn, so nothing is worked out: it catches up when it is near.
       if (!s.plate.group.visible) continue
-      wordSchedule(this.words[s.site], s.index, phase, this.schedule)
-      // Told once a change, not once a frame.
-      let said = cycle * WORD_SECONDS + this.schedule.offset
-      const { x, z } = this.ground[s.site]
-      // The outer skins can be seen beyond earshot, before the choir registers.
-      if (s.pitch && this.schedule.notes.length) this.schedule.notes[0].hz = s.pitch
-      if (s.index === SITE_PLATES - 1 && choir && x === choir.site.x && z === choir.site.z) {
-        const figure = choir.writing(now)
-        said = figure.at
+      const sig = this.siteSignals.get(s.site)
+      if (sig?.active) {
+        sig.notesFor(s.index, this.schedule.notes)
+        // Combine site timestamp and rounded pitch so RPM sweeps update immediately without spamming.
+        const said = sig.at + sig.hz * 1e-4
         if (said !== s.said) {
-          this.schedule.notes.length = 0
-          for (const hz of figure.notes) this.schedule.notes.push({ hz, gain: 1 })
+          s.said = said
+          s.plate.setNotes(this.schedule.notes, sig.at, LISTEN_SETTLE_SECONDS)
         }
-      }
-      if (said !== s.said) {
-        s.said = said
-        s.plate.setNotes(this.schedule.notes, said)
+        s.plate.setSignal(sig.tint, sig.energy, dt)
+      } else {
+        wordSchedule(this.words[s.site], s.index, phase, this.schedule)
+        // Told once a change, not once a frame.
+        let said = cycle * WORD_SECONDS + this.schedule.offset
+        const { x, z } = this.ground[s.site]
+        // The outer skins can be seen beyond earshot, before the choir registers.
+        if (s.pitch && this.schedule.notes.length) this.schedule.notes[0].hz = s.pitch
+        if (s.index === SITE_PLATES - 1 && choir && x === choir.site.x && z === choir.site.z) {
+          const figure = choir.writing(now)
+          said = figure.at
+          if (said !== s.said) {
+            this.schedule.notes.length = 0
+            for (const hz of figure.notes) this.schedule.notes.push({ hz, gain: 1 })
+          }
+        }
+        if (said !== s.said) {
+          s.said = said
+          s.plate.setNotes(this.schedule.notes, said)
+        }
+        const ambientHz = this.schedule.notes[0]?.hz ?? 0
+        s.plate.setSignal(ambientHz > 0 ? frequencyTint(ambientHz) : 0.24, ambientHz > 0 ? 0.34 : 0.14, dt)
       }
       const rank = byDistance.indexOf(s)
       const carries = rank >= 0 && rank < grainPlates
@@ -408,6 +457,9 @@ export class ChimePlates implements System {
     for (const s of this.standing) s.plate.dispose()
     this.court?.dispose()
     this.court = undefined
+    for (const { rig } of this.rigs) rig.dispose()
+    this.rigs = []
+    this.siteSignals.clear()
     this.standing = []
     this.words = []
     this.byDistance.length = 0

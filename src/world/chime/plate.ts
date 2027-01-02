@@ -78,10 +78,13 @@ export class AshPlate {
   private readonly grainGeometry = buildGrainGeometry()
   private from: Figure
   private to: Figure
-  private pending: { figure: Figure; at: number } | null = null
+  private pending: { figure: Figure; at: number; span?: number } | null = null
   /** Room seconds at which the ash began moving toward `to`, and how long that takes. */
   private at = -1e9
   private span = GATHER_SECONDS
+  /** Smoothed frequency tint (0..1) and live acoustic excitation (0..1) for shader plasma glow. */
+  private tint = 0.32
+  private energy = 0.25
   /** The grain count and figures the grain buffers were last filled for. */
   private filled = ''
 
@@ -116,6 +119,7 @@ export class AshPlate {
     }
     // Every blended draw takes part in the water's draw order (AGENTS.md).
     registerAcrossWater(this.grains, 'above')
+    this.draw.shine.set(this.tint, this.energy, 0, 0)
     this.writeUniforms(0)
   }
 
@@ -128,12 +132,25 @@ export class AshPlate {
   /**
    * Drive the plate. `notes`: at most four, an empty list ends the note. `at`: shared room
    * seconds at which the note sounds; the ash starts then, or as soon as it has finished moving.
+   * Optional `spanOverride` accelerates transitions for live vehicle RPM / horn listening (#1702).
    */
-  setNotes(notes: readonly PlateNote[], at: number): void {
+  setNotes(notes: readonly PlateNote[], at: number, spanOverride?: number): void {
     const figure = figureFor(this.tuning, notes)
     if (figure.key === (this.pending ? this.pending.figure.key : this.to.key)) return
     if (figure.key === this.to.key) { this.pending = null; return }
-    this.pending = { figure, at: Number.isFinite(at) ? at : this.at + this.span }
+    const span = spanOverride !== undefined && Number.isFinite(spanOverride) && spanOverride > 0.05 ? spanOverride : undefined
+    this.pending = { figure, at: Number.isFinite(at) ? at : this.at + this.span, span }
+  }
+
+  /** Smoothly steer the plate's frequency spectrum tint (0..1) and live acoustic excitation (0..1). */
+  setSignal(tint: number, energy: number, dt = 0.05): void {
+    const targetTint = Number.isFinite(tint) ? Math.min(1, Math.max(0, tint)) : 0.32
+    const targetEnergy = Number.isFinite(energy) ? Math.min(1, Math.max(0, energy)) : 0.25
+    const alpha = 1 - Math.exp(-8 * Math.max(0.001, Number.isFinite(dt) ? dt : 0.05))
+    this.tint += (targetTint - this.tint) * alpha
+    this.energy += (targetEnergy - this.energy) * alpha
+    this.draw.shine.x = this.tint
+    this.draw.shine.y = this.energy
   }
 
   update(frame: PlateFrame): void {
@@ -141,14 +158,18 @@ export class AshPlate {
     // A clock that stepped back (the room's clock arriving after our own): treat the ash as at rest.
     if (now < this.at - 1) this.at = now - this.span
     if (this.pending) {
-      const start = Math.max(this.pending.at, this.at + this.span)
+      // Live listening overrides can preempt an in-flight slow transition so revving feels responsive.
+      const waitEnd = this.pending.span !== undefined ? this.at + Math.min(this.span, this.pending.span) : this.at + this.span
+      const start = Math.max(this.pending.at, waitEnd)
       if (now >= start) {
         this.from = this.to
         this.to = this.pending.figure
+        const override = this.pending.span
         this.pending = null
         // A note from long ago (a player who has just arrived) is already written.
         this.at = now - start > 30 ? now - 30 : start
-        this.span = Math.min(this.maxSpan, this.to.count ? GATHER_SECONDS : LOOSEN_SECONDS)
+        const baseSpan = this.to.count ? GATHER_SECONDS : LOOSEN_SECONDS
+        this.span = Math.min(this.maxSpan, override !== undefined ? Math.min(baseSpan, override) : baseSpan)
         this.filled = ''
       }
     }
