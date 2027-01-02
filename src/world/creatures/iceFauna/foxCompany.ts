@@ -13,6 +13,10 @@ type Point = { x: number; z: number }
 type Walk = { from: IceBody; to: Point; home: IceBody; arrive: number; leave: number; stride: number; curled: number }
 type Hop = { event: CreatureEvent; walks: Walk[]; since: number; count: number }
 const plan = CREATURE_PLANS.glacialFoxes
+// A run lasts to the next agreed target, including the room's half second lead.
+// Keep a little speed in reserve for a turn or a late start.
+const BOUND_SPEED = 16
+const FOLLOW_STEP = 1
 /** Patience reaches farther than a HUD prompt. Only count the actual body, never the next destination. */
 const beside = (rey: WorldPerson, b: IceBody, world: IceWorld) =>
   Math.abs(rey.y-b.y) < 2.5 && gap(near(rey,b,world.size),b) <= 5
@@ -99,8 +103,11 @@ function build(round: FoxRound, file: PenguinFile, world: IceWorld, e: CreatureE
     const sign = which ? -1 : 1
     const to = e.cue === COMPANY.goodbye ? {x:from.x,z:from.z} : { x:target.x+sign*side.x, z:target.z+sign*side.z }
     const d = gap(from,to)
-    if (d > 22 || gap(to,home) > 115) return
-    const arrive = e.start + d / (d > 3 ? 4.8-which*.25 : FOX_TROT)
+    if (d > 65 || gap(to,home) > 115) return
+    const running = e.cue === COMPANY.follow || e.cue === COMPANY.rest || e.cue === COMPANY.play
+    const pace = running ? Math.min(BOUND_SPEED, Math.max(FOX_TROT, d/FOLLOW_STEP))
+      : d > 3 ? 4.8-which*.25 : FOX_TROT
+    const arrive = e.start + d / pace
     const leave = e.cue === COMPANY.goodbye ? e.start+1.6 : arrive+7
     if (leave >= e.end || gap(to,home) > (e.end-leave)*3.2) return
     walks.push({ from, home, to, arrive, leave, stride, curled })
@@ -118,6 +125,7 @@ export class FoxCompany {
   private body = newBody()
   private pose = newFoxPose()
   private epoch = -1
+  private separated = 0
   private calm = 0
   private still = 0
   private next = 0
@@ -138,7 +146,7 @@ export class FoxCompany {
       this.epoch = creatureRoomEpoch
       this.round = round
       this.hop = this.pending = undefined
-      this.calm = this.still = this.next = this.restUntil = 0
+      this.separated = this.calm = this.still = this.next = this.restUntil = 0
       retellCreatureEvents(plan,0,0)
     }
     const room = creatureRoom()
@@ -197,14 +205,16 @@ export class FoxCompany {
       this.calm += Math.min(dt,.25)
       if ((this.calm < 1.8 && !rey.waving && !rey.resting) || p.snow || p.pounce) return
     }
-    const leaving = !rey.onFoot || speed > 7 || d > 16 || Math.abs(rey.y-b.y) > 5
+    if (!prior || d < 40) this.separated = 0
+    else if (!this.separated) this.separated = t
+    const leaving = !rey.onFoot || (this.separated > 0 && t-this.separated >= 8) || Math.abs(rey.y-b.y) > 5
     let cue: number = !prior ? COMPANY.greet : leaving ? COMPANY.goodbye :
       rey.waving || (rey.vy ?? 0) > 2 ? COMPANY.play : rey.resting || this.still > 6 ? COMPANY.rest : COMPANY.follow
     let heading = rey.heading ?? 0
     let ahead = 0
     if (cue === COMPANY.follow && speed > .45) {
       heading = Math.atan2(-(rey.vx ?? 0),-(rey.vz ?? 0))
-      ahead = Math.min(6,1.2+speed*1.3)
+      ahead = 1.2 + Math.min(speed, BOUND_SPEED)*(CREATURE_EVENT_LEAD+FOLLOW_STEP)
     }
     if (prior && cue === COMPANY.follow && t >= this.guide && speed < 2) {
       // The public penguin slide is always in this pair's own habitat.
@@ -223,9 +233,8 @@ export class FoxCompany {
       const age = start-prior.event.start
       if (age < 4 && ((cue === prior.event.cue && speed < .45) ||
         (prior.event.cue === COMPANY.greet || prior.event.cue === COMPANY.guide || prior.event.cue === COMPANY.play) && cue === COMPANY.follow && speed < .45)) return
-      if (age < 1.5 && cue === COMPANY.follow) return
     }
-    this.next = t+1
+    this.next = t+FOLLOW_STEP
     const e: CreatureEvent = { plan, group:0, member:0, kind:CREATURE_COMPANY, who:rey.id, start, end:start,
       cue, heading: (Math.round(heading*180/Math.PI)+360)%360, after:prior?.event.start ?? 0,
       x:toQuarters(pos.x-Math.sin(heading)*ahead), z:toQuarters(pos.z-Math.cos(heading)*ahead) }

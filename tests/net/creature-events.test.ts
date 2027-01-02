@@ -117,7 +117,9 @@ describe('creature records in the room', () => {
     propose(car.peer,{...greet,who:car.id})
     propose(a.peer,greet)
     clock += 2000
-    const walk = {...greet,start:now()+.5,end:now()+20,cue:COMPANY.follow,after:greet.start}
+    place(a.peer,HERE,[14,0,0])
+    const walk = {...greet,x:48,z:40,start:now()+.5,end:now()+20,cue:COMPANY.follow,after:greet.start}
+    propose(a.peer,{...walk,x:400})
     propose(b.peer,{...walk,who:b.id})
     propose(a.peer,walk)
     expect(heard(b.peer)).toEqual([greet,walk])

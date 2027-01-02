@@ -216,8 +216,12 @@ export const CREATURE_TRIP_LIMITS: Readonly<Record<number, { least: number; most
  * How far a trip's target may be from the person or vehicle it concerns when that is doing `speed`
  * m/s: the kind's reach, or for a goat stepping aside the distance it may notice a vehicle from.
  */
-export function creatureTripReach(e: Pick<CreatureEvent, 'plan' | 'kind'>, speed: number): number {
+export function creatureTripReach(e: Pick<CreatureEvent, 'plan' | 'kind' | 'cue'>, speed: number): number {
   const { reach, reachSeconds } = CREATURE_TRIP_LIMITS[e.kind]
+  // Only a bonded pair can aim a stride beyond the start of its next hop.
+  // Keep greetings and other plans at their normal reach.
+  if (e.plan === CREATURE_PLANS.glacialFoxes && e.kind === CREATURE_COMPANY && e.cue === COMPANY.follow)
+    return Math.min(30, reach + speed * (CREATURE_EVENT_LEAD + 1))
   if (!saysFrom(e.plan, e.kind)) return reach + speed * reachSeconds
   return Math.min(GOAT_ASIDE_FAR, GOAT_ASIDE_MAX + speed * GOAT_AHEAD_MAX) + GOAT_ASIDE_WALK + REACH_SLACK + speed * reachSeconds
 }

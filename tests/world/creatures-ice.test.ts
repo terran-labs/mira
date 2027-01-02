@@ -28,7 +28,8 @@ import { buildPenguin, buildSeal, type FoxPose, type IceBuilder } from '../../sr
 import { iceSkin } from '../../src/world/creatures/iceFauna/skin'
 import { FoxCompany } from '../../src/world/creatures/iceFauna/foxCompany'
 import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
-import { COMPANY, type CreatureEvent } from '../../shared/creatureEvents'
+import { reyRunSpeed, reyWalkSpeed } from '../../src/vehicles/rey/params'
+import { COMPANY, creatureTripReach, type CreatureEvent } from '../../shared/creatureEvents'
 import { FoxPassage } from '../../src/world/creatures/iceFauna/foxPassage'
 import { crossingPenguinAt, planLeadCrossings, type LeadCrossing } from '../../src/world/creatures/iceFauna/leadPenguins'
 import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, PENGUIN_WALK, SEALS, planIce, type IcePlan, type IceWorld } from '../../src/world/creatures/iceFauna/plan'
@@ -165,6 +166,40 @@ it('keeps both companions on foot through greeting, play, rest and the walk home
     expect([bowed,walked,curled]).toEqual([true,true,true])
     expect(records.at(-1)?.cue).toBe(COMPANY.goodbye)
     expect(pair.sample(0,flat,t0+100,b,p)).toBe(false)
+  } finally { setCreatureRoom(undefined); resetCreatureEvents() }
+})
+
+it.each([reyWalkSpeed.value, reyRunSpeed.value])('stays with Rey at %s m/s and settles when Rey stops', speed => {
+  const { plan } = iceOf(526290)
+  const round = plan.foxes[0], file = plan.files[round.file]
+  const start = file.walkUp + file.dither + file.cascade + file.walkBack - file.offset + file.period
+  const body = newBody(), pose = newFoxPose()
+  foxAt(round,file,0,flat,start,body,pose)
+  const rey = { id: 1, onFoot: true, x: body.x+3, y: 1, z: body.z, waving: true, resting: false, vx: 0, heading: -Math.PI/2 }
+  const pair = new FoxCompany()
+  const cues: number[] = []
+  try {
+    setCreatureRoom({ active: () => true, speaksFor: () => true, companions: () => true, send: e => {
+      expect(Math.hypot(e.x/4-rey.x,e.z/4-rey.z)).toBeLessThanOrEqual(creatureTripReach(e,rey.vx))
+      cues.push(e.cue!)
+      receiveCreatureEvent(e)
+    } })
+    for (let i=0; i<=140; i++) {
+      const t = start+i/10
+      rey.waving = i < 10
+      rey.vx = i >= 40 && i < 90 ? speed : 0
+      rey.resting = i >= 90
+      rey.x += rey.vx/10
+      pair.update(round,file,flat,t,.1,rey)
+      if (i !== 89 && i !== 140) continue
+      for (const which of [0,1] as const) {
+        expect(pair.sample(which,flat,t,body,pose)).toBe(true)
+        expect(Math.hypot(body.x-rey.x,body.z-rey.z)).toBeLessThan(5)
+        if (rey.resting) expect(pose.curl).toBeGreaterThan(.9)
+      }
+    }
+    expect(cues).toContain(COMPANY.follow)
+    expect(cues).not.toContain(COMPANY.goodbye)
   } finally { setCreatureRoom(undefined); resetCreatureEvents() }
 })
 
