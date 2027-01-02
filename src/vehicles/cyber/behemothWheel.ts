@@ -40,7 +40,8 @@ export function buildCyberBehemothWheel() {
 
     aeroCover(spin, radius, hw)
   })
-  // Preserve recess shading through the same vertex layout as Standard.
+  // Preserve recess shading through the same vertex layout as Standard,
+  // including the stationary caliper so it shares Standard's caliper pipeline (#2191).
   for (const mesh of wheel.children) {
     if (!(mesh instanceof Mesh)) continue
     const p = mesh.geometry.attributes.position
@@ -51,6 +52,11 @@ export function buildCyberBehemothWheel() {
       shade.setXYZ(i, v, v, v)
     }
     mesh.geometry.setAttribute('color', shade)
+  }
+  for (const mesh of caliper.children) {
+    if (!(mesh instanceof Mesh) || mesh.geometry.hasAttribute('color')) continue
+    const p = mesh.geometry.attributes.position
+    mesh.geometry.setAttribute('color', new Float32BufferAttribute(new Float32Array(p.count * 3).fill(1), 3))
   }
   return [wheel, caliper]
 }

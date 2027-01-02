@@ -550,6 +550,7 @@ export class CyberSkin implements BuggySkin {
     this.hubCap.length = 0
     for (const g of this.owned) releaseVehicleGeometry(g)
     this.owned.length = 0
+    for (const m of this.sources) m.vertexColors = false
   }
 
   /**
@@ -616,11 +617,21 @@ export class CyberSkin implements BuggySkin {
     // Static body and distant wheels are immutable after batching. Keep each driver's
     // material uniforms, showroom attachments and moving wheel handles independent.
     const palette = Object.fromEntries(this.sources.map((material, i) => [String(i), material]))
+    const classABase = baseScene.userData.classA === true
     const mountLod = (target: T.Group, cacheKey: string, reduced: boolean, far: boolean, build: (group: T.Group) => void) => {
       const group = stockDraws(baseScene, bodySrc, cacheKey, palette, () => {
         const parts = new T.Group()
         build(parts)
-        mergeStatic(parts, true, baseScene.userData.classA === true)
+        mergeStatic(parts, true, classABase)
+        // Class-A variants share Standard's warmed pipelines on unmerged parts
+        // (glass, driver seat, tonneau), so give them the same neutral RGB color layout (#2191).
+        if (classABase) {
+          parts.traverse(o => {
+            if (!(o instanceof T.Mesh) || o.geometry.hasAttribute('color')) return
+            const pos = o.geometry.getAttribute('position')
+            if (pos) o.geometry.setAttribute('color', new T.BufferAttribute(new Float32Array(pos.count * 3).fill(1), 3))
+          })
+        }
         return parts
       })
       for (const child of [...group.children]) target.add(child)
