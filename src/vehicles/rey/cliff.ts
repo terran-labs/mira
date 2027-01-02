@@ -117,9 +117,14 @@ export class Cliff {
       this.sprint = !rope && speed > 8 ? 1 : 0
       this.phase = 0
     }
-    if (forward < .75 || this.underside.active) this.sprint = 0
+    if (forward < .75) this.sprint = 0
     else if (!rope) this.sprint = Math.min(1, this.sprint + dt * .67)
     this.mode = rope ? 'rappel' : this.sprint >= 1 ? 'sprint' : 'crawl'
+    // Keep both hands planted at full input, even as the lip turns vertical.
+    if (this.underside.active) {
+      this.sprint = 0
+      this.mode = 'crawl'
+    }
     const scale = Math.max(1, Math.hypot(forward, across))
     const dir = this.motion.copy(this.rise).multiplyScalar(forward).addScaledVector(this.right, across).divideScalar(scale)
     const rate = reyRunSpeed.value * (rope ? .46 : this.mode === 'sprint' ? .87 : .18)

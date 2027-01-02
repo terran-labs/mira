@@ -794,6 +794,9 @@ export class Rey extends Vehicle {
       if (move.attached) this.towDir.subVectors(move.swing.anchor, p).normalize()
       const f = move.forward
       this.stabilizeUpright(dt, (fz * f.x - fx * f.z) * 9, 14)
+      // Support Rey throughout Rapier's substeps. Cancelling gravity with
+      // one impulse at the start of a tick inches him up a stationary hold.
+      if (move.cliff.mode) this.writer.addForce(this.supportOffset.set(0, m * g, 0))
       this.writer.applyImpulse(move.delta.multiplyScalar(m), true)
       this.groundedNow = false
       this.wheelsGrounded = 0
