@@ -58,6 +58,7 @@ class El {
   getBoundingClientRect() { return { left: 0, top: 0, width: 1, height: 1 } }
 }
 interface Inside {
+  enable(on: boolean): void
   lift: number
   hint: El; primary: El; tool: string; choose(kind: unknown): void; pickUp(tool: string): void
   pick: () => unknown; pointer: { x: number; y: number }; standing(): readonly BuildPiece[]
@@ -110,6 +111,7 @@ function player(mine: Stands, saved: readonly BuildPiece[] = [], arch: () => Arc
     /** The card open with a landing pad or another tool in hand, the cursor on the ground at a place. */
     aim: (x: number, z: number, tool = 'place') => {
       now.open = true; frame()
+      if (!mode.isActive) on(() => inside.enable(true))
       if (inside.tool !== tool) on(() => tool === 'place' ? inside.choose(PIECE_KINDS.find(k => k.id === 'pad')) : inside.pickUp(tool))
       inside.pick = () => ({ x, y: GROUND, z })
       frame()
@@ -121,6 +123,7 @@ function player(mine: Stands, saved: readonly BuildPiece[] = [], arch: () => Arc
       host.camera.position.set(x, y + 60, z + 40); host.camera.lookAt(x, y, z)
       inside.pointer = { x: 0.5, y: 0.5 }
       now.open = true; frame()
+      if (!mode.isActive) on(() => inside.enable(true))
       on(() => inside.choose(PIECE_KINDS.find(k => k.id === kind)))
       frame()
     },
