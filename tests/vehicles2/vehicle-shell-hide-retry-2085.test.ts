@@ -42,13 +42,19 @@ afterEach(() => {
   resetVehicleShellStatusForTests()
 })
 
-function deferredSkin(): { skin: BuggySkin; resolve: () => void; reject: (err: unknown) => void; disposed: () => boolean } {
+type MockVehicleSkin = BuggySkin & {
+  setSuspensionRestY(y: number): void
+  setThrusters(): void
+  setSolar(): void
+}
+
+function deferredSkin(): { skin: MockVehicleSkin; resolve: () => void; reject: (err: unknown) => void; disposed: () => boolean } {
   let resolve!: () => void
   let reject!: (err: unknown) => void
   let isDisposed = false
   const ready = new Promise<void>((res, rej) => { resolve = res; reject = rej })
   const object = new THREE.Group()
-  const skin: BuggySkin = {
+  const skin: MockVehicleSkin = {
     object,
     ready,
     setWheel() {},
