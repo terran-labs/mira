@@ -148,7 +148,7 @@ function face(surface: Surface, rig: NewtRig) {
       [8,4,0xc87a31],[6.1,5.3,0xffb862],[5.7,5.6,0x241018],[0,7,0x0d1015],
     ]) {
       const center = eye.clone().addScaledVector(axis,height*.001)
-      const ring = []
+      const ring: number[] = []
       for (let k=0;k<(radius?n:1);k++) {
         const a = 2*Math.PI*k/n
         const p = center.clone().addScaledVector(u,radius*.001*Math.cos(a)).addScaledVector(v,radius*.001*Math.sin(a))
