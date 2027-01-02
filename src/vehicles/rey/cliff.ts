@@ -1,6 +1,7 @@
 import { MathUtils, Matrix4, Quaternion, Vector3 } from 'three/webgpu'
 import { RAPIER, WALKER_WALL_GROUPS } from '../../core/physics'
 import type { RayCaster } from '../rayCast'
+import { gripGroups, Underside } from './underside'
 import { ContactIK } from './contactIK'
 import type { ReyRig } from './ReyRig'
 import { reyRunSpeed } from './params'
@@ -40,10 +41,15 @@ export class Cliff {
   private sprint = 0
   gap = 0
 
-  constructor(private readonly world: RAPIER.World, private readonly ray: RayCaster) {}
+  readonly underside: Underside
+
+  constructor(private readonly world: RAPIER.World, private readonly ray: RayCaster) {
+    this.underside = new Underside(world, ray)
+  }
 
   private cast(body: RAPIER.RigidBody, from: RAPIER.Vector, dir: Vector3, range: number) {
-    return this.ray.cast(this.world, from, dir, range, true, fixed, WALKER_WALL_GROUPS, body)
+    return this.ray.cast(this.world, from, dir, range, true, fixed,
+      this.underside.active ? gripGroups : WALKER_WALL_GROUPS, body)
   }
 
   private surface?: RAPIER.Collider
@@ -129,6 +135,11 @@ export class Cliff {
     if (forward < .75) this.sprint = 0
     else if (!rope && sprint) this.sprint = 1
     this.mode = rope ? 'rappel' : this.sprint >= 1 ? 'sprint' : 'crawl'
+    // Keep both hands planted at full input, even as the lip turns vertical.
+    if (this.underside.active) {
+      this.sprint = 0
+      this.mode = 'crawl'
+    }
     const scale = Math.max(1, Math.hypot(forward, across))
     const dir = this.motion.copy(this.rise).multiplyScalar(forward).addScaledVector(this.right, across).divideScalar(scale)
     const rate = reyRunSpeed.value * (rope ? .46 : this.mode === 'sprint' ? .87 : .18)

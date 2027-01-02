@@ -17,7 +17,7 @@ export class Traversal {
   readonly delta = new Vector3()
   private readonly direction = new Vector3()
   private readonly exit = new Vector3()
-  private unhook?: () => void
+  private unhook?: (stow?: boolean) => void
   private cooldown = 0
   private readonly lastWall = new Vector3()
   private chain = 0
@@ -25,6 +25,7 @@ export class Traversal {
   get chaining() { return this.chain > 0 }
   get kickNormal() { return this.lastWall }
   private mantle = 0
+  private mantleFromBelow = false
   private firstStep = false
   private reel = 0
   private min = 1
@@ -55,6 +56,7 @@ export class Traversal {
   }
 
   reset() {
+    this.cliff.underside.active = false
     this.detach()
     this.cliff.mode = undefined
     this.active = false
@@ -62,7 +64,16 @@ export class Traversal {
     this.mantle = this.cooldown = this.swing.arrival = 0
   }
 
+  private climbOver(v: RAPIER.Vector) {
+    this.exit.copy(this.forward)
+    this.mantleFromBelow = this.cliff.underside.active
+    this.mantle = .35
+    this.delta.copy(this.forward).multiplyScalar(.4).sub(v)
+    this.delta.y = 8 - v.y
+  }
+
   private leave() {
+    this.cliff.underside.active = false
     this.cliff.mode = undefined
     this.cooldown = .34
     this.swing.arrival = 0
@@ -92,6 +103,41 @@ export class Traversal {
     }
     const distance = this.direction.subVectors(swing.anchor, p).length()
     forward.set(fx, 0, fz)
+    // Catch the actual ceiling before the generic zip exit can launch
+    // Rey into it. Leave the rope only after the crawl owns this tick.
+    const under = cliff.underside
+    if (tether) under.active = false
+    const caught = tether && this.reel > 0 && !pressed && under.catch(body, p, swing.anchor, forward, cliff)
+    if (under.active) {
+      if (!caught && !under.follow(body, p, cliff)) {
+        this.leave()
+        return false
+      }
+      if (cliff.normal.y > -.99) forward.copy(cliff.normal).setY(0).normalize().negate()
+      // The inverted rig's right axis can point left relative to Rey's heading.
+      // Remap the input, keeping the pose and contact frame right-handed.
+      const side = -fz * cliff.right.x + fx * cliff.right.z < 0 ? -across : across
+      const ascent = input.y * cliff.rise.y + side * cliff.right.y
+      if (pressed) {
+        delta.copy(cliff.normal).multiplyScalar(9).sub(v)
+        this.jumped = true
+        this.leave()
+      } else if (ascent > .2 && under.canCross(body, p, cliff, forward)) {
+        this.climbOver(v)
+        this.leave()
+      } else {
+        cliff.drive(body, v, dt, input.y, side, false, delta)
+        if (caught) {
+          swing.zip = swing.taut = false
+          swing.arrival = swing.tension = 0
+          this.unhook?.(true)
+          this.detach()
+        }
+        delta.sub(v)
+      }
+      this.active = true
+      return true
+    }
     if (tether && distance > .01) {
       this.direction.setY(0)
       if (this.direction.lengthSq() > .02) forward.copy(this.direction).normalize()
@@ -109,8 +155,12 @@ export class Traversal {
     } else if (!tether && this.mantle > 0) {
       this.mantle -= dt
       forward.copy(this.exit)
-      delta.copy(forward).multiplyScalar(this.mantle > .19 ? .4 : 6).sub(v)
-      delta.y = Math.max(0, (this.mantle > .19 ? 8 : 2) - v.y) + g * dt
+      const lifting = this.mantle > .19
+      delta.copy(forward).multiplyScalar(lifting ? .4 : 6).sub(v)
+      // A controlled crawl has already lifted the feet over the crown.
+      // Brake the ascent on the way across, preserving ordinary vaults.
+      const lift = this.mantleFromBelow && !lifting ? -v.y : Math.max(0, (lifting ? 8 : 2) - v.y)
+      delta.y = lift + g * dt
     } else {
       const wasWall = !!cliff.mode
       const base = clearance < .18 && input.y < -.25
@@ -137,10 +187,7 @@ export class Traversal {
           this.jumped = true
           this.leave()
         } else if (move > .2 && cliff.lip(body, p)) {
-          this.exit.copy(forward)
-          this.mantle = .35
-          delta.copy(forward).multiplyScalar(.4).sub(v)
-          delta.y = 8 - v.y
+          this.climbOver(v)
           this.leave()
         } else {
           // Across the slope the rope traces a circle. Turn the lateral

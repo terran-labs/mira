@@ -43,6 +43,8 @@ export const GROUP_TERRAIN = 0x0001
 export const GROUP_VEHICLE = 0x0002
 export const GROUP_LIQUID = 0x0004
 export const GROUP_PROJECTILE = 0x0008
+/** Base guard rails stop bodies and support climbing, but never wheels. */
+export const GROUP_BASE_GUARD = 0x0010
 /** A wheel, track, skirt or landing gear feeling for ground to stand on. Only ever a probe: no collider is one. */
 export const GROUP_WHEEL = 0x0040
 /** Extra membership on curved decks so a vehicle can probe for one without hitting the ground below. */
