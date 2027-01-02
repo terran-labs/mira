@@ -58,11 +58,15 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     const presets = gravity.getByRole('group', { name: 'World gravity presets' })
     const density = page.locator('aside.world-inspector .wi-row[data-id="world.atmosphere"]')
     const airPresets = density.getByRole('group', { name: 'Atmospheric density presets' })
-    assert.deepEqual(await airPresets.getByRole('button').allTextContents(), ['Vacuum', 'Mars', 'Earth', 'Thick air'])
+    assert.deepEqual(await airPresets.getByRole('button').allTextContents(), ['Venus', 'Earth', 'Mars', 'Moon'])
+    for (const row of [gravity, density]) {
+      assert.equal(await row.locator('input[type=range]').evaluate(el => getComputedStyle(el).direction), 'rtl')
+    }
+    assert.match(await density.locator('.wi-num').innerText(), /^\d\.\d{2} atm$/)
     const choices = presets.getByRole('button')
-    assert.deepEqual((await choices.allTextContents()).map(label => label.split(' ')[0]), ['Earth', 'Mars', 'Moon'])
+    assert.deepEqual((await choices.allTextContents()).map(label => label.split(' ')[0]), ['Jupiter', 'Earth', 'Mars', 'Moon'])
     assert.equal(await page.locator('aside.world-inspector .wi-card[data-section="performance"] .wi-gravity-presets, aside.world-inspector .wi-card[data-section="performance"] .wi-gravity-quick').count(), 0)
-    // One centred line: all three share a top and a middle, and their span is centred on the World
+    // One centred line: all four share a top and a middle, and their span is centred on the World
     // row itself, not only on the group (#757: the group was centred while its buttons sat right).
     const line = (controls = presets) => controls.evaluate(group => {
       const row = group.closest('.wi-row').getBoundingClientRect(), card = group.closest('.wi-card').getBoundingClientRect()
@@ -214,7 +218,7 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     assert.equal(await number.textContent(), '12.34')
     assert.equal(Number(await gravity.locator('input[type=range]').inputValue()), 12.34, 'the slider follows')
     await press(number); await page.keyboard.type('99999'); await page.keyboard.press('Enter')
-    assert.equal(await value(page, 'world.gravity'), 18.81, 'clamped to the maximum')
+    assert.equal(await value(page, 'world.gravity'), Number(await gravity.locator('input[type=range]').getAttribute('max')), 'clamped to the maximum')
     await press(number); await page.keyboard.type('-5'); await page.keyboard.press('Enter')
     assert.equal(await value(page, 'world.gravity'), 0.81, 'clamped to the minimum')
     await press(number); await page.keyboard.type('9,5'); await page.keyboard.press('Enter')

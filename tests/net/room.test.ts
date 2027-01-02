@@ -6,7 +6,7 @@ import { REJOIN_GRACE } from '../../src/modes/params'
 import { canonicalNameSeed, canonicalSeed, randomPublicPlanet } from '../../shared/publicWorldIdentity'
 import { planetById } from '../../src/world/planetRecipes'
 import { previewFixture } from '../core/previewFixture'
-import { defineParam, params } from '../../shared/params'
+import { defineParam, params, worldGravity } from '../../shared/params'
 import { BOT_ID_BASE, DEFAULT_COLORS, DEFAULT_SKIN, DEFAULT_TRIM, PROTOCOL_VERSION, MAX_BOTS, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES, parseJson, type ServerMessage, type WireState, decodeState, encodeState } from '../../shared/protocol'
 import { roomName } from '../../server/util'
 import { emptyInputLike } from './helpers'
@@ -238,10 +238,10 @@ describe('Room', () => {
     const a = join('A')
     const b = join('B')
     send(a.peer, { type: 'param', id: 'world.gravity', value: 1000 })
-    expect(b.peer.last('param')).toEqual({ type: 'param', id: 'world.gravity', value: 18.81, from: a.id })
+    expect(b.peer.last('param')).toEqual({ type: 'param', id: 'world.gravity', value: worldGravity.def.max, from: a.id })
     // The sender hears the clamped value too.
-    expect(a.peer.last('param')!.value).toBe(18.81)
-    expect(knownParams(join('Late').peer.json)['world.gravity']).toBe(18.81)
+    expect(a.peer.last('param')!.value).toBe(worldGravity.def.max)
+    expect(knownParams(join('Late').peer.json)['world.gravity']).toBe(worldGravity.def.max)
   })
 
   it('passes unknown ids with a basic type check and rejects junk', () => {
