@@ -184,8 +184,8 @@ type Position = Point & { y: number }
  * several frames. Spend the same travel budget uphill as on flat ground.
  * Roll round the edge instead of cutting a chord through a parked car. */
 export function joinRoll(p: Position & { yaw: number; speed: number }, from: Position, cars: readonly Park[],
-  dt: number, ground: (x: number, z: number) => number) {
-  const step = dt * ARES.tumbleLimit
+  dt: number, ground: (x: number, z: number) => number, limit: number = ARES.tumbleLimit) {
+  const step = dt * limit
   let dx = p.x - from.x, dz = p.z - from.z
   if (hypot(dx, dz, p.y - from.y) <= step) return
   for (const car of cars) {

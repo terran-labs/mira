@@ -45,7 +45,7 @@ import { ARES, planAresSteps, TUMBLERS, type AresPlan } from './plan'
 import { joinRoll, parking, reach as vehicleReach, roundWay, type Driver, type Park } from './traffic'
 import { piecesStanding, roundThePieces, type Way } from '../ways'
 import { newTumblerState, tumblerPose, tumblerSlope, turnAtMost, type TumblerState } from './pose'
-import { newScoutState, ScoutCompany, worthATrip, type Parked, type ScoutWorld } from './scoutCompany'
+import { newScoutState, SCOUT, ScoutCompany, worthATrip, type Parked, type ScoutWorld } from './scoutCompany'
 import { activeCompany, showCompany } from '../iceFauna/activeCompany'
 import { madeWorld } from '../../terrain/madeGround'
 import { pieceGap } from '../../terrain/scatter'
@@ -476,7 +476,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
         if (together) Object.assign(state, abroad)
         else tumblerPose(plan, i, shown, land, state, gazing ? gaze : undefined, parks)
         if (!snapped) {
-          joinRoll(state, root.position, together ? NO_PARKS : parks, dt, land)
+          joinRoll(state, root.position, together ? NO_PARKS : parks, dt, land, together ? 1.3 * SCOUT.fastest : undefined)
           const yaw = turnAtMost(root.rotation.y, state.yaw, dt * ARES.tumbleTurn)
           if (yaw !== state.yaw) { state.yaw = yaw; state.slope = tumblerSlope(state, land) }
         }

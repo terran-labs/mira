@@ -26,8 +26,11 @@ export interface Trail {
 }
 
 export const TRAIL_STEP = .5
-/** The tightest bend it takes at speed, and the tightest of all, metres. */
-const BEND = 3, TIGHT = 1.3
+/**
+ * The tightest bend it takes, the tightest near a place it would circle round for ever otherwise, and the tightest where
+ * it stops, metres.
+ */
+const BEND = 3, TIGHT = 2, LAST = 1.3
 /** Free ground it wants on either side of its middle, metres. */
 const ROOM = .6
 const DRY = .25
@@ -69,7 +72,7 @@ function steer(from: Spot, way: Spot | undefined, places: readonly Spot[]): { x:
     // The circle through the place that leaves along the way it is going.
     const across = hx * dz - hz * dx
     const bend = along > 0 ? 2 * across / (d * d) : (across < 0 ? -1 : 1) / TIGHT
-    const most = d < 2 * BEND || Math.abs(bend) > 1 / BEND ? 1 / TIGHT : 1 / BEND
+    const most = last && d < 2 * TIGHT ? 1 / LAST : d < 2 * BEND ? 1 / TIGHT : 1 / BEND
     const turn = max(-most, min(most, bend)) * TRAIL_STEP
     // Rotate the heading by `turn`, and go by the chord between the two.
     const c = Math.cos(turn), s = Math.sin(turn), nx = hx * c - hz * s, nz = hx * s + hz * c
