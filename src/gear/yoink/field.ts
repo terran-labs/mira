@@ -54,12 +54,12 @@ function liftFieldMaterial(clock: N, breath: N, detail: N, seed: number, half: '
   })().toVar()
   m.colorNode = vTint.mul(shapeW)
   m.opacityNode = shapeW.mul(0.3).clamp(0, 0.6)
-  softenParticle(m, .18)
   m.blending = THREE.CustomBlending
   m.blendSrc = THREE.OneFactor
   m.blendDst = THREE.OneMinusSrcAlphaFactor
   m.blendSrcAlpha = THREE.OneFactor
   m.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
+  softenParticle(m, .18)
   return m
 }
 
