@@ -1,15 +1,38 @@
 import * as THREE from 'three/webgpu'
 import { expect, it } from 'vitest'
+import { drain } from '../../src/core/sliced'
 import { CREATURE_ACTIVITIES, planCreatures, type CreatureMember } from '../../src/world/creatures/plan'
 import { REACH, legReach, creatureHip, creaturePose, newCreaturePose, settlePose, standPose } from '../../src/world/creatures/pose'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../../src/world/creatures/rig'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
-import { chipmunk, cottontail } from '../../src/world/creatures/worldFauna/small'
+import { beaverBody, chipmunk, cottontail } from '../../src/world/creatures/worldFauna/small'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { lookout, SIERRA_CHIPMUNK, SIERRA_COTTONTAILS, sitUp, smallGroupsIn, swimHome, swimmingBeaverGroup } from '../../src/world/creatures/worldFauna/speciesSmall'
 import { worldFaunaCover } from '../../src/world/creatures/worldFauna/cover'
 import { WATER, sierraWorld } from './sierraWorlds'
+
+it.each([false,true])('keeps the swimming beaver’s leafy twig across its muzzle at every distance, phone %s', mobile => {
+  const top = new THREE.Group(), root = new THREE.Group()
+  root.name = 'swimmer'
+  top.add(root)
+  const batch = new FaunaBatch(), palette = materials(mobile)
+  try {
+    drain(beaverBody({ mobile, batch, palette, random:randomStream(373048) },root,true))
+    batch.build(top,palette.fur,palette.polished,false)
+    for (const level of ['near','middle','far']) {
+      const mesh = top.getObjectByName('swimmer, '+level+' coat') as THREE.SkinnedMesh
+      const { position, color } = mesh.geometry.attributes
+      let stem = false, leaves = false
+      for (let i=0; i<position.count; i++) {
+        if (position.getX(i) < .38) continue
+        if (position.getZ(i) < -.2) stem = true
+        if (position.getZ(i) > .2 && color.getY(i) > color.getX(i)) leaves = true
+      }
+      expect({stem,leaves},level).toEqual({stem:true,leaves:true})
+    }
+  } finally { batch.dispose(); palette.dispose() }
+})
 
 it.each([false,true])('keeps the hind soles on the ground as the small animals sit up and greet a visitor, phone %s', mobile => {
   for (const kind of ['cottontail','kit','chipmunk'] as const) {

@@ -58,6 +58,11 @@ const EAGLE_SIZE = { span: 2.7, length: 1.1 }, EAGLE_OVER = .73
 /** How far from the lake the birds range, metres. */
 export const ALPINE_SKY_RANGE = 460
 
+// At 18 and 24 m the near eagle flashed white for a frame during a pan (#1731).
+export function skyBirdLevel(distance: number) {
+  return distance < 16 ? 0 : distance < 110 ? 1 : 2
+}
+
 interface Kind {
   name: string
   build: BirdBuilder
@@ -487,7 +492,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       bird.glance.look(pose, shown, gd, angle)
       if (!bird.root.visible) continue
       bird.root.rotation.set(f.roll, f.yaw, f.pitch * f.level)
-      bird.root.userData.level = d < 16 ? 0 : d < 110 ? 1 : 2
+      bird.root.userData.level = skyBirdLevel(d)
       bird.model.pose(pose, shown)
     }
     batch.sync()

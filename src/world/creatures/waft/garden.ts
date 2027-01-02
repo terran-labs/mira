@@ -16,6 +16,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSu
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { Arrival } from '../arrival'
+import { farStart, HERO_NEAR } from '../nearFloor'
 import { homeOf, homeSteps, staysHome } from '../home'
 import { keepsake } from '../keepsakes'
 import { memberOf, type Whereabouts } from '../meet'
@@ -25,6 +26,11 @@ import { bodySteps, type createBody } from './body'
 import { WAFT_HOME } from './plant'
 import { CROWN_HEIGHT } from './rig'
 import { COMPANION, gardenRouteSteps, type gardenRoute } from './route'
+
+export function waftLevel(distance: number, range: number, detail: number) {
+  const near = (detail ? 22 : 10) * range
+  return distance < near ? 0 : distance <= Math.max(HERO_NEAR, farStart(near, 55 * range)) ? 1 : 2
+}
 
 // A tilted disc can disappear into a ridge, cutting the light in a
 // straight line. Follow the drawn terrain on its own cell diagonals.
@@ -264,7 +270,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       }
       root.position.set(nearestImage(point.x, eye.x, data.size), point.y, nearestImage(point.z, eye.z, data.size))
       const distance = root.position.distanceTo(eye)
-      const level = distance < (faunaDetail.value ? 22 : 10) * range ? 0 : distance < 55 * range ? 1 : 2
+      const level = waftLevel(distance, range, faunaDetail.value)
       if (poses) {
         const pulse = body.pose(held, level)
         resident.light = Math.min(.86, poses[i].warmth + .36 * pulse * task.tending)

@@ -22,7 +22,8 @@ import { drain, type SliceStep } from '../../../core/sliced'
 import { perlin } from '../../terrain/noise'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { GroundShade } from '../groundShade'
-import type { SeaStage } from './family'
+import { HERO_NEAR } from '../nearFloor'
+import { fromEye2, levelAt, type SeaFrame, type SeaStage } from './family'
 import { VISIT_STILL_SPEED } from '../../../../shared/creatureEvents'
 import { isBotId } from '../../../../shared/protocol'
 import { wrapCoord } from '../../../../shared/wrap'
@@ -55,6 +56,17 @@ export const OCTOPUS_FAR = 70
 export const EEL_NEAR = 16
 const EEL_MID = 34
 export const EEL_FAR = 60
+
+export function eelLevel(distanceSq: number, reach: number) {
+  if (distanceSq <= (EEL_NEAR * reach) ** 2) return 0
+  return distanceSq <= Math.max(HERO_NEAR, EEL_MID * reach) ** 2 ? 1 : 2
+}
+
+/** The den sets the near switch. Neither shape may go far while either is close. */
+export function octopusLevel(frame: SeaFrame, den2: number, animal2: number) {
+  const level = levelAt(frame, den2, OCTOPUS_NEAR, OCTOPUS_MID)
+  return level === 2 && Math.min(den2, animal2) <= HERO_NEAR ** 2 ? 1 : level
+}
 
 /** How far off the bed an octopus carries itself on its round. */
 const OCTOPUS_HOVER = 0.06
@@ -114,7 +126,7 @@ interface EelLevel {
   count: number
 }
 
-function eelLevel(source: THREE.BufferGeometry, capacity: number, material: THREE.MeshStandardNodeMaterial, name: string): EelLevel {
+function buildEelLevel(source: THREE.BufferGeometry, capacity: number, material: THREE.MeshStandardNodeMaterial, name: string): EelLevel {
   const g = new THREE.InstancedBufferGeometry()
   g.setIndex(source.getIndex())
   for (const key of ['position', 'normal', 'color', 'uv']) g.setAttribute(key, source.getAttribute(key))
@@ -217,8 +229,6 @@ export function* octopusSteps(group: THREE.Group, coat: Coat, later: SeaStage['l
   return octopuses
 }
 
-export interface DwellerView { x: number; y: number; z: number; size: number; reach: number }
-
 export type DwellerPlans = Pick<TropicSeaPlan, 'bed' | 'octopuses' | 'corals' | 'eels'>
 
 // The room's planned position is independent of the eye and the local
@@ -265,7 +275,7 @@ export class ReefDwellers {
     this.markings = reefPaint(coat.palette.fur)
     this.eelMaterial = createGardenEelMaterial(mobile)
     this.eelGeometries = ([0, 1, 2] as const).map(level => gardenEelGeometry(level))
-    this.eelLevels = this.eelGeometries.map((g, l) => eelLevel(g, EEL_COLONIES * EELS_IN_COLONY, this.eelMaterial, `Garden eels level ${l}`))
+    this.eelLevels = this.eelGeometries.map((g, l) => buildEelLevel(g, EEL_COLONIES * EELS_IN_COLONY, this.eelMaterial, `Garden eels level ${l}`))
     for (const level of this.eelLevels) { group.add(level.mesh); this.meshes.push(level.mesh) }
     // The mantle and the web each obscure part of the sky. Lay both
     // ellipses on the same plane as the arms, without resampling the bed.
@@ -349,14 +359,12 @@ export class ReefDwellers {
    * `bodies` are hulls and large animals (the eels dip for them), `crowd` the people and hulls
    * an octopus counts as company.
    */
-  update(t: number, dt: number, plans: DwellerPlans, view: DwellerView, bodies: readonly SwimBody[],
-    crowd: readonly WorldPerson[], drivers: readonly WorldPerson[] = crowd): void {
+  update(frame: SeaFrame, plans: DwellerPlans, crowd: readonly WorldPerson[] = frame.people): void {
     this.settle(plans)
+    const { t, dt, view, bodies, vehicles: drivers } = frame
     const sea = plans.bed, size = view.size, invSize = 1 / size, reach = view.reach
     const vx = view.x, vy = view.y, vz = view.z
     const octFar2 = (OCTOPUS_FAR * reach) ** 2
-    const octMid2 = (OCTOPUS_MID * reach) ** 2
-    const octNear2 = (OCTOPUS_NEAR * reach) ** 2
 
     let anyOctopus = false
     if (this.shadeDirty) this.shade.begin()
@@ -404,8 +412,6 @@ export class ReefDwellers {
         shadeBegun = true
         for (let prev = 0; prev < i; prev++) this.layShade(prev, this.octopuses[prev])
       }
-      const level = d2 > octMid2 ? 2 : d2 > octNear2 ? 1 : 0
-      o.root.userData.level = o.den.userData.level = level
       o.den.position.set(denX, d.y, denZ)
       // The octopus needs its den's heading even before the deferred sculpt.
       if (o.seated !== d) {
@@ -444,6 +450,9 @@ export class ReefDwellers {
         }
       }
       poseOctopus(o.root, o.joints, pose, d, t, o.x, o.z, 1 - away, bed, o.visitor)
+      const p = o.root.position
+      const level = octopusLevel(frame, d2, fromEye2(frame, p.x, p.y, p.z))
+      o.root.userData.level = o.den.userData.level = level
       this.layShade(i, o)
       // Dens and routes are on clear sand. A nearby shelf and exposed rock
       // darken the dapples slowly, even if the nearest coral suddenly changes.
@@ -461,8 +470,6 @@ export class ReefDwellers {
     this.drawn = 0
     for (const level of this.eelLevels) level.count = 0
     const eelFar2 = (EEL_FAR * reach) ** 2
-    const eelMid2 = (EEL_MID * reach) ** 2
-    const eelNear2 = (EEL_NEAR * reach) ** 2
     const nearBodies = this.nearBodies
     if (reach > 0) for (let c = 0; c < EEL_COLONIES; c++) {
       const d = plans.eels.dwellers[c]
@@ -472,7 +479,7 @@ export class ReefDwellers {
       const dxE = cx - vx, dyE = d.y - vy, dzE = cz - vz
       const d2 = dxE * dxE + dyE * dyE + dzE * dzE
       if (d2 > eelFar2) continue
-      const level = this.eelLevels[d2 > eelMid2 ? 2 : d2 > eelNear2 ? 1 : 0]
+      const level = this.eelLevels[eelLevel(d2, reach)]
       const eels = this.colonies[c]
       nearBodies.length = 0
       for (let b = 0; b < bodies.length; b++) {

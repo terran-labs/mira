@@ -25,6 +25,7 @@ import type { CastMember } from './cast'
 import { allOf, homeSteps, keepsHome, type Grounds, type Home, type HomeRecipe } from './home'
 import { keepsake } from './keepsakes'
 import { meetAnimal, planWay, planWhereabouts, type Whereabouts } from './meet'
+import { farStart, HERO_NEAR } from './nearFloor'
 import { prepareHomeDay } from './bigfootDay'
 import { homeHands } from './bigfootHands'
 import { onWildlifeHorn } from '../creatureSounds'
@@ -33,6 +34,12 @@ import { applyCreatureLegs, applyCreaturePose } from './rig'
 import type { WorldFaunaContext } from './worldFauna'
 import { FaunaBatch } from './worldFauna/batch'
 import { joint, randomStream } from './worldFauna/sculpt'
+
+export function bigfootLevel(distance: number, full: number, middle: number): 0 | 1 | 2 {
+  // Fine tufts shimmer in motion at a distance. Keep the steady coat through the gate.
+  if (distance < full) return 0
+  return distance <= Math.max(HERO_NEAR, farStart(full, middle)) ? 1 : 2
+}
 
 export function createForestWalker(ctx: WorldFaunaContext) {
   return drain(forestWalkerSteps(ctx))
@@ -74,7 +81,10 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
   top.name = 'Alpine tree line'
   freezeMatrix(top)
   const root = joint(top, 'Bigfoot')
-  const batch = new FaunaBatch(), palette = keepsake('coat', () => bigfootMaterials(mobile))
+  const batch = new FaunaBatch(), palette = keepsake('coat', () => {
+    const coat = bigfootMaterials(mobile)
+    return { ...coat, closeGloss: coat.polished.roughness }
+  })
   // Rank the same sites once. No walking grid or path search for a distant
   // arrival. An edited world may need both the original and the new survey.
   let survey: RedwoodSurvey
@@ -336,13 +346,21 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
       introduced = distance >= range || !frustum.intersectsSphere(body)
     }
     root.visible = introduced && distance < range
-    root.userData.level = distance > residentMid.value ? 2 : distance < residentNear.value ? 0 : 1
+    root.userData.level = bigfootLevel(distance, residentNear.value, residentMid.value)
     const day=walker.day
     if (root.visible || first) {
       if(day) hands.begin(day,shown)
       adult.posture(pose, member, look, world.ground)
       applyCreaturePose(adult.rig, member, pose)
       adult.animate(shown % 3600, look)
+      // In a few pixels the near lids and sky reflection crowd out the pupil.
+      // Keep his close expression and each blink. The middle eyes already use the coat.
+      if (root.userData.level === 0) {
+        const fade = THREE.MathUtils.smoothstep(distance, 4, 10)
+        adult.bones.lids.rotation.z *= 1 + .14 * fade
+        palette.polished.roughness = THREE.MathUtils.lerp(palette.closeGloss, palette.fur.roughness, fade)
+        palette.polished.color.setScalar(1 - .55 * fade)
+      }
       if(day) {
         hands.reach(day,pose)
       }

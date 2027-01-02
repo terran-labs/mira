@@ -43,6 +43,8 @@ interface LoftOptions {
    * a forehead and a chin where the plain far section comes to an edge.
    */
   farRings?: number
+  /** Keep even a slender part and its bends when it carries the silhouette at a distance. */
+  keepFar?: boolean
   /** Alternate sections for a bare part at middle distance. Only loft() reads these. Avoid sockets and shag,
    *  since moving a rim changes its join and changing the locks shifts the random stream for later parts. */
   middlePoints?: number[][]
@@ -335,7 +337,7 @@ export class Sculpt {
     // Phone strokes keep a screen width even when their model radius is
     // tiny. Dropping them here would make the whole fringe blink off.
     const widest = Math.max(...points.map(p => Math.max(p[3], p[4] ?? p[3])))
-    const tiny = far ? near || widest < .011 : mid && (near === 'only' || widest < .0035)
+    const tiny = far ? near || (!options.keepFar && widest < .011) : mid && (near === 'only' || widest < .0035)
     if (tiny && !(this.mobile && thin)) return undefined
     // A distant fennec or otter only needs a triangular sleeve from the
     // original root to the original tip. Six triangles per whisker.
@@ -353,7 +355,7 @@ export class Sculpt {
     let profile = points.map(([x,y,z,h,w=h]) => [x,y,z,h,w])
     // At the far level the rows either side of a pink joint keep its
     // colour from interpolating down the entire length of a slate shin.
-    if (far && !(this.mobile && thin === true) && profile.length > 5) profile = profile.filter((_, i) => i % 2 === 0 || i === profile.length - 1)
+    if (far && !options.keepFar && !(this.mobile && thin === true) && profile.length > 5) profile = profile.filter((_, i) => i % 2 === 0 || i === profile.length - 1)
     const rows: number[][] = []
     for (let j = 0; j < profile.length - 1; j++) {
       const a = profile[j-1] ?? profile[j]

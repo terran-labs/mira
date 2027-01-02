@@ -129,7 +129,8 @@ describe('the reef animals', () => {
       const ground = (x: number, z: number) => d.y + .35*(x-d.x) - .27*(z-d.z)
       const bed = { ...plan.bed, oceanDepthAt: (x: number, z: number) => plan.bed.sea - ground(x,z) }
       const homes = { ...plan, bed, octopuses: { ...plan.octopuses, dwellers: [d] } }
-      cast.update(d.leaves, 0, homes, view, [], [])
+      const frame = { t: d.leaves, dt: 0, now: d.leaves, view, bodies: [], people: [], vehicles: [] }
+      cast.update(frame, homes)
       group.updateMatrixWorld(true)
       for (const level of ['near', 'middle', 'far']) {
         const mesh = group.getObjectByName(`Octopus den 0, ${level} coat`) as THREE.SkinnedMesh
@@ -146,7 +147,7 @@ describe('the reef animals', () => {
           expect(p.y - ground(p.x,p.z)).toBeLessThan(.025)
         }
       }
-      cast.update(d.leaves, 0, { ...homes, octopuses: { ...homes.octopuses, dwellers: [] } }, view, [], [])
+      cast.update(frame, { ...homes, octopuses: { ...homes.octopuses, dwellers: [] } })
       expect(shade.visible).toBe(false)
     } finally {
       cast.dispose()

@@ -73,7 +73,7 @@ import { carryPose, ride, transferTime } from './yetiCarry'
 import { coatRadius } from './yetiCrowd'
 import { CAMP_COOLDOWN, campContact, cushionCampBounce } from './yetiPassage'
 import { coatSlots, yetiCoats, yetiLevel } from './yetiCoats'
-import { HERO_NEAR } from '../nearFloor'
+import { farStart, HERO_NEAR } from '../nearFloor'
 import { greetingClearance } from '../../npcContact'
 import { greetingHands } from './highFive'
 import { campHands, foldKnees, restHands } from './yetiHands'
@@ -97,6 +97,14 @@ const WAVE_NEAR = 34, WAVE_AFTER = 4
 /** A bear looks round at a vehicle this near, metres. */
 const BEAR_LOOKS = 32
 const YETI_BUFFER = 6.5, BEAR_BUFFER = 7
+
+/** The middle coat still has the face and paws. Keep it through the gate without
+ * carrying the fine guard hairs farther than the profile can resolve them. */
+export function polarBearLevel(distance2: number, nearMetres: number, middleMetres: number) {
+  if (distance2 <= nearMetres * nearMetres) return 0
+  const far = Math.max(HERO_NEAR, farStart(nearMetres, middleMetres))
+  return distance2 <= far * far ? 1 : 2
+}
 
 interface Body {
   one?: Resident
@@ -932,7 +940,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       b.root.visible = distance < drawn * drawn
       if (!b.yeti) {
         b.root.userData.dist2 = distance
-        b.root.userData.level = distance > mid2 ? 2 : distance > near2 ? 1 : 0
+        b.root.userData.level = polarBearLevel(distance, residentNear.value, residentMid.value)
       }
       if (!b.root.visible) { if (!frozen) hideShield(b); continue }
       if (b.yeti) {

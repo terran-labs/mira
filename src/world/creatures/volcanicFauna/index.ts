@@ -21,6 +21,7 @@ import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch } from '../worldFauna/batch'
 import { joint, randomStream } from '../worldFauna/sculpt'
 import { guardResidents, type Resident } from './guards'
+import { farStart, nearEnd } from '../nearFloor'
 import { basaltTortoiseSteps, cinderMothSteps, volcanicMaterials } from './models'
 import { homeAhead, homeSteps, staysHome } from '../home'
 import { roundsOf } from '../ways'
@@ -38,6 +39,24 @@ const looks = () => 13 * interest.value
 
 /** How tall a tortoise of size 1 stands with its head up, metres: measured on the drawn animal, 25 December 2026. */
 const TORTOISE_TALL = 1.11
+
+/** A near coat needs a gloss draw. On phones the shells have first claim on the three draws. */
+export function volcanicLevels(order: Pick<Resident, 'root' | 'moth'>[], mobile: boolean, range: number, detail: number) {
+  order.sort((a, b) => Number(a.moth) - Number(b.moth) || a.root.userData.distance - b.root.userData.distance)
+  let extra = mobile ? 3 : order.length
+  const scaled = (mobile ? 4 : 6) * range
+  const far = scaled * (detail ? 4 : mobile ? 3 : 2)
+  const shellNear = nearEnd(scaled)
+  for (const { root, moth } of order) {
+    if (!root.visible) continue
+    const d2 = root.userData.distance
+    const close = moth ? d2 < (scaled * .5) ** 2 : d2 <= shellNear ** 2
+    if (close && extra > 0) {
+      root.userData.level = 0
+      extra--
+    } else root.userData.level = d2 < (moth ? far * .5 : farStart(shellNear, far)) ** 2 ? 1 : 2
+  }
+}
 
 interface FamilyHandle {
   plan?: CreaturePlan
@@ -136,6 +155,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     yield
   }
   const guards = guardResidents(game, residents, data.size, mobile, looks)
+  const drawOrder = residents.slice() // Guards index the original array by actor.
   markStaticCurveTree(top)
   let disposed = false, last = 0, shown = NaN
   function* warm(): Iterable<THREE.Mesh> {
@@ -184,25 +204,13 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
         wing.model.pose(p.wings)
       }
     }
-    // Each near animal needs a second draw for gloss. Reserve three extra
-    // draws on phones and give them to the closest animals.
-    for (const resident of residents) {
-      const { root } = resident, p = root.position
-      root.userData.distance = (eye.x - p.x - tileX) ** 2 + (eye.y - p.y) ** 2 + (eye.z - p.z - tileZ) ** 2
-    }
-    residents.sort((a, b) => a.root.userData.distance - b.root.userData.distance)
-    let extra = mobile ? 3 : residents.length
     for (const { root, moth } of residents) {
-      const d = root.userData.distance
+      const p = root.position
+      const d = (eye.x - p.x - tileX) ** 2 + (eye.y - p.y) ** 2 + (eye.z - p.z - tileZ) ** 2
+      root.userData.distance = d
       root.visible = range > 0 && d < Math.max((mobile ? 85 : 145) * range * (moth ? .36 : 1), moth ? 0 : firstSight) ** 2
-      const near = (mobile ? 4 : 6) * range * (moth ? .5 : 1)
-      // Down to about 60 pixels tall on a phone held upright, at every level: the far shape is for less than that.
-      const middle = near * (faunaDetail.value ? 4 : mobile ? 3 : 2)
-      if (d < near * near && extra > 0) {
-        root.userData.level = 0
-        extra--
-      } else root.userData.level = d < middle * middle ? 1 : 2
     }
+    volcanicLevels(drawOrder, mobile, range, faunaDetail.value)
     if (top.visible) for (const family of families) {
       if (family.root.visible) family.light(dt)
       for (const wing of family.moths) if (wing.root.visible) wing.light(dt)
@@ -222,7 +230,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     top.userData.fauna = undefined
     retire(top)
     top.clear()
-    families.length = residents.length = 0
+    families.length = residents.length = drawOrder.length = 0
   }
   update(0)
   /** For `?meet=tortoise`: the largest, at the head of the file. A link asks before anybody has passed, so its timetable is the plan's own. */

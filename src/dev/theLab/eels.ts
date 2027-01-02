@@ -4,6 +4,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { ReefDwellers, type DwellerPlans } from '../../world/creatures/seaFauna/dwellers'
+import type { SeaFrame } from '../../world/creatures/seaFauna/family'
 import { seaSkin } from '../../world/creatures/seaFauna/skin'
 import { FaunaBatch } from '../../world/creatures/worldFauna/batch'
 import { randomStream } from '../../world/creatures/worldFauna/sculpt'
@@ -30,10 +31,15 @@ export function standEels(): Model {
   patch.lay(0, 0, 0)
   object.add(patch.mesh)
   const passing = () => chosen === 'passed-over' || !chosen && t % (2 * LASTS) >= LASTS
+  const frame: SeaFrame = { t, dt: 0, now: t, view, vehicles: [], people: [], bodies: [] }
+  const overhead = [hull], clear = frame.bodies
   const pose = (dt: number) => {
     t += dt
     hull.x = PASSES * (2 * (t % LASTS) / LASTS - 1)
-    reef.update(t, dt, PLAN, view, passing() ? [hull] : [], [])
+    frame.t = frame.now = t
+    frame.dt = dt
+    frame.bodies = passing() ? overhead : clear
+    reef.update(frame, PLAN)
   }
   const build = () => {
     palette = seaSkin(phone)

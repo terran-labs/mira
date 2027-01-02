@@ -92,15 +92,17 @@ export function chipmunkSteps(ctx: Coat, root: THREE.Group, legs: readonly LegSp
 }
 
 function willow(face: Sculpt) {
-  face.tube([[.226,-.069,-.27,.002],[.215,-.051,-.12,.005],[.217,-.05,0,.006],
-    [.20,-.042,.108,.005],[.23,-.004,.222,.0035],[.261,.016,.285,.001]],0x735030,7)
+  // The stem and leaves are each thin enough to be culled, but together span half a metre.
+  const sprig = { keepFar:true, farRings:3 }
+  face.loft([[.226,-.069,-.27,.002],[.215,-.051,-.12,.005],[.217,-.05,0,.006],
+    [.20,-.042,.108,.005],[.23,-.004,.222,.0035],[.261,.016,.285,.001]],0x735030,{...sprig,rings:7})
   for (let i = 0; i < 7; i++) {
     const z = .126 + i*.021
     const x = .203 + .35*(z-.12)
     const y = -.044 + .34*(z-.105)
     const s = i%2 ? 1 : -1
     face.loft([[x,y,z,.001,.001],[x+.02*s,y+.018,z+.014,.002,.009],
-      [x+.052*s,y+.038,z+.043,.0003,.0006]],i%2 ? 0x7d9137 : 0x586c2d,{rings:6,steps:2})
+      [x+.052*s,y+.038,z+.043,.0003,.0006]],i%2 ? 0x7d9137 : 0x586c2d,{...sprig,rings:6})
   }
 }
 

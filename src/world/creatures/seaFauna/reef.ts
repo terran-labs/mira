@@ -65,7 +65,7 @@ export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceS
       for (const v of frame.vehicles) company.push(v)
       // The people list repeats each driver without their velocity. Judge a
       // quiet approach from the shared hulls, once per driver.
-      dwellers.update(shown, frame.dt, plan, frame.view, frame.bodies, company, frame.vehicles)
+      dwellers.update(frame, plan, company)
       const puffersVisible = puffers.update(frame, plan, company)
       if (!sandReady && !cancelWarm && game.worldInView) queueLateShaders(game.warmHiddenMeshes.bind(game))
       if (sandReady && (puffersVisible || sandActive)) {

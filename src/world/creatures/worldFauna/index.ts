@@ -18,6 +18,7 @@ import { creatureRoom, followCreatureTrip, proposeCreatureTrip, sendChosenTrip, 
 import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT } from '../../../../shared/creatureEvents'
 import { PoseFade } from '../fade'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
+import { farStart, HERO_NEAR, nearEnd } from '../nearFloor'
 import {
   absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
   type CreatureShieldState, type ShieldActor,
@@ -81,6 +82,22 @@ export {
 // The deer family and the small residents (cottontails, a chipmunk, the beaver on the bank)
 // walk planned rounds (species.ts, speciesSmall.ts, world/creatures). The swimming beaver's
 // round is planned on the lake and rides its surface.
+
+/** Distances in metres after quality scaling. All three levels are already in the batch. */
+export function alpineLevel(distanceSq: number, nearMetres: number, farMetres: number): number {
+  const near = nearEnd(nearMetres)
+  return distanceSq <= near ** 2 ? 0 : distanceSq <= farStart(near, farMetres) ** 2 ? 1 : 2
+}
+
+/** The close range stays the same. Only the coarse shape must wait until after 25 m. */
+export function alpineMiddleLevel(distanceSq: number, nearMetres: number, farMetres: number): number {
+  return distanceSq <= nearMetres ** 2 ? 0 : distanceSq <= Math.max(HERO_NEAR, farMetres) ** 2 ? 1 : 2
+}
+
+/** On a phone the smaller residents could disappear before their middle coat ended. */
+export function smallDrawRange(range: number, reach: number): number {
+  return reach > 0 ? Math.max(HERO_NEAR, range * reach) : 0
+}
 
 /** Maximum rise or fall from the waterline during the surface stroke, in metres. */
 export const BEAVER_SWIM_BOB = .007
@@ -245,6 +262,7 @@ interface Actor extends Traveller {
   furthest?: readonly (() => void)[]
   phase: number
   range: number
+  level?: typeof alpineLevel
   radius: number
   swimmer?: boolean
   resume?: number
@@ -782,6 +800,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       })
       actors.push({
         passage, clearance,
+        // The smooth middle coat holds through 25 m. Near adds 16,920 desktop triangles per pair for no visible gain.
         root, animate, furthest, phase: phaseOffset, range: mobile ? 46 : 82, swimmer: false, radius: 12,
         wildlifeId: 'alpine-river-otter', wildlifeLabel: 'river otters', wildlifeBuffer: 3.6,
         fallbackPos: { x: otterHome.x, y: lakeWaterY, z: otterHome.z },
@@ -871,7 +890,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     }
     actors.push({
       passage:new ValleyPassage(dxW), clearance:1.05,
-      root, animate, phase: 7.5, roomVisit: true, range: mobile ? 55 : 95, swimmer: true, radius: 12,
+      root, animate, phase: 7.5, roomVisit: true, level: alpineLevel, range: mobile ? 55 : 95, swimmer: true, radius: 12,
       // Survey both ends of the wingbeat as well as the longest underwater reach.
       furthest: [46.52, 46.98, 28].map(t => () => {
         shown = t - 7.5
@@ -1286,7 +1305,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const distance = dist2W(eye.x, eye.z, pose.x, pose.z) + (eye.y - pose.y) ** 2
       root.visible = distance < (deerRange*reach)**2
       // Far enough off, the plain version of the animal is indistinguishable and far cheaper.
-      root.userData.level = distance > (deerMid*reach)**2 ? 2 : distance > (deerNear*reach)**2 ? 1 : 0
+      root.userData.level = alpineLevel(distance, deerNear * reach, deerMid * reach)
       if (!root.visible) {
         if (!frozen) unwatch(deer)
         for (const patch of deer.hooves) patch.visible = false
@@ -1301,8 +1320,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         patch.visible = close && foot.stance === 1 && distance < 45*45
         if (patch.visible) patch.position.set(foot.x,foot.y+.014,foot.z)
       }
-      // The soft shade under an animal is lost in the grass by the far level: one draw fewer.
-      deer.shade.visible = root.userData.level < 2
+      // Keep the ground shade's own range when the near coat extends farther.
+      deer.shade.visible = distance <= (deerMid * reach) ** 2
       deer.shade.rotation.set(pose.roll,0,pose.pitch)
       // A deer looks up only while it is standing; one on the move keeps its own counsel.
       let curiosity = pose.moving ? 0 : (frozen ? attentionAt(deer,simTime) : attention(deer,simTime,gentle,distance,13,phase))
@@ -1362,7 +1381,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const following = initialized && !returning && root.visible && dt<.6
       // A whole group stays inside its home range: skip the pose for one far out of sight.
       const home = smallSpecs[animal.group].home
-      if (dist2W(eye.x, eye.z, home.x, home.z) > (range+home.radius)**2) {
+      const drawRange = smallDrawRange(range, reach)
+      if (dist2W(eye.x, eye.z, home.x, home.z) > (Math.max(range, drawRange) + home.radius) ** 2) {
         root.visible = false
         if (!frozen) unwatch(animal)
         hideShield(animal)
@@ -1414,8 +1434,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       }
       if (animal.passage.waiting) { animal.trip = undefined; smallVisiting = -1 }
       const distance = dist2W(eye.x, eye.z, pose.x, pose.z) + (eye.y - pose.y) ** 2
-      root.visible = distance < (range*reach)**2
-      root.userData.level = distance > (smallMid*reach)**2 ? 2 : distance > (smallNear*reach)**2 ? 1 : 0
+      root.visible = distance <= drawRange ** 2
+      root.userData.level = alpineMiddleLevel(distance, smallNear * reach, smallMid * reach)
       if (!root.visible) { if (!frozen) unwatch(animal); hideShield(animal); continue }
       // Like the deer, a small animal looks up at a quiet visitor or slow explorer while standing.
       let curiosity = pose.moving ? 0 : (frozen ? attentionAt(animal,simTime) : attention(animal,simTime,gentle,distance,8,phase))
@@ -1458,7 +1478,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       if (following) animal.passage.limitStep(root.position,pose,member.spec.species.fast.speed*member.spec.scale*dt)
       if (!paused) syncShield(animal,pose.x,pose.y,pose.z,pose.yaw,false,dt,simTime,vehicles,mobile || distance > 40*40)
       applyCreaturePose(model.rig,member,pose)
-      animal.shade.visible = root.userData.level < 2
+      animal.shade.visible = distance <= (smallMid * reach) ** 2
       animal.shade.rotation.set(pose.roll,0,pose.pitch)
       const t = shown+phase
       model.animate(t,look)
@@ -1472,18 +1492,18 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     for (const actor of actors) {
       const { root, radius, range, phase, animate } = actor
       const distance = dist2W(eye.x, eye.z, root.position.x, root.position.z) + (eye.y - root.position.y) ** 2
-      const inRange = distance < (range*reach)**2
+      const inRange = distance <= smallDrawRange(range, reach) ** 2
+      const level = actor.level ?? alpineMiddleLevel
+      root.userData.level = level(distance, 2 * smallNear * reach, 2 * smallMid * reach)
       // While frozen (paused / Ultra Shot), never pop an unposed culled actor into frame at a
       // stale anchor and never re-run animate(), which samples live wall-clock waterTime() waves
       // through surface(x, z) and would bob aquatic wildlife between capture frames (#796).
       if (frozen) {
         root.visible = Boolean(actor.posed) && inRange && !actor.patrol?.inside()
         if (actor.shieldVisual) actor.shieldVisual.mesh.visible=root.visible
-        root.userData.level = distance > 4*(smallMid*reach)**2 ? 2 : distance > 4*(smallNear*reach)**2 ? 1 : 0
         continue
       }
       root.visible = inRange
-      root.userData.level = distance > 4*(smallMid*reach)**2 ? 2 : distance > 4*(smallNear*reach)**2 ? 1 : 0
       if (!root.visible) {
         if (!actor.roomVisit) unwatch(actor)
         if (!actor.swimmer) continue
