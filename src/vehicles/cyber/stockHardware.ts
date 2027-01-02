@@ -6,7 +6,7 @@ import { buildCyberWindowCutters } from './stockGlassCuts'
 import { StockParts, type Point } from '../omega/stockGeometry'
 import { CYBER_CONFIG } from './params'
 import { aeroCover } from './aeroCover'
-import { CYBER_SHAPE, CYBER_THRUSTER_SPEC, sideGlassX } from './shape'
+import { CYBER_SHAPE, CYBER_THRUSTER_SPEC, beltHeight, doorSkinX, sideGlassX } from './shape'
 
 const tau = Math.PI * 2
 type Pair = readonly [number, number]
@@ -37,12 +37,14 @@ export function cyberCabin(offroad = false) {
   for (const z of [1.382, 1.058]) box(trim, 'CyberInteriorLight', [1.14, 0.014, 0.024], [0, -0.946, z])
   for (const side of [-1, 1]) {
     box(trim, 'CyberInteriorLight', [0.024, 0.014, 0.33], [side * 0.57, -0.946, 1.22])
-    // Follow the centre of the black B-pillar. Both edges of the lining
-    // lean inward with the side glass before the cabin is carried to the 6x6.
-    trim.rings('CyberInteriorLight', [[0.15, 1.05], [0.096, 1.678]].map(([y, z]) =>
-      [[-0.039, 0.024], [0.039, 0.024], [0.039, 0.055], [-0.039, 0.055]].map(([dy, inset]): Point =>
-        [side * (sideGlassX(y + dy, z) - inset), y + dy, z]
-      )
+    // The pillar leans with the glass above the belt. Below it the door
+    // turns back inward. Seat the foot inside the narrowest shared skin
+    // before applying the tandem truck's scale to the whole cabin.
+    trim.rings('CyberInteriorLight', [[0.15, 1.05], [0.135, beltHeight(0.135)], [0.096, 1.678]].map(([y, z]) =>
+      [[-0.039, 0.024], [0.039, 0.024], [0.039, 0.055], [-0.039, 0.055]].map(([dy, inset]): Point => {
+        const x = Math.min(doorSkinX(z), sideGlassX(y + dy, z), cabinWallX(y + dy, z))
+        return [side * (x - inset), y + dy, z]
+      })
     ), 0)
     const x = side * 0.42
     box(seats, 'CyberSeat', [0.5, 0.5, 0.13], [x, 0.54, 0.62])
