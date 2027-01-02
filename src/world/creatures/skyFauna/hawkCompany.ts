@@ -192,7 +192,7 @@ function clearWay(land: HawkLand, round: FlightPath, knots: Knot[], first: numbe
     const a = knots[i], b = knots[i + 1]
     const n = a.still && b.still ? 1 : Math.max(4, Math.ceil(gap(a, b) / 2)), floor = new Float64Array(n + 1)
     for (let j = 0; j <= n; j++) {
-      const p = sampleSegment(knots, i, (b.t - a.t) * j / n, look)
+      const p = sampleSegment(knots, i, a.t + (b.t - a.t) * j / n, look)
       floor[j] = land.surface(p.x, p.z) + need(land, round, p.x, p.z)
       if (!Number.isFinite(floor[j])) return false
     }
@@ -205,7 +205,7 @@ function clearWay(land: HawkLand, round: FlightPath, knots: Knot[], first: numbe
     for (let i = first; i < last; i++) {
       const a = knots[i], b = knots[i + 1], floor = floors[i - first], n = floor.length - 1
       for (let j = 0; j <= n; j++) {
-        const lack = floor[j] - sampleSegment(knots, i, (b.t - a.t) * j / n, look).y
+        const lack = floor[j] - sampleSegment(knots, i, a.t + (b.t - a.t) * j / n, look).y
         if (lack <= 1e-6) continue
         const k = (j < n / 2 && own(i)) || !own(i + 1) ? i : i + 1
         if (!own(k)) { if (lack > .05) return false; continue }
@@ -216,6 +216,14 @@ function clearWay(land: HawkLand, round: FlightPath, knots: Knot[], first: numbe
     if (!short) break
     if (pass === 12) return false
     for (let i = first; i <= last; i++) knots[i].y += raise[i]
+    // It climbs toward trees from well before them, and comes down well after: the lower knot rises, as on its round.
+    const ease = (i: number) => {
+      const a = knots[i], b = knots[i + 1], h = (b.t - a.t) * .62
+      if (own(i)) a.y = Math.max(a.y, b.y - C.climb * h)
+      if (own(i + 1)) b.y = Math.max(b.y, a.y - C.sink * h)
+    }
+    for (let i = first; i < last; i++) ease(i)
+    for (let i = last - 1; i >= first; i--) ease(i)
     // Where it hangs is several knots in one place.
     for (let i = first; i < last; i++) if (own(i) && own(i + 1) && knots[i].still && knots[i + 1].still) {
       let to = i + 1
@@ -225,9 +233,9 @@ function clearWay(land: HawkLand, round: FlightPath, knots: Knot[], first: numbe
     }
   }
   for (let i = first; i < last; i++) {
-    const h = knots[i + 1].t - knots[i].t
+    const a = knots[i], h = knots[i + 1].t - a.t
     for (let j = 0; j <= 4; j++) {
-      const { vy } = sampleSegment(knots, i, h * j / 4, look)
+      const { vy } = sampleSegment(knots, i, a.t + h * j / 4, look)
       if (vy > C.climb || vy < -C.sink) return false
     }
   }
@@ -332,7 +340,7 @@ function blockedNow(leg: HawkLeg, land: HawkLand, now: HawkLand): boolean {
     if (b.t - phase <= leg.depart || a.t - phase >= leg.event.end) continue
     const n = Math.max(1, Math.ceil(gap(a, b) / 3))
     for (let j = 0; j <= n; j++) {
-      const p = sampleSegment(knots, i, (b.t - a.t) * j / n, look), over = p.y - now.surface(p.x, p.z)
+      const p = sampleSegment(knots, i, a.t + (b.t - a.t) * j / n, look), over = p.y - now.surface(p.x, p.z)
       // On the round's own knots near its next seat the round itself has less.
       if (a.t - phase < leg.leave && over < C.low * .7 && p.y - land.surface(p.x, p.z) >= C.low * .7) return true
       if (over < land.canopy * .8 && now.clear?.(p.x, p.z, 4) === false && land.clear?.(p.x, p.z, 4) !== false) return true
@@ -344,17 +352,21 @@ function blockedNow(leg: HawkLeg, land: HawkLand, now: HawkLand): boolean {
 /** Where the head turns and how much, from the record alone: -1 to 1 of the way to the guest. */
 function gazeAt(leg: HawkLeg, f: FlightPose, t: number, out: { yaw: number; weight: number }) {
   const angle = wrapAngle(Math.atan2(-(leg.guest.z - f.z), leg.guest.x - f.x) - f.yaw)
+  // Straight above somebody there is no side to turn to.
+  const near = ease((Math.hypot(leg.guest.x - f.x, leg.guest.z - f.z) - 1.5) / 6)
   const hanging = leg.event.cue === COMPANY.goodbye ? 1 - ease((t - leg.leave + .6) / .6)
     : Math.max(f.perched * ease((t - leg.event.start) / .7), ease((t - leg.arrive) / .8) * (1 - ease((t - leg.leave + .8) / .8)))
   // It loses interest behind the shoulder, before the bearing wraps.
   const facing = Math.max(0, Math.min(1, Math.cos(angle) + .5))
   out.yaw = Math.max(-C.gaze, Math.min(C.gaze, angle))
-  out.weight = hanging * facing
+  out.weight = hanging * facing * near
 }
 
 const WAYS = [0, 20, -20, 40, -40, 65, -65, 100, -100] as const
 
 export class HawkCompany {
+  /** What the prompt calls it, after "Wave to". */
+  readonly friends = 'the red-tailed hawk'
   /** Rey could be greeted or answered now: the controls show it (iceFauna/activeCompany.ts). */
   inviting = false
   private leg?: HawkLeg
