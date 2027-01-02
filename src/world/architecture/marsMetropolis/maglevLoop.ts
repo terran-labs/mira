@@ -449,7 +449,7 @@ function buildMaglevSolidGeometry(
     if (lod <= 2) {
       const ribCount = lod === 0 ? 9 : lod === 1 ? 5 : 3
       for (let rIdx = 0; rIdx < ribCount; rIdx++) {
-        const u = ribCount === 1 ? 0 : -0.82 + (1.64 * rIdx) / (ribCount - 1)
+        const u = -0.82 + (1.64 * rIdx) / (ribCount - 1)
         const ribSegs = lod === 0 ? 12 : 8
         for (let j = 0; j < ribSegs; j++) {
           const v0 = -0.98 + (1.96 * j) / ribSegs

@@ -493,7 +493,7 @@ function emitBarrelGreenhouse(
   // Parallel longitudinal tiered emerald hydroponic racks inside
   const rackCount = lod <= 1 ? 3 : 2
   for (let r = 0; r < rackCount; r++) {
-    const vCenter = rackCount === 1 ? 0 : -halfW * 0.62 + (halfW * 1.24 * r) / (rackCount - 1)
+    const vCenter = -halfW * 0.62 + (halfW * 1.24 * r) / (rackCount - 1)
     const rackH = r === 1 && rackCount === 3 ? height * 0.44 : height * 0.28
     addLocalBox(-halfLen * 0.86, halfLen * 0.86, 1.55, 1.55 + rackH * 0.5, vCenter - 1.1, vCenter + 1.1, COL_ALABASTER, MAT_ALABASTER)
     addLocalBox(-halfLen * 0.84, halfLen * 0.84, 1.55 + rackH * 0.5, 1.55 + rackH, vCenter - 1.0, vCenter + 1.0, r % 2 === 0 ? COL_EMERALD : COL_SAGE, MAT_FOLIAGE)
