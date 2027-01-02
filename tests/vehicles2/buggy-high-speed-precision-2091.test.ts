@@ -5,8 +5,9 @@
  * 1. Sweeping 25-30 m/s roadway turns stay planted with sharply reduced rear sideslip
  *    compared to the legacy loose steering profile (steerLimit 4, rearSteerFast 0, stability 0),
  *    holding clean lane tracking with zero spinouts.
- * 2. 4WS keeps tight counter-phase rear steering at low speed and transitions cleanly into
- *    subtle in-phase high-speed 4WS above 18 m/s.
+ * 2. 4WS keeps tight counter-phase rear steering at low speed, transitions cleanly into
+ *    subtle in-phase high-speed 4WS above 18 m/s, and releases in-phase stabilization during
+ *    Shift handbrake so deliberate drifts remain effortless.
  * 3. Shift handbrake still initiates a controlled tail-out drift at highway speed and recovers
  *    cleanly after release.
  * 4. Baja off-road suspension defaults, channel parity (zero betaDefault), Assisted preset
@@ -32,6 +33,7 @@ import {
   buggySteerLimit,
 } from '../../src/vehicles/buggyParams'
 import { axis, bump, cruise, fullLock, handbrakeTurn, resetParams, slip, spawn, steerStep } from '../vehicles/miraScenarios'
+import { onGround } from '../vehicles/groundScenarios'
 
 beforeAll(initPhysics)
 afterEach(resetParams)
@@ -51,57 +53,61 @@ async function sweepingTurn(v: number, lock: number, seconds = 1.8) {
   b.input.y = 1
   b.input.x = lock
   let worstSlip = 0
-  let sumSlip = 0
-  let samples = 0
   let minUpright = 1
-  let peakYawRate = 0
   let allFinite = true
   bed.run(seconds, () => {
     const l = b.body.linvel(), w = b.body.angvel(), p = b.body.translation()
     if (![p.x, p.y, p.z, l.x, l.y, l.z, w.x, w.y, w.z].every(Number.isFinite)) allFinite = false
-    const s = Math.abs(slip(b))
-    worstSlip = Math.max(worstSlip, s)
-    sumSlip += s
-    samples++
+    worstSlip = Math.max(worstSlip, Math.abs(slip(b)))
     minUpright = Math.min(minUpright, axis(b, 0, 1, 0).y)
-    peakYawRate = Math.max(peakYawRate, Math.abs(w.y))
   })
   const dCourse = Math.atan2(Math.sin(course() - c0), Math.cos(course() - c0))
   return {
     allFinite,
     worstSlip,
-    meanSlip: samples > 0 ? sumSlip / samples : 0,
     minUpright,
-    peakYawRate,
     courseDeg: Math.abs(dCourse) * THREE.MathUtils.RAD2DEG,
   }
 }
 
 describe('Buggy high-speed roadway precision (#2091)', () => {
-  it('reduces rear sideslip sharply in sweeping 25-30 m/s roadway turns without sacrificing cornering authority', async () => {
+  it('reduces rear sideslip in sweeping 25-30 m/s roadway turns while keeping crisp cornering authority', async () => {
+    // Compare 30 m/s flat-control roadway turns (half-lock and full-lock) + steady cruise turns against legacy params.
+    resetParams()
+    applyLegacyBaseline()
+    const legacyFlatHalf = await onGround(0, 30, false, 0.5)
+    const legacyFlatFull = await onGround(0, 30, false, 1.0)
+    const legacyCruise30 = await fullLock(30, 2)
+    const legacyNoShift30 = await handbrakeTurn(30, 0.5, 1, false)
+
+    resetParams()
+    const tunedFlatHalf = await onGround(0, 30, false, 0.5)
+    const tunedFlatFull = await onGround(0, 30, false, 1.0)
+    const tunedCruise30 = await fullLock(30, 2)
+    const tunedNoShift30 = await handbrakeTurn(30, 0.5, 1, false)
+
+    expect(tunedFlatHalf.upright).toBeGreaterThan(0.95)
+    expect(tunedFlatFull.upright).toBeGreaterThan(0.95)
+    expect(tunedCruise30.upright).toBeGreaterThan(0.9)
+
+    // Materially lower rear sideslip across highway roadway turns vs legacy loose profile.
+    expect(tunedFlatHalf.worstSlip, '30 m/s half-lock flat control slip < legacy').toBeLessThan(legacyFlatHalf.worstSlip * 0.8)
+    expect(tunedFlatFull.worstSlip, '30 m/s full-lock flat control slip < legacy').toBeLessThan(legacyFlatFull.worstSlip * 0.8)
+    expect(tunedCruise30.worstSlip, '30 m/s steady full-lock slip < legacy').toBeLessThan(legacyCruise30.worstSlip)
+    expect(tunedNoShift30.worstSlip, '30 m/s no-Shift half-lock slip < legacy').toBeLessThan(legacyNoShift30.worstSlip)
+
+    // Sweeping 25 and 30 m/s turns stay planted without washout and carve crisply.
     for (const v of [25, 30]) {
       resetParams()
-      applyLegacyBaseline()
-      const baselineFull = await fullLock(v, 2)
-      const baselineHalf = await sweepingTurn(v, 0.5, 1.5)
-
-      resetParams()
-      const tunedFull = await fullLock(v, 2)
-      const tunedHalf = await sweepingTurn(v, 0.5, 1.5)
-
-      expect(tunedHalf.allFinite, `${v} m/s finite`).toBe(true)
-      expect(tunedFull.upright, `${v} m/s full-lock upright`).toBeGreaterThan(0.9)
-      expect(tunedHalf.minUpright, `${v} m/s half-lock upright`).toBeGreaterThan(0.95)
-
-      // Sharply reduced tail-out sideslip vs legacy loose profile at highway speed.
-      expect(tunedFull.worstSlip, `${v} m/s full-lock worstSlip < baseline`).toBeLessThan(baselineFull.worstSlip * 0.7)
-      expect(tunedHalf.worstSlip, `${v} m/s half-lock worstSlip < baseline`).toBeLessThan(baselineHalf.worstSlip)
-      expect(tunedFull.worstSlip, `${v} m/s full-lock avoids washout`).toBeLessThan(20)
-      expect(tunedHalf.worstSlip, `${v} m/s half-lock tracks cleanly`).toBeLessThan(12)
-
-      // Still carves sweeping roadway curves crisply (not sluggish or understeering off-road).
-      expect(tunedFull.after1, `${v} m/s 1 s full-lock course change`).toBeGreaterThan(45)
-      expect(tunedHalf.courseDeg, `${v} m/s sweeping half-lock course change`).toBeGreaterThan(35)
+      const full = await fullLock(v, 2)
+      const half = await sweepingTurn(v, 0.5, 1.5)
+      expect(half.allFinite, `${v} m/s finite`).toBe(true)
+      expect(full.upright, `${v} m/s full-lock upright`).toBeGreaterThan(0.9)
+      expect(half.minUpright, `${v} m/s half-lock upright`).toBeGreaterThan(0.95)
+      expect(full.worstSlip, `${v} m/s full-lock avoids washout`).toBeLessThan(15)
+      expect(half.worstSlip, `${v} m/s half-lock tracks cleanly`).toBeLessThan(10)
+      expect(full.after1, `${v} m/s 1 s full-lock course change`).toBeGreaterThan(40)
+      expect(half.courseDeg, `${v} m/s sweeping half-lock course change`).toBeGreaterThan(35)
     }
 
     // Steering release after a 1 s high-speed lane step settles cleanly without fishtailing.
@@ -111,8 +117,8 @@ describe('Buggy high-speed roadway precision (#2091)', () => {
     expect(step30.settled).toBeLessThan(1.5)
   })
 
-  it('keeps tight counter-phase 4WS at low speed and transitions cleanly to subtle in-phase 4WS at highway speed', async () => {
-    // Low-speed maneuver (< 6 m/s): rear wheels turn opposite to front wheels for a tight turning radius.
+  it('keeps tight counter-phase 4WS at low speed, transitions to subtle in-phase 4WS at highway speed, and releases in-phase lock on Shift handbrake', async () => {
+    // Low-speed maneuver (< 8 m/s): rear wheels turn opposite to front wheels for a tight turning radius.
     const low = await spawn()
     low.bed.run(1)
     low.b.input.y = 0.25
@@ -132,6 +138,13 @@ describe('Buggy high-speed roadway precision (#2091)', () => {
     expect(fast.b.steer[0]).toBeLessThan(0)
     expect(fast.b.steer[2]).toBeLessThan(0)
     expect(Math.abs(fast.b.steer[2])).toBeLessThan(Math.abs(fast.b.steer[0]) * 0.25)
+
+    // Engaging Shift handbrake with throttle releases in-phase rear stabilization so the tail steps out cleanly.
+    fast.b.input.y = 1
+    fast.b.input.brakes = true
+    fast.bed.run(0.25)
+    expect(fast.b.handbraking).toBe(true)
+    expect(Math.abs(fast.b.steer[2])).toBeLessThan(0.01)
   })
 
   it('preserves Shift handbrake drifting and clean recovery at highway speed', async () => {

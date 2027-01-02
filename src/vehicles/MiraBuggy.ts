@@ -1241,14 +1241,16 @@ export class MiraBuggy extends Vehicle {
       s = -smoothed.x * (lerp(30, 10, vOverS) * INV_90)
       // Next-gen: the rear wheels steer against the fronts when slow, then fade earlier (8 to
       // 18 m/s at default gripFade = 30) into buggy.rearSteerFast so highway speed transitions
-      // cleanly into subtle in-phase 4WS instead of lingering counter-phase (#2091).
+      // cleanly into subtle in-phase 4WS instead of lingering counter-phase (#2091). During an
+      // active Shift handbrake drift, release in-phase rear stabilization so the tail steps out cleanly.
       if (nextGen) {
         const rsFrom = gripFade * (8 / 30)
         const rsTo = gripFade * (18 / 30)
         let rsFade = 0
         if (myVelocity >= rsTo) rsFade = 1
         else if (myVelocity > rsFrom) { const u = (myVelocity - rsFrom) / (rsTo - rsFrom); rsFade = u * u * (3 - 2 * u) }
-        s *= lerp(1, buggyRearSteerFast.value, rsFade)
+        const effRearFast = this.handbrake && buggyRearSteerFast.value < 0 ? 0 : buggyRearSteerFast.value
+        s *= lerp(1, effRearFast, rsFade)
       }
       targetRear = -Math.atan2(s, 1 - Math.abs(s))
       // Precision creep (issue 463) and stopped-on-brake full steering lock (#550): ease the
@@ -1280,11 +1282,13 @@ export class MiraBuggy extends Vehicle {
       // Skip speed-clamping while airborne so 4WS stays at max reach for mid-air attitude control (#513).
       if (!airborne4ws && (targetFront !== 0 || targetRear !== 0)) {
         const v2 = Math.max(speedSq, 1)
-        // Precise up to half the grip fade speed (STEER_LIMIT_SLOW times the grip), loosening to
-        // buggy.steerLimit by the fade speed so full lock at speed breaks into a drift.
+        // Precise up to half the grip fade speed (STEER_LIMIT_SLOW times the grip), easing to
+        // buggy.steerLimit by the fade speed for planted roadway cornering (#2091). During an
+        // active Shift handbrake pull, relax the cap so deliberate drifts still kick the tail out.
         const grip = nextGenGrip
         const loose = THREE.MathUtils.clamp(fast * 2 - 1, 0, 1)
-        const limit = lerp(Math.min(STEER_LIMIT_SLOW, buggySteerLimit.value), buggySteerLimit.value, loose)
+        const highLimit = this.handbrake ? Math.max(buggySteerLimit.value, 2.5) : buggySteerLimit.value
+        const limit = lerp(Math.min(STEER_LIMIT_SLOW, highLimit), highLimit, loose)
         const cap = (this.hubZ * 2 * grip * buggyTraction.value * 9.81 * limit) / v2
         // Front minus rear: they add when opposed and cancel when the rear steers with the front.
         const tanF = Math.tan(targetFront), tanR = Math.tan(targetRear)
