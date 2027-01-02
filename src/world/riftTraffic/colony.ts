@@ -6,7 +6,7 @@ import { worldVehicles, type WorldPerson } from '../people'
 import type { HeightSampler } from '../terrain/sampler'
 import type { SpaceBaseSystem } from '../architecture/SpaceBaseSystem'
 import { makeSpaceport } from '../spaceport/index'
-import { makeTown } from '../architecture/riftColony/index'
+import { makeMarsMetropolis } from '../architecture/marsMetropolis/index'
 import type { TrafficPlan } from './plan'
 import type { Streets } from './tour'
 import { raceLights } from './raceLights'
@@ -41,18 +41,22 @@ export type ColonyBuilder = (site: ColonySite, cancelled: () => boolean) =>
   ColonyPart | Promise<ColonyPart | undefined>
 
 // This module loads only for a world with a graded road and reserved pads.
-const builders: readonly ColonyBuilder[] = [makeSpaceport, makeTown]
+// Mounts the grounded Starbase complex + Mechazilla/HLS elevators + Spaceport Causeway
+// alongside the integrated 5-lane Protopian Solarpunk Mars Metropolis (#2086).
+const builders: readonly ColonyBuilder[] = [makeSpaceport, makeMarsMetropolis]
 
 export function together(parts: readonly ColonyPart[]): ColonyPart {
   const streets = parts.find(part => part.roads)
+  const lit = parts.find(part => part.lights)
   // A late port and town share their shader wait, but a car parked on
   // one site must not hold the other hostage. Keep each site intact.
   let standing: ColonyPart[] | undefined
   const town = () => streets && (!standing || standing.includes(streets)) ? streets : undefined
+  const lightsOwner = () => town() ?? (lit && (!standing || standing.includes(lit)) ? lit : undefined)
   return {
     get roads() { return town()?.roads },
     get roadHeight() { return town()?.roadHeight },
-    get lights() { return town()?.lights },
+    get lights() { return lightsOwner()?.lights },
     get waiting() { return !!standing && standing.length < parts.length },
     stand(late) {
       standing ??= []

@@ -355,6 +355,14 @@ export interface MetropolisLaneContext {
   readonly plan: MetropolisPlan
   readonly clearance: RoadClearanceChecker
   readonly materials: MetropolisSharedMaterials
+  /**
+   * Road-clear + core-clear + inter-district footprint clearance predicate shared across hooks.
+   * Returns `true` only when `(x, z, radius)` clears all roadways, the Grand Conservatory heart,
+   * and every footprint previously reserved by earlier lanes.
+   */
+  readonly isSiteClear?: (x: number, z: number, radius: number) => boolean
+  /** Record a placed solid structure footprint so subsequent lanes avoid overlapping it. */
+  readonly reserveFootprint?: (x: number, z: number, radius: number) => void
 }
 
 export type MetropolisLaneHook = (ctx: MetropolisLaneContext) => MetropolisDistrictMount | null | undefined
