@@ -13,6 +13,7 @@ import { resolvedQualityProfile } from '../../../core/quality'
 import { orTakenBack, type SliceStep } from '../../../core/sliced'
 import { retire } from '../../../core/retire'
 import { markStaticCurveTree } from '../../curve'
+import { campFadeFactor } from '../../sky/glacialOrbit'
 import { FLOOR_LIFT, floorAt, type CavernPlacement } from '../../terrain/caves/cavernShape'
 import { findYetiHomeCavern } from '../../terrain/caves/yetiHomeCave'
 import type { WorldFaunaContext } from '../../creatures/worldFauna'
@@ -31,7 +32,7 @@ export interface YetiCaveVillageHandle {
   readonly root: THREE.Group
   mount(): void
   readonly meshes: readonly THREE.Mesh[]
-  update(roomSeconds: number, night: number, look: 1 | 2 | 3): void
+  update(roomSeconds: number, night: number, look: 1 | 2 | 3, campFade?: number): void
   dispose(): void
 }
 
@@ -116,7 +117,7 @@ function* buildVillage(
 
   let placed = false, disposed = false
 
-  const update = (roomSeconds: number, night: number, look: 1 | 2 | 3) => {
+  const update = (roomSeconds: number, night: number, look: 1 | 2 | 3, campFade = 1) => {
     if (disposed) return
     const eye = game.camera.position
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
@@ -128,11 +129,12 @@ function* buildVillage(
       placed = true
     }
     const distance = Math.hypot(x - eye.x, hearthBaseY - eye.y, z - eye.z)
-    const visible = residentsOn.value > 0 && (distance < 150 || distance < caveVillageReach(mobile))
+    const cutoff = caveVillageReach(mobile)
+    const visible = residentsOn.value > 0 && (distance < 150 || distance < cutoff)
     if (!visible) {
       if (root.visible) {
         root.visible = false
-        fire.update(0, 0, 0, 1)
+        fire.update(0, 0, 0, 1, 0, 0)
       }
       return
     }
@@ -140,10 +142,11 @@ function* buildVillage(
     const detail: 0 | 1 | 2 = distance < residentNear.value * 1.25 ? 2 : distance < residentMid.value * 1.25 ? 1 : 0
     // Keep the interior cavern hearth brightly burning even at noon (cave interior is sheltered!).
     const interiorNight = Math.max(0.72, night)
-    village.update(roomSeconds, detail, night, eye)
+    const villageFade = Math.min(campFadeFactor(distance, cutoff), campFade)
+    village.update(roomSeconds, detail, night, eye, villageFade)
     hall.visible = interiorVisible?.(cavern) !== false
-    if (hall.visible) fire.update(roomSeconds, interiorNight, detail, look)
-    chimney.update(roomSeconds, night, hall.visible)
+    if (hall.visible) fire.update(roomSeconds, interiorNight, detail, look, villageFade, villageFade)
+    chimney.update(roomSeconds, night, hall.visible, villageFade)
   }
 
   return {

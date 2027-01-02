@@ -14,11 +14,13 @@ import * as THREE from 'three/webgpu'
 import { abs, attribute, float, floor, fract, max, min, mix, sin, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { useAnimalLight } from './worldFauna/coatLight'
 import { scenery } from './worldFauna/sculpt'
+import { lodDitherKeep } from '../lod/lodFadeNode'
 import { MOTIF_INDEX, type CelebrationCycle } from './celebrations'
 
 export interface FestiveKnitMaterialHandle {
   readonly material: THREE.MeshStandardNodeMaterial
   applyCelebration(cycle: CelebrationCycle): void
+  setFade?(fade: number): void
   dispose(): void
 }
 
@@ -137,9 +139,11 @@ export function createFestiveKnitMaterial(
   const knitted = mix(mix(baseCol, contrastLight, lightMask), contrastBright, brightMask).mul(knitLight)
   material.colorNode = knitted
 
-  if (options.bakedGlow) {
+  const uFade = options.bakedGlow ? uniform(1) : null
+  if (uFade) {
     // Cheap warm interior emissive bounce driven by a per-vertex `lit` scalar (zero dynamic lights).
-    material.emissiveNode = knitted.mul(uGlow).mul(attribute('lit', 'float')).mul(1.85)
+    material.emissiveNode = knitted.mul(uGlow).mul(attribute('lit', 'float')).mul(1.85).mul(uFade)
+    material.maskNode = lodDitherKeep(uFade)
   }
 
   function applyCelebration(next: CelebrationCycle): void {
@@ -154,6 +158,7 @@ export function createFestiveKnitMaterial(
   return {
     material,
     applyCelebration,
+    setFade(fade: number) { if (uFade) uFade.value = THREE.MathUtils.clamp(fade, 0, 1) },
     dispose() { material.dispose() },
   }
 }

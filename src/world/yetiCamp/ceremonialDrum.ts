@@ -124,16 +124,17 @@ export function createDrum(play: DrumPlay, mobile: boolean, shapes: ReturnType<t
   const quiet = () => { if (drumStage.part === play.part) drumStage.part = undefined }
   return {
     root, quiet,
-    update(seconds: number, camera: THREE.PerspectiveCamera, playing: boolean) {
+    update(seconds: number, camera: THREE.PerspectiveCamera, playing: boolean, campFade = 1) {
       const distance = grip.getWorldPosition(point).distanceTo(camera.position)
       field.begin()
       const level = field.step(0, distance * lodViewFactor(camera.fov), seconds - last || 0)
       last = seconds
+      const edge = THREE.MathUtils.clamp(campFade, 0, 1)
       for (let i = 0; i < parts.length; i++) {
         const { mesh, fade, shake } = parts[i]
         mesh.visible = i === level || i === field.from[0]
         if (!mesh.visible) continue
-        fade.value = lodFadeValue(field.mix[0], i !== level)
+        fade.value = lodFadeValue(field.mix[0], i !== level, edge)
         shake(play.age, play.strength)
       }
       striker.visible = level !== 2

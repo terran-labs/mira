@@ -21,7 +21,7 @@ import { sunAzimuth, sunTilt } from '../sky/skyParams'
 import { holding } from '../creatures/keepsakes'
 import { addFootprints, footprintSteps } from './footprints'
 import { createCampFire, hearthSteps } from './fire'
-import { hearthVisibility } from '../sky/glacialOrbit'
+import { campFadeFactor, hearthVisibility, localFireFade } from '../sky/glacialOrbit'
 import { iceHearth } from '../sky/glacialOrbitNodes'
 import { fireLight } from './fire/warmth'
 import { SIDE, paintCampSteps } from './contactMap'
@@ -270,7 +270,20 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     }
 
     const reach = faunaRange.value
-    const campMargin = (mobile ? 450 : 800) * reach - distance
+    const cutoff = (mobile ? 450 : 800) * reach
+    const campMargin = cutoff - distance
+    const campFade = campFadeFactor(distance, cutoff)
+    const fireFade = localFireFade(eye.y - hearth.y, distance, cutoff)
+    // Keep the distant clock and solar night continuous even after camp hides so cave approach
+    // lampposts and chimney smoke never snap to night=0 across the 800 m boundary.
+    if (!Number.isFinite(room) || (!game.isPaused && seconds !== previous)) {
+      room = dayNow()
+      previous = seconds
+    }
+    const hour = hourWhere(hearth.x, size, room)
+    solarCoordinates(hearth.x, hearth.z, size, sunSpatialScale.value, sunTilt.value, place)
+    sunDirection(hour, place.latitude * 180 / Math.PI, sunAzimuth.value, sun, glacialDeclinationAt(room))
+    const night = nightAmount(sun[1])
     // Keep obstacles visible to approaching drivers without extending the song's range.
     const visible = residentsOn.value > 0 && (distance < 120 || campMargin > 0)
     if (!visible) {
@@ -278,43 +291,33 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       hideHarp()
       if (camp.visible) {
         camp.visible = false
-        fire.update(0, 0, 0, 1) // Also extinguish spill on materials outside this subtree.
+        fire.update(0, 0, 0, 1, 0, 0) // Also extinguish spill on materials outside this subtree.
         emit(quiet, null, 0)
       }
-      caveVillage?.update(Number.isFinite(room) ? room : 0, 0, 2)
+      caveVillage?.update(Number.isFinite(room) ? room : 0, night, 2, 0)
       return
     }
     camp.visible = true
     fire.followSnow(x, z)
 
-    // The distant ember remains visible beyond the family's animation range.
-    // Its clock must keep running even when the resident poses are culled.
-    if (!Number.isFinite(room) || (!game.isPaused && seconds !== previous)) {
-      room = dayNow()
-      previous = seconds
-    }
     prints?.update(distance, eye, room)
-    const hour = hourWhere(hearth.x, size, room)
-    solarCoordinates(hearth.x, hearth.z, size, sunSpatialScale.value, sunTilt.value, place)
-    sunDirection(hour, place.latitude * 180 / Math.PI, sunAzimuth.value, sun, glacialDeclinationAt(room))
-    const night = nightAmount(sun[1])
     const detail = distance < residentNear.value ? 2 : distance < residentMid.value ? 1 : 0
     const look = fireLook.value === 3 ? 3 : fireLook.value === 2 ? 2 : 1
-    objects.update(room, night, detail, look)
+    objects.update(room, night, detail, look, campFade)
     const cycle = keystoneCelebrationFor('glacial-yeti')
-    celebration.update(room, night, detail, cycle)
+    celebration.update(room, night, detail, cycle, campFade)
     if (holiday !== (cycle?.id ?? null)) {
       holiday = cycle?.id ?? null
       paint()
     }
     air.update(room, night, distance, cycle)
-    fire.update(room, night, detail, look)
+    fire.update(room, night, detail, look, fireFade, campFade)
     shade.update(x, z, distance, night, fire.tint.value.x)
-    caveVillage?.update(room, night, look)
+    caveVillage?.update(room, night, look, campFade)
 
     const shown = family.shownSeconds
     const state = family.gatheringState
-    drum?.update(seconds, game.camera, !game.isPaused && state === 'present' && family.group.visible)
+    drum?.update(seconds, game.camera, !game.isPaused && state === 'present' && family.group.visible, campFade)
     if (harp && family.harp) {
       harp.root.visible = true
       const clock = Number.isFinite(shown) ? shown : room, { turn } = family.harp

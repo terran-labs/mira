@@ -8,6 +8,7 @@ import type { GlacialResidentsHandle } from '../creatures/glacialFauna'
 import { keepsake } from '../creatures/keepsakes'
 import type { CreaturePose } from '../creatures/pose'
 import { applyCurve } from '../curve'
+import { contactShadowFade } from '../sky/glacialOrbit'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { CAST, paintCamp, SIDE, SPAN, SPOT } from './contactMap'
 import type { Ground } from './fire/hearth'
@@ -121,9 +122,10 @@ export function createContactShadows(ground: Ground, surface: SnowSurface | unde
   }
   const at = new THREE.Vector3(), forward = new THREE.Vector3()
   function update(x: number, z: number, distance: number, night: number, warmth: number) {
-    mesh.visible = distance < 75
+    const alpha = contactShadowFade(distance)
+    fade.value = alpha
+    mesh.visible = alpha > 0
     if (!mesh.visible) return
-    fade.value = 1 - smooth(distance, 45, 75)
     fire.value = night * Math.min(1, warmth / 2.5)
     followSnow(x, z)
     used = 0

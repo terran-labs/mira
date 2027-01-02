@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu'
 import { attribute, diffuseColor, mix, positionGeometry, smoothstep, uniform, vec3 } from 'three/tsl'
 import type { SliceStep } from '../../../core/sliced'
 import { keepsake, shapeSteps } from '../../creatures/keepsakes'
+import { lodDitherKeep } from '../../lod/lodFadeNode'
 import { scenery, type Ground } from '../../creatures/worldFauna/sculpt'
 import { FLOOR_LIFT, type CavernPlacement } from '../../terrain/caves/cavernShape'
 import { rng } from '../../terrain/noise'
@@ -154,7 +155,7 @@ function pendant(c: Camp, pivot: THREE.Vector3, lamp: ApproachLamp, far: boolean
   if (far) {
     turn(c, centre, [[.75 * r, r], [1.25 * r, .34 * r]], tar, 5)
     const glass = c.frame.vertexCount
-    turn(c, centre, [[-.9 * r, .67 * r], [0, r], [.8 * r, .63 * r]], amber, 6)
+    turn(c, centre, [[-.83 * r, .52 * r], [0, .85 * r], [.84 * r, .51 * r]], amber, 6)
     return { glass, centre, r }
   }
   turn(c, centre, [[.79 * r, .8 * r], [.92 * r, 1.12 * r], [1.17 * r, .62 * r], [1.32 * r, .17 * r]], tar, sides)
@@ -201,14 +202,16 @@ function pool(c: Camp, lamp: ApproachLamp, centre: THREE.Vector3, base: THREE.Ve
 function lanternPaint(mobile: boolean) {
   const motion = attribute('pendant', 'vec4')
   const warmth = uniform(0)
+  const visibility = uniform(1)
   const swing = uniform(new THREE.Vector2())
   const breeze = uniform(new V())
   const timber = scenery(new THREE.MeshStandardNodeMaterial({
     name: 'Yeti approach lanterns', vertexColors: true, side: THREE.DoubleSide, roughness: .88,
   }), mobile)
   timber.positionNode = positionGeometry.add(breeze.mul(motion.xy.dot(swing)))
-  timber.emissiveNode = vec3(1.48, .43, .048).mul(motion.z)
+  timber.emissiveNode = vec3(1.48, .43, .048).mul(motion.z).mul(visibility)
     .add(diffuseColor.rgb.mul(vec3(1, .78, .48)).mul(motion.w).mul(warmth))
+  timber.maskNode = lodDitherKeep(visibility)
   const wash = scenery(new THREE.MeshBasicNodeMaterial({
     name: 'Lantern light on snow', transparent: true, depthWrite: false,
     fog: false, polygonOffset: true, polygonOffsetFactor: -1,
@@ -227,7 +230,7 @@ function lanternPaint(mobile: boolean) {
   const front = smoothstep(-.8, .05, attribute('facing', 'float'))
   const contact = smoothstep(0, mix(.019, .0015, front), r2.add(patch.z))
   wash.colorNode = vec3(50, 24, 6).mul(intensity).mul(fade.mul(fade)).mul(contact)
-  return { timber, wash, warmth, swing, breeze, intensity, dispose() { timber.dispose(); wash.dispose() } }
+  return { timber, wash, warmth, visibility, swing, breeze, intensity, dispose() { timber.dispose(); wash.dispose() } }
 }
 
 interface ApproachShapes { posts: THREE.BufferGeometry; pools: THREE.BufferGeometry; split: number }
@@ -316,7 +319,7 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
   geometry.setDrawRange(0, split)
   const offset = geometry.boundingSphere!.center.clone().applyAxisAngle(new V(0, 1, 0), Math.atan2(dirX, dirZ))
   const centre = new V()
-  const paint = keepsake('approach lights', () => lanternPaint(mobile)), { timber, wash, warmth, swing, breeze, intensity } = paint
+  const paint = keepsake('approach lights', () => lanternPaint(mobile)), { timber, wash, warmth, visibility, swing, breeze, intensity } = paint
   const posts = new THREE.Mesh(geometry, timber)
   posts.name = 'Lantern posts'
   posts.receiveShadow = !mobile
@@ -327,7 +330,7 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
   registerAcrossWater(light, 'above')
   group.add(posts, light)
   return {
-    update(seconds: number, night: number, eye?: THREE.Vector3) {
+    update(seconds: number, night: number, eye?: THREE.Vector3, fade = 1) {
       if (eye && group.parent) {
         centre.addVectors(group.parent.position, offset)
         if (eye.distanceToSquared(centre) > 54 * 54) geometry.setDrawRange(split, distantCount)
@@ -338,8 +341,10 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
       breeze.value.set(x * dirZ - z * dirX, 0, x * dirX + z * dirZ)
         .multiplyScalar(MAX_SWAY * prevailingWindStrength())
       swing.value.set(sin(3.2 * seconds), cos(3.2 * seconds))
-      warmth.value = .05 + .92 * night
-      intensity.value = night ** 4
+      const clampedFade = THREE.MathUtils.clamp(fade, 0, 1)
+      visibility.value = clampedFade
+      warmth.value = (.05 + .92 * night) * clampedFade
+      intensity.value = (night ** 4) * clampedFade
     },
     dispose() {
       unregisterAcrossWater(light)

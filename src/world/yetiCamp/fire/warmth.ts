@@ -93,20 +93,21 @@ export function snowPool(
   }
   g.setAttribute('spill', new THREE.Float32BufferAttribute(spill, 2))
   // The lamp keeps its own light and source, so one of them says whose light this is.
-  const m = keepsake(`${place} hearth on snow`, () => {
+  const paint = keepsake(`${place} hearth on snow`, () => {
+    const fade = uniform(1)
     const made = new THREE.MeshBasicNodeMaterial({ name: 'Hearth reflected in snow', polygonOffset: true, polygonOffsetFactor: -1 })
     applyFireBlend(made)
     applyCurve(made)
     const pool = attribute('spill', 'vec2')
     const rake = fireSource ? snowIndentFireRake(fireSource, worldSize) : null
     made.colorNode = rake ? light.mul(pool.x).mul(rake) : light.mul(pool.x)
-    made.opacityNode = pool.y
-    return made
+    made.opacityNode = pool.y.mul(fade)
+    return { material: made, fade, dispose() { made.dispose() } }
   }, light)
-  const mesh = new THREE.Mesh(g, m)
+  const mesh = new THREE.Mesh(g, paint.material)
   // Light the snow before blending the residents' soft contact shadows.
   mesh.renderOrder = -1
-  return { mesh, followSnow }
+  return { mesh, followSnow, fade: paint.fade, disposeMaterial: () => paint.dispose() }
 }
 
 /** The light itself, and every material lit by it: a copy each, made once for as long as the family keeps its things (keepsakes.ts). */

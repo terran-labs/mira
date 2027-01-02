@@ -18,7 +18,7 @@ const KIND_DAYLIGHT = 3
 
 export interface ChimneyPlumeHandle {
   mesh: THREE.Mesh
-  update(seconds: number, night: number, inside?: boolean): void
+  update(seconds: number, night: number, inside?: boolean, fade?: number): void
   dispose(): void
 }
 
@@ -34,6 +34,7 @@ function plumePaint() {
 
   const clock = uniform(0)
   const nightU = uniform(0)
+  const fadeU = uniform(1)
   const shaftH = uniform(10), shafts = uniform(11)
   const data = attribute('plume', 'vec4')
   const kind = data.x, phase = data.y, size = data.z, speed = data.w
@@ -110,9 +111,9 @@ function plumePaint() {
     return rgba
   })().toVar()
 
-  material.colorNode = out.xyz
-  material.opacityNode = out.w
-  return { material, clock, nightU, shaftH, shafts, dispose() { material.dispose() } }
+  material.colorNode = out.xyz.mul(fadeU)
+  material.opacityNode = out.w.mul(fadeU)
+  return { material, clock, nightU, fadeU, shaftH, shafts, dispose() { material.dispose() } }
 }
 
 export function createChimneyPlume(
@@ -184,7 +185,7 @@ export function createChimneyPlume(
   const totalTop = shaftHeight + 42
   geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, totalTop * 0.5, 0), totalTop * 0.65 + 10)
 
-  const paint = keepsake('chimney smoke', plumePaint), { material, clock, nightU, shaftH, shafts } = paint
+  const paint = keepsake('chimney smoke', plumePaint), { material, clock, nightU, fadeU, shaftH, shafts } = paint
   shaftH.value = Math.max(10, shaftHeight)
   shafts.value = shaftCount
 
@@ -195,10 +196,11 @@ export function createChimneyPlume(
 
   return {
     mesh,
-    update(seconds: number, night: number, inside = true) {
+    update(seconds: number, night: number, inside = true, fade = 1) {
       geo.setDrawRange(inside ? 0 : shaftCount * 6, inside ? indices.length : ridgeCount * 6)
       clock.value = seconds % 4096
       nightU.value = night
+      fadeU.value = THREE.MathUtils.clamp(fade, 0, 1)
     },
     dispose() {
       unregisterAcrossWater(mesh)

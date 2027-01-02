@@ -30,6 +30,7 @@ import { drain, type SliceStep } from '../../core/sliced'
 import type { CelebrationCycle } from '../creatures/celebrations'
 import { createFestiveKnitMaterial } from '../creatures/festiveKnit'
 import { keepsake } from '../creatures/keepsakes'
+import { lodDitherKeep } from '../lod/lodFadeNode'
 import { useAnimalLight } from '../creatures/worldFauna/coatLight'
 import { randomStream, scenery, type Ground } from '../creatures/worldFauna/sculpt'
 import { railX, railZ, shelterFront, signHeight, sleds, stakes, stoneX, stoneZ } from './layout'
@@ -80,7 +81,7 @@ export interface CampCelebrationHandle {
   readonly root: THREE.Group
   readonly contactGeometry: readonly THREE.BufferGeometry[]
   readonly stats: CampCelebrationStats
-  update(seconds: number, night: number, detail: 0 | 1 | 2, cycle: CelebrationCycle | null): void
+  update(seconds: number, night: number, detail: 0 | 1 | 2, cycle: CelebrationCycle | null, fade?: number): void
   dispose(): void
 }
 
@@ -716,7 +717,7 @@ function addCelebrationTreeEasterEgg(
 
 /** The knit, the timber and the lamps of the festive camp. They outlive a brush stroke (keepsakes.ts), so a new holiday or a new camp only sets their colours. */
 function campPaint(mobile: boolean, cycle: CelebrationCycle) {
-  const night = uniform(.75), tint = uniform(new THREE.Color(0xffb85c))
+  const night = uniform(.75), tint = uniform(new THREE.Color(0xffb85c)), fade = uniform(1)
   const knit = createFestiveKnitMaterial(mobile, cycle, { bakedGlow: true })
   const structure = scenery(new THREE.MeshStandardNodeMaterial({
     name: 'Festive camp structure',
@@ -725,15 +726,17 @@ function campPaint(mobile: boolean, cycle: CelebrationCycle) {
     roughness: .92,
   }), mobile)
   useAnimalLight(structure)
-  structure.emissiveNode = attribute('color', 'vec3').mul(tint).mul(attribute('lit', 'float')).mul(night).mul(2.1)
+  structure.emissiveNode = attribute('color', 'vec3').mul(tint).mul(attribute('lit', 'float')).mul(night).mul(fade).mul(2.1)
+  structure.maskNode = lodDitherKeep(fade)
   const lamps = scenery(new THREE.MeshStandardNodeMaterial({
     name: 'Festive camp glow',
     side: THREE.DoubleSide,
     vertexColors: true,
     roughness: .35,
   }), mobile)
-  lamps.emissiveNode = attribute('color', 'vec3').mul(night.mul(1.35).add(.65))
-  return { night, tint, knit, structure, lamps, dispose() { knit.dispose(); structure.dispose(); lamps.dispose() } }
+  lamps.emissiveNode = attribute('color', 'vec3').mul(night.mul(1.35).add(.65)).mul(fade)
+  lamps.maskNode = lodDitherKeep(fade)
+  return { night, tint, fade, knit, structure, lamps, dispose() { knit.dispose(); structure.dispose(); lamps.dispose() } }
 }
 
 /** The festive camp's knit, timber and lamps at one distance, for one holiday. One it has none of is left out. */
@@ -838,15 +841,14 @@ function* festiveShapeSteps({ seed, mobile, ground }: Pick<CampCelebrationOption
   yield
 
   // 7. Silhouette-adapting glowing cultural lamps flanking the entrance, hut, and shelter!
+  // Keep every glowing lamp spot present across LOD 0..2 so none blink out on detail swaps.
   if (cycle.campProps.lanterns || cycle.campProps.diyas) {
-    const lampSpots: readonly [number, number][] = detail === 0
-      ? [[-4.98, 5.94], [4.98, 5.94], [-3.15, -5.92], [3.15, -5.92]]
-      : [
-        [-4.98, 5.94], [4.98, 5.94],
-        ...(activeSet.has('presentHut') ? [[6.25, .45], [6.50, 3.05]] as [number, number][] : []),
-        [-3.15, -5.92], [3.15, -5.92],
-        [5.45, -1.85], [-5.95, 2.85],
-      ]
+    const lampSpots: readonly [number, number][] = [
+      [-4.98, 5.94], [4.98, 5.94],
+      ...(activeSet.has('presentHut') ? [[6.25, .45], [6.50, 3.05]] as [number, number][] : []),
+      [-3.15, -5.92], [3.15, -5.92],
+      [5.45, -1.85], [-5.95, 2.85],
+    ]
     for (let i = 0; i < lampSpots.length; i++) {
       addCulturalLamp(frame, glow, ground, lampSpots[i][0], lampSpots[i][1], cycle, phase + i * 1.7)
     }
@@ -951,13 +953,16 @@ export function createCampCelebration({ seed, mobile, ground, initialCycle, shap
         activeId: activeCycle?.id ?? null,
       }
     },
-    update(seconds: number, night: number, detail: 0 | 1 | 2, cycle: CelebrationCycle | null) {
+    update(seconds: number, night: number, detail: 0 | 1 | 2, cycle: CelebrationCycle | null, fade = 1) {
       if ((cycle?.id ?? null) !== (activeCycle?.id ?? null)) {
         rebuild(cycle, true)
       }
       if (!activeCycle || !paint) return
       // Gentle warm breathing on the lanterns & interior hut glow (stronger at dusk/night, still cozy by day).
+      const clampedFade = THREE.MathUtils.clamp(fade, 0, 1)
       const pulse = 1 + .055 * sin(seconds * 2.6 + phase)
+      paint.fade.value = clampedFade
+      paint.knit.setFade?.(clampedFade)
       paint.night.value = (.38 + .82 * night) * pulse
       if (shownDetail !== detail) applyDetail(detail)
     },

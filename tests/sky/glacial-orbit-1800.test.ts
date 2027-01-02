@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { AURORA_TOP, hearthPulse, hearthVisibility, orbitalSea, orbitalShare, polarEmission, shoreVisibility } from '../../src/world/sky/glacialOrbit'
+import {
+  AURORA_TOP, campFadeFactor, contactShadowFade, hearthPulse, hearthVisibility, localFireFade,
+  orbitalSea, orbitalShare, polarEmission, shoreVisibility,
+} from '../../src/world/sky/glacialOrbit'
 import { flightBlend } from '../../src/world/terrain/limbEase'
 import {
   GLACIAL_RING_SCALE, GLACIAL_SKY_RING_INNER, GLACIAL_SKY_RING_OUTER, GLACIAL_SKY_RING_CASSINI,
@@ -100,5 +103,47 @@ describe('Glacial pullback', () => {
         expect(Math.abs(frames[i] - frames[i - 1])).toBeLessThan(0.20)
       }
     }
+  })
+
+  it('fades camp structures, lampposts, shadows, and local fire smoothly to zero before hard culls', () => {
+    for (const cutoff of [450, 800, 850]) {
+      expect(campFadeFactor(0, cutoff)).toBe(1)
+      expect(campFadeFactor(cutoff * 0.42, cutoff)).toBe(1)
+      expect(campFadeFactor(cutoff * 0.98, cutoff)).toBe(0)
+      expect(campFadeFactor(cutoff - 5, cutoff)).toBe(0)
+      expect(campFadeFactor(cutoff + 5, cutoff)).toBe(0)
+      let prev = 1
+      for (let d = 0; d <= cutoff + 20; d += 5) {
+        const f = campFadeFactor(d, cutoff)
+        expect(f).toBeGreaterThanOrEqual(0)
+        expect(f).toBeLessThanOrEqual(prev + 1e-12)
+        expect(prev - f).toBeLessThan(0.05)
+        prev = f
+      }
+    }
+
+    // Contact shadows reach zero cleanly across 50 m -> 75 m before cull.
+    expect(contactShadowFade(40)).toBe(1)
+    expect(contactShadowFade(50)).toBe(1)
+    expect(contactShadowFade(62.5)).toBeCloseTo(0.5, 4)
+    expect(contactShadowFade(75)).toBe(0)
+    expect(contactShadowFade(80)).toBe(0)
+
+    // Local campfire crossfades smoothly as the orbital hearth takes over on ascent, and fades before 800 m on ground.
+    expect(localFireFade(2, 10, 800)).toBe(1)
+    expect(localFireFade(2, 790, 800)).toBe(0)
+    let prevFire = 1
+    for (let h = 0; h <= 900; h += 5) {
+      const f = localFireFade(h, h, 800)
+      expect(f).toBeGreaterThanOrEqual(0)
+      expect(f).toBeLessThanOrEqual(prevFire + 1e-12)
+      prevFire = f
+    }
+    expect(localFireFade(70, 70, 800)).toBe(1)
+    expect(localFireFade(150, 150, 800)).toBeGreaterThan(0.3)
+    expect(localFireFade(150, 150, 800)).toBeLessThan(0.8)
+    expect(localFireFade(260, 260, 800)).toBe(0)
+    expect(localFireFade(795, 795, 800)).toBe(0)
+    expect(localFireFade(805, 805, 800)).toBe(0)
   })
 })

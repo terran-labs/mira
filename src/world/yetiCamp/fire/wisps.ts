@@ -55,7 +55,7 @@ export function livePlume() {
   })
   applyFireBlend(material)
   applyCurve(material)
-  const clock = uniform(0), night = uniform(0)
+  const clock = uniform(0), night = uniform(0), fade = uniform(1)
   // Height, downwind reach, spiral strength, blue roots.
   const look = uniform(new THREE.Vector4())
   const wind = look.y, curl = look.z, blue = look.w
@@ -194,7 +194,7 @@ export function livePlume() {
     })
     return rgba
   })().toVar()
-  material.colorNode = output.xyz
-  material.opacityNode = output.w
-  return { material, clock, look, night }
+  material.colorNode = output.xyz.mul(fade)
+  material.opacityNode = output.w.mul(fade)
+  return { material, clock, look, night, fade }
 }

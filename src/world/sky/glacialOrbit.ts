@@ -33,6 +33,28 @@ export function hearthVisibility(height: number, distance: number) {
   return smoothstep(40, 145, height) * smoothstep(0.20, 0.65, height / Math.max(distance, 1))
 }
 
+/** Smooth continuous fade (1 -> 0) for Yeti camp structures, lampposts, and festive lights
+ * strictly before their hard visibility cutoff (336 m -> 780 m desktop, 189 m -> 439 m mobile). */
+export function campFadeFactor(distance: number, cutoff: number): number {
+  if (!(cutoff > 0) || !Number.isFinite(distance)) return 0
+  return 1 - smoothstep(cutoff * 0.42, cutoff * 0.975, distance)
+}
+
+/** Smooth continuous fade (1 -> 0) for camp contact shadows across 50 m -> 75 m before cull. */
+export function contactShadowFade(distance: number): number {
+  if (!Number.isFinite(distance)) return 0
+  return 1 - smoothstep(50, 75, distance)
+}
+
+/** Crossfade local campfire snow-spill and wisps (1 -> 0) smoothly across the ascent band
+ * where the orbital giant campfire fades in, and before the horizontal camp cutoff. */
+export function localFireFade(height: number, distance: number, cutoff: number): number {
+  const camp = campFadeFactor(distance, cutoff)
+  if (!(camp > 0)) return 0
+  const aerial = smoothstep(70, 260, height) * smoothstep(0.20, 0.65, height / Math.max(distance, 1))
+  return camp * (1 - aerial)
+}
+
 /** Reduce room seconds to a phase before sending a float to the shader. Multi-harmonic
  * convective swell, flame-lick oscillation, and fast crackle with asymmetric upward
  * flares give a lively 24 fps bonfire pulse that replays deterministically at any epoch. */

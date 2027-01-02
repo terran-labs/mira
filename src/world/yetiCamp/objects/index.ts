@@ -1,8 +1,10 @@
 import * as THREE from 'three/webgpu'
+import { uniform } from 'three/tsl'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { stoneX, stoneZ } from '../layout'
 import { wovenWool } from '../../creatures/glacialFauna/yetiWool'
 import { keepsake } from '../../creatures/keepsakes'
+import { lodDitherKeep } from '../../lod/lodFadeNode'
 import { randomStream, scenery, type Ground } from '../../creatures/worldFauna/sculpt'
 import { shelter, windbreak } from './shelter'
 import { sled } from './sled'
@@ -63,10 +65,17 @@ export function createCampObjects(options: CampOptions) {
   const { mobile } = options, shapes = options.shapes ?? drain(campObjectSteps(options))
   const root = new THREE.Group()
   root.name = 'Yeti camp objects'
-  const timber = keepsake('camp timber', () => scenery(new THREE.MeshStandardNodeMaterial({
-    side: THREE.DoubleSide, vertexColors: true, roughness: .93,
-  }), mobile))
-  const wool = keepsake('camp wool', () => wovenWool(mobile, { band: .087 }))
+  const paint = keepsake('camp objects paint', () => {
+    const fade = uniform(1)
+    const timber = scenery(new THREE.MeshStandardNodeMaterial({
+      side: THREE.DoubleSide, vertexColors: true, roughness: .93,
+    }), mobile)
+    timber.maskNode = lodDitherKeep(fade)
+    const wool = wovenWool(mobile, { band: .087 })
+    wool.maskNode = lodDitherKeep(fade)
+    return { fade, timber, wool, dispose() { timber.dispose(); wool.dispose() } }
+  })
+  const { fade, timber, wool } = paint
   const levels = ([0, 1, 2] as const).map(detail => {
     const meshes = [new THREE.Mesh(shapes[detail][0], timber), new THREE.Mesh(shapes[detail][1], wool)]
     for (const mesh of meshes) {
@@ -82,7 +91,8 @@ export function createCampObjects(options: CampOptions) {
   return {
     root,
     contactGeometry: levels[2].map(m => m.geometry),
-    update(_seconds: number, _night: number, detail: 0 | 1 | 2, _look: 1 | 2 | 3) {
+    update(_seconds: number, _night: number, detail: 0 | 1 | 2, _look: 1 | 2 | 3, visibility = 1) {
+      fade.value = THREE.MathUtils.clamp(visibility, 0, 1)
       if (shown === detail) return
       for (const mesh of levels[shown]) mesh.visible = false
       for (const mesh of levels[detail]) mesh.visible = true
@@ -92,8 +102,7 @@ export function createCampObjects(options: CampOptions) {
       root.removeFromParent()
       for (const meshes of levels) for (const mesh of meshes) mesh.geometry.dispose()
       root.clear()
-      timber.dispose()
-      wool.dispose()
+      paint.dispose()
     },
   }
 }
