@@ -1290,9 +1290,9 @@ export class FarView {
       coming: this.crossingIn, held: filling, off: Math.hypot(depth, Math.max(0, Math.hypot(a, b - ARCH_RING_CENTRE_Y) - ARCH_RING_RADIUS)), speed,
       left: 1 - this.shimmerAge / SHIMMER_SECONDS, calm: this.lessMotion?.matches === true,
     })
-    const lean = this.poolApproachLean > 0 ? Math.max(this.pool.lean, this.poolApproachLean) : this.pool.lean
-    const mirror = this.poolApproachLean > 0 && this.pool.mirror <= 0 ? 0.002 : this.pool.mirror
-    this.uPool.value.set(lean, mirror); this.uPoolBeat.value.fromArray(this.pool.beat)
+    const poolLean = this.poolApproachLean > 0 ? Math.max(this.pool.lean, this.poolApproachLean) : this.pool.lean
+    const poolMirror = this.poolApproachLean > 0 && this.pool.mirror <= 0 ? 0.002 : this.pool.mirror
+    this.uPool.value.set(poolLean, poolMirror); this.uPoolBeat.value.fromArray(this.pool.beat)
     const rows = this.renderer.getDrawingBufferSize?.(this.v2d.set(0, 0)).y
     this.uPoolGrain.value = rows ? 2 * Math.max(Math.hypot(a, b, depth), 1) / (camera.projectionMatrix.elements[5] * rows) : 0.05
     this.mirrorSky(exposure)
@@ -1352,7 +1352,7 @@ export class FarView {
     // A low rate picture is read until the next one: it takes in what the opening will uncover by then.
     const pad = WINDOW_PAD + (this.tier === FAR_VIEW_LOW_RATE ? Math.min(0.35, speed * FAR_LOW_RATE_INTERVAL * 1.3 / Math.max(depth, 1)) : 0)
     // And what a sight line that leans on the opening's surface sees past its edge.
-    const lean = this.pool.lean * POOL_STEEPEST
+    const lean = poolLean * POOL_STEEPEST
     const px = (right - left) * pad + lean, py = (top - bottom) * pad + lean
     left -= px; right += px; top += py; bottom -= py
     if (fill > 0) {
