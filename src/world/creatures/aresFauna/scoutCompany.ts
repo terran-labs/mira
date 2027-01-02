@@ -1140,36 +1140,40 @@ function letPass(aresPlan: AresPlan, leg: ScoutLeg, t: number, driving: readonly
     const { vx = 0, vz = 0 } = car, v = hypot(vx, vz), far = (PASSES_IN + 1) * (v + SCOUT.sprint)
     // Whoever it travels with on foot it keeps off by itself.
     if (v < .45 || (car.id === leg.event.who && car.radius < 1) || abs(x - car.x) > far || abs(z - car.z) > far) continue
-    // Where it will be as they are beside each other, or was: its way is known, and they drive straight on.
-    const dx = vx / v, dz = vz / v
-    let comes = 0, close = 0, over = 0
-    for (let k = 0; k < 4; k++) {
-      const then = max(leg.event.start, min(leg.event.end, t + comes)), before = min(0, t + comes - then)
-      samplePart(aresPlan, leg.parts[partAt(leg.parts, then)], then, world, met)
-      // Before the leg it came along the way it has as it begins.
-      const ex = cos(met.yaw) * met.speed, ez = -sin(met.yaw) * met.speed, gains = v - ex * dx - ez * dz
-      met.x += ex * before; met.z += ez * before; over = ez * dx - ex * dz
-      if (k === 3) break
-      close = gains < 0 ? min(-3, gains) : max(3, gains)
-      comes = max(-PASSED - 1, min(PASSES_IN + 1, comes + ((met.x - car.x) * dx + (met.z - car.z) * dz - v * comes) / close))
+    // Where it will be as they are beside each other, or was: its way is known, and they drive straight on. Most often they
+    // come by lengthways. Where it cuts across their nose at their own speed, it is what it crosses that counts.
+    for (const cuts of [false, true]) {
+      const dx = cuts ? -vz / v : vx / v, dz = cuts ? vx / v : vz / v, on = cuts ? 0 : v, off = cuts ? -v : 0
+      let comes = 0, close = 0, over = 0
+      for (let k = 0; k < 4; k++) {
+        const then = max(leg.event.start, min(leg.event.end, t + comes)), before = min(0, t + comes - then)
+        samplePart(aresPlan, leg.parts[partAt(leg.parts, then)], then, world, met)
+        // Before the leg it came along the way it has as it begins.
+        const ex = cos(met.yaw) * met.speed, ez = -sin(met.yaw) * met.speed, gains = on - ex * dx - ez * dz
+        met.x += ex * before; met.z += ez * before; over = ez * dx - ex * dz - off
+        if (k === 3) break
+        close = gains < 0 ? min(-3, gains) : max(3, gains)
+        comes = max(-PASSED - 1, min(PASSES_IN + 1, comes + ((met.x - car.x) * dx + (met.z - car.z) * dz - on * comes) / close))
+      }
+      if (cuts && abs(over) > .5 * abs(close)) break
+      // Their length goes by while it crosses.
+      const r = car.radius + SCOUT.parked + min(CROSSES, abs(over) * car.radius / abs(close))
+      const left = max(0, abs(comes) - r / abs(close)), coming = comes > 0
+      if (left > (coming ? PASSES_IN : PASSED)) continue
+      const across = (met.x - car.x) * -dz + (met.z - car.z) * dx - off * comes
+      if (abs(across) >= r) continue
+      // Once it has made up its mind it goes that way: where they would meet exactly, a little steering changes the nearer side.
+      const key = 2 * (car.id ?? -1) + (cuts ? 1 : 0), was = sides.get(key), kept = was && abs(t - was.t) < 1 && across * was.side > -KEEPS
+      let side = kept ? was.side : across < 0 ? -1 : 1
+      const aside = () => side * r - across
+      if (!kept && !world.clear(met.x - dz * aside(), met.z + dx * aside(), .35)) {
+        side = -side
+        if (!world.clear(met.x - dz * aside(), met.z + dx * aside(), .35)) side = -side
+      }
+      if (was) { was.side = side; was.t = t } else sides.set(key, { side, t })
+      const moved = aside() * moves * ease(coming ? (PASSES_IN - left) / (PASSES_IN - .3) : (PASSED - left) / PASSED)
+      out.x -= dz * moved; out.z += dx * moved
     }
-    // Their length goes by while it crosses.
-    const r = car.radius + SCOUT.parked + min(CROSSES, abs(over) * car.radius / abs(close))
-    const left = max(0, abs(comes) - r / abs(close)), coming = comes > 0
-    if (left > (coming ? PASSES_IN : PASSED)) continue
-    const across = (met.x - car.x) * -dz + (met.z - car.z) * dx
-    if (abs(across) >= r) continue
-    // Once it has made up its mind it goes that way: where they would meet exactly, a little steering changes the nearer side.
-    const was = sides.get(car.id ?? -1), kept = was && abs(t - was.t) < 1 && across * was.side > -KEEPS
-    let side = kept ? was.side : across < 0 ? -1 : 1
-    const aside = () => side * r - across
-    if (!kept && !world.clear(met.x - dz * aside(), met.z + dx * aside(), .35)) {
-      side = -side
-      if (!world.clear(met.x - dz * aside(), met.z + dx * aside(), .35)) side = -side
-    }
-    if (was) { was.side = side; was.t = t } else sides.set(car.id ?? -1, { side, t })
-    const off = aside() * moves * ease(coming ? (PASSES_IN - left) / (PASSES_IN - .3) : (PASSED - left) / PASSED)
-    out.x -= dz * off; out.z += dx * off
   }
 }
 /** How long before somebody comes by it begins to give way, and when it is back, seconds. */
