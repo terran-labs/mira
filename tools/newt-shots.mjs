@@ -4,6 +4,8 @@ import { writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 
 const {NEXUS_URL:base,NEXUS_OUT:out} = process.env
+const palette = process.argv.includes('--palette')
+const angles = ['front','side','rear','above','face','skin']
 assert(base && out,'Run through the Nexus capture queue')
 const browser = await chromium.launch({channel:'chrome',headless:true,
   args:['--enable-unsafe-webgpu','--use-angle=metal','--ignore-gpu-blocklist']})
@@ -47,11 +49,13 @@ try {
     for (const coat of ['lake','cave']) {
       const prefix = coat+'-'+info.quality
       info.counts[coat].forEach(([,n],level)=>assert(n<=[phone?5000:7000,1800,350][level]))
+      const selection = coat==='lake' ? angles : phone ? [] : ['face','rear']
       for (const [action,view] of Object.entries(views)) {
+        if (palette && action!=='compare' && !selection.includes(action)) continue
         const uri = await page.evaluate(args=>window.shot(args),{coat,action,view})
         await writeFile(out+'/'+prefix+'-'+action+'.png',Buffer.from(uri.split(',')[1],'base64'))
       }
-      if (!phone) {
+      if (!palette && !phone) {
         const frames = []
         for (let frame=0;frame<8;frame++) {
           const uri = await page.evaluate(args=>window.shot(args),{coat,view:views.side,frame})
@@ -60,8 +64,8 @@ try {
         }
         await sheet(prefix,frames,'walk')
       }
-      await sheet(prefix,['front','side','rear','above','face','skin'],'sheet')
-      await sheet(prefix,['feet','hind','gills','fin'],'detail')
+      if (!palette || coat==='lake') await sheet(prefix,angles,'sheet')
+      if (!palette) await sheet(prefix,['feet','hind','gills','fin'],'detail')
     }
     await page.close()
   }

@@ -15,13 +15,15 @@ export class Surface {
   private weights: number[] = []
   private shares: Shares = new Map()
   private faces: number[] = []
+  readonly cheek: number[] = []
+  private gillRings: {index:number, blend:number, radius:number}[] = []
   constructor(readonly bones: T.Object3D[], readonly mobile: boolean, readonly cave: boolean, readonly level: 0 | 1 | 2) {}
 
-  point(p: T.Vector3, shade: T.Color, hold: Hold, skin = 0, top = 0, stroke = 0) {
+  point(p: T.Vector3, shade: T.Color, hold: Hold, skin = 0, top = 0) {
     this.shares.clear()
     hold.weigh(p, 1, this.shares)
     grip(this.shares, this.bones, this.slots, this.weights)
-    this.shades.push(this.mobile && stroke ? thinRed(shade.r, stroke) : shade.r, shade.g, shade.b)
+    this.shades.push(shade.r, shade.g, shade.b)
     this.uv.push(skin, top)
     return this.points.push(p.x, p.y, p.z) / 3 - 1
   }
@@ -41,13 +43,12 @@ export class Surface {
 
   /** Carry the section frame along the limb, including through the elbow. */
   sweep(rows: Row[], n: number, hold: Hold | ((row: number) => Hold), base: T.Color, tip: T.Color, axis: T.Vector3,
-    rim?: number[], stroke = false, mask = 0, collar?: T.Color) {
+    rim?: number[], gillKnots?: number[]) {
     const u = axis.clone(), v = new V(), dir = new V()
     let prev = rim
     rows.forEach(([p, r, w = r], i) => {
       const support = typeof hold === 'function' ? hold(i) : hold
       const tint = base.clone().lerp(tip, i / (rows.length - 1))
-      if (collar && i<3) tint.lerp(collar,[1,.85,.33][i])
       dir.subVectors(rows[Math.min(i+1,rows.length-1)][0],rows[Math.max(i-1,0)][0]).normalize()
       v.crossVectors(dir,u).normalize()
       u.crossVectors(v,dir)
@@ -61,7 +62,12 @@ export class Surface {
           const vertical = new V(0,1,0).addScaledVector(dir,-dir.y).normalize()
           q.addScaledVector(vertical,(r-w)*radial.dot(vertical))
         }
-        ring.push(this.point(q,tint,support,mask,0,stroke ? r : 0))
+        const index = this.point(q,tint,support)
+        if (gillKnots && r) {
+          const blend = 1-T.MathUtils.smoothstep(gillKnots[i],.055,.19)
+          this.gillRings.push({index,blend,radius:r})
+        }
+        ring.push(index)
       }
       if (prev) {
         if (ring.length === 1) prev.forEach((k,j) => this.tri(k,prev![(j+1)%prev!.length],ring[0]))
@@ -69,6 +75,36 @@ export class Surface {
       }
       prev = ring
     })
+  }
+
+  // Borrow the local cheek colour and normal at the join. Blend in bind
+  // space so both follow the moving stalk without a bright seam.
+  private blendRoots(g: T.BufferGeometry) {
+    const {normal,color,position} = g.attributes
+    const p = new V(), q = new V(), tint = new V(), direction = new V()
+    for (const {index,blend,radius} of this.gillRings) {
+      if (blend) {
+        p.fromBufferAttribute(position,index)
+        tint.setScalar(0)
+        direction.setScalar(0)
+        let sum = 0
+        for (const j of this.cheek) {
+          const d2 = p.distanceToSquared(q.fromBufferAttribute(position,j))
+          if (d2>.03**2) continue
+          const weight = 1/(d2+.004**2)**2
+          sum += weight
+          tint.addScaledVector(q.fromBufferAttribute(color,j),weight)
+          direction.addScaledVector(q.fromBufferAttribute(normal,j),weight)
+        }
+        if (sum) {
+          tint.divideScalar(sum).lerp(q.fromBufferAttribute(color,index),1-blend)
+          direction.normalize().lerp(q.fromBufferAttribute(normal,index),1-blend).normalize()
+          color.setXYZ(index,tint.x,tint.y,tint.z)
+          normal.setXYZ(index,direction.x,direction.y,direction.z)
+        }
+      }
+      if (this.mobile) color.setX(index,thinRed(color.getX(index),radius))
+    }
   }
 
   finish() {
@@ -79,6 +115,7 @@ export class Surface {
     ] as const) g.setAttribute(name, new T.Float32BufferAttribute(data,size))
     g.setAttribute('skinIndex', new T.Uint16BufferAttribute(this.slots,4))
     g.computeVertexNormals()
+    this.blendRoots(g)
     return g
   }
 }

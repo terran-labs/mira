@@ -37,8 +37,8 @@ const mid = new Set([...far,-432,-377,-317,-257,-197,-140,-56,15,94,189,205,246,
 function trunk(surface: Surface, rig: NewtRig) {
   const {level,cave} = surface
   const n = level===2 ? 8 : level===1 ? 12 : surface.mobile ? 20 : 28
-  const umber = color(cave?0xe8d4d4:0xaf776d), clay = color(cave?0xffebe8:0xf3bdb6), cream = color(0xfff5e3)
-  const veil = color(cave?0xfff4ef:0xffdfd1)
+  const umber = color(cave?0xe8d4d4:0x955d3e), clay = color(cave?0xffebe8:0xc58a59), cream = color(0xfff5e3)
+  const veil = color(cave?0xfff4ef:0xd0dfe4)
   const openings: number[][] = []
   let last: number[] = []
   for (const [ringIndex,[x,h,r,w,d=0,b=0]] of profile.entries()) {
@@ -61,11 +61,13 @@ function trunk(surface: Surface, rig: NewtRig) {
       const groove = Math.max(0,1-Math.abs(y)*1.45) * smooth(x,-100,-65)*(1-smooth(x,95,122))
       const p = new V(x,h+high+Math.sign(y)*edge+cheek*2,
         wide*(1+.075*cheek*y+.08*fold-.024*groove*(ringIndex%2))).multiplyScalar(.001)
-      const shade = mix(clay,umber,smooth(y,.01,.96))
-        .lerp(cream,smooth(-y,-.06,.51)).lerp(veil,Math.sqrt(amount)*blend)
+      const shade = mix(clay,umber,cave ? smooth(y,.01,.96) : smooth(y,-.18,.8))
+        .lerp(cream,smooth(-y,-.06,.51)).lerp(veil,(cave ? Math.sqrt(amount) : amount)*blend)
         .lerp(clay,fold*.48)
+      if (!cave) shade.lerp(cream,.72*smooth(x,234,296)*(1-smooth(-y,-.06,.51)))
       ring.push(surface.point(p,shade,rig.hide,1,y))
     }
+    if (x>=181 && x<=218) surface.cheek.push(...ring)
     if (last.length===1) ring.forEach((v,j)=>surface.tri(last[0],ring[(j+1)%n],v))
     else if (ring.length===1) last.forEach((v,j)=>surface.tri(v,last[(j+1)%n],ring[0]))
     else if (x===174 || x===-83) {
@@ -94,7 +96,7 @@ function trunk(surface: Surface, rig: NewtRig) {
 
 function feet(surface: Surface, rig: NewtRig, openings: number[][]) {
   const {level,cave} = surface
-  const flesh = color(cave?0xf5d7d8:0xeab3a8), pad = color(cave?0xffe7df:0xf7c6b7), pink = color(0xffe6d8)
+  const flesh = color(cave?0xf5d7d8:0xc18a68), pad = color(cave?0xffe7df:0xf7c6b7), pink = color(0xffe6d8)
   for (const l of rig.legs) {
     const {pivot,knee,foot,side:s,fore} = l
     const ankle = foot.clone().addScaledVector(up,l.ankle)
@@ -157,7 +159,6 @@ function feet(surface: Surface, rig: NewtRig, openings: number[][]) {
 function plumes(surface: Surface, rig: NewtRig) {
   const {level,cave} = surface
   const stem = color(cave?0xe36469:0xd37576), blush = color(0xffccc1), blood = color(cave?0xff8078:0xf28b88)
-  const collar = color(cave?0xf5d6d1:0xefb4aa)
   for (const {at,end,s,i,hold} of rig.gills) {
     const lift = new V(.003,.018-i*.004,s*.012)
     const along = (t:number) => at.clone().lerp(end,t).addScaledVector(lift,4*t*(1-t))
@@ -167,9 +168,12 @@ function plumes(surface: Surface, rig: NewtRig) {
       const base = level ? .006 : .0039
       rows.push([along(t),(base+.0045*Math.exp(-((t+.026)**2)/.005))*(1-t)**.67])
     }
-    surface.sweep(rows,level?3:surface.mobile?5:6,hold,stem,blood,up,undefined,true,0,collar)
+    surface.sweep(rows,level?3:surface.mobile?5:6,hold,stem,blood,up,undefined,knots)
     if (level===2) continue
-    const barbs = level ? 6 : surface.mobile ? 16 : 19
+    // Trade the missing filaments for width, keeping roughly the same
+    // total red area as the near fan when it hands off at 25 m.
+    const barbs = level ? 14 : surface.mobile ? 16 : 19
+    const breadth = level ? 1.35 : 1
     for (const sign of sides) for (let j=0;j<barbs;j++) {
       const noise = Math.sin(17*j+4.6*sign+i*31)
       const t = .156+.79*(j+.29*sign+.17*noise)/barbs
@@ -182,10 +186,10 @@ function plumes(surface: Surface, rig: NewtRig) {
           .addScaledVector(dir,(.012+.008*t)*u*(.51+.49*u)+width)
         return surface.point(q,c,hold)
       }
-      let a = row(0,-.00165,stem), b = row(0,.00165,blood)
+      let a = row(0,-.00165*breadth,stem), b = row(0,.00165*breadth,blood)
       const divisions = level || surface.mobile ? 2 : 3
       for (let k=1;k<divisions;k++) {
-        const u=k/divisions, w=.00145*(1-.9*u)
+        const u=k/divisions, w=.00145*(1-.9*u)*breadth
         const c=row(u,-w,blood), d=row(u,w,blush)
         surface.tri(a,b,c)
         surface.tri(c,b,d)
@@ -203,7 +207,7 @@ function face(surface: Surface, rig: NewtRig) {
     const axis = new V(.39,.67,s*.63).normalize()
     const u = new V().crossVectors(up,axis).normalize(), v = new V().crossVectors(axis,u)
     let prev: number[] = []
-    const n = surface.level?7:surface.mobile?10:14
+    const n = surface.level?7:14
     for (const [radius,height,shade] of [
       [8,-2.5,0xba8173],[6.5,.1,0x8e584c],[5.5,1,0x47292a],
       [4.7,1.65,0x957044],[4.1,2.05,0x392122],[3.4,2.38,0x130e13],[0,2.94,0x090a11],
