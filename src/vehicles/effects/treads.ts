@@ -139,8 +139,8 @@ export const DUSTS:Readonly<Record<SurfaceKind,DustStyle>>={
   // Fine pale powder spray: lifts cleanly and drifts smoothly in winter air.
   snow:{shade:1.02,sat:.45,frost:.82,amount:.45,life:2.4,size:.32,rise:.82},
   ice:{shade:1.0,sat:.35,frost:.86,amount:.25,life:1.8,size:.26,rise:.65},
-  // Obsidian glass ash: the glass's own charcoal-violet, a little lighter as fine ash is (#725).
-  glass:{shade:1.18,sat:.92,frost:0,amount:.2,life:2.3,size:.30,rise:.76},
+  // Bare glass sheds nothing. Loose material on Fire uses the soil or track style.
+  glass:{shade:1.18,sat:.92,frost:0,amount:0,life:2.3,size:.30,rise:.76},
   // Fine lunar regolith powder hanging smoothly in wide wakes.
   regolith:{shade:1.0,sat:1,frost:0,amount:.8,life:4.0,size:.38,rise:.88},
   // Mineral rock grit retaining the cliff/bedrock hue.
