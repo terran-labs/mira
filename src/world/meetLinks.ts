@@ -1,4 +1,6 @@
 import type { RecipeId } from '../../shared/recipes'
+import { resolveVanityAlias } from '../../shared/vanityAliases'
+import { CYBER_CONFIG } from '../vehicles/cyber/params'
 
 /** One name a link accepts. */
 export interface MeetEntry {
@@ -77,16 +79,47 @@ export function meetAnimal(raw: string | null | undefined): MeetAnimal | undefin
 }
 
 export const CYBER_MEET = { planet: 'ares', vehicle: 'cyber', config: 0 } as const
-export const MEET_LINKS = [CYBER_MEET.vehicle, ...MEET_ANIMALS] as const
+/** Mars Spaceport direct jump: drops straight into a Cyber Behemoth (`CYBER_CONFIG.knobby` = 1) beside an active launch mount (#2154). */
+export const SPACEPORT_MEET = {
+  id: 'spaceport',
+  planet: 'ares',
+  vehicle: 'cyber',
+  config: CYBER_CONFIG.knobby,
+} as const
+export const MEET_LINKS = [CYBER_MEET.vehicle, SPACEPORT_MEET.id, ...MEET_ANIMALS] as const
 
-/** Only a public Mars invitation skips the lobby. Never replace a room, saved world or other planet. */
-export function directMeet(query: URLSearchParams) {
+export interface DirectMeetDestination {
+  readonly planet: RecipeId
+  readonly vehicle: 'cyber' | 'buggy'
+  readonly config: number
+  readonly meet?: string
+}
+
+/** Only a public Mars invitation (or a direct-entry short jump route like `/spaceport`) skips the lobby.
+ * Never replace a room, saved world or other planet. */
+export function directMeet(query: URLSearchParams, pathname?: string): DirectMeetDestination | undefined {
   if (['room', 'seed', 'world', 'forge'].some(key => query.has(key))) return undefined
   const planet = query.get('planet')?.trim().toLowerCase()
+  const raw = query.get('meet')?.trim().toLowerCase()
+  if (raw === SPACEPORT_MEET.id) {
+    if (planet && planet !== SPACEPORT_MEET.planet) return undefined
+    return { planet: SPACEPORT_MEET.planet, vehicle: SPACEPORT_MEET.vehicle, config: SPACEPORT_MEET.config, meet: SPACEPORT_MEET.id }
+  }
   if (planet && planet !== CYBER_MEET.planet) return undefined
-  const raw = query.get('meet')
-  if (raw?.trim().toLowerCase() === CYBER_MEET.vehicle) return CYBER_MEET
+  if (raw === CYBER_MEET.vehicle) return CYBER_MEET
   // Mars has no lobby globe. Open a wildlife invitation there in the Buggy.
   const animal = meetAnimal(raw)
-  if (animal && MEET[animal].planet === 'ares') return { planet: 'ares', vehicle: 'buggy', config: 0 } as const
+  if (animal && MEET[animal].planet === 'ares') return { planet: 'ares', vehicle: 'buggy', config: 0 }
+  if (!raw && pathname) {
+    const vanity = resolveVanityAlias(pathname)
+    if (vanity?.direct && (!planet || planet === vanity.planet)) {
+      return {
+        planet: vanity.planet,
+        vehicle: vanity.vehicle ?? SPACEPORT_MEET.vehicle,
+        config: vanity.vehicleConfig ?? SPACEPORT_MEET.config,
+        ...(vanity.meet ? { meet: vanity.meet } : {}),
+      }
+    }
+  }
+  return undefined
 }

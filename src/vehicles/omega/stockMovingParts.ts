@@ -460,7 +460,25 @@ function distant(name: string, stations: number, sides: number, spec: OmegaShape
     const first = sections[0].map((_, i) => sides - 1 - i)
     const last = sections[1].map((_, i) => sides + i)
     if (spare) {
-      p.surface([...faces.map(() => 'gloss'), 'paint', 'gloss'], vertices, [...faces, first, last], 0)
+      // The dark wrap continues onto the back of the spare. Colour the cap
+      // in its own plane so the pressings cannot fight it for depth.
+      p.surface('gloss', vertices, [...faces, last], 0)
+      if (silhouette) {
+        // The grip is below a pixel here. Keep the two dark ends of the hexagon.
+        p.surface(['matte', 'paint', 'matte'], vertices, [[0, 5, 1], [1, 5, 4, 2], [2, 4, 3]], 0)
+      } else {
+        // The shared rear sculpt's 389 mm pressing, with the finger recess
+        // between its two painted panels (sculptexterior.py, spare).
+        const row = (height: number, halfWidth: number) =>
+          [-halfWidth, halfWidth].map(dx => vertices.push([x + dx, y - half, z + height]) - 1)
+        const [topL, topR] = row(.205, .31), [gripL, gripR] = row(.01, .38)
+        const [lipL, lipR] = row(-.04, .38), [baseL, baseR] = row(-.275, .275)
+        p.surface('matte', vertices, [
+          [0, 9, 8, 7, 6, 5, baseL, lipL, gripL, topL], [0, topR, gripR, lipR, baseR, 5, 4, 3, 2, 1],
+          [0, topL, topR], [5, baseR, baseL], [gripL, lipL, lipR, gripR],
+        ], 0)
+        p.surface('paint', vertices, [[topL, gripL, gripR, topR], [lipL, baseL, baseR, lipR]], 0)
+      }
     } else {
       p.surface('tyre', vertices, [...faces, first, last], 0)
       if (!silhouette) {
