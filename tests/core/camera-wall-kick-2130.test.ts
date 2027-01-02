@@ -180,10 +180,14 @@ describe('wall-kick camera framing between tight Rift towers (#2130)', () => {
           expect(rey.traversal.cliff.mode, `latched opposite wall after kick ${kickIdx}`).toBe('sprint')
         }
 
-        // Release and drop all the way to the ground, verifying framing through landing and settle.
-        input.y = 0
+        // Climb back down to the base to release the cliff hold, then settle on the ground,
+        // verifying framing through the entire descent and post-landing settle.
+        input.y = -1
         input.sprint = false
-        for (let i = 0; i < 280; i++) tick('land', i)
+        for (let i = 0; i < 420 && rey.traversal.cliff.mode; i++) tick('descend', i)
+        expect(rey.traversal.cliff.mode, 'Rey released cliff at base').toBeUndefined()
+        input.y = 0
+        for (let i = 0; i < 90; i++) tick('land', i)
         expect(rey.object.position.y, 'Rey returned to ground after chained kicks').toBeLessThan(2.0)
       } finally {
         chase.dispose()
