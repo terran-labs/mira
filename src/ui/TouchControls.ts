@@ -600,7 +600,9 @@ export class TouchControls {
     const left = touchLeftHanded.value
     this.element.dataset.hand = left ? 'left' : 'right'
     document.documentElement.dataset.touchHand = left ? 'left' : 'right'
-    if (this.stickLabel) this.stickLabel.textContent = `Drag on the ${left ? 'right' : 'left'} to ${this.steerTarget ? 'move the view' : this.kind === 'jet' ? 'fly' : 'drive'}`
+    const motion = this.steerTarget ? 'move the view' : this.swimming ? 'swim' :
+      this.kind === 'rey' ? 'move' : this.kind === 'jet' ? 'fly' : 'drive'
+    if (this.stickLabel) this.stickLabel.textContent = `Drag on the ${left ? 'right' : 'left'} to ${motion}`
   }
 
   /** The first-run hint shows in play until this device has driven once. */
@@ -635,6 +637,7 @@ export class TouchControls {
   setSwimming(active: boolean): void {
     if (this.swimming === active) return
     this.swimming = active
+    this.syncHandedness()
     if (!active) for (const release of this.trimResetters) release()
     this.syncModeButtons()
   }
@@ -644,8 +647,9 @@ export class TouchControls {
   /** A truck is armed to launch (#922): BRAKE reads LAUNCH while it is held. */
   private launchArmed = false
   setVehicleKind(kind: VehicleKind, config = 0): void {
-    this.reset(); this.kind = kind; this.config = config; this.syncHandedness()
+    this.reset(); this.kind = kind; this.config = config
     this.swimming = false
+    this.syncHandedness()
     this.hoverSubEnabled = this.hoverSubActive = this.hoverCanDive = false
     this.airLiftReady = false
     this.syncModeButtons()
