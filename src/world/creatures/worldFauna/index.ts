@@ -61,7 +61,7 @@ import { roundsOf, roundThePieces, waysOf, type Way } from '../ways'
 import { GLACIAL_RESIDENTS_RECIPE } from '../glacialFauna'
 export { worldFaunaCover } from './cover'
 import { ValleyPassage, parkedHulls, type Parked } from './valleyTraffic'
-import { beaverBody, chipmunk, cottontail, type SmallAnimal, type SmallLook } from './small'
+import { beaverBody, chipmunkSteps, cottontailSteps, type SmallAnimal, type SmallLook } from './small'
 import { beaverSteps, besideDeer, besideOtters } from './lakeTraffic'
 import { BEAVER_RISE, lookout, smallGroupsIn, swimHome, swimmingBeaverGroup } from './speciesSmall'
 import {
@@ -556,8 +556,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const legs = member.spec.species.legs, hips = trunkHeight(member)
       const model = later(`${name} ${seed}`, function* () {
         if (kind === 'beaver') return yield* beaverBody(shaped,root,false)
-        return kind === 'chipmunk' ? chipmunk(shaped,root,legs,hips)
-          : cottontail(shaped,root,kind === 'kit',legs,hips)
+        return kind === 'chipmunk' ? yield* chipmunkSteps(shaped,root,legs,hips)
+          : yield* cottontailSteps(shaped,root,kind === 'kit',legs,hips)
       })
       const patch = new THREE.Mesh(shade,shadeMaterial)
       patch.name = `${name} shade`
@@ -937,10 +937,35 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       yield warmShield.mesh
     }
   }
+  const lakeRadius = Math.max(150, Math.min(260, frame.lake.radius + 110))
+  const inletRadius = frame.waterY !== undefined ? lakeRadius : 150
+  const nearValley = (margin = 0): boolean => {
+    const inRange = (x: number, y: number, z: number) => {
+      const dy = y - lakeWaterY
+      return dist2W(x, z, frame.origin.x, frame.origin.z) + dy * dy < (inletRadius + margin) ** 2
+        || dist2W(x, z, frame.lake.centre.x, frame.lake.centre.z) + dy * dy < (lakeRadius + margin) ** 2
+    }
+    const eye = camera.position
+    if (Number.isFinite(eye.x + eye.y + eye.z) && inRange(eye.x, eye.y, eye.z)) return true
+    const driver = worldPeople()[0]
+    if (driver && inRange(driver.x, driver.y, driver.z)) return true
+    for (const { p } of game.pendingResumes?.() ?? []) {
+      if (inRange(p[0], p[1], p[2])) return true
+    }
+    return false
+  }
   const warmUp = {
     precompileMeshes: warmWildlifeMeshes, precompileQualityMeshes: warmWildlifeMeshes,
     async warmCpuDuringBatch(yieldFrame: (label:string)=>Promise<void>) {
-      await bodies.covered(yieldFrame,'Building valley wildlife')
+      const eye = camera.position
+      const eyePlaced = Number.isFinite(eye.x + eye.y + eye.z) && (eye.x !== 0 || eye.y !== 0 || eye.z !== 0)
+      if (bodies.done || (eyePlaced && !nearValley(0))) return
+      await bodies.covered(yieldFrame,'Building valley wildlife',2)
+      update(last)
+    },
+    prepareWorldCapture() {
+      if (bodies.done) return
+      bodies.now()
       update(last)
     },
     dispose() {},
@@ -1073,8 +1098,13 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       for (const pooled of shieldPool) pooled.resetForPool()
     }
     if (!ready) {
-      if (game.worldInView) void bodies.sliced()
-      return
+      if (game.worldInView !== false) {
+        if (nearValley(60)) bodies.now()
+        else if (game.worldInView && game.landingSettled !== false) {
+          void bodies.queued(2, () => !disposed && game.worldInView && game.landingSettled !== false)
+        }
+      }
+      if (!ready) return
     }
     const eye = camera.position
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
@@ -1093,8 +1123,6 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     const gazeEye = frozen ? previous : eye
     if (!frozen) previous.copy(eye)
     // Classic lakes omit waterY, but their far shore can still be hundreds of metres from the inlet.
-    const lakeRadius = Math.max(150, Math.min(260, frame.lake.radius + 110))
-    const inletRadius = frame.waterY !== undefined ? lakeRadius : 150
     const eyeDy = eye.y - lakeWaterY
     const dOrig2 = dist2W(eye.x, eye.z, frame.origin.x, frame.origin.z) + eyeDy * eyeDy
     const dLake2 = dist2W(eye.x, eye.z, frame.lake.centre.x, frame.lake.centre.z) + eyeDy * eyeDy
@@ -1686,8 +1714,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   // near-detail silhouette (including buck antlers, raised heads, turned necks, sitting-up
   // ears, tails, fins, and hooves) plus a comfortable visible margin, independent of where
   // the camera starts (#797).
-  const applyFittedShield = (target: Shielded, root: THREE.Object3D, poses?: readonly (() => void)[]) => {
-    const fitted = batch.fitEllipsoid(root, poses)
+  const applyFittedShieldSteps = function* (target: Shielded, root: THREE.Object3D, poses?: readonly (() => void)[]): Generator<SliceStep, void> {
+    const fitted = yield* batch.fitEllipsoidSteps(root, poses)
     if (!fitted) return
     target.shieldOffsetX = fitted.offsetX
     target.shieldOffsetY = fitted.offsetY
@@ -1714,7 +1742,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         [{ feed: .5 }], [{ feed: .5 }, 5.7], [{ feed: .5 }, 11.5], [{ feed: 1 }],
         [{ feed: 1, drink: 1, waterY: -.15 }],
       ]
-      applyFittedShield(deer, deer.root, samples.map(([look, time = 0]) => () => {
+      yield* applyFittedShieldSteps(deer, deer.root, samples.map(([look, time = 0]) => () => {
         fitting = look.waterY ?? 0
         deer.animate(time, { ...still, ...look })
         applyCreatureLegs(deer.rig, deer.member, deer.pose)
@@ -1735,7 +1763,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         model.animate(0, look)
         applyCreatureLegs(model.rig, animal.member, animal.pose)
       }
-      applyFittedShield(animal, animal.root, [
+      yield* applyFittedShieldSteps(animal, animal.root, [
         () => poseFor({ feed: 0, alert: 1, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
         () => poseFor({ feed: 0, alert: 1, turn: .64, rest: 0, pace: 0, stride: 0, play: 0 }),
         () => poseFor({ feed: 0, alert: 1, turn: -.64, rest: 0, pace: 0, stride: 0, play: 0 }),
@@ -1756,7 +1784,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         samples.push(() => { shown = t; actor.animate(t, cur, turn, t, 0) })
       }
       if (actor.furthest) samples.push(...actor.furthest)
-      applyFittedShield(actor, actor.root, samples)
+      yield* applyFittedShieldSteps(actor, actor.root, samples)
       yield
     }
     shown = Number.NaN

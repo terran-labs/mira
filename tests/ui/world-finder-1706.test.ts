@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { searchFinds, type FindGroup, type WorldFind } from '../../src/world/guide/worldIndex'
+import { biomePaletteFor } from '../../src/ui/biomePalette'
+import { placeFinds, searchFinds, type FindGroup, type WorldFind } from '../../src/world/guide/worldIndex'
 import { WorldFinder, type FinderSource } from '../../src/ui/finder/WorldFinder'
 import { CATEGORY_ART } from '../../src/ui/finder/worldFinderArt'
 import { LobbySpotlight } from '../../src/ui/galaxy/LobbySpotlight'
@@ -94,7 +95,9 @@ class FakeEl extends EventTarget {
       const status = new FakeEl('p'); status.className = 'lobby-spotlight-status'; status.setAttribute('role', 'status')
       const refresh = new FakeEl('button'); refresh.className = 'lobby-spotlight-refresh'; refresh.hidden = true
       scroll.append(guide, grid, worldSec, status, refresh)
-      this.append(h2, back, close, input, clear, scroll)
+      const crumb = new FakeEl('button'); crumb.className = 'finder-back'
+      const current = new FakeEl('span'); current.className = 'spotlight-category'
+      this.append(input, clear, crumb, current, h2, back, close, scroll)
     }
   }
 
@@ -387,6 +390,78 @@ describe('In this world stylized card, SVG silhouettes, touch scroll, and Search
     expect(lobbySettingsTs).toContain("this.search.setAttribute('aria-label', 'Find')")
   })
 
+  it('shares the Find field gutter with Quick settings and hides other content during drill-down', () => {
+    const css = readFileSync(new URL('../../src/ui/galaxy/lobby-spotlight.css', import.meta.url), 'utf8')
+    for (const selector of ['#lobby-spotlight > header', '.lobby-spotlight-scroll']) {
+      const rule = css.split(selector + ' {')[1].split('}')[0]
+      expect(rule).toContain('var(--spotlight-gutter)')
+    }
+    expect(css).toMatch(/\.rail-command > input\.wi-search\[type=search\]\s*\{\s*width: 100%/)
+    expect(css).toContain('[data-category] > header > .spotlight-inspector')
+    expect(css).toContain('[data-category] .lobby-spotlight-scroll > :not(.spotlight-world-finder) { display: none; }')
+  })
+
+  it('uses green Mire rim, sheen and glow colours for the shared in-world glass', () => {
+    const mire = biomePaletteFor('swamp')
+    for (const token of [mire.land, mire.sea, mire.air!]) {
+      const [r, g, b] = token.slice(1).match(/../g)!.map(hex => parseInt(hex, 16))
+      expect(g).toBeGreaterThan(Math.max(r, b))
+    }
+    expect(biomePaletteFor('ares').land).not.toEqual(mire.land)
+    const halo = readFileSync(new URL('../../src/ui/theme-halo.css', import.meta.url), 'utf8')
+    expect(halo).toMatch(/\[data-world-biome="swamp"\][^{]*\{[^}]*--s3-accent: var\(--world-air\)/)
+  })
+
+  it('leads with Gecko Rave, finds it among nearer animals and routes from Gatherings', () => {
+    const { root } = installStubDom()
+    const abort = new AbortController()
+    const mire = placeFinds({ size: 2048, heightAt: () => 0, geckoRaves: [{ kind: 'cave', x: 210, y: 0, z: 0 }] })
+    const crowd = Array.from({ length: 8 }, (_, x) => ({ ...SAMPLE_FINDS[0], x, name: 'Mire geckos' }))
+    for (const query of ['gecko', 'rave']) {
+      expect(searchFinds([...crowd, ...mire], query, { x: 0, z: 0 }, 2048, 6)[0]).toBe(mire[0])
+    }
+    const pick = vi.fn()
+    const source = makeSource({ finds: [...crowd, ...mire], onPick: pick })
+    const spotlight = new LobbySpotlight(root as unknown as HTMLElement, abort.signal, {
+      settings: () => [], savedWorlds: () => [], publicResults: async () => [], worldFinder: () => source,
+    })
+    const dialog = spotlight.element as unknown as FakeEl
+    const show = () => spotlight.show(root as unknown as HTMLElement)
+    show()
+    const first = dialog.querySelectorAll('.finder-cat-item').find(item => !item.hidden)!
+    expect(first.dataset.category).toBe('gatherings')
+    expect(first.querySelector('.finder-cat-sub')!.textContent).toMatch(/^Gecko Rave .* E$/)
+    const enter = () => first.querySelector('.finder-cat')!.click()
+    enter()
+    expect(dialog.dataset.category).toBe('gatherings')
+    expect(dialog.querySelector('.spotlight-category')!.textContent).toBe('Gatherings')
+    const back = dialog.querySelector('.finder-back')!
+    expect(back.focus).toHaveBeenCalled()
+    back.click()
+    expect(dialog.dataset.category).toBeUndefined()
+    expect(dialog.querySelector('.finder-categories')!.hidden).toBe(false)
+    enter()
+    dialog.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' }))
+    expect(spotlight.open).toBe(false)
+    show()
+    expect(dialog.dataset.category).toBeUndefined()
+    enter()
+    dialog.querySelector('.finder-row')!.click()
+    expect(pick).toHaveBeenCalledWith(mire[0])
+    expect(spotlight.open).toBe(false)
+    abort.abort()
+  })
+
+  it('routes to the actual hearth, town, port and choir centres nearest first across the seam', () => {
+    const places = placeFinds({ size: 2048, heightAt: () => 999, gatheringSites: () => [
+      { kind: 'port', x: 800, y: 8, z: 0 }, { kind: 'town', x: -1000, y: 2, z: 0 },
+      { kind: 'hearth', x: 600, y: -25, z: 0 }, { kind: 'choir', x: 700, y: 4, z: 0 },
+    ] })
+    expect(searchFinds(places, 'gathering', { x: 1010, z: 0 }, 2048).map(f => f.name))
+      .toEqual(['Town Plaza', 'Spaceport', 'Chime Choir', 'Yeti Campfire'])
+    expect(places.find(f => f.name === 'Yeti Campfire')).toMatchObject({ group: 'gathering', y: -25 })
+  })
+
   it('renders In this world below Help & Controls inside Search Mira in play and omits Frame rate cap from Quick settings', () => {
     const { root } = installStubDom()
     const abort = new AbortController()
@@ -432,6 +507,8 @@ describe('In this world stylized card, SVG silhouettes, touch scroll, and Search
 
     // Drilling into Creatures shows the full-card drill-down view (nearest Yeti first) and picking Yeti closes Find.
     creaturesBtn.click()
+    expect(dialog.dataset.category).toBe('creatures')
+    expect(dialog.querySelector('.spotlight-category')!.textContent).toBe('Creatures')
     const drill = worldSection.querySelector('.finder-drill')!
     expect(drill.hidden).toBe(false)
     expect(worldSection.querySelector('.finder-categories')!.hidden).toBe(true)

@@ -283,6 +283,20 @@ export class Sculpt {
     this.b = this.builds[0]
   }
 
+  /** `loft`, yielding across heavy near-LOD rows and between levels of detail (#1512). */
+  *loftSteps(points: number[][], paint: THREE.ColorRepresentation | Paint, options: LoftOptions = {}): Generator<SliceStep, void> {
+    if (this.mobile && options.thin) thinParts(this.material, 'stroke')
+    if (this.worn) return
+    yield* this.loftAtSteps(0, points, paint, options)
+    if (this.batch) {
+      yield
+      this.loftAt(1, options.middlePoints ?? points, paint, options)
+      yield
+      this.loftAt(2, points, paint, options)
+    }
+    this.b = this.builds[0]
+  }
+
   /**
    * A loft that grows out of a socket left open by an earlier loft of this same part. Its first ring is joined to
    * the socket's rim by skin: the rim's points and normals are the body's own, so nothing shows where the limb
@@ -300,23 +314,39 @@ export class Sculpt {
     this.b = this.builds[0]
   }
 
-  private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, nearRings = rings, farRings, steps = 2, coat: fur = 0, grain = 1, axis, direction = -1, near = false, shag = 0, shagDensity = 300, shagWidth = 1, sockets, fixedUp, thin }: LoftOptions, from?: Socket) {
+  /** `limb`, yielding across heavy near-LOD rows and between levels of detail (#1512). */
+  *limbSteps(socket: Socket, points: number[][], paint: THREE.ColorRepresentation | Paint, options: LoftOptions = {}): Generator<SliceStep, void> {
+    if (this.mobile && options.thin) thinParts(this.material, 'stroke')
+    if (this.worn) return
+    yield* this.loftAtSteps(0, points, paint, options, socket)
+    if (this.batch) {
+      yield
+      this.loftAt(1, points, paint, options, socket)
+      yield
+      this.loftAt(2, options.farPoints ?? points, paint, options, socket)
+    }
+    this.b = this.builds[0]
+  }
+
+  private prepareLoft(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, options: LoftOptions) {
+    const { rings = 12, nearRings = rings, farRings, steps = 2, coat: fur = 0, grain = 1, axis, near = false, thin } = options
     const mid = level === 1, far = level === 2
     this.b = this.builds[level]
     // Phone strokes keep a screen width even when their model radius is
     // tiny. Dropping them here would make the whole fringe blink off.
     const widest = Math.max(...points.map(p => Math.max(p[3], p[4] ?? p[3])))
     const tiny = far ? near || widest < .011 : mid && (near === 'only' || widest < .0035)
-    if (tiny && !(this.mobile && thin)) return
+    if (tiny && !(this.mobile && thin)) return undefined
     // A distant fennec or otter only needs a triangular sleeve from the
     // original root to the original tip. Six triangles per whisker.
     const whisker = this.mobile && thin === 'whisker'
+    let useFarRings = farRings
     if (whisker && far) {
       points = [points[0], points[points.length - 1]]
-      farRings = 3
+      useFarRings = 3
     }
-    const turn = far && farRings ? .5 : 0
-    const count = far ? farRings ?? Math.max(4, Math.round(rings * .34)) : mid ? Math.max(5, Math.round(rings * .6))
+    const turn = far && useFarRings ? .5 : 0
+    const count = far ? useFarRings ?? Math.max(4, Math.round(rings * .34)) : mid ? Math.max(5, Math.round(rings * .6))
       : this.mobile ? Math.max(5, Math.round(nearRings * .7)) : nearRings
     const subdivisions = far ? 1 : mid ? Math.max(1, Math.floor(steps * .5)) : this.mobile ? Math.max(1, Math.floor(steps * .68)) : steps
     const coat = level ? 0 : fur
@@ -324,7 +354,7 @@ export class Sculpt {
     // At the far level the rows either side of a pink joint keep its
     // colour from interpolating down the entire length of a slate shin.
     if (far && !(this.mobile && thin === true) && profile.length > 5) profile = profile.filter((_, i) => i % 2 === 0 || i === profile.length - 1)
-    const rows = []
+    const rows: number[][] = []
     for (let j = 0; j < profile.length - 1; j++) {
       const a = profile[j-1] ?? profile[j]
       const b = profile[j], c = profile[j+1], d = profile[j+2] ?? c
@@ -336,78 +366,87 @@ export class Sculpt {
     const centers = rows.map(row => new V().fromArray(row))
     const shadeAt: Paint = typeof paint === 'function' ? paint : solid(paint)
     const first = this.b.positions.length / 3
-    let previousRing = first
     if (axis) sSide.set(axis[0], axis[1], axis[2]); else sSide.set(0, 0, 1)
     const faces: number[][] = []
-    let travel = 0
     let loopSize = .025
     for (let i = 0; i < rows.length; i++) {
       const sz = (rows[i][3] + rows[i][4]) * Math.PI
       if (sz > loopSize) loopSize = sz
     }
     const wraps = Math.max(1, Math.round(loopSize * grain * 4))
-    const invRows = 1 / (rows.length - 1)
-    const invCount = 1 / count
-    for (let i = 0; i < rows.length; i++) {
-      const center = centers[i]
-      const mark = this.mobile && (typeof thin === 'function' ? thin(center) : thin)
-      const prev = centers[i - 1] ?? center, next = centers[i + 1] ?? center
-      sTangent.subVectors(next, prev).normalize()
-      if (Math.abs(sSide.dot(sTangent)) > .995) sSide.set(0, 1, 0)
-      stand(fixedUp)
-      travel += center.distanceTo(prev)
-      const rh = Math.max(.00005, rows[i][3]), rw = Math.max(.00005, rows[i][4])
-      const start = this.b.positions.length / 3
-      this.b.seams.push([start, start + count, mark ? center : undefined])
-      const along = i * invRows
-      const u = travel * grain * 3
-      for (let k = 0; k <= count; k++) {
-        const angle = tau * (k + turn) * invCount
-        const top = Math.cos(angle), flank = Math.sin(angle)
-        sPt.copy(center).addScaledVector(sUp, rh * top).addScaledVector(sSide, rw * flank)
-        const shade = shadeAt(sPt, top, flank, along)
-        this.vertex(sPt, shade, u, k * wraps * invCount)
-        if (mark) {
-          const red = this.b.colors.length - 3
-          this.b.colors[red] = thinRed(this.b.colors[red], Math.min(rh, rw))
-        }
-        if (i && k) {
-          const end = start + k
-          const base = previousRing + k - 1
-          if (sockets) faces.push([base, base + 1, end, end - 1])
-          else this.b.indices.push(base, base + 1, end, base, end, end - 1)
-        }
+    return {
+      far, whisker, turn, count, coat, rows, centers, shadeAt, first, faces, wraps,
+      invRows: 1 / (rows.length - 1), invCount: 1 / count,
+      travel: 0, previousRing: first,
+    }
+  }
+
+  private loftRow(state: NonNullable<ReturnType<Sculpt['prepareLoft']>>, i: number, options: LoftOptions) {
+    const { grain = 1, direction = -1, sockets, fixedUp, thin } = options
+    const { turn, count, coat, rows, centers, shadeAt, faces, wraps, invRows, invCount } = state
+    const center = centers[i]
+    const mark = this.mobile && (typeof thin === 'function' ? thin(center) : thin)
+    const prev = centers[i - 1] ?? center, next = centers[i + 1] ?? center
+    sTangent.subVectors(next, prev).normalize()
+    if (Math.abs(sSide.dot(sTangent)) > .995) sSide.set(0, 1, 0)
+    stand(fixedUp)
+    state.travel += center.distanceTo(prev)
+    const rh = Math.max(.00005, rows[i][3]), rw = Math.max(.00005, rows[i][4])
+    const start = this.b.positions.length / 3
+    this.b.seams.push([start, start + count, mark ? center : undefined])
+    const along = i * invRows
+    const u = state.travel * grain * 3
+    for (let k = 0; k <= count; k++) {
+      const angle = tau * (k + turn) * invCount
+      const top = Math.cos(angle), flank = Math.sin(angle)
+      sPt.copy(center).addScaledVector(sUp, rh * top).addScaledVector(sSide, rw * flank)
+      const shade = shadeAt(sPt, top, flank, along)
+      this.vertex(sPt, shade, u, k * wraps * invCount)
+      if (mark) {
+        const red = this.b.colors.length - 3
+        this.b.colors[red] = thinRed(this.b.colors[red], Math.min(rh, rw))
       }
-      previousRing = start
-      if (coat && i && i < rows.length - 1) {
-        const amount = (this.mobile ? .12 : 1) * count * 2.6
-        const spanHalf = next.distanceTo(prev) * .55
-        for (let k = 0; k < amount; k++) {
-          const t = this.random() * tau
-          const top = Math.cos(t), flank = Math.sin(t)
-          const n = new V().copy(sUp).multiplyScalar(top / rh).addScaledVector(sSide, flank / rw).normalize()
-          sAcross.crossVectors(n, sTangent).normalize()
-          const length = coat * (.35 + this.random() * .9)
-          const w = length * (.065 + .09 * this.random())
-          sPt.copy(center).addScaledVector(sUp, top * rh).addScaledVector(sSide, flank * rw)
-          sPt.addScaledVector(sTangent, (this.random() - .5) * Math.min(length, spanHalf))
-          sShade.copy(shadeAt(sPt, top, flank, along)).multiplyScalar(.54 + this.random() * 1.08)
-          const idx = this.b.positions.length / 3
-          this.b.fringe.push([idx, n])
-          sTip.copy(sPt).addScaledVector(n, length * .38).addScaledVector(sTangent, direction * length)
-          sTip.y -= length * .24
-          sPt.addScaledVector(n, -.14 * length)
-          sV0.copy(sPt).addScaledVector(sAcross, -w)
-          sV1.copy(sPt).addScaledVector(sAcross, w)
-          this.vertex(sV0, sShade, .2, .3, sPt)
-          this.vertex(sV1, sShade, .2, .3, sPt)
-          this.vertex(sTip, sShade, .28, .3, sPt)
-          // Back-facing tufts are naturally culled by the solid coat material.
-          if (direction > 0) this.b.indices.push(idx, idx + 2, idx + 1)
-          else this.b.indices.push(idx, idx + 1, idx + 2)
-        }
+      if (i && k) {
+        const end = start + k
+        const base = state.previousRing + k - 1
+        if (sockets) faces.push([base, base + 1, end, end - 1])
+        else this.b.indices.push(base, base + 1, end, base, end, end - 1)
       }
     }
+    state.previousRing = start
+    if (coat && i && i < rows.length - 1) {
+      const amount = (this.mobile ? .12 : 1) * count * 2.6
+      const spanHalf = next.distanceTo(prev) * .55
+      for (let k = 0; k < amount; k++) {
+        const t = this.random() * tau
+        const top = Math.cos(t), flank = Math.sin(t)
+        const n = new V().copy(sUp).multiplyScalar(top / rh).addScaledVector(sSide, flank / rw).normalize()
+        sAcross.crossVectors(n, sTangent).normalize()
+        const length = coat * (.35 + this.random() * .9)
+        const w = length * (.065 + .09 * this.random())
+        sPt.copy(center).addScaledVector(sUp, top * rh).addScaledVector(sSide, flank * rw)
+        sPt.addScaledVector(sTangent, (this.random() - .5) * Math.min(length, spanHalf))
+        sShade.copy(shadeAt(sPt, top, flank, along)).multiplyScalar(.54 + this.random() * 1.08)
+        const idx = this.b.positions.length / 3
+        this.b.fringe.push([idx, n])
+        sTip.copy(sPt).addScaledVector(n, length * .38).addScaledVector(sTangent, direction * length)
+        sTip.y -= length * .24
+        sPt.addScaledVector(n, -.14 * length)
+        sV0.copy(sPt).addScaledVector(sAcross, -w)
+        sV1.copy(sPt).addScaledVector(sAcross, w)
+        this.vertex(sV0, sShade, .2, .3, sPt)
+        this.vertex(sV1, sShade, .2, .3, sPt)
+        this.vertex(sTip, sShade, .28, .3, sPt)
+        // Back-facing tufts are naturally culled by the solid coat material.
+        if (direction > 0) this.b.indices.push(idx, idx + 2, idx + 1)
+        else this.b.indices.push(idx, idx + 1, idx + 2)
+      }
+    }
+  }
+
+  private finishLoft(level: number, state: NonNullable<ReturnType<Sculpt['prepareLoft']>>, options: LoftOptions, from?: Socket) {
+    const { grain = 1, axis, direction = -1, shag = 0, shagDensity = 300, shagWidth = 1, sockets, fixedUp } = options
+    const { far, whisker, count, rows, centers, shadeAt, first, faces, wraps, previousRing } = state
     // The middle distance keeps a quarter of the locks, so a shaggy outline does not turn smooth
     // at the step from the near level. The far level is too small on screen to show any.
     if (shag && level < 2) this.shag(centers, rows, shadeAt, shag, shagDensity * (level ? .25 : this.mobile ? .35 : 1), axis, direction, grain, shagWidth, fixedUp)
@@ -422,6 +461,29 @@ export class Sculpt {
       if (!from) this.b.indices.push(first, first+i+1, first+i)
       this.b.indices.push(last, last+i, last+i+1)
     }
+  }
+
+  private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, options: LoftOptions, from?: Socket) {
+    const state = this.prepareLoft(level, points, paint, options)
+    if (!state) return
+    for (let i = 0; i < state.rows.length; i++) this.loftRow(state, i, options)
+    this.finishLoft(level, state, options, from)
+  }
+
+  private *loftAtSteps(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, options: LoftOptions, from?: Socket): Generator<SliceStep, void> {
+    const state = this.prepareLoft(level, points, paint, options)
+    if (!state) return
+    const every = state.coat > 0 ? 8 : 16
+    for (let i = 0; i < state.rows.length; i++) {
+      if (i > 0 && i % every === 0) {
+        const sx = sSide.x, sy = sSide.y, sz = sSide.z
+        yield
+        this.b = this.builds[level]
+        sSide.set(sx, sy, sz)
+      }
+      this.loftRow(state, i, options)
+    }
+    this.finishLoft(level, state, options, from)
   }
 
   /** Join a limb's first ring to the rim of its socket with a strip of skin, round both at once. */

@@ -47,6 +47,28 @@ const soften = (value: number) => {
 }
 const ASCENT_SHORE_RINGS = [0, 8, 24] as const
 
+/** Positive for sea, negative for lakes. Sample on the existing spatial tick.
+ * A deep ocean without a nearby bank has no breaking surf. */
+export function coastProximity(terrain: AudioTerrain | undefined, p: { x: number; y: number; z: number }) {
+  if (!terrain?.liquidBodyAt || !terrain.liquidLevelAt || !Number.isFinite(p.x + p.y + p.z)) return 0
+  let water = 0, bank = 0
+  for (const radius of ASCENT_SHORE_RINGS) {
+    const reach = 1 - radius / 32
+    for (let i = 0; i < (radius ? 8 : 1); i++) {
+      const x = p.x + radius * RING_COS[i], z = p.z + radius * RING_SIN[i]
+      const body = terrain.liquidBodyAt(x, z)
+      if (!body) { bank = Math.max(bank, reach); continue }
+      if (body.liquid !== 'water' || body.frozen || body.still) continue
+      const level = terrain.liquidLevelAt(x, z)
+      const gain = reach * soften(1 - Math.abs(p.y - level) / 32)
+      if (gain > Math.abs(water)) water = body.kind === 'sea' ? gain : -gain
+      if (!radius) bank = soften(1 - (level - terrain.heightAt(x, z)) / 6)
+    }
+    if (water && bank) break
+  }
+  return water * bank
+}
+
 /** Sample only in the existing spatial audio pass. Keep airborne lakeside
  * sound separate from open sea, frozen surfaces and underwater ambience. */
 export function sampleAlpineAscentAmbience(

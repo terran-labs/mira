@@ -3,7 +3,7 @@
 // 24 November 2026), and any other two things that place themselves at bottom centre on their
 // own. What must stay true, at a phone upright and on its side, a laptop and a large desktop:
 // - paused, with the build notice: every shown item of the strip is clear of every other;
-// - paused: every pause button lies wholly inside the viewport (four of them on a phone);
+// - paused: every pause button lies wholly inside the viewport;
 // - in play, with the build notice and the slow-frames offer: likewise, and none
 //   covers a thumb control or, on a desktop, the sidebar at its widest;
 // - Help and incoming Chat can both be read before and after a vehicle change. On a desktop that
@@ -20,7 +20,31 @@ import { mkdirSync } from 'node:fs'
 const base = process.env.MIRA_URL ?? 'http://127.0.0.1:5213/'
 const out = process.argv[2]
 if (out) mkdirSync(out, { recursive: true })
-const SIZES = [[390, 844, true], [844, 390, true], [1280, 800, false], [1440, 900, false], [1700, 1100, false]]
+const SIZES = [[390, 844, true], [844, 390, true], [1280, 720, false], [1440, 900, false], [1700, 1100, false]]
+
+// Screenshot belongs to the primary row. Each tool above it should share both
+// edges with it, even on short phones where the captures used to wrap sideways.
+async function checkPauseColumn(page, tag) {
+  const { row, column, overflow } = await page.locator('.pause-actions').evaluate(actions => {
+    const box = selector => actions.querySelector(selector).getBoundingClientRect().toJSON()
+    return {
+      row: ['exit', 'about', 'switch', 'shot', 'report', 'daydream'].map(name => box('.pause-utility > .pause-' + name)),
+      column: ['photo', 'bugshot', 'ultrashot', 'shot'].map(name => box('.pause-' + name)),
+      overflow: [...actions.querySelectorAll('button')].filter(b => b.scrollWidth > b.clientWidth).map(b => b.className),
+    }
+  })
+  const shot = column.at(-1)
+  assert.deepEqual(overflow, [], `${tag}: pause labels fit their buttons`)
+  for (const item of row) {
+    assert.equal(item.top, shot.top, `${tag}: Screenshot shares the primary row`)
+    assert.equal(item.height, shot.height, `${tag}: matching button heights`)
+  }
+  for (const [index, tool] of column.slice(0, -1).entries()) {
+    assert.equal(tool.left, shot.left, `${tag}: capture left edge`)
+    assert.equal(tool.right, shot.right, `${tag}: capture right edge`)
+    assert.ok(tool.bottom < column[index + 1].top, `${tag}: separate capture buttons in order`)
+  }
+}
 
 /** The strip's shown items and the controls they must not cover, as boxes. */
 const layout = () => {
@@ -201,6 +225,7 @@ try {
     // which the overlap checks above cannot see. Every pause button lies wholly inside the view.
     const outside = await page.evaluate(() => [...document.querySelectorAll('.pause-actions button')].filter(b => { const r = b.getBoundingClientRect(); return r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight }).map(b => b.className.split(' ')[0]))
     assert.deepEqual(outside, [], `${tag} paused: every pause button lies inside the viewport`)
+    await checkPauseColumn(page, tag)
     if (width === 390 || width === 1280) {
       await page.evaluate(() => {
         mira.shell.requestResume()

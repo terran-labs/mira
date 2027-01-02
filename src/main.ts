@@ -1658,6 +1658,7 @@ async function main(): Promise<void> {
   game.add(iceFloes, 'Ice floes')
   // The Murmur, Mars's flock people (issue 1094): drawn in a Mars world only, the same for every player.
   game.add(mountMurmur(game, {
+    light: environment,
     data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
     heightAt: (x, z) => terrain.heightAt(x, z),
     self: () => ({ id: net?.id ?? 0, vehicle: slot.current }),
