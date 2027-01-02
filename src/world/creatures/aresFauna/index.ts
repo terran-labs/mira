@@ -50,6 +50,8 @@ import { activeCompany, showCompany } from '../iceFauna/activeCompany'
 import { madeWorld } from '../../terrain/madeGround'
 import { pieceGap } from '../../terrain/scatter'
 
+/** The biggest thing somebody can build that the scout just rolls round, metres from its middle. */
+const ROUNDS = 7
 /** How far from a pad, a road's edge, a base and a monolith the animals' ground must lie, metres. */
 export const ARES_KEEP = { pad: 34, road: 9, base: 8, monolith: 6 } as const
 const NOTICE = 50
@@ -449,6 +451,17 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
       parks = parked(shown, vehicles, tumblers, seen)
       // Beside the scout, on whichever side of the world's edge that is.
       for (const car of standing) { const at = out ? abroad : site; car.x = nearestImage(car.x, at.x, wrapSize); car.z = nearestImage(car.z, at.z, wrapSize) }
+      // What somebody has built since it rolls round like a car, for everybody alike. Only a hall is too big for that: the one
+      // who asks plans past it.
+      const at = out ? abroad : site
+      for (const k of piecesStanding().pieces) {
+        const hx = wrapCoord(k.x2 - k.x, wrapSize) / 2, hz = wrapCoord(k.z2 - k.z, wrapSize) / 2, radius = Math.hypot(hx, hz) + k.r
+        const x = nearestImage(k.x + hx, at.x, wrapSize), z = nearestImage(k.z + hz, at.z, wrapSize)
+        if (radius > ROUNDS || (x - at.x) ** 2 + (z - at.z) ** 2 > 100 ** 2) continue
+        const piece = spare[standing.length] ??= { x: 0, z: 0, radius: 0 }
+        piece.x = x; piece.z = z; piece.radius = radius
+        standing.push(piece)
+      }
       company.update(shown, dt, vehicles[0], standing)
       if (seen.size > vehicles.length + 16) for (const [id, entry] of seen) if (simTime - entry.seen > 30) seen.delete(id)
       if (cooldowns.size > 32) for (const [id, at] of cooldowns) if (simTime - at > 10) cooldowns.delete(id)

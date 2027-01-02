@@ -75,7 +75,8 @@ function steer(from: Spot, way: Spot | undefined, places: readonly Spot[]): { x:
     const across = hx * dz - hz * dx
     const bend = along > 0 ? 2 * across / (d * d) : (across < 0 ? -1 : 1) / TIGHT
     const most = last && d < 2 * TIGHT ? 1 / LAST : d < 2 * BEND ? 1 / TIGHT : 1 / BEND
-    const turn = max(-most, min(most, bend)) * TRAIL_STEP
+    // A ball that rolls already goes on as it does for one step, and bends from there.
+    const turn = way && !n ? 0 : max(-most, min(most, bend)) * TRAIL_STEP
     // Rotate the heading by `turn`, and go by the chord between the two.
     const c = Math.cos(turn), s = Math.sin(turn), nx = hx * c - hz * s, nz = hx * s + hz * c
     const mx = hx + nx, mz = hz + nz, m = hypot(mx, mz)
