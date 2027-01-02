@@ -38,7 +38,8 @@ function fire(radius = 60) {
   // Exercise the real ring cache, surface, waves and callers without constructing a GPU scene.
   const terrain: ProceduralTerrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
     data, sampler, version: 1, inlandBoundsVer: -1, iceTop: -Infinity, heightAt: () => 14,
-    listeners: new Set(), vents: () => [], volcanics: { visitLensWater: () => {} }, bodies: {
+    // No meshes for the lens to visit. Leave the renderer absent so ice queries use their normal fallback.
+    listeners: new Set(), vents: () => [], visitLensWater: () => {}, bodies: {
       sea: { kind: 'sea', liquid: 'lava', frozen: false },
       inland: { kind: 'inland', liquid: 'water', frozen: false },
       spring: { kind: 'inland', liquid: 'water', frozen: false, still: true },
