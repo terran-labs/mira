@@ -228,7 +228,7 @@ describe('the hawk in company', () => {
   }, 60_000)
 
   it('goes another way where somebody has built since, and both still see one hawk', () => {
-    const v = valley(WORLDS[0]), seat = seats(v.round)[0], angle = openWay(v, seat, a => course(a, 5, 0, 60))
+    const v = valley(WORLDS[0]), seat = seats(v.round)[0], angle = openWay(v, seat, a => course(a, 5))
     const plain = outing(v, seat, course(angle, 5, 0, 60)), e = plain.records[0]
     // A tower where it would hang first.
     const way = e.heading! * Math.PI / 180, x = e.x / 4 - Math.sin(way) * HAWK_COMPANY.ahead, z = e.z / 4 - Math.cos(way) * HAWK_COMPANY.ahead
