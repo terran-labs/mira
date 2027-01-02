@@ -168,17 +168,17 @@ function getDistantBodyTemplate(far: boolean): CachedDistantBodyTemplate {
   // Wings share the silhouette draw. Their vertices collapse when flight mode is off.
   const wing = new THREE.BufferGeometry()
   // Convex outline of the original Wings mesh after the skin's X/Y rotations, metres.
-  // Keeping the actual 15.95 m span avoids a silhouette jump at the detail boundaries,
-  // while routing around WING_COCKPIT_CUTOUT keeps both distant LODs clear of the cockpit (#2115).
-  const outline: [number, number][] = [[0, -5.3277035], [3.2587297, -3.3822129], [6.5870457, -1.2646298],
-    [7.8030319, .0414629], [7.9728508, 1.4176917], [7.8038759, 2.7654877],
-    [6.6181126, 3.6556544], [0, 5.2133784]]
+  // Keeping the actual 15.95 m span and nose/tail reach avoids a silhouette jump at the detail
+  // boundaries, while routing around WING_COCKPIT_CUTOUT in 7 triangles per half-wing (28 total
+  // vs 24 before) keeps LOD1 <= 2,500 tris and LOD2 <= 500 tris (#2115).
+  const outline: [number, number][] = [
+    [0, -5.3277035], [6.5870457, -1.2646298], [7.9728508, 1.4176917],
+    [6.6181126, 3.6556544], [0, 5.2133784],
+  ]
   const { halfWidth: cx, frontZ: fz, backZ: bz } = WING_COCKPIT_CUTOUT
   const pts: [number, number][] = [...outline, [0, fz], [cx, fz], [cx, bz], [0, bz]]
-  // 10 triangles per half-wing (40 total vs 24 before) keep LOD2 well inside the 500-tri budget.
   const halfTris: [number, number, number][] = [
-    [0, 8, 9], [0, 9, 1], [9, 2, 1], [9, 3, 2], [9, 10, 3],
-    [10, 4, 3], [10, 5, 4], [10, 6, 5], [10, 7, 6], [10, 11, 7],
+    [0, 5, 6], [0, 6, 1], [6, 2, 1], [6, 7, 2], [7, 3, 2], [7, 4, 3], [7, 8, 4],
   ]
   const vertices: number[] = []
   for (const side of [-1, 1]) for (const top of [false, true]) for (const [a, b, c] of halfTris) {
