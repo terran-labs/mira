@@ -72,15 +72,17 @@ it('crawls below the deck, rounds its rim once and clears the guard before landi
   input.x = 0
   input.y = 1
   let outside = false, over = false, landed = false
+  let peak = -Infinity
   for (let i = 0; i < 300; i++) {
     const p = tick()
+    peak = Math.max(peak, p.y)
     if (-p.z > edge && cliff.normal.z < -.5) outside = true
     if (outside) expect(cliff.normal.y).toBeGreaterThan(-.95)
     if (p.y > crown && outside) over = true
     if (!over && -p.z < edge * .96) expect(p.y).toBeLessThan(bottom)
     if (over && -p.z < edge - 1 && p.y > deck.y) {
       input.y = 0
-      for (let j = 0; j < 150 && !rey.wheelsGrounded; j++) tick()
+      for (let j = 0; j < 150 && !rey.wheelsGrounded; j++) peak = Math.max(peak, tick().y)
       const feet = tick()
       landed = rey.wheelsGrounded > 0 && feet.y > deck.y && -feet.z < edge - 1 && !cliff.mode
       break
@@ -89,6 +91,8 @@ it('crawls below the deck, rounds its rim once and clears the guard before landi
   expect(landed, JSON.stringify({
     outside, over, position: rey.body.translation(), mode: cliff.mode, normal: cliff.normal.toArray(),
   })).toBe(true)
+  // A climb over the guard must not launch Rey a body length above it.
+  expect(peak - crown).toBeLessThan(2 * rey.restHeight())
   expect(translate).not.toHaveBeenCalled()
   expect(rescue).not.toHaveBeenCalled()
 })

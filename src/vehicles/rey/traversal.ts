@@ -20,6 +20,7 @@ export class Traversal {
   private unhook?: (stow?: boolean) => void
   private cooldown = 0
   private mantle = 0
+  private mantleFromBelow = false
   private firstStep = false
   private reel = 0
   private min = 1
@@ -59,6 +60,7 @@ export class Traversal {
 
   private climbOver(v: RAPIER.Vector) {
     this.exit.copy(this.forward)
+    this.mantleFromBelow = this.cliff.underside.active
     this.mantle = .35
     this.delta.copy(this.forward).multiplyScalar(.4).sub(v)
     this.delta.y = 8 - v.y
@@ -144,8 +146,12 @@ export class Traversal {
     } else if (!tether && this.mantle > 0) {
       this.mantle -= dt
       forward.copy(this.exit)
-      delta.copy(forward).multiplyScalar(this.mantle > .19 ? .4 : 6).sub(v)
-      delta.y = Math.max(0, (this.mantle > .19 ? 8 : 2) - v.y) + g * dt
+      const lifting = this.mantle > .19
+      delta.copy(forward).multiplyScalar(lifting ? .4 : 6).sub(v)
+      // A controlled crawl has already lifted the feet over the crown.
+      // Brake the ascent on the way across, preserving ordinary vaults.
+      const lift = this.mantleFromBelow && !lifting ? -v.y : Math.max(0, (lifting ? 8 : 2) - v.y)
+      delta.y = lift + g * dt
     } else {
       const wasWall = !!cliff.mode
       const base = clearance < .18 && input.y < -.25
