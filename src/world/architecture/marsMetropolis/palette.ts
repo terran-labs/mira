@@ -188,8 +188,7 @@ export function createMetropolisMaterials(
   const ndvArch = clamp(abs(dot(normalView.normalize(), positionViewDirection.normalize())), 0.0, 1.0)
   const archFresnel = pow(float(1.0).sub(ndvArch), 2.8)
 
-  let archColor = aColor
-  archColor = mix(archColor, aColor.mul(mix(float(0.86), float(1.10), archStrata).add(archGrain)), aSandstone)
+  let archColor = mix(aColor, aColor.mul(mix(float(0.86), float(1.10), archStrata).add(archGrain)), aSandstone)
   archColor = mix(archColor, aColor.mul(float(1.0).add(archGrain)), aBasalt)
   archColor = archColor.add(vec3(0.07, 0.066, 0.06).mul(archFresnel).mul(aAlabaster))
 

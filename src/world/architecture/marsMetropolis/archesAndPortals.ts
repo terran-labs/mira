@@ -615,7 +615,7 @@ function appendCanyonVault(
 
   const ribRings: Array<ReturnType<typeof vaultPoint>[]> = []
   for (let r = 0; r < ribCount; r++) {
-    const along = ribCount === 1 ? 0 : -halfLen + (2 * halfLen * r) / (ribCount - 1)
+    const along = -halfLen + (2 * halfLen * r) / (ribCount - 1)
     const isMouth = r === 0 || r === ribCount - 1
     const ring: ReturnType<typeof vaultPoint>[] = []
     for (let i = 0; i <= arcSegs; i++) {
