@@ -8,6 +8,7 @@ export class HiddenMeshes {
   private readonly hidden = new Set<THREE.Object3D>()
   private readonly culled: THREE.Object3D[] = []
   private readonly ranges = new Map<THREE.BufferGeometry, { start: number; count: number }>()
+  private readonly instancedCounts = new Map<THREE.InstancedMesh, number>()
 
   constructor(private readonly scene: THREE.Object3D) {}
 
@@ -15,6 +16,7 @@ export class HiddenMeshes {
   show(meshes: Iterable<THREE.Object3D>, anywhere = false): void {
     for (const mesh of meshes) {
       this.exposeDrawRange(mesh)
+      this.exposeInstancedCount(mesh)
       if (anywhere && mesh.frustumCulled) { mesh.frustumCulled = false; this.culled.push(mesh) }
       for (let object: THREE.Object3D | null = mesh; object && object !== this.scene; object = object.parent) {
         if (!object.visible) { this.hidden.add(object); object.visible = true }
@@ -24,6 +26,7 @@ export class HiddenMeshes {
 
   /** True for an object that would draw nothing but for `show`. */
   has(object: object): boolean {
+    if (this.instancedCounts.has(object as THREE.InstancedMesh)) return true
     const geometry = (object as THREE.Mesh).geometry
     if (geometry && this.ranges.has(geometry)) return true
     for (let o: THREE.Object3D | null = object as THREE.Object3D; o; o = o.parent) if (this.hidden.has(o)) return true
@@ -35,9 +38,23 @@ export class HiddenMeshes {
     for (const object of this.hidden) object.visible = false
     for (const object of this.culled) object.frustumCulled = true
     for (const [geometry, { start, count }] of this.ranges) geometry.setDrawRange(start, count)
+    for (const [instanced, count] of this.instancedCounts) instanced.count = count
     this.hidden.clear()
     this.culled.length = 0
     this.ranges.clear()
+    this.instancedCounts.clear()
+  }
+
+  /**
+   * Temporarily bump an empty InstancedMesh count from 0 to 1 during covered precompilation
+   * so Three.js does not skip rendering it and leave its shader uncompiled until an instance enters (#1971).
+   */
+  private exposeInstancedCount(mesh: THREE.Object3D): void {
+    const instanced = mesh as THREE.InstancedMesh
+    if (!instanced.isInstancedMesh || this.instancedCounts.has(instanced)) return
+    if (instanced.count !== 0 || !((instanced.instanceMatrix?.count ?? 0) > 0)) return
+    this.instancedCounts.set(instanced, instanced.count)
+    instanced.count = 1
   }
 
   /**

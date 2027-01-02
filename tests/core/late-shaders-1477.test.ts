@@ -1,8 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { Group, Mesh, Scene, type WebGPURenderer } from 'three/webgpu'
+import { BoxGeometry, Group, InstancedMesh, Mesh, MeshBasicMaterial, Scene, type WebGPURenderer } from 'three/webgpu'
 import { CoveredPipelines } from '../../src/core/coveredPipelines'
 import { flashSwitches, readFlashSwitches } from '../../src/core/flashSwitches'
 import { Game, type System } from '../../src/core/Game'
+import { HiddenMeshes } from '../../src/core/hiddenMeshes'
 import { entryLateShaders, LATE_SHADERS } from '../../src/core/quality'
 import { unseenShaders } from '../../src/core/unseenShaders'
 
@@ -419,4 +420,38 @@ it('submits the live frame draw before pumping deferred pipeline requests (#2020
   })
   game.drawPresentedWorld(16, 16)
   expect(order).toEqual(['draw', 'pump'])
+})
+
+it('temporarily bumps empty InstancedMesh count from 0 to 1 during HiddenMeshes.show and restores it (#1971)', () => {
+  const scene = new Scene()
+  const geometry = new BoxGeometry(1, 1, 1)
+  const material = new MeshBasicMaterial()
+  const empty = new InstancedMesh(geometry, material, 4)
+  empty.count = 0
+  const active = new InstancedMesh(geometry, material, 4)
+  active.count = 3
+  const zeroCap = new InstancedMesh(geometry, material, 0)
+  zeroCap.count = 0
+  scene.add(empty, active, zeroCap)
+
+  const shown = new HiddenMeshes(scene)
+  shown.show([empty, active, zeroCap], true)
+  expect(empty.count).toBe(1)
+  expect(shown.has(empty)).toBe(true)
+  expect(active.count).toBe(3)
+  expect(shown.has(active)).toBe(false)
+  expect(zeroCap.count).toBe(0)
+  expect(shown.has(zeroCap)).toBe(false)
+
+  // Repeat show before restore must preserve the original 0 count.
+  shown.show([empty], true)
+  expect(empty.count).toBe(1)
+
+  shown.restore()
+  expect(empty.count).toBe(0)
+  expect(shown.has(empty)).toBe(false)
+  expect(active.count).toBe(3)
+  expect(zeroCap.count).toBe(0)
+  geometry.dispose()
+  material.dispose()
 })
