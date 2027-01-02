@@ -24,6 +24,7 @@ import {
 import { LaunchState, stepLaunch, type LaunchInput } from '../../src/vehicles/chassis/LaunchControl'
 import { Cyber } from '../../src/vehicles/cyber/Cyber'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
+import { cyberArches, cyberMaxHubY } from '../../src/vehicles/cyber/shape'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { OMEGA_BUILDS } from '../../src/vehicles/omega/omegaChassis'
 import { FIXED_DT } from '../../src/core/physics'
@@ -229,9 +230,27 @@ describe('launch mode on the trucks', () => {
     expect(t.launch.armed).toBe(true)
     expect(t.creeping).toBe(false)
     expect(heldSpeed).toBeLessThan(still)
-    // A stance a player can see: the tail sits lower against the nose than it did at rest (the body pitches back).
     expect(launchSquat.value).toBeGreaterThan(0)
-    expect(noseUp(t)).toBeGreaterThan(restPitch + 0.002)
+    if (t instanceof Cyber) {
+      const pitch = noseUp(t)
+      const drop = (front: boolean) => {
+        const offset = t.wheels.find(w => w.front === front)!.axle * t.hubZ
+        return restY - t.body.translation().y + offset * (restPitch - pitch)
+      }
+      expect(drop(false)).toBeGreaterThan(0)
+      expect(drop(true)).toBeGreaterThan(drop(false))
+      expect(pitch).toBeLessThan(0)
+      if (t.config === CYBER_CONFIG.standard) {
+        const arches = cyberArches(t.config)
+        for (const wheel of t.wheels) {
+          const z = -wheel.axle * t.hubZ
+          const hub = (t.wheelRadius - t.body.translation().y + pitch * z) / upY(t)
+          expect(hub).toBeLessThanOrEqual(cyberMaxHubY(arches, t.build.shape.ground, z, t.wheelRadius))
+        }
+        const { center, half } = t.chassis.skid
+        expect(t.body.translation().y + (center.y - half.y) * upY(t) - (center.z - half.z) * pitch).toBeGreaterThan(0)
+      }
+    } else expect(noseUp(t)).toBeGreaterThan(restPitch + 0.002)
     expect(Math.abs(t.body.translation().z - startZ)).toBeLessThan(0.5)
 
     // The brake comes off: it leaves forward (local forward is -Z), faster than standing still.
