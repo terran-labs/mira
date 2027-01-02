@@ -3,19 +3,22 @@
  *
  * Verifies that:
  * - the development switch `arch.crossingLook` defaults to 0 and compiles nothing when 0;
- * - each implemented look builds a transparent mesh with explicit water sort exemption;
- * - each implemented look compiles cleanly to both WGSL (WebGPU) and GLSL (WebGL 2) on desktop and mobile;
- * - 1 s and 12 s holds, normal release (0 -> 1 dissolve), and immediate release (`atOnce`) keep
- *   all state finite and hide cleanly at the end without extending release.
+ * - each implemented look builds its crossing mesh and 12 m approach mesh with explicit water sort exemption;
+ * - every mesh compiles cleanly to both WGSL (WebGPU) and GLSL (WebGL 2) on desktop and mobile;
+ * - approach (12 m -> 0 m), 1 s and 12 s holds, normal release plus the 1.2 s free-driving tail,
+ *   and immediate release (`atOnce`) keep all state finite and hide cleanly at the end;
+ * - POOL copies the last rendered frame once at touch when a scene target is present and shrinks its
+ *   snapshot target back to 1x1 when hidden.
  */
-import { afterEach, describe, expect, it } from 'vitest'
-import { GLSLNodeBuilder, PerspectiveCamera, Scene, Vector3, WGSLNodeBuilder } from 'three/webgpu'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { GLSLNodeBuilder, HalfFloatType, PerspectiveCamera, RGBAFormat, RenderTarget, Scene, Vector3, WGSLNodeBuilder } from 'three/webgpu'
 import { params } from '../../shared/params'
 import { CrossingLook, archCrossingLook, type CrossingMode } from '../../src/world/arch/crossingLook'
 import { waterSortOf } from '../../src/world/water/acrossSurface'
 import { buildStages, shaderScopeErrors, wgslReservedKeywordErrors } from '../lib/shaderScope'
 
 const IMPLEMENTED_LOOKS: readonly CrossingMode[] = [1, 2, 3]
+const TEST_FACE = { p: [0, 12.5, 0] as const, n: [0, 0, 1] as const, up: [0, 1, 0] as const }
 
 afterEach(() => {
   params.set(archCrossingLook.def.id, archCrossingLook.def.default)
@@ -29,8 +32,9 @@ describe('world arch crossing looks (#993)', () => {
     const look = new CrossingLook(scene, () => false)
     try {
       expect([...look.precompileMeshes()]).toEqual([])
-      look.begin({ fromRecipe: 'alpine', toRecipe: 'moon', fromLook: 2 })
+      look.begin({ fromRecipe: 'archipelago', toRecipe: 'alpine', fromLook: 3 })
       expect(scene.children.length).toBe(0)
+      expect(look.isActive).toBe(false)
     } finally {
       look.dispose()
     }
@@ -38,55 +42,99 @@ describe('world arch crossing looks (#993)', () => {
 
   for (const mode of IMPLEMENTED_LOOKS) {
     for (const mobile of [false, true]) {
-      it(`look ${mode} (${mobile ? 'phone' : 'desktop'}) compiles to WGSL and GLSL and declares water sort`, () => {
+      it(`look ${mode} (${mobile ? 'phone' : 'desktop'}) compiles crossing and approach meshes to WGSL and GLSL`, () => {
         params.set(archCrossingLook.def.id, mode)
         const scene = new Scene()
         const look = new CrossingLook(scene, () => mobile)
         try {
           const meshes = [...look.precompileMeshes()]
-          expect(meshes.length).toBe(1)
-          const [mesh] = meshes
-          expect(look.owns(mesh)).toBe(true)
-          expect(waterSortOf(mesh)).not.toBeNull()
-          const wgsl = buildStages(mesh, WGSLNodeBuilder)
-          const glsl = buildStages(mesh, GLSLNodeBuilder)
-          expect([...shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl'), ...wgslReservedKeywordErrors(wgsl.fragment)]).toEqual([])
-          expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl')).toEqual([])
+          expect(meshes.length).toBe(2)
+          for (const mesh of meshes) {
+            expect(look.owns(mesh)).toBe(true)
+            expect(waterSortOf(mesh)).not.toBeNull()
+            const wgsl = buildStages(mesh, WGSLNodeBuilder)
+            const glsl = buildStages(mesh, GLSLNodeBuilder)
+            expect([...shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl'), ...wgslReservedKeywordErrors(wgsl.fragment)]).toEqual([])
+            expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl')).toEqual([])
+          }
         } finally {
           look.dispose()
         }
       })
     }
 
-    it(`look ${mode} handles 1 s and 12 s holds and hides cleanly on release`, () => {
+    it(`look ${mode} runs approach, 1 s and 12 s holds, and 1.2 s tail cleanly`, () => {
       params.set(archCrossingLook.def.id, mode)
       const scene = new Scene()
       const look = new CrossingLook(scene, () => false)
       const camera = new PerspectiveCamera(60, 16 / 9, 0.1, 2000)
-      camera.position.set(0, 4, 10)
+      camera.position.set(0, 4, 14)
       camera.lookAt(0, 2, 0)
       camera.updateMatrixWorld()
-      const car = new Vector3(0, 1.5, 2)
+      const car = new Vector3(0, 1.5, 6)
       try {
+        const [mesh, approachMesh] = [...look.precompileMeshes()]
+        // Far away (> 13 m): approach stays hidden.
+        look.updateApproach(camera, 1 / 60, TEST_FACE, new Vector3(0, 1.5, 25), { x: 0, y: 0, z: -16 }, 0.28, 'archipelago', 'alpine', 3)
+        expect(approachMesh.visible).toBe(false)
+        // Within 12 m approaching: approach awakens on the ring opening.
+        look.updateApproach(camera, 1 / 60, TEST_FACE, car, { x: 0, y: 0, z: -16 }, 0.28, 'archipelago', 'alpine', 3)
+        expect(approachMesh.visible).toBe(true)
+
         for (const holdSeconds of [1, 12]) {
-          look.begin({ fromRecipe: 'alpine', toRecipe: 'moon', fromLook: 2 })
-          const [mesh] = [...look.precompileMeshes()]
+          look.begin({ fromRecipe: 'archipelago', toRecipe: 'alpine', fromLook: 3, speed: 16, face: TEST_FACE, camera, exposure: 0.28 })
+          expect(approachMesh.visible).toBe(false)
           expect(mesh.visible).toBe(true)
+          expect(look.isActive).toBe(true)
           const steps = Math.round(holdSeconds * 60)
-          for (let i = 0; i < steps; i++) look.update(camera, 1 / 60, 18, 0.28, 0, car)
+          for (let i = 0; i < steps; i++) look.update(camera, 1 / 60, 18, 0.28, 0, car, true)
           expect(mesh.visible).toBe(true)
           look.release(false)
-          for (let i = 1; i <= 36; i++) look.update(camera, 1 / 60, 18, 0.28, i / 36, car)
+          // First 0.6 s dissolves alongside FarView (`inHold = true`).
+          for (let i = 1; i <= 36; i++) look.update(camera, 1 / 60, 18, 0.28, i / 36, car, true)
+          expect(look.isActive).toBe(true)
+          expect(mesh.visible).toBe(true)
+          // Remaining 0.6 s runs freely over the real world (`inHold = false`) and hides cleanly by 1.2 s.
+          for (let i = 1; i <= 38; i++) look.update(camera, 1 / 60, 0, 0.28, 1, car, false)
+          expect(look.isActive).toBe(false)
           expect(mesh.visible).toBe(false)
         }
-        look.begin({ fromRecipe: 'alpine', toRecipe: 'moon', fromLook: 2 })
-        const [mesh] = [...look.precompileMeshes()]
+
+        // Immediate release hides right away without a tail.
+        look.begin({ fromRecipe: 'alpine', toRecipe: 'moon', fromLook: 2, speed: 16, face: TEST_FACE, camera, exposure: 0.28 })
         expect(mesh.visible).toBe(true)
         look.release(true)
+        expect(look.isActive).toBe(false)
         expect(mesh.visible).toBe(false)
       } finally {
         look.dispose()
       }
     })
   }
+
+  it('POOL copies the last scene target once at touch and releases memory on hide', () => {
+    params.set(archCrossingLook.def.id, 2)
+    const scene = new Scene()
+    const srcTarget = new RenderTarget(320, 180, { type: HalfFloatType, format: RGBAFormat, depthBuffer: false })
+    const initRenderTarget = vi.fn()
+    const copyTextureToTexture = vi.fn()
+    const renderer = { initRenderTarget, copyTextureToTexture } as never
+    const post = { drawnSceneTarget: () => srcTarget }
+    const look = new CrossingLook(scene, () => false, renderer, post)
+    try {
+      look.begin({ fromRecipe: 'archipelago', toRecipe: 'alpine', fromLook: 3, exposure: 0.3 })
+      expect(initRenderTarget).toHaveBeenCalledTimes(1)
+      expect(copyTextureToTexture).toHaveBeenCalledTimes(1)
+      expect(copyTextureToTexture.mock.calls[0][0]).toBe(srcTarget.texture)
+      const snapTex = copyTextureToTexture.mock.calls[0][1]
+      expect(snapTex.image.width).toBe(320)
+      expect(snapTex.image.height).toBe(180)
+      look.hide()
+      expect(snapTex.image.width).toBe(1)
+      expect(snapTex.image.height).toBe(1)
+    } finally {
+      look.dispose()
+      srcTarget.dispose()
+    }
+  })
 })

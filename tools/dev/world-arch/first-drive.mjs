@@ -131,6 +131,7 @@ const SITE_LIMIT_MS = 5000
 const clip = process.argv.includes('--clip')
 const driveOn = process.argv.includes('--drive-on')
 const crossingLook = Math.max(0, Math.min(3, Math.round(Number(process.env.ARCH_CROSSING_LOOK) || 0)))
+const reducedMotion = process.env.ARCH_REDUCED_MOTION === '1'
 const phoneStills = process.env.ARCH_PHONE_STILLS === '1'
 const nightStill = process.env.ARCH_NIGHT_STILL === '1'
 const holdStepClip = process.env.ARCH_HOLD_STEP_CLIP === '1' || phoneStills || nightStill
@@ -291,7 +292,10 @@ try {
   }
   const chromePath = process.env.NEXUS_CHROME ?? process.env.CHROME_PATH
   browser = process.env.NEXUS_CDP ? await chromium.connectOverCDP(process.env.NEXUS_CDP) : await chromium.launch({ ...(chromePath ? { executablePath: chromePath } : { channel: 'chrome' }), headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] })
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: clip ? 720 : 800 } })
+  const ctx = await browser.newContext({
+    viewport: { width: 1280, height: clip ? 720 : 800 },
+    ...(reducedMotion ? { reducedMotion: 'reduce' } : {}),
+  })
   page = await ctx.newPage()
   await page.addInitScript(installProbe)
   page.on('pageerror', e => result.errors.push(`pageerror: ${e.message}`))
@@ -815,9 +819,10 @@ try {
     console.log(`CLIP first second: speed ${range('speed')} m/s, up and down ${range('vy', 2)} m/s, throttle ${range('throttle', 2)}`)
     const keep = (name, shot) => (shot ? copyFile(path.join(dir, shot.file), path.join(out, `${name}.jpg`)).then(() => result.frames.push(path.join(out, `${name}.jpg`))) : null)
     const of = name => shots.filter(s => s.part === name)
-    const holds = of('hold'), outs = of('out')
+    const ins = of('in'), holds = of('hold'), outs = of('out')
     await keep('clip-first', shots[0])
-    await keep('clip-before', of('in').at(-1))
+    await keep('clip-approach', ins[Math.max(0, ins.length - Math.round(CLIP_FPS * 0.40))])
+    await keep('clip-before', ins.at(-1))
     await keep('clip-hold-first', holds[0])
     await keep('clip-hold-early', holds[Math.min(holds.length - 1, Math.round(CLIP_FPS * 0.35))])
     await keep('clip-hold', holds[Math.floor(holds.length / 2)])
@@ -825,6 +830,7 @@ try {
     await keep('clip-after', outs[0])
     await keep('clip-release-mid', outs[Math.min(outs.length - 1, Math.round(CLIP_FPS * 0.3))])
     await keep('clip-release-end', outs[Math.min(outs.length - 1, Math.round(CLIP_FPS * 0.65))])
+    await keep('clip-tail-mid', outs[Math.min(outs.length - 1, Math.round(CLIP_FPS * 0.95))])
     await keep('clip-last', shots.at(-1))
     const total = shots.reduce((a, s) => a + s.seconds, 0), held = of('hold').reduce((a, s) => a + s.seconds, 0)
     const listed = path.join(dir, 'frames.txt'), film = path.join(out, 'clip.mp4')

@@ -104,9 +104,12 @@ for group in $groups; do
       run 600 film volcanic on desktop
       ;;
     film-clips)
-      for look in ${OWN_LOOKS:-1 2 3}; do
-        run 360 film moon held desktop "look$look"
+      for to in ${OWN_TO:-alpine moon}; do
+        for look in ${OWN_LOOKS:-1 2 3}; do
+          run 220 film "$to" held desktop "look$look"
+        done
       done
+      run 220 film moon held desktop look1-calm
       ;;
     film-stills)
       for look in ${OWN_LOOKS:-1 2 3}; do

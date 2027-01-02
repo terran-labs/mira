@@ -56,7 +56,7 @@ import { seatOnStone } from './archStanding'
 import { CarShadow } from './carShadow'
 import { ARCH_OPENING_HEIGHT, ARCH_RING_OUTER_RADIUS, type ArchDestination, archFacePose, type ArchLook, type ArchSite, type PortalPose } from './contract'
 import { StoneTurn, turnOn, turnShown } from './crossingTurn'
-import { CrossingLook, archCrossingLook } from './crossingLook'
+import { CrossingLook, type CrossingPostSource, archCrossingLook } from './crossingLook'
 import { DrawnOver } from './drawnOver'
 import { HeldScene } from './heldScene'
 import { type HoldBackend, HoldPipelines } from './holdPipelines'
@@ -94,7 +94,7 @@ const SHEET_GAP = 6
 
 export interface WorldArchOptions {
   game: Game
-  post?: FarViewOptions['post']
+  post?: FarViewOptions['post'] & CrossingPostSource
   terrain: Terrain
   /** The world the player is on now: its recipe id, its name and its seed. */
   world(): { recipe: string; name: string; seed: number }
@@ -317,6 +317,9 @@ export class WorldArch implements System {
         toRecipe,
         fromLook: this.lastRecipe && this.lastRecipe !== toRecipe ? this.lastLook : (this.terrain?.lookIndex?.() ?? 0),
         speed: liveSpeed > 0.5 ? liveSpeed : this.lastSpeed,
+        face: this.face,
+        camera: this.game.camera,
+        exposure: this.game.renderer.toneMappingExposure,
       })
       return
     }
@@ -372,7 +375,6 @@ export class WorldArch implements System {
     this.over?.restore()
     this.over = null
     this.ring?.hide()
-    this.crossing?.hide()
     if (this.shadow) this.shadow.mesh.visible = false
     const recipe = this.options?.world?.().recipe
     if (recipe) {
@@ -557,6 +559,7 @@ export class WorldArch implements System {
         this.game.renderer.toneMappingExposure,
         this.filling ? 0 : view.dissolve,
         this.options.vehicle?.()?.object.position,
+        true,
       )
       if (this.filling || view.isReleasing) {
         // In at the front, out at the back. Prepare the way home under the held picture.
@@ -574,6 +577,29 @@ export class WorldArch implements System {
       if (!this.arch) { this.removeShared(); return }
       this.showDestination()
       this.coverDeferredTier()
+    } else if (this.crossing?.isActive) {
+      this.crossing.update(
+        camera,
+        step,
+        0,
+        this.game.renderer.toneMappingExposure,
+        1,
+        this.options.vehicle?.()?.object.position,
+        false,
+      )
+    } else if (this.face && this.crossing) {
+      const vehicle = this.options.vehicle?.()
+      this.crossing.updateApproach(
+        camera,
+        step,
+        this.face,
+        vehicle?.object.position,
+        vehicle?.body.linvel(),
+        this.game.renderer.toneMappingExposure,
+        this.lastRecipe || this.options.world().recipe,
+        this.destination(this.front)?.recipe ?? '',
+        this.lastLook || (this.terrain.lookIndex?.() ?? 0),
+      )
     }
     if (this.publicViews.size && this.site) {
       const p = this.site.pose.p, at = this.options.vehicle?.()?.body.translation()
@@ -924,7 +950,7 @@ export class WorldArch implements System {
       const options = { renderer: this.game.renderer, post: this.options.post, graded: () => this.game.postConnected, queue: this.queue, mobile: () => resolvedQualityProfile() === 'mobile' }
       this.view = new FarView(options)
       this.other = new FarView(options)
-      this.crossing = new CrossingLook(this.game.scene, options.mobile)
+      this.crossing = new CrossingLook(this.game.scene, options.mobile, this.game.renderer, this.options.post)
       this.other.apertureMesh.visible = false
       this.game.scene.add(this.other.apertureMesh)
       this.tellSide()

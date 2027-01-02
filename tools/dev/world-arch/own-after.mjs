@@ -1853,13 +1853,14 @@ async function main() {
 /** `of`: a commit to drive in place of the build that is served, for the same crossing before a change; or `look1`/`look2`/`look3` for a crossing look film. */
 async function drive(base, out, [to, how, size = 'desktop', of], film, check) {
   const starts = { volcanic: 'ice', archipelago: 'swamp', alpine: 'archipelago', moon: 'alpine' }
-  const lookMatch = typeof of === 'string' && /^look([123])(-night)?$/.exec(of)
+  const lookMatch = typeof of === 'string' && /^look([123])(-(night|calm))?$/.exec(of)
   const crossingLook = lookMatch ? Number(lookMatch[1]) : Number(process.env.ARCH_CROSSING_LOOK) || 0
-  const nightMode = Boolean(lookMatch?.[2])
+  const nightMode = lookMatch?.[3] === 'night'
+  const calmMode = lookMatch?.[3] === 'calm'
   const commitBefore = lookMatch ? null : of
   if (!starts[to] || !['held', 'on'].includes(how) || !SIZES[size] || (size === 'phone' && !film)) { check(false, `no such ${film ? 'film' : 'drive'}: ${to} ${how} ${size}`); return }
   if (commitBefore) base = (await serveBuild('before', commitBefore)).url
-  const lookTag = crossingLook > 0 ? `-look${crossingLook}${nightMode ? '-night' : ''}` : ''
+  const lookTag = crossingLook > 0 ? `-look${crossingLook}${nightMode ? '-night' : calmMode ? '-calm' : ''}` : ''
   const name = film ? `film-${to}-${how}${lookTag}-${size}` : `drive-${to}-${how}${commitBefore ? '-before' : ''}`, dir = path.join(out, name), record = path.join(dir, 'work.json'), here = path.dirname(fileURLToPath(import.meta.url))
   await mkdir(dir, { recursive: true })
   const before = load()
@@ -1870,6 +1871,7 @@ async function drive(base, out, [to, how, size = 'desktop', of], film, check) {
     ARCH_CLIP_BEFORE_S: '2',
     ARCH_CLIP_AFTER_S: '2',
     ARCH_HOLD_STEP_CLIP: '1',
+    ...(calmMode ? { ARCH_REDUCED_MOTION: '1' } : {}),
     ...(size === 'phone' ? { ARCH_PHONE_STILLS: '1' } : {}),
     ...(nightMode ? { ARCH_NIGHT_STILL: '1' } : {}),
   } : {}
