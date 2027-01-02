@@ -100,6 +100,8 @@ export interface PlumeShape {
   portWidth?: readonly [number, number]
   /** Wide exhaust viewed side on at the Rift launch mount. */
   softExhaust?: boolean
+  /** Cyber draws the dry outlets in its shared condensation batch. */
+  waterOnly?: boolean
 }
 
 /**
@@ -111,8 +113,8 @@ const JET_SHAPE: PlumeShape = { main: MAIN_LENGTH, port: 2.2, ports: 'frustum', 
 /** The soft outer sheath round each rear cone: its width against the core, and its length. */
 const SHEATH_WIDTH = 1.8, SHEATH_LENGTH = .8
 
-/** Both water halves share a program. Only Rift builds the second variant. */
-const shared: { both?: THREE.Material; soft?: THREE.Material } = {}
+/** Both halves share a program. Rift softens the edges and Cyber keeps only the wet path. */
+const shared: { both?: THREE.Material; soft?: THREE.Material; wet?: THREE.Material } = {}
 /** How far a cone bends with its nozzle, as a share of the nozzle's angle. */
 const BEND = .5
 /** Scale of the added light, before jet.plumeBrightness. */
@@ -240,8 +242,8 @@ const PORT_LOAD_WIDTH = .15
  * accent colour at the nozzle. No texture; the bubbles that rise off it are the water's own
  * (world/water/bubbles.ts, fed through thrusterOutlets.ts).
  */
-function plumeMaterial(softExhaust = false): THREE.Material {
-  const key = softExhaust ? 'soft' : 'both'
+function plumeMaterial(softExhaust = false, waterOnly = false): THREE.Material {
+  const key = waterOnly ? 'wet' : softExhaust ? 'soft' : 'both'
   const cached = shared[key]
   if (cached) return cached
   const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })
@@ -324,7 +326,8 @@ function plumeMaterial(softExhaust = false): THREE.Material {
   const length: N = mix(state.x, state.z, port).mul(lengthParam).mul(nacelleLength).mul(mix(float(1), under.x, sub)).mul(float(1).add(clamp(push, -.75, 1.2).mul(.45).mul(port))).toVar()
   const strength: N = mix(state.y, state.w, port).mul(nacellePower).toVar()
   const strBright: N = strength.mul(brightness).toVar()
-  const coneActive: N = strBright.greaterThan(0.001).toVar()
+  const active = strBright.greaterThan(0.001)
+  const coneActive: N = (waterOnly ? active.and(sub.greaterThan(.001)) : active).toVar()
   const along: N = where.x
   // Each band bobs about its place at its own rate and phase, hashed from the band's index along
   // the cone (nearest at rest), its port's seed and the look's seed. Skip 3x sin() on rear cones (port == 0)
@@ -443,7 +446,7 @@ function plumeMaterial(softExhaust = false): THREE.Material {
       const s = sub.toVar()
       const facing: N = clamp(abs(dot(normalView, positionViewDirection)), 0, 1).toVar()
       const airOut = vec4(0, 0, 0, 0).toVar()
-      If(s.lessThan(0.999), () => {
+      if (!waterOnly) If(s.lessThan(0.999), () => {
         const rate: N = time.mul(look2.w).toVar()
         const flicker: N = float(1).add(sin(rate.mul(61).add(side.mul(2.1))).mul(.1)).add(sin(rate.mul(37.3).add(along.mul(9)).add(side)).mul(.08))
         const pushFactor = float(1).add(push.min(0)).max(0).toVar()
@@ -729,7 +732,7 @@ export class JetPlume implements ThrusterOutletSource {
       ? (mk2PlumeGeometry ??= createPlumeGeometry(fittings))
       : createPlumeGeometry(fittings, shape)
     this.ownsGeometry = geometry !== mk2PlumeGeometry && !shareable.has(geometry)
-    const material = plumeMaterial(shape.softExhaust)
+    const material = plumeMaterial(shape.softExhaust, shape.waterOnly)
     this.mesh = new THREE.Mesh(geometry, material)
     this.mesh.name = 'jet-plume'; this.mesh.castShadow = false; this.mesh.receiveShadow = false; this.mesh.renderOrder = 2
     this.beyond = new THREE.Mesh(geometry, material)
@@ -916,6 +919,7 @@ export class JetPlume implements ThrusterOutletSource {
    */
   setWater(water: PlumeWater | undefined, dt: number): void {
     if (!water?.liquidKindAt && this.allDry) {
+      if (this.shapeOf.waterOnly) this.mesh.visible = false
       submergedThrusters.delete(this)
       return
     }
@@ -939,8 +943,12 @@ export class JetPlume implements ThrusterOutletSource {
       if (i < 4) this.subPort.setComponent(i, wet)
     }
     this.allDry = !anyActive
+    if (this.shapeOf.waterOnly && any <= .001) this.mesh.visible = false
     if (any > .02 && this.mesh.visible) submergedThrusters.add(this); else submergedThrusters.delete(this)
   }
+
+  /** Continuous dry share in fitting order, including individual rear outlets. */
+  dryShare(i: number): number { return 1 - Math.min(1, Math.max(0, this.wet[i].x)) }
 
   /** Each submerged thruster's exit, direction, reach and push (ThrusterOutletSource). */
   forEachOutlet(visit: (x: number, y: number, z: number, dx: number, dy: number, dz: number, reach: number, power: number) => void): void {
