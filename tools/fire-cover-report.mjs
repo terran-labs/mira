@@ -30,6 +30,7 @@ const { fireSites, fireBaseGround, fireParents } = await import('../src/world/te
 const { plantGrottos } = await import('./lib/plantGround.ts')
 const { applyRealHoleOpenings } = await import('../src/world/terrain/caves/realHoles.ts')
 const { GroundCover, fireFloorReach, MAX_PLANT_HEIGHT, plantTop } = await import('../src/world/terrain/groundcover.ts')
+const { PuddleField, PUDDLE_N, PUDDLE_CELL } = await import('../src/world/terrain/vegBlend.ts')
 const { presetFor } = await import('../src/core/quality.ts')
 const { params } = await import('../shared/params.ts')
 
@@ -156,7 +157,15 @@ for (const [profile, level] of [['mobile', 2], ['desktop', 2], ['desktop', 3], [
     counts.push(triangles)
     if (grove) {
       const spacing = rootSpacing(layers, x, z)
-      console.log(JSON.stringify({ seed, profile, level, x, z, triangles, submitted12, front12, ...spacing }))
+      // Isolate the shade left by these two layers. Disabled cover would
+      // otherwise read the shadows of trees as evidence of contact.
+      const field = new PuddleField()
+      field.begin(x, z)
+      for (const layer of layers) layer.shadeGround(field, cover.cover, camera.position.y)
+      const shadeM2 = field.data.filter(v => v >= 128).length * PUDDLE_CELL ** 2
+      assert.equal(field.data.length, PUDDLE_N ** 2)
+      field.texture.dispose()
+      console.log(JSON.stringify({ seed, profile, level, x, z, triangles, submitted12, front12, shadeM2: +shadeM2.toFixed(1), ...spacing }))
       assert.equal(spacing.tooClose, 0)
     }
   }

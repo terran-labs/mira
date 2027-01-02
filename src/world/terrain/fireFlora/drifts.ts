@@ -77,4 +77,3 @@ export function fireRoot(
   out.fireScale = scale
   return true
 }
-

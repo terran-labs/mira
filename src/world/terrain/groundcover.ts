@@ -2011,9 +2011,31 @@ class Layer {
    * (vegBlend.ts). `cover` is the shading layer's coverage: where growth is dense the ground
    * is already shaded as a whole, so a plant there leaves only a fifth of its own.
    */
-  shadeGround(field: PuddleField, cover: Uint8Array): void {
+  shadeGround(field: PuddleField, cover: Uint8Array, eyeY: number): void {
     const O = this.slotOrigin, P = this.slotParam, active = this.activeSlots
     const cx = field.centreX, cz = field.centreZ, r2 = PUDDLE_REACH * PUDDLE_REACH
+    if (this.spec.fireFloor) {
+      // The meadow map sees only grass. Let neighbouring fronds share
+      // a penumbra on the existing contact map. It takes the deepest
+      // shade at each point, so overlapping leaves never turn it black.
+      const scale = this.spec.fireFloor === 'stand' ? fireReach.value : reachScale.value
+      const reach = this.spec.n * this.spec.spacing * .5 * scale
+      if (!(reach > 0)) return
+      for (let i = 0; i < this.activeCount; i++) {
+        const s = active[i], x = O[s * 3], z = O[s * 3 + 2]
+        const dx = x - cx, dz = z - cz, d2 = dx * dx + dz * dz
+        if (d2 > r2) continue
+        // The same yaw and arrival band as the standing leaf shader.
+        const dy = O[s * 3 + 1] - eyeY
+        const pick = (P[s * 4] * 1.37) % 1
+        const end = FIRE_FIRST_END + FIRE_END_SPAN * pick
+        const weight = Math.min(1, (end - Math.sqrt(d2 + dy * dy) / reach) * 5)
+        if (weight <= 0) continue
+        const size = P[s * 4 + 1]
+        field.splatFootprint(x, z, .16 + .55 * size, weight, .16 * size)
+      }
+      return
+    }
     const invSpacing = 1 / SHADE_SPACING
     const invRange = 1 / (255 * 0.7)
     const floorOffset = 0.1 / 0.7
@@ -4960,7 +4982,7 @@ export class GroundCover implements System {
     puddles.begin(camX, camZ)
     for (let i = 0; i < this.layers.length; i++) {
       const l = this.layers[i]
-      if (l.kind !== 'motes') l.shadeGround(puddles, this.cover)
+      if (l.kind !== 'motes') l.shadeGround(puddles, this.cover, this.camera.position.y)
     }
     shadeSceneryContacts(data, puddles)
     puddles.end()
