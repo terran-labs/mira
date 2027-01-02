@@ -2,6 +2,14 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Friday 1 January 2027 (8:32 PM PST): Mandatory Live Checklist Synchronization (Zero Drift Rule)
+
+**Decided** by the owner: the Coordinator is permanently responsible for keeping the Vorteo thread checklist 100% live-synchronized at every work transition so the owner can glance at it anytime and see every spinning active task without ever having to ask.
+
+**Why.** Stale or deferred checklist updates left active builder, reviewer, and release work invisible until the owner explicitly asked for status.
+
+**What it changes.** Codifies the Zero Drift Rule in `AGENTS.md` (Coordinator section) and `ops/PROTOCOL.md` section 1: every new builder, reviewer, or release dispatch adds or marks an `in_progress` checklist item in that same turn (never deferred); every verified completion marks it `completed` and reorders immediately; every blocked wait switches status to `blocked` with a concrete human reason and expected unblock condition; and every continuation or post-compaction turn reconciles stale statuses against live reality first.
+
 ## Friday 1 January 2027 (8:09 PM PST): Local Preview Non-Regression & Manifest Standard
 
 **Decided** by the owner after a `mira-live` preview roll silently skipped prior features: "Regarding this regression where you skipped a bunch of features, how do we ensure this never happens again? I need you to update agent instructions with all of your learnings. I want my local preview to always reflect your latest work as fast as you possibly can without any regressions or other screw ups"

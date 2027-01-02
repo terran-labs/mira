@@ -8,6 +8,15 @@ Roles attach to the job, not a specific thread: the **Coordinator** (Foreman) tr
 
 Coordinator, Triage, Integrator and Release Operator must read the [Pico Factory skill](../.claude/skills/mira-pico-factory/SKILL.md) before acting and after handoff. It covers dispatch, planning, quota, review and release roles. Builders follow the shared rules below and their assigned scope.
 
+### Mandatory Live Checklist Synchronization (Zero Drift Rule)
+
+The Coordinator is permanently responsible for keeping the Vorteo thread checklist 100% live-synchronized at every work transition so the owner can glance at it at any time and see every active spinning task without ever having to ask:
+
+- **Same-turn dispatch:** Every new builder, reviewer, or release dispatch adds or marks an `in_progress` checklist item in that exact same turn (never deferred to a later sweep).
+- **Immediate verified completion:** Every verified completion marks its checklist item `completed` and reorders the checklist immediately (completed chronological top, `in_progress` immediately below, pending and blocked below that).
+- **Explicit blocked transitions:** Every blocked wait switches status to `blocked` with a concrete human-readable reason and the exact expected unblock condition (plus a `wakeCondition` when supported).
+- **Resume and compaction reconciliation:** Every continuation, handoff, or post-compaction turn reconciles stale checklist statuses against live git, GitHub, and agent state before dispatching or reporting.
+
 ## 2. Tell the development story on GitHub
 
 Applies to every coordinator, builder, and reviewer across every issue, pull request, and comment. Reference quality bars: [the four original space bases](https://github.com/terran-labs/mira/issues/542#issuecomment-7605034622) and [the ramp cross section](https://github.com/terran-labs/mira/issues/552#issuecomment-7602967199).
