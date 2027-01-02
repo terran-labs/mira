@@ -31,7 +31,8 @@ import { deferTextureDispose } from '../../core/textureLifecycle'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { System } from '../../core/Game'
 import { SPECIES, SPECIES_COUNT, TREE_STRIDE, forestKindsPlanted, plannedTrees } from './forest'
-import { LOG_HEADINGS, REDWOOD_LOG, REDWOOD_STUMP, logHeading } from './forestKinds'
+import { LOG_HEADINGS, REDWOOD_FLARE_RADIUS, REDWOOD_LOG, REDWOOD_STUMP, logHeading } from './forestKinds'
+import { ROOT_SKIRT_FRICTION, ROOT_SKIRT_GROUPS, ROOT_SKIRT_SLOPE_TAN, rootSkirtCone } from './timber'
 import { redwoodStumpSize } from './redwoods/redwoodStump'
 import { GroveFerns, groveFernMaterial } from './groveFerns'
 import { groveFernSiteSteps, groveFloor } from './groveFernSites'
@@ -213,11 +214,13 @@ export interface TreeSolid {
   /** Half a cylinder's height, or half a capsule's length between the centres of its round ends. */
   half: number
   radius: number
+  /** Drivable flared root-skirt ramp (#2092): uses low-friction terrain groups so wheels climb it cleanly. */
+  ramp?: boolean
 }
-export const blankSolid = (): TreeSolid => ({ shape: 'ball', x: 0, y: 0, z: 0, ax: 0, ay: 1, az: 0, half: 0, radius: 0 })
+export const blankSolid = (): TreeSolid => ({ shape: 'ball', x: 0, y: 0, z: 0, ax: 0, ay: 1, az: 0, half: 0, radius: 0, ramp: false })
 const SOLIDS = [blankSolid(), blankSolid(), blankSolid()]
-function setSolid(o: TreeSolid, shape: TreeSolid['shape'], x: number, y: number, z: number, ax: number, ay: number, az: number, half: number, radius: number): void {
-  o.shape = shape; o.x = x; o.y = y; o.z = z; o.ax = ax; o.ay = ay; o.az = az; o.half = half; o.radius = radius
+function setSolid(o: TreeSolid, shape: TreeSolid['shape'], x: number, y: number, z: number, ax: number, ay: number, az: number, half: number, radius: number, ramp = false): void {
+  o.shape = shape; o.x = x; o.y = y; o.z = z; o.ax = ax; o.ay = ay; o.az = az; o.half = half; o.radius = radius; o.ramp = ramp
 }
 
 /**
@@ -262,12 +265,19 @@ export function treeSolidsOf(
   // A small tree must still present a vertical wall at bonnet height. Start
   // the taper inside the post's footprint, without an overhanging shelf.
   const join = Math.min(top, Math.max(1.55, (stem.height - sink) * scale))
-  setSolid(out[0], 'cylinder', x + dx, ground + (join - 1) / 2, z + dz, 0, 1, 0, (join + 1) / 2, radius)
-  let count = 1
   const foot = feet[species]
+  let count = 1
   if (foot) {
-    const footTop = foot.height * girth
-    setSolid(out[count++], 'cylinder', x, ground + (footTop - 1) * 0.5, z, 0, 1, 0, (footTop + 1) * 0.5, foot.radius * girth)
+    // Flared giant redwood root skirt (#2092): replace the sheer vertical foot wall with a
+    // smooth conical ramp matching the buttress flare (`REDWOOD_FLARE_RADIUS * girth`) buried
+    // underground for zero snagging lip, merging cleanly into the upright stem above `skirtJoin`.
+    const skirtRadius = REDWOOD_FLARE_RADIUS * girth
+    const skirtJoin = Math.min(join - 0.1, Math.max(0.35 * girth, (skirtRadius - radius) * ROOT_SKIRT_SLOPE_TAN))
+    setSolid(out[0], 'cylinder', x + dx, ground + (skirtJoin + join) * 0.5, z + dz, 0, 1, 0, (join - skirtJoin) * 0.5, radius)
+    const cone = rootSkirtCone(x, ground, z, skirtRadius)
+    setSolid(out[count++], 'cone', cone.x, cone.y, cone.z, 0, 1, 0, cone.half, cone.radius, true)
+  } else {
+    setSolid(out[0], 'cylinder', x + dx, ground + (join - 1) / 2, z + dz, 0, 1, 0, (join + 1) / 2, radius)
   }
   if (top > join) {
     const crown = out[count] ??= blankSolid()
@@ -286,6 +296,9 @@ export function treeCollider(solid: Readonly<TreeSolid>, standing: boolean): RAP
       .setRotation(capsuleQuat.setFromUnitVectors(capsuleUp, capsuleAxis.set(solid.ax, solid.ay, solid.az)))
     : solid.shape === 'cone' ? RAPIER.ColliderDesc.cone(solid.half, solid.radius)
     : solid.shape === 'cylinder' ? RAPIER.ColliderDesc.cylinder(solid.half, solid.radius) : RAPIER.ColliderDesc.ball(solid.radius)
+  if (solid.ramp) {
+    return shape.setTranslation(solid.x, solid.y, solid.z).setFriction(ROOT_SKIRT_FRICTION).setRestitution(0).setCollisionGroups(ROOT_SKIRT_GROUPS)
+  }
   return shape.setTranslation(solid.x, solid.y, solid.z).setFriction(standing ? 0.05 : 0.25).setCollisionGroups(standing ? TIMBER_GROUPS : groups(GROUP_TERRAIN, GROUP_ALL))
 }
 

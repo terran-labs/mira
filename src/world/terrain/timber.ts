@@ -1,6 +1,56 @@
 import type { BufferGeometry } from 'three/webgpu'
-import { RAPIER, TIMBER_GROUPS } from '../../core/physics'
-import { BUMPER, HardParts, type HardShape } from './hardParts'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, TIMBER_GROUPS, WALKER_ONLY_GROUPS, groups } from '../../core/physics'
+import { BUMPER, HardParts, type HardShape, type HardStrut } from './hardParts'
+
+/**
+ * Drivable flared root-skirt ramp colliders (#2092): solid to vehicle hulls and drivable by
+ * swept wheels (`GROUP_WHEEL` included) so vehicles ride smoothly up flared buttress roots and
+ * pop into the air instead of hitting a sheer vertical wall, while `TIMBER_GROUPS` remains on
+ * upright upper trunks and hanging prop roots.
+ */
+export const ROOT_SKIRT_GROUPS = groups(GROUP_TERRAIN, GROUP_ALL)
+/** Tangent of the root-skirt launch slope (`atan(0.75) = 36.87 deg`, `cos = 0.80`, `sin = 0.60`). */
+export const ROOT_SKIRT_SLOPE_TAN = 0.75
+/** Depth (m) the skirt cone extends below ground `y` so slopes never expose an undercut lip. */
+export const ROOT_SKIRT_SINK = 0.35
+/** Low skirt surface friction so chassis skid plates slide smoothly while tires keep full grip. */
+export const ROOT_SKIRT_FRICTION = 0.04
+
+export interface RootSkirtCone {
+  x: number
+  y: number
+  z: number
+  half: number
+  radius: number
+  groundRadius: number
+  topY: number
+}
+
+/**
+ * Compute an upright analytical Rapier cone whose surface crosses ground `y` at `groundRadius`,
+ * extends `sink` metres underground for zero lip on slopes, and rises at slope `slopeTan`.
+ */
+export function rootSkirtCone(
+  x: number,
+  y: number,
+  z: number,
+  groundRadius: number,
+  slopeTan = ROOT_SKIRT_SLOPE_TAN,
+  sink = ROOT_SKIRT_SINK,
+): RootSkirtCone {
+  const radius = groundRadius + sink / slopeTan
+  const height = radius * slopeTan
+  const half = height * 0.5
+  return {
+    x,
+    y: y - sink + half,
+    z,
+    half,
+    radius,
+    groundRadius,
+    topY: y + groundRadius * slopeTan,
+  }
+}
 
 type Grow<K, G> = (kind: K, tier: 0, seed: number, measure?: HardParts) => G
 const measured = new WeakMap<object, Map<string, HardShape>>()
@@ -48,6 +98,8 @@ export function timberSite(p: { x: number; y: number; z: number; yaw: number }, 
   eachSpan(timber, (x, z, x1, z1, r) => {
     radius = Math.max(radius, Math.hypot(x, z) + r, Math.hypot(x1, z1) + r)
   })
+  const skirt = rootSkirtOf(timber)
+  if (skirt) radius = Math.max(radius, Math.hypot(skirt.x, skirt.z) + skirt.groundRadius)
   return { x: p.x, y: p.y, z: p.z, radius, height: shape.height * scale, crownTop: shape.crownTop && shape.crownTop * scale, timber }
 }
 
@@ -55,13 +107,14 @@ export function timberSite(p: { x: number; y: number; z: number; yaw: number }, 
 // and branches above the roof must not close a passage between two prop roots.
 function eachSpan({ shape, girth, scale }: Timber,
   visit: (x: number, z: number, x1: number, z1: number, radius: number, root: boolean) => void,
+  minY = BUMPER,
 ) {
   for (const { points: p, role } of shape.struts) {
     for (let a = 0, b = 4; b < p.length; a = b, b += 4) {
       const y = p[a + 1] * scale, end = p[b + 1] * scale
-      if (Math.max(y, end) < BUMPER || Math.min(y, end) > ROOF) continue
-      const t0 = end === y ? 0 : Math.max(0, ((end > y ? BUMPER : ROOF) - y) / (end - y))
-      const t1 = end === y ? 1 : Math.min(1, ((end > y ? ROOF : BUMPER) - y) / (end - y))
+      if (Math.max(y, end) < minY || Math.min(y, end) > ROOF) continue
+      const t0 = end === y ? 0 : Math.max(0, ((end > y ? minY : ROOF) - y) / (end - y))
+      const t1 = end === y ? 1 : Math.min(1, ((end > y ? ROOF : minY) - y) / (end - y))
       const at = (k: number, t: number) => (p[a + k] + (p[b + k] - p[a + k]) * t) * girth
       const radius = Math.max(at(3, t0), at(3, t1))
       if (radius > 0) visit(at(0, t0), at(2, t0), at(0, t1), at(2, t1), radius, role === 'root')
@@ -69,8 +122,128 @@ function eachSpan({ shape, girth, scale }: Timber,
   }
 }
 
-// A sloping face converts forward thrust into lift. Only project the wood
-// within reach of a hood onto upright faces. Never close the arch above it.
+export interface TrunkSkirt {
+  /** Horizontal offset of the flared root base in world-aligned tree space (after yaw). */
+  x: number
+  z: number
+  /** Ground-level flared skirt radius (m). */
+  groundRadius: number
+  /** Height (m above site.y) where the skirt cone meets the solid upper trunk shaft. */
+  joinH: number
+  /** Solid upper trunk shaft radius above the root flare (m). */
+  shaftRadius: number
+  /** Optional walker-only bark radius between `joinH` and `1.85 * scale` so bipedal walkers stay flush with flared bark. */
+  walkerRadius: number
+  /** Horizontal offset of the mid-trunk bark for the walker-only collar. */
+  walkerX: number
+  walkerZ: number
+}
+
+/** Interpolate `[x, z, r]` along a `HardStrut` at mesh-space height `targetY` (root-first points). */
+function sampleStrutAtY(strut: HardStrut, targetY: number): { x: number; z: number; r: number } {
+  const p = strut.points
+  if (p.length < 4) return { x: 0, z: 0, r: 0 }
+  if (targetY <= p[1]) return { x: p[0], z: p[2], r: p[3] }
+  for (let i = 4; i < p.length; i += 4) {
+    const y0 = p[i - 3], y1 = p[i + 1]
+    if (targetY <= y1 || i + 4 >= p.length) {
+      const span = y1 - y0
+      const t = span > 1e-6 ? Math.max(0, Math.min(1, (targetY - y0) / span)) : 0
+      return {
+        x: p[i - 4] + (p[i] - p[i - 4]) * t,
+        z: p[i - 2] + (p[i + 2] - p[i - 2]) * t,
+        r: p[i - 1] + (p[i + 3] - p[i - 1]) * t,
+      }
+    }
+  }
+  const last = p.length - 4
+  return { x: p[last], z: p[last + 2], r: p[last + 3] }
+}
+
+const skirts = new WeakMap<Timber, TrunkSkirt | null>()
+
+/**
+ * Derive a smooth flared root-skirt ramp profile for tall rigid giant trees whose trunk flares
+ * significantly into buttress roots (Cathedral Fig, Sunvault, Mire Spire, Fire Araucaria,
+ * Glacial Bristlecone), returning null for slim stems, springy stems, and low shrubs (#2092).
+ */
+export function rootSkirtOf(wood: Timber): TrunkSkirt | null {
+  const cached = skirts.get(wood)
+  if (cached !== undefined) return cached
+  const { shape, girth, scale, yaw } = wood
+  if (wood.core || shape.height < 5) {
+    skirts.set(wood, null)
+    return null
+  }
+  const trunk = shape.struts.find(s => s.role === 'trunk')
+  if (!trunk || trunk.points.length < 8) {
+    skirts.set(wood, null)
+    return null
+  }
+  const p = trunk.points
+  // Base flare radius: max trunk radius near/at ground (y <= 0.25 m in unit space).
+  let rBaseUnit = p[3]
+  for (let i = 4; i < p.length; i += 4) {
+    if (p[i + 1] <= 0.25 && p[i + 3] > rBaseUnit) rBaseUnit = p[i + 3]
+  }
+  const shaftSampleY = Math.min(2.2, shape.height * 0.35)
+  const shaftSample = sampleStrutAtY(trunk, shaftSampleY)
+  const rShaftUnit = shaftSample.r
+  // Require a genuine root flare (not a straight or base-narrowed stem).
+  if (!(rBaseUnit >= rShaftUnit * 1.35 && rBaseUnit - rShaftUnit >= 0.3)) {
+    skirts.set(wood, null)
+    return null
+  }
+  const baseSample = sampleStrutAtY(trunk, 0)
+  // Include low ground-hugging buttress roots (e.g. Sunvault props, Mire Spire ribs, Fire Araucaria
+  // surface roots) in the flared skirt reach while ignoring tall aerial hanging prop roots (Fig).
+  let buttressUnit = rBaseUnit
+  for (const s of shape.struts) {
+    if (s.role !== 'root' || s.points.length < 8) continue
+    const rp = s.points
+    const topY = rp[rp.length - 3]
+    if (topY > 3.5) continue
+    for (let i = 0; i < rp.length; i += 4) {
+      if (rp[i + 1] <= 0.45 && rp[i + 1] >= -0.6) {
+        const reach = Math.hypot(rp[i] - baseSample.x, rp[i + 2] - baseSample.z) + rp[i + 3]
+        if (reach > buttressUnit) buttressUnit = reach
+      }
+    }
+  }
+  const maxUnit = Math.max(rBaseUnit * 1.45, rShaftUnit + 1.35)
+  const groundRadius = Math.min(buttressUnit, maxUnit) * girth
+  const shaftRadius = Math.max(0.18 * girth, rShaftUnit * girth)
+  const joinH = Math.max(0.35 * scale, (groundRadius - shaftRadius) * ROOT_SKIRT_SLOPE_TAN)
+
+  // Check if visual flared bark at mid-height (around y = 1.05 m) extends past the ramp/shaft
+  // envelope by > 0.15 m so bipedal walkers (Rey) stay flush with the drawn bark without
+  // creating any vertical wall for vehicles or wheels.
+  const midY = Math.min(1.1 * scale, joinH + 0.35 * scale)
+  const midSample = sampleStrutAtY(trunk, midY / scale)
+  const midRadius = midSample.r * girth
+  const coneAtMid = groundRadius - midY / ROOT_SKIRT_SLOPE_TAN
+  const walkerRadius = midRadius > Math.max(shaftRadius, coneAtMid) + 0.15 ? midRadius : 0
+
+  const c = Math.cos(yaw), s = Math.sin(yaw)
+  const bx = baseSample.x * girth, bz = baseSample.z * girth
+  const wx = midSample.x * girth, wz = midSample.z * girth
+  const skirt: TrunkSkirt = {
+    x: bx * c + bz * s,
+    z: bz * c - bx * s,
+    groundRadius,
+    joinH,
+    shaftRadius,
+    walkerRadius,
+    walkerX: wx * c + wz * s,
+    walkerZ: wz * c - wx * s,
+  }
+  skirts.set(wood, skirt)
+  return skirt
+}
+
+// A sloping face converts forward thrust into lift. Upright non-flared stems and aerial prop
+// roots project onto vertical faces; flared giant trunks use a smooth conical root-skirt ramp
+// below `skirt.joinH` and keep the upright trunk shaft above it (#2092).
 const HOOD = 1.55
 interface Piece { x: number; z: number; dx: number; dz: number; r: number; bottom: number; top: number }
 const pieces = new WeakMap<Timber, Piece[]>()
@@ -80,6 +253,7 @@ function woodPieces(wood: Timber) {
   if (known) return known
   const result: Piece[] = []
   const { shape, scale, girth, yaw, foot } = wood
+  const skirt = rootSkirtOf(wood)
   const c = Math.cos(yaw), s = Math.sin(yaw)
   const add = (x: number, z: number, ex: number, ez: number, r: number, bottom: number, top: number) => {
     const length = Math.hypot(ex - x, ez - z)
@@ -91,14 +265,40 @@ function woodPieces(wood: Timber) {
     result.push({ x: x * c + z * s, z: z * c - x * s,
       dx: (ex - x) * c + (ez - z) * s, dz: (ez - z) * c - (ex - x) * s, r, bottom, top })
   }
-  eachSpan(wood, (x, z, ex, ez, r, root) => {
-    if (root) return
-    const inside = (p: Piece, x: number, z: number) =>
-      Math.hypot(x * c + z * s - p.x, z * c - x * s - p.z) + r <= p.r
-    if (!result.some(p => inside(p, x, z) && inside(p, ex, ez))) add(x, z, ex, ez, r, -1, shape.height * scale)
-  })
+  if (skirt) {
+    // Upper solid trunk starts smoothly where the conical root-skirt ramp meets the shaft,
+    // using the trunk's radius above the root flare so no sheer vertical wall blocks the ramp.
+    const trunkStart = Math.max(BUMPER, skirt.joinH)
+    eachSpan(wood, (x, z, ex, ez, r, root) => {
+      if (root) return
+      const inside = (p: Piece, x: number, z: number) =>
+        Math.hypot(x * c + z * s - p.x, z * c - x * s - p.z) + r <= p.r
+      if (!result.some(p => inside(p, x, z) && inside(p, ex, ez))) {
+        const clampedR = Math.min(r, skirt.shaftRadius * 1.12)
+        add(x, z, ex, ez, clampedR, skirt.joinH, shape.height * scale)
+      }
+    }, Math.max(trunkStart, 1.8 * scale))
+    if (!result.length) {
+      const topSample = sampleStrutAtY(shape.struts.find(st => st.role === 'trunk')!, shape.height * 0.4)
+      add(topSample.x * girth, topSample.z * girth, topSample.x * girth, topSample.z * girth, skirt.shaftRadius, skirt.joinH, shape.height * scale)
+    }
+  } else {
+    eachSpan(wood, (x, z, ex, ez, r, root) => {
+      if (root) return
+      const inside = (p: Piece, x: number, z: number) =>
+        Math.hypot(x * c + z * s - p.x, z * c - x * s - p.z) + r <= p.r
+      if (!result.some(p => inside(p, x, z) && inside(p, ex, ez))) add(x, z, ex, ez, r, -1, shape.height * scale)
+    })
+  }
   for (const { points: p, role } of shape.struts) {
     if (role !== 'root') continue
+    // Low buttress roots already folded into a flared tree's conical root-skirt ramp must not
+    // stand up as sheer vertical TIMBER_GROUPS walls blocking the smooth ramp surface (#2092).
+    if (skirt && p[p.length - 3] <= 3.5) {
+      const tipX = p[0] * girth, tipZ = p[2] * girth
+      const rx = tipX * c + tipZ * s, rz = tipZ * c - tipX * s
+      if (Math.hypot(rx - skirt.x, rz - skirt.z) <= skirt.groundRadius + 0.35 * girth) continue
+    }
     // Measure ground at the prop foot. Neither the middle of the tree
     // nor a driver six metres uphill gives the height at this root.
     const x = p[0] * girth, z = p[2] * girth
@@ -132,6 +332,8 @@ export function barkDiscs(wood: Timber): readonly BarkDisc[] {
   const cached = projections.get(wood)
   if (cached) return cached
   const discs: BarkDisc[] = []
+  const skirt = rootSkirtOf(wood)
+  if (skirt) discs.push({ x: skirt.x, z: skirt.z, r: skirt.shaftRadius })
   for (const { x, z, dx, dz, r } of woodPieces(wood)) {
     const length = Math.hypot(dx, dz)
     const steps = Math.max(1, Math.ceil(length / 0.6))
@@ -147,6 +349,30 @@ export function barkDiscs(wood: Timber): readonly BarkDisc[] {
 type Site = { y: number; height: number; crownTop?: number; radius: number; timber?: Timber }
 
 export function* timberSteps(world: RAPIER.World, site: Site, wx: number, wz: number) {
+  const skirt = site.timber ? rootSkirtOf(site.timber) : null
+  if (skirt) {
+    const cone = rootSkirtCone(wx + skirt.x, site.y, wz + skirt.z, skirt.groundRadius)
+    yield world.createCollider(
+      RAPIER.ColliderDesc.cone(cone.half, cone.radius)
+        .setTranslation(cone.x, cone.y, cone.z)
+        .setCollisionGroups(ROOT_SKIRT_GROUPS)
+        .setFriction(ROOT_SKIRT_FRICTION)
+        .setRestitution(0),
+    )
+    if (skirt.walkerRadius > 0) {
+      const top = Math.min(site.height, 1.85 * site.timber!.scale)
+      const half = (top - skirt.joinH) * 0.5
+      if (half > 0.05) {
+        yield world.createCollider(
+          RAPIER.ColliderDesc.cylinder(half, skirt.walkerRadius)
+            .setTranslation(wx + skirt.walkerX, site.y + skirt.joinH + half, wz + skirt.walkerZ)
+            .setCollisionGroups(WALKER_ONLY_GROUPS)
+            .setFriction(0.05)
+            .setRestitution(0),
+        )
+      }
+    }
+  }
   const parts = site.timber?.core
     ? [{ x: 0, z: 0, dx: 0, dz: 0, r: site.timber.core, bottom: -1, top: Math.min(2.5, site.height) }]
     : site.timber ? woodPieces(site.timber)
@@ -169,7 +395,7 @@ export function* timberSteps(world: RAPIER.World, site: Site, wx: number, wz: nu
   // Continue only the main post into the crown. Prop roots and side branches
   // must never turn into extra towers. Flexible stems already have a chain.
   if (site.timber?.core || !site.crownTop) return
-  const leader = parts.find(p => p.bottom === -1 && p.top === site.height)
+  const leader = parts.find(p => (skirt ? p.bottom === skirt.joinH : p.bottom === -1) && p.top === site.height)
   const extra = site.crownTop - site.height
   if (leader && extra > 0.001) {
     const half = extra / 2
