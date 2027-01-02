@@ -507,7 +507,20 @@ try {
   result.destination = last.destination
   console.log(`FROM ${last.recipe} TO ${last.destination?.recipe ?? 'nothing'} (seed ${last.destination?.seed ?? '-'}), far world in the opening ${last.picture}`)
   // By day here and there, unless a night was asked for. The game's own clocks would have it night on one side or the other most of the time.
-  result.daylight = { near: await page.evaluate(standSun, { ...(night ? NIGHT : DAY), far: false }), far: await page.evaluate(standSun, { ...(nightStill ? NIGHT : DAY), far: true }) }
+  const farHours = last.destination?.recipe === 'alpine' && !nightStill
+    ? { ...DAY, hours: [19, ...DAY.hours.filter(h => h !== 19)] }
+    : (nightStill ? NIGHT : DAY)
+  result.daylight = { near: await page.evaluate(standSun, { ...(night ? NIGHT : DAY), far: false }), far: await page.evaluate(standSun, { ...farHours, far: true }) }
+  if (result.daylight.far) await page.evaluate(hour => {
+    const { params } = window.mira, net = window.miraNet ?? window.miraChat?.net, change = net?.switchRoom
+    if (net && typeof change === 'function') {
+      net.switchRoom = (room, before, ...rest) => change.call(net, room, () => {
+        before?.()
+        // A new Alpine takes its own morning: stand the day still at the hour in the opening, before the room is told of this world.
+        params.set('sun.dayLength', 0); params.set('sun.timeOfDay', hour)
+      }, ...rest)
+    }
+  }, result.daylight.far.hour)
   const day = d => (d ? `${d.high === null ? 'unknown' : d.high.toFixed(0)} degrees up at ${d.hour} h${d.off > 0 ? ' (the best there is)' : ''}` : 'NOT SET')
   console.log(`SUN stood still for the drive: here ${day(result.daylight.near)}, in the opening ${day(result.daylight.far)}`)
 
@@ -919,8 +932,13 @@ try {
   const h = result.heights
   console.log(h ? `KEY paid for on the approach ${h.paid ?? 'none seen'}, rebuilt from ${h.built ?? 'none seen'}: prepared heights ${h.used === null ? 'UNKNOWN' : h.used ? `USED (stored ${(h.storedBefore / 1000).toFixed(1)} s before the crossing)` : 'NOT USED'}${h.differ.length ? `; settings that differ: ${h.differ.slice(0, 20).join(', ')}` : ''}` : 'KEY unknown: nothing to watch')
   const high = v => (typeof v === 'number' ? `${v.toFixed(0)} degrees` : 'unknown')
-  console.log(`SUN stood ${high(result.sunBefore?.picture)} up in the opening, the light on arrival ${high(result.sunAfter?.game)} (planet hour ${Number(result.sunAfter?.hour).toFixed(1)}); before the crossing it was ${high(result.sunBefore?.game)} here`)
+  const openHour = result.daylight?.far?.hour, arrivalHour = result.sunAfter?.hour
+  console.log(`SUN stood ${high(result.sunBefore?.picture)} up in the opening (planet hour ${typeof openHour === 'number' ? openHour.toFixed(1) : 'unknown'}), the light on arrival ${high(result.sunAfter?.game)} (planet hour ${typeof arrivalHour === 'number' ? arrivalHour.toFixed(1) : 'unknown'}); before the crossing it was ${high(result.sunBefore?.game)} here`)
   if (clip && !nightStill && !(result.sunBefore?.picture > 14 && result.sunBefore.game > 14 && result.sunAfter?.game > 14)) fail('the film is not by day on both sides')
+  if (clip && typeof openHour === 'number' && typeof arrivalHour === 'number') {
+    const hourDiff = Math.abs((((arrivalHour - openHour) % 24) + 36) % 24 - 12)
+    if (hourDiff > 0.3) fail(`the planet hour shifted across the crossing: ${openHour.toFixed(1)} h in the opening vs ${arrivalHour.toFixed(1)} h on arrival`)
+  }
   const q = v => (v ? `level ${v.level} rung ${v.rung} scale ${v.ratio.toFixed(2)}` : 'unknown')
   console.log(`QUALITY before ${q(result.qualityBefore)}, after ${q(result.qualityAfter)}`)
   if (hold.pictureOffset) console.log(`PICTURE drawn ${hold.pictureOffset.flat.toFixed(1)} m and ${hold.pictureOffset.turn.toFixed(1)} degrees from the true far arch`)
