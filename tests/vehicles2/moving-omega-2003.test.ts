@@ -3,6 +3,7 @@ import * as T from 'three/webgpu'
 import type { System } from '../../src/core/Game'
 import { FIXED_DT, initPhysics, RAPIER } from '../../src/core/physics'
 import { Materialize } from '../../src/vehicles/effects/Materialize'
+import { HINGE_X } from '../../src/vehicles/omega/driverDoor'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
@@ -110,6 +111,11 @@ describe('moving Omega handoff', () => {
       for (let i = 0; i < 2.6 / FIXED_DT; i++) {
         d.tick()
         const v = rey.body.linvel()
+        if (!launch) {
+          // Middle fingertip in the closed door's frame, before the arm lifts past the sill.
+          const tip = rey.rig.leftArm.wrist.localToWorld(new T.Vector3(0, -.111, 0))
+          expect(d.omega.object.worldToLocal(tip).x).toBeGreaterThan(-HINGE_X)
+        }
         if (!launch && v.y > 2) {
           expect(d.omega.craft.roof.open).toBeCloseTo(1)
           launch = v.y

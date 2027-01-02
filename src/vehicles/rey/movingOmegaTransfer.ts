@@ -149,29 +149,31 @@ export class MovingOmegaTransfer {
     const reach = spring * (1 - tuck)
     const offset = rig.object.position.set(...OMEGA_SEAT).multiplyScalar(1 - clear)
     // Lead with the shoulder through the door, or tuck forward of the fixed roof bow.
-    offset.z -= (roof ? .34 : .055) * reach
-    if (!roof) offset.x -= .26 * reach * (1 - clear)
+    offset.z -= (roof ? .34 : .23) * reach
+    offset.x += (roof ? .09 : -.26) * reach * (1 - clear)
     const yaw = roof ? TAU * ease(air, .15, .94) : 1.32 * reach
     rig.object.rotation.set(0, yaw, 0)
-    // Roll over the back of the shoulders. The head needs the full capsule height
-    // while inverted, then drop the hips as the feet come back under him.
+    // Put a shoulder under the centre of mass and tuck the chin to the other side.
+    const lean = roof ? 0 : tuck * (1 - ease(roll, .24, .55))
     const shoulder = ease(roll, 0, .15) * (1 - ease(roll, .27, .43))
-    const drop = roof ? 0 : .31 * tuck - .32 * shoulder + .23 * ease(roll, .37, .54)
+    const drop = roof ? 0 : .31 * tuck - .26 * shoulder + .23 * ease(roll, .37, .54)
     rig.pelvis.position.lerp(this.hipTarget.set(0, -.02 - drop, 0), weight)
     // Pitch into the shoulder before ground contact, complete the turn on the ground.
     const pitch = roof ? -.18 * reach : -1.12 * spring - (TAU - 1.12) * roll
     const pelvis = rig.pelvis.rotation
     pelvis.set(pitch + release * pelvis.x, -.15 * reach + release * pelvis.y,
       (roof ? -.16 : -.32) * reach + release * pelvis.z)
-    this.bend(rig.torso, -.11 - .77 * tuck, .26 * reach, .38 * tuck, weight)
-    this.bend(rig.head, .34 * reach - .54 * tuck, -.26 * reach, 0, weight)
+    this.bend(rig.torso, -.11 - .77 * tuck, .26 * reach, .38 * tuck + .49 * lean, weight)
+    this.bend(rig.head, .34 * reach - .54 * tuck - .35 * lean, -.26 * reach - .32 * lean, .16 * lean, weight)
     const kick = ease(air, -.02, .14)
+    // Keep the outside hand inboard until the elbow clears the window sill.
+    const spread = roof ? ease(air, .04, .16) : 1
     for (const side of [-1, 1]) {
       const arm = side < 0 ? rig.leftArm : rig.rightArm
       const leg = side < 0 ? rig.leftLeg : rig.rightLeg
       this.bend(leg.hip, lerp(1.54, .31 - side * .46, kick) * (1 - tuck) + (1.94 + side * .21) * tuck, 0, side * .18, weight)
       this.bend(leg.knee, -1.58 + .84 * kick * reach - .72 * tuck, 0, 0, weight)
-      this.bend(arm.shoulder, .82 + (side < 0 ? 1.68 : -.98) * reach * (roof ? kick : 1), 0, side * (.17 + .51 * reach), weight)
+      this.bend(arm.shoulder, .82 + (side < 0 ? 1.68 : -.98) * reach * (roof ? kick : 1), 0, side * (.17 + .51 * reach) * spread, weight)
       this.bend(arm.elbow, .72 - .53 * reach + .61 * tuck, 0, 0, weight)
     }
   }
@@ -228,7 +230,12 @@ export class MovingOmegaTransfer {
     } else {
       const air = this.time - OPEN
       if (air < 0) object.position.copy(this.rey.object.position)
-      else object.position.addScaledVector(this.velocity, dt)
+      else {
+        // Let the empty shell coast down behind the leap so its departure beam
+        // misses the turn. Only the shell slows, the rider keeps the launch speed.
+        if (this.move === 'roof') this.velocity.multiplyScalar(Math.exp(-.65 * dt))
+        object.position.addScaledVector(this.velocity, dt)
+      }
       const open = ease(this.time, 0, OPEN)
       if (this.move === 'door') craft.setDriverDoor(open)
       else craft.setRoofOpen(lerp(this.roofAtStart, 1, open))
