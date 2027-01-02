@@ -14,6 +14,7 @@
  * Every input is the generated world and its settled sea, so every client finds the same place.
  */
 import { wrapDelta } from '../../../../shared/wrap'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { sunSpatialScale } from '../../sky/skyParams'
 import { BENTHIC_STRIDE, worldReefLayout } from '../../terrain/benthic'
 import type { TerrainData } from '../../terrain/generate'
@@ -104,10 +105,16 @@ function formations(data: TerrainData, sea: number, open: Pick<WhaleSharkWorld, 
  * floor is never laid through one.
  */
 export function findSkyFloorSite(data: TerrainData, sea: number, reach: number, open: Pick<WhaleSharkWorld, 'oceanDepthAt' | 'sites'>): SkyFloorSite | null {
+  return drain(findSkyFloorSiteSteps(data, sea, reach, open))
+}
+
+/** `findSkyFloorSite`, a row of the sea at a time. */
+export function* findSkyFloorSiteSteps(data: TerrainData, sea: number, reach: number, open: Pick<WhaleSharkWorld, 'oceanDepthAt' | 'sites'>): Generator<SliceStep, SkyFloorSite | null> {
   const sampler = new HeightSampler(data)
   const half = data.size / 2
   const edge = reach + 24 // Keep the whole floor on one copy of the tile.
   const things = formations(data, sea, open)
+  yield
   let best: SkyFloorSite | null = null, bestScore = Infinity
   for (let z = -half + edge; z <= half - edge; z += STEP) {
     for (let x = -half + edge; x <= half - edge; x += STEP) {
@@ -142,6 +149,7 @@ export function findSkyFloorSite(data: TerrainData, sea: number, reach: number, 
       score += crowded * CROWD_WEIGHT
       if (score < bestScore) { bestScore = score; best = { x, z, y, depth, relief, crowded } }
     }
+    yield
   }
   return best
 }

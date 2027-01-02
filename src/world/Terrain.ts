@@ -440,9 +440,10 @@ export interface Terrain {
   /**
    * For whoever stands something on the ground: `steps` is made and run in every rebuild once the scenery is in, a
    * piece a frame while the rebuild is staged. An `onRegenerate` listener does its work in the one step that brings
-   * the ground, where the longest frame of a change of world already is. Returns unsubscribe.
+   * the ground, where the longest frame of a change of world already is. `crossingsOnly`: asked in a world arch's
+   * crossing (#993) and in no other rebuild. Returns unsubscribe.
    */
-  buildsWithGround?(name: string, steps: () => Iterator<unknown>): () => void
+  buildsWithGround?(name: string, steps: () => Iterator<unknown>, crossingsOnly?: boolean): () => void
   /**
    * While true, a change of world rebuilds in slices across frames (heights from a worker)
    * instead of in one frame. Only for while the world is covered; see `whenReady`.

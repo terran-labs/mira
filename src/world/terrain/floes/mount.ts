@@ -16,6 +16,7 @@ import { FarGroup } from '../../../core/farGroup'
 import { flashSwitches } from '../../../core/flashSwitches'
 import type { Game, System } from '../../../core/Game'
 import { LateJob, drain, type SliceStep } from '../../../core/sliced'
+import { CrossingWork, type CrossingGround } from '../../crossingWork'
 import { lowestHeight } from '../../curve'
 import { MEET, meetAnimal } from '../../meetLinks'
 import { waterTime } from '../../water/seaWaves'
@@ -46,6 +47,8 @@ export interface FloeWorld {
 }
 
 export interface FloeGameHooks extends FloeWorld {
+  /** The terrain, whose crossings the next world's slabs are planned with. */
+  ground?: CrossingGround
   /** Every vehicle in the world, and whether this client runs its physics. */
   riders(): Iterable<FloeRider>
   /** See FloeHooks.carried. */
@@ -268,6 +271,12 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
   // The terrain the slabs were last planned on.
   let ground = hooks.data()
   const planned: number[] = start?.planned ?? [], tuned: number[] = []
+  // A ring leads to other water (#993): no slab until its own are planned with that world's ground.
+  let held = false
+  const crossing = new CrossingWork(hooks.ground, 'iceFloes', function* () {
+    refresh()
+    if (late && !late.done) yield* late.steps()
+  })
   // Asked many times a step (every wheel's grip, every slab's top), so it compares numbers and makes nothing.
   const refresh = (): number => {
     const leads = hooks.leads()
@@ -284,8 +293,15 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
         revision++
       })())
       // A world just made is planned at once: somebody is about to be set down in it.
-      if (leads?.count && here && game.worldInView) void late.sliced(); else late.now()
+      if (leads?.count && here && game.worldInView) void late.sliced()
+      else if (leads?.count && crossing.under) {
+        held = true
+        plan = emptyFloePlan(leads.size, leads.sea)
+        revision++
+      } else late.now()
     }
+    if (held && (!late || late.done)) held = false
+    else if (held && !crossing.waits()) { held = false; void late!.sliced() }
     // The slabs ride the sea as it is now. While the level glides the lead plan keeps its old water
     // (it is planned again once the sea settles), so the height is taken live, never from the plan's making.
     if (plan.count) plan.sea = seaLevel()
@@ -336,7 +352,7 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
   const prepare = (): Iterable<THREE.Mesh> => {
     // The cover hides what is left of a plan under way: no slab may come up after it has gone.
     refresh()
-    late?.now()
+    if (!held) late?.now()
     prepared = !!hooks.leads()?.count
     return prepared ? floes.precompileMeshes() : []
   }
@@ -360,6 +376,7 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
     renderUpdate: () => { floes.update() },
     dispose: () => {
       if (active === floes) { active = null; late?.drop() }
+      crossing.dispose()
       releaseCover?.()
       far.dispose()
       floes.dispose()

@@ -15,6 +15,8 @@ import { worldLavaAltitude } from '../../../../shared/params'
 import { skyFloorRadius } from '../../../../shared/skyFloorParams'
 import type { Game, System } from '../../../core/Game'
 import { longFrames } from '../../../core/longFrames'
+import { drain, type SliceStep } from '../../../core/sliced'
+import { CrossingWork, type CrossingGround } from '../../crossingWork'
 import { currentPlanet } from '../../planets'
 import { seaLevel } from '../../seaLevel'
 import { sunSpatialScale } from '../../sky/skyParams'
@@ -22,8 +24,8 @@ import type { TerrainData } from '../../terrain/generate'
 import { HeightSampler } from '../../terrain/sampler'
 import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
-import { whaleSharkWorldOf } from '../../water/whaleSharks/world'
-import { findSkyFloorSite, hasSkyFloor, type SkyFloorSite } from './site'
+import { whaleSharkWorldSteps } from '../../water/whaleSharks/world'
+import { findSkyFloorSiteSteps, hasSkyFloor, type SkyFloorSite } from './site'
 import { SkyFloor } from './SkyFloor'
 
 export interface SkyFloorGameHooks {
@@ -33,6 +35,8 @@ export interface SkyFloorGameHooks {
   placed?(site: { x: number; z: number } | null): void
   /** True while the settings are already the next world's and `data` is still the last one's. */
   awaitsGround?(): boolean
+  /** The terrain, whose crossings the next world's site is found with. */
+  ground?: CrossingGround
 }
 
 /**
@@ -62,24 +66,41 @@ export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { 
    */
   const wanted = (data: TerrainData | null): data is TerrainData =>
     data !== null && hasSkyFloor(madeWorld(data), worldLavaAltitude.value, worldSeaKind.value, seaFrozen())
-  const settle = (): void => {
+  /** The floor of the world being left is put away, and comes back if that world does (#993). */
+  let away = false
+  const crossing = new CrossingWork(hooks.ground, 'skyFloor', () => settleSteps(true))
+  function* settleSteps(behind = false): Generator<SliceStep, void> {
     const data = hooks.data()
     if (!data || hooks.awaitsGround?.()) return
     // The settled sea (the target of its glide), so a rising sea lays the floor once, not every frame.
     const sea = worldLavaAltitude.value, seaKind = worldSeaKind.value, frozen = seaFrozen()
     const radius = skyFloorRadius.value
     const k = `${sea}|${seaKind}|${frozen}|${radius}|${sunSpatialScale.value}`
-    if (data === lastData && k === key) return
+    if (data === lastData && k === key && !away) return
     const made = madeWorld(data)
+    let found = site
     if (k !== key || !sameWorld(lastMade, made)) {
-      site = null
+      if (!behind && crossing.waits()) {
+        if (away) return
+        away = true
+        hooks.placed?.(null)
+        floor?.place(null, null, radius)
+        return
+      }
+      found = null
       if (wanted(data)) {
         const start = performance.now()
-        site = findSkyFloorSite(made, sea, SkyFloor.reach(radius), whaleSharkWorldOf(made, { sea, seaKind, frozen }))
-        searchMs = performance.now() - start
-        if (longFrames.tracing) longFrames.end('skyFloor.search', start)
+        found = yield* findSkyFloorSiteSteps(made, sea, SkyFloor.reach(radius), yield* whaleSharkWorldSteps(made, { sea, seaKind, frozen }))
+        if (hooks.data() !== data) return
+        // In pieces it is no one frame's work, and the rebuild times those itself.
+        if (!behind) {
+          searchMs = performance.now() - start
+          if (longFrames.tracing) longFrames.end('skyFloor.search', start)
+        }
       }
     }
+    away = false
+    site = found
     hooks.placed?.(site)
     lastData = data
     lastMade = made
@@ -89,6 +110,7 @@ export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { 
     floor ??= new SkyFloor(game.scene)
     floor.place(site, { seed: data.seed, size: data.size, recipe: currentPlanet().id, sea, heightAt: (x, z) => sampler.heightAt(x, z) }, radius)
   }
+  const settle = (): void => drain(settleSteps())
   // The floor is hidden until the camera is near, so its shaders are built under the covered entry,
   // never on the way down.
   const warm = (): Iterable<Mesh> => wanted(hooks.data()) ? (floor ??= new SkyFloor(game.scene)).warmMeshes() : []
@@ -109,6 +131,6 @@ export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { 
       settle()
       floor?.update(game.camera.position, seaLevel())
     },
-    dispose: () => { hooks.placed?.(null); floor?.dispose() },
+    dispose: () => { crossing.dispose(); hooks.placed?.(null); floor?.dispose() },
   }
 }

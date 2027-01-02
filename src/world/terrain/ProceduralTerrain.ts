@@ -394,7 +394,7 @@ export class ProceduralTerrain implements Terrain {
   private readonly pictures = new Set<() => void | Iterable<undefined>>()
   afterRockRebuild?: Terrain['afterRockRebuild']
   private unsubscribe!: () => void
-  private readonly builders = new Map<string, () => Iterator<unknown>>()
+  private readonly builders = new Map<string, { steps: () => Iterator<unknown>; crossingsOnly: boolean }>()
   private pending = false
   /** A change of weather.lightMap or its dials on its way to the land (weather/skyReach.ts), or null. */
   private light: Generator<void> | null = null
@@ -3128,7 +3128,8 @@ export class ProceduralTerrain implements Terrain {
     yield
     if (superseded()) return
     mark = performance.now()
-    for (const [name, steps] of this.builders) {
+    for (const [name, { steps, crossingsOnly }] of this.builders) {
+      if (crossingsOnly && !this.spreadsSlowWork) continue
       for (const step of this.pieces(name, steps())) { yield step; if (superseded()) return }
       stage(name)
     }
@@ -5097,9 +5098,9 @@ export class ProceduralTerrain implements Terrain {
     return () => told.delete(listener)
   }
 
-  buildsWithGround(name: string, steps: () => Iterator<unknown>): () => void {
-    this.builders.set(name, steps)
-    return () => { if (this.builders.get(name) === steps) this.builders.delete(name) }
+  buildsWithGround(name: string, steps: () => Iterator<unknown>, crossingsOnly = false): () => void {
+    this.builders.set(name, { steps, crossingsOnly })
+    return () => { if (this.builders.get(name)?.steps === steps) this.builders.delete(name) }
   }
 
   dispose(): void {

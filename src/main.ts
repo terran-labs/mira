@@ -1622,6 +1622,7 @@ async function main(): Promise<void> {
   const whaleSharks = mountWhaleSharks(game, {
     data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
     awaitsGround,
+    ground: terrain,
     vehicle: out => { const p = slot.current.body.translation(); return out.set(p.x, p.y, p.z) },
     selfId: () => net?.id ?? 0,
     *others() {
@@ -1636,6 +1637,7 @@ async function main(): Promise<void> {
   const floeRiders: FloeRider[] = []
   const iceFloes = mountFloes(game, {
     ...floeWorld,
+    ground: terrain,
     riders: () => {
       let n = 0
       const push = (vehicle: FloeRider['vehicle'], simulated: boolean): void => {
@@ -1668,6 +1670,7 @@ async function main(): Promise<void> {
   const skyFloor = mountSkyFloor(game, {
     data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
     awaitsGround,
+    ground: terrain,
     placed: site => terrain.setSkyFloor?.(site),
   })
   game.add(skyFloor, 'Sky floor')

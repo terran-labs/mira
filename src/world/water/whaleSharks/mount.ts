@@ -21,6 +21,7 @@ import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
 import { waterTime } from '../seaWaves'
 import { worldVehicles, type WorldPerson } from '../../people'
+import { CrossingWork, type CrossingGround } from '../../crossingWork'
 import { emptyPlan, type WhaleSharkPlan } from './plan'
 import { setActiveWhaleSharks } from './active'
 import { planWorldWhaleSharkSteps, replanWhaleSharksSteps, whaleSharkOptions, whaleSharksLive } from './world'
@@ -32,6 +33,8 @@ export interface WhaleSharkGameHooks {
   data(): TerrainData | null
   /** True while the settings are already the next world's and `data` is still the last one's. */
   awaitsGround?(): boolean
+  /** The terrain, whose crossings the next world's plan is made with. */
+  ground?: CrossingGround
   /** This player's vehicle position. */
   vehicle(out: THREE.Vector3): THREE.Vector3
   /** This player's room id (0 offline). */
@@ -45,7 +48,9 @@ export interface WhaleSharkGameHooks {
 }
 
 export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System & { sharks: WhaleSharks } {
-  let plan: WhaleSharkPlan = emptyPlan({ seed: 0, size: 2048, sea: 0 })
+  /** Nobody to draw, meet or find on the map: before the first plan, and until a crossing's is made (#993). */
+  const nobody: WhaleSharkPlan = emptyPlan({ seed: 0, size: 2048, sea: 0 })
+  let plan = nobody
   let key = ''
   let lastData: TerrainData | null = null
   /** The replanning under way, or null: another key or world entered sets it aside. */
@@ -54,11 +59,25 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
   const at = new THREE.Vector3()
   // The settled sea (the target of its glide), so a rising sea replans once, not every frame.
   const seaNow = () => ({ sea: worldLavaAltitude.value, seaKind: worldSeaKind.value, frozen: seaFrozen() })
+  const asked = () => {
+    const sea = seaNow(), o = whaleSharkOptions()
+    return { sea, o, k: `${sea.sea}|${sea.seaKind}|${sea.frozen}|${tropicWhaleLength.value}|${JSON.stringify(o)}` }
+  }
+  // The routes and the first poses of the world a ring leads to: 154 ms in one frame of a desktop on the Tropic.
+  const crossing = new CrossingWork(hooks.ground, 'whaleSharks', function* () {
+    const data = hooks.data(), { sea, o, k } = asked()
+    if (!data || (data === lastData && k === key)) return
+    replanning = null
+    const next = yield* planWorldWhaleSharkSteps(data, sea, o)
+    if (next.families.length) yield* warmSharkPoses(next, waterTime())
+    if (hooks.data() !== data) return
+    plan = next
+    lastData = data
+    key = k
+  })
   const prepare = function* (): Generator<SliceStep, WhaleSharkPlan> {
     const data = hooks.data()
-    const o = whaleSharkOptions()
-    const sea = seaNow()
-    const k = `${sea.sea}|${sea.seaKind}|${sea.frozen}|${tropicWhaleLength.value}|${JSON.stringify(o)}`
+    const { sea, o, k } = asked()
     if (!data || hooks.awaitsGround?.() || (data === lastData && k === key)) return plan
     // A stroke, or the last one taken back: the same world, with somebody's work on it before or after.
     // Another planet under the same seed is another world, and the old one's routes are not swum on it.
@@ -79,6 +98,7 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
         .finally(() => { if (replanning === mine) replanning = null })
       return plan
     }
+    if (crossing.waits()) return nobody
     replanning = null
     plan = yield* planWorldWhaleSharkSteps(data, sea, o)
     lastData = data
@@ -142,6 +162,7 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
     },
     dispose: () => {
       setActiveWhaleSharks(null)
+      crossing.dispose()
       late.dispose()
       sharks.dispose()
     },
