@@ -1,3 +1,4 @@
+import { GreetingReply } from '../greeting'
 import { Group } from 'three/webgpu'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
 import { worldLavaAltitude } from '../../../../shared/params'
@@ -144,6 +145,7 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
 
   const poses: ReturnType<typeof sealAt>[] = []
   const poseBufs = family.map(() => resting())
+  const replies = family.map((_, i) => new GreetingReply('seal', i))
   let posesFresh = false
   let hadFields = false
   function update(seconds:number) {
@@ -225,7 +227,10 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
       root.userData.level = rawDist<nearActual?0:d<MONK_SEAL_MID?1:2
       root.position.set(dx,p.y,dz)
       root.rotation.set(p.roll,p.yaw,p.pitch,'YZX')
+      const pitch = p.pose.headPitch
+      p.pose.headPitch -= .36 * replies[i].sample(frame.t, p, b.size, !!trip)
       model.pose(p.pose,frame.t)
+      p.pose.headPitch = pitch
     }
     batch.sync()
   }

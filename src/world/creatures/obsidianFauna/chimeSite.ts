@@ -1,3 +1,4 @@
+import { GreetingReply } from '../greeting'
 import type { System } from '../../../core/Game'
 /** The caller and the singers gathered around the master ash drum. */
 import { buildResident, nearArrival } from '../residentBuild'
@@ -80,6 +81,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   /** The floor of its home, and whether the ground there still takes it. */
   let y = place.y, housed = true
   const { choir } = hooks
+  const reply = new GreetingReply('chime')
   const part = hooks.seed === undefined ? undefined : new ChimePart(hooks.seed, site, choir)
   const c = Math.cos(yaw), s = Math.sin(yaw)
   const ground = (u: number,v: number) => sampler.heightAt(x+c*u+s*v,z-s*u+c*v)-y
@@ -235,6 +237,8 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     // solving bones for a singer that only the listener can hear.
     const inEarshot = range > 0 && distance < 240**2
     const cue = choir && inEarshot ? choir.perform(room, vehicles, motion.cue) : motion.cue
+    // A sung answer owns the head and crest.
+    motion.bow = reply.sample(room, field.position, size, !!cue && (cue.plate === 3 || cue.visitorId !== undefined))
     if (inEarshot) part?.publish(liveX, floor + 2.6, liveZ, cue)
     else if (audible) part?.clear()
     if (inEarshot || audible) hooks.voice?.(site,inEarshot ? cue : undefined)

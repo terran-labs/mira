@@ -245,15 +245,15 @@ export function skyAccess(d: number, falloff: number, floor: number): number {
 }
 
 /**
- * The sun on a surface that takes no shadow of it (#1028): cave rock on phones, everything where shadows are
- * off. The hill cannot darken such a surface, so the sun shone through 30 m of rock. The passage distance stands
- * in for the shadow: all of the sun to about 15 m from an opening, none from about 30 m. It must not start
+ * Direct sun through a cave opening (#1028, #1456). Phones can lack a roof shadow and desktop shadows
+ * can transmit light through solid rock. Passage distance limits both to the same reach, with full sun
+ * to about 15 m from an opening and none from about 30 m. The fade must not start
  * sooner. A mouth wears the outdoor ground for its first 7 to 12 m, that ground counts as open air, and a sun
  * already fading there drew a hard line where the cave's own rock begins.
  */
 export const CAVE_SUN_GONE = 0.11
 export const CAVE_SUN_FULL = 0.31
-/** The share of the sun left at sky access `access`, for surfaces without its shadow. The shader's twin. */
+/** The share of the sun left at sky access `access`, before shadows. The shader's twin. */
 export function caveSunShare(access: number): number {
   if (!Number.isFinite(access)) return 1
   const t = Math.min(1, Math.max(0, (access - CAVE_SUN_GONE) / (CAVE_SUN_FULL - CAVE_SUN_GONE)))

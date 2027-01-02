@@ -4,7 +4,9 @@ import { box, carve, intersect, offset, solidGroup, type Solid } from './cyberSo
 import { lightBarClip, stockCyberEnvelope } from './stockHull'
 import { buildCyberWindowCutters } from './stockGlassCuts'
 import { StockParts, type Point } from '../omega/stockGeometry'
-import { CYBER_SHAPE, CYBER_THRUSTER_SPEC } from './shape'
+import { CYBER_CONFIG } from './params'
+import { aeroCover } from './aeroCover'
+import { CYBER_SHAPE, CYBER_THRUSTER_SPEC, beltHeight, doorSkinX, sideGlassX } from './shape'
 
 const tau = Math.PI * 2
 type Pair = readonly [number, number]
@@ -17,7 +19,7 @@ function named(name: string, parts: StockParts) {
 
 // Blender's folded cabin panels have flat face normals. Building separate named groups keeps the
 // driver's seat hideable in cockpit view and the stationary caliper independent of wheel spin.
-function cabin() {
+export function cyberCabin(offroad = false) {
   const interior = new StockParts(),
     trim = new StockParts(),
     seats = new StockParts()
@@ -25,16 +27,25 @@ function cabin() {
     screen = new StockParts()
   const box = (parts: StockParts, role: string, size: Point, at: Point, turn: Point = [0, 0, 0]) =>
     parts.box(role, size, at, 0, turn, 0)
-  box(interior, 'CyberInterior', [1.76, 2.28, 0.06], [0, 0.3, 0.48])
-  dashboard(interior, screen)
+  if (!offroad) fitCyberCabin(CYBER_CONFIG.standard, interior, seats)
+  // The shared offroad door card ends above the rear idler of the front
+  // pod when it rocks toward the dash at maximum bump.
+  dashboard(interior, screen, offroad ? 0.835 : 0.63)
   box(interior, 'CyberInterior', [0.3, 1.3, 0.22], [0, 0.62, 0.61])
   box(seats, 'CyberSeat', [0.26, 0.42, 0.05], [0, 0.42, 0.745])
   box(interior, 'CyberLiner', [1.1, 0.012, 0.3], [0, -0.948, 1.22])
   for (const z of [1.382, 1.058]) box(trim, 'CyberInteriorLight', [1.14, 0.014, 0.024], [0, -0.946, z])
   for (const side of [-1, 1]) {
     box(trim, 'CyberInteriorLight', [0.024, 0.014, 0.33], [side * 0.57, -0.946, 1.22])
-    // The generated shell has an 80 mm pillar. Follow its inward rake.
-    box(trim, 'CyberInteriorLight', [0.03, 0.07, 0.44], [side * 0.81, -0.08, 1.3], [0, -side * 0.36, 0])
+    // The pillar leans with the glass above the belt. Below it the door
+    // turns back inward. Seat the foot inside the narrowest shared skin
+    // before applying the tandem truck's scale to the whole cabin.
+    trim.rings('CyberInteriorLight', [[0.15, 1.05], [0.135, beltHeight(0.135)], [0.096, 1.678]].map(([y, z]) =>
+      [[-0.039, 0.024], [0.039, 0.024], [0.039, 0.055], [-0.039, 0.055]].map(([dy, inset]): Point => {
+        const x = Math.min(doorSkinX(z), sideGlassX(y + dy, z), cabinWallX(y + dy, z))
+        return [side * (x - inset), y + dy, z]
+      })
+    ), 0)
     const x = side * 0.42
     box(seats, 'CyberSeat', [0.5, 0.5, 0.13], [x, 0.54, 0.62])
     const dst = side < 0 ? driver : seats,
@@ -62,9 +73,6 @@ function cabin() {
   ] as [Point, Point][])
     box(interior, 'CyberInterior', size, at, [-0.35, 0, 0])
   box(interior, 'CyberInterior', [0.05, 0.22, 0.05], [-0.42, 1.17, 0.94], [0.35, 0, 0])
-  box(seats, 'CyberSeat', [1.5, 0.48, 0.13], [0, -0.46, 0.62])
-  box(seats, 'CyberSeat', [1.5, 0.12, 0.56], [0, -0.74, 0.93], [-0.12, 0, 0])
-  for (const x of [-0.5, 0, 0.5]) box(seats, 'CyberSeat', [0.24, 0.08, 0.14], [x, -0.785, 1.25], [-0.12, 0, 0])
   return [
     named('Shared_Interior', interior),
     named('Shared_Trim', trim),
@@ -72,6 +80,20 @@ function cabin() {
     named('Shared_DriverSeat', driver),
     named('Shared_Screen', screen),
   ]
+}
+
+/** End the footwell at the tub. The tandem rises under the bench and
+ * the articulated pods swing under the front floor. Only these parts
+ * need to travel with a particular body instead of the common cabin. */
+export function fitCyberCabin(config: number, interior: StockParts, seats = interior) {
+  const six = config === CYBER_CONFIG.leviathan, tracked = config === CYBER_CONFIG.tracks
+  const start = six ? -0.40 : tracked ? -0.72 : -0.84
+  const end = tracked ? 0.924 : config === CYBER_CONFIG.knobby ? 1.31 : 1.44
+  interior.box('CyberInterior', [1.76, end - start, 0.06], [0, (end + start) / 2, 0.48], 0, [0, 0, 0], 0)
+  const bench = six ? 1.06 : 1.5
+  seats.box('CyberSeat', [bench, 0.48, 0.13], [0, -0.46, 0.62], 0, [0, 0, 0], 0)
+  seats.box('CyberSeat', [bench, 0.12, 0.56], [0, -0.74, 0.93], 0, [-0.12, 0, 0], 0)
+  for (const x of [-bench / 3, 0, bench / 3]) seats.box('CyberSeat', [0.24, 0.08, 0.14], [x, -0.785, 1.25], 0, [-0.12, 0, 0], 0)
 }
 
 /** Where the inside of the body closes across a cabin trim section. */
@@ -82,7 +104,7 @@ function cabinWallX(y: number, z: number): number {
   })) + 0.003
 }
 
-function dashboard(interior: StockParts, screen: StockParts) {
+function dashboard(interior: StockParts, screen: StockParts, doorBase: number) {
   const matte = 'CyberInterior'
   const satin = 'CyberInteriorLight'
   // The strip sits on the back of a formed channel, with the top lip and lower
@@ -130,7 +152,7 @@ function dashboard(interior: StockParts, screen: StockParts) {
 
   const [topY, topZ] = profile[strip]
   const [bottomY, bottomZ] = profile[strip + 1]
-  doorCards(interior, matte, satin, stations.at(-1)!, [topY - endReturn, topZ], [bottomY - endReturn, bottomZ])
+  doorCards(interior, matte, satin, stations.at(-1)!, [topY - endReturn, topZ], [bottomY - endReturn, bottomZ], doorBase)
   interior.box(matte, [0.46, 0.036, 0.238], [0.02, 1.220, 1.124], 0.012, [-0.3, 0, 0], 0)
   // Sink the display into the chamfered housing. A taper flares into the shelf
   // behind it, leaving the offset display visibly supported when viewed sideways.
@@ -160,7 +182,7 @@ function displayFace(parts: StockParts, size: Point, at: Point, pitch: number) {
 
 /** The satin face is inset into the same door card that forms its cap and
  * lower return. Follow the height and rake of the brow at the A-pillar. */
-function doorCards(parts: StockParts, matte: string, satin: string, dashEdge: number, top: Pair, bottom: Pair) {
+function doorCards(parts: StockParts, matte: string, satin: string, dashEdge: number, top: Pair, bottom: Pair, doorBase: number) {
   for (const side of [-1, 1]) {
     const back = (y: number): Point[] => section(0.885, y, y)
     const points = [...back(-0.29), ...back(0.38), ...section(dashEdge - 0.002, top[0], bottom[0], 0.076)]
@@ -186,8 +208,8 @@ function doorCards(parts: StockParts, matte: string, satin: string, dashEdge: nu
       // extends under the brow, so the inset strip still meets its original end.
       const wallY0 = bottomY + overlap, wallY1 = topY + overlap
       return [
-        [side * x, bottomY, 0.63],
-        [side * cabinWallX(wallY0, 0.63), wallY0, 0.63],
+        [side * x, bottomY, doorBase],
+        [side * cabinWallX(wallY0, doorBase), wallY0, doorBase],
         [side * cabinWallX(wallY1, zTop + 0.016), wallY1, zTop + 0.016],
         [side * x, topY, zTop + 0.009],
         [side * (x + 0.002), topY, zTop],
@@ -304,10 +326,8 @@ function thrusters(standard = false) {
   return named('Shared_Thruster', parts)
 }
 
-type WheelLathe = (role: string, profile: Pair[], segments: number, smooth?: boolean) => void
-
 /** Build the shared carcass, rim barrel, rotor and stationary caliper around the X axle. */
-export function buildCyberWheel(hw: number, rim: number, finish: (spin: StockParts, face: number, lathe: WheelLathe) => void) {
+export function buildCyberWheel(hw: number, rim: number, finish: (spin: StockParts) => void) {
   const spin = new StockParts(),
     caliper = new StockParts()
   const radius = 0.45,
@@ -389,37 +409,13 @@ export function buildCyberWheel(hw: number, rim: number, finish: (spin: StockPar
     ],
     20,
   )
-  finish(spin, face, lathe)
+  finish(spin)
   caliper.box('CyberAccent', [0.056, 0.135, 0.082], [face - 0.102, -0.158, 0.035], 0, [0.22, 0, 0], 0)
   return [named('Wheel_Spin', spin), named('Wheel_Caliper', caliper)]
 }
 
 export function aeroWheel() {
-  const rim = 0.258
-  return buildCyberWheel(0.152, rim, (spin, face, lathe) => {
-    // Closed armor behind the raised spokes if the packed model is unavailable.
-    lathe('CyberCladding', [
-      [0.064, face - 0.026], [0.069, face], [rim - 0.026, face - 0.011],
-      [rim, face], [rim, face - 0.026],
-    ], 14)
-    const bladeRotation = new T.Quaternion().setFromEuler(new T.Euler(0, 0.08, 0.14, 'ZYX'))
-    for (let j = 0; j < 7; j++) {
-      const axis = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), (tau * j) / 7)
-      const at = new T.Vector3(face - 0.012, 0.014, 0.056 + (rim - 0.068) * 0.5).applyQuaternion(axis)
-      const rotation = new T.Euler().setFromQuaternion(axis.multiply(bladeRotation), 'ZYX')
-      spin.box('CyberAlloy', [0.024, 0.052, rim - 0.068], [at.x, at.y, at.z], 0, [rotation.x, rotation.y, rotation.z], 0)
-    }
-    lathe(
-      'CyberCladding',
-      [
-        [0, face + 0.012],
-        [0.068, face + 0.008],
-        [0.074, face - 0.018],
-        [0, face - 0.018],
-      ],
-      7,
-    )
-  })
+  return buildCyberWheel(0.152, 0.258, spin => aeroCover(spin, 0.45, 0.152))
 }
 
 function lightsAndGlass() {
@@ -473,7 +469,7 @@ export function* cyberSharedHardwareSteps(): Generator<SliceStep, T.Group[]> {
   yield
   const lights = lightsAndGlass()
   yield
-  const inside = cabin()
+  const inside = cyberCabin()
   yield
   return [...lights, ...inside, thrusters()]
 }

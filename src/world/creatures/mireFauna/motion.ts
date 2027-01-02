@@ -1,3 +1,4 @@
+import { GreetingReply } from '../greeting'
 import { Euler, Group, Matrix4, Quaternion, Vector3 } from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
 import { wrapDelta } from '../../../../shared/wrap'
@@ -126,12 +127,18 @@ export function capybaraPlace(plan: MirePlan, i: number) {
   return capybaraRound(plan,i).place
 }
 
+function bearing(root: Group, reply: GreetingReply) {
+  const dx = reply.x - root.position.x, dz = reply.z - root.position.z
+  return .64 * (dx*Math.sin(root.rotation.y) + dz*Math.cos(root.rotation.y)) / Math.max(.6, Math.hypot(dx,dz))
+}
+
 export function capybara(ctx: Coat, plan: MirePlan, i: number) {
   const scale = CAPYBARA_SCALE[i]
   const {root,model} = buildCapybara(ctx,scale)
   const {water} = plan
   if (!i) wetCoat(ctx,water)
   const path = capybaraRound(plan,i)
+  const reply = new GreetingReply('capybara', i)
   const lawn = i!==1 && !!plan.lawn
   const {prints,plant,ground:bed} = footing(root,capyPads,scale,.059,path)
   const p: CapybaraPose = { stride:0,gait:0,gallop:0,loaf:0,float:0,side:0,blink:0,headYaw:0,headPitch:0,prints,ground:bed }
@@ -168,6 +175,10 @@ export function capybara(ctx: Coat, plan: MirePlan, i: number) {
     p.headYaw = (.11*Math.sin(frame.now*.46+2*i)+.065*graze*Math.sin(t*5)+look
       +.105*play*Math.sin(2*t+i))*(1-.86*p.doze)
     p.blink = blink(frame.now+i*2)
+    const nod = reply.sample(frame.now, root.position, frame.size, !!path.run || !!p.doze)
+    p.earPerk = nod
+    p.headPitch += .28 * nod
+    if (nod) p.headYaw += (bearing(root, reply) - p.headYaw) * nod
     model.pose(p,frame.now)
   }
   return {root,model,stance:p,pose}
@@ -178,6 +189,7 @@ export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typ
   root.rotation.order = 'YXZ'
   root.name = i ? 'Wading heron' : 'Visiting heron'
   const model = greatBlueHeron(ctx,root)
+  const reply = new GreetingReply('heron', i + 2)
   // The wading heron may keep ground of its own in the first view of the start (#863).
   const bank = i && plan.rise ? plan.rise : plan.bank
   const base = Math.atan2(bank.dz,bank.dx)
@@ -248,6 +260,13 @@ export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typ
     p.stretch = .2+.7*bout(t,49,57,3)+.52*bout(t,65,69,1.5)
     p.headPitch = .08*Math.cos(frame.now*.52+i)+.47*bout(t,49,57,3)
     p.headYaw = .28*Math.sin(frame.now*.31+i)+glance(root,frame,i*3)
+    const bow = reply.sample(frame.now, root.position, frame.size, flight > 0 || !!p.shake || !!p.dip)
+    if (bow) {
+      p.headYaw += (bearing(root, reply) - p.headYaw) * bow
+      p.headPitch += .33 * bow
+      p.spread = .38 * bow
+      p.flap = .74
+    }
     model.pose(p,frame.now)
   }
   // Only the first one ever flies. On its way over and back the wings beat right down and right up at these times.

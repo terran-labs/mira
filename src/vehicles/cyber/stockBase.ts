@@ -24,7 +24,7 @@ function* sharedBaseSteps(): Generator<SliceStep, NonNullable<typeof shared>> {
   return shared
 }
 
-/** Standard and variants share the immutable cabin, glass and lights. */
+/** Generated fallback for Standard when the sculpted truck is unavailable. */
 function* stockCyberBaseSteps(): Generator<SliceStep, Group> {
   if (!standard) {
     const shared = yield* sharedBaseSteps()
@@ -75,9 +75,8 @@ async function fetchStandard() {
 /** Tracks takes its wheel scene from the separately loaded fleet pod. */
 export async function loadCyberShape(config: number): Promise<[base: Group, delta: Group | null, wheels: Group | null]> {
   if (config === CYBER_CONFIG.knobby || config === CYBER_CONFIG.tracks || config === CYBER_CONFIG.leviathan) {
-    const { scene, hardware } = drain(sharedBaseSteps())
-    const { body, wheels } = cyberVariant(config, hardware)
-    return [scene, body, wheels]
+    const { base, body, wheels } = cyberVariant(config)
+    return [base, body, wheels]
   }
   // The dive and all parked players share one decode. A later entry can retry
   // a failed download. The generated truck still works with stale asset URLs.
