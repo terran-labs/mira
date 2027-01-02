@@ -209,7 +209,7 @@ function swim(w: DolphinWater, e: CreatureEvent, prior: DolphinLeg | undefined, 
   for (let k = 0; k < n && start + k * STEP < end; k++) {
     const t = start + k * STEP, on = t - start, moving = on < onward
     const px = gx + ux * pace * Math.min(on, onward), pz = gz + uz * pace * Math.min(on, onward), dx = x - px, dz = z - pz, off = Math.hypot(dx, dz)
-    let vx: number, vz: number, deep: number = leaving ? C.down : C.under + (C.down - C.under) * ease((off - C.passing - 1.5) / 2.5), top: number = C.fastest
+    let vx: number, vz: number, deep: number = C.under + (C.down - C.under) * ease((off - C.passing - 1.5) / 2.5), top: number = C.fastest
     const way = chart.way(x, z), back = way / C.homeward + C.margin + C.settle
     if (leave === Infinity && (leaving ? on >= .4 : on >= onward + C.stay || t + back >= until)) leave = t
     if (t >= leave) {
@@ -224,7 +224,7 @@ function swim(w: DolphinWater, e: CreatureEvent, prior: DolphinLeg | undefined, 
         const close = Math.min(C.homeward, far * .9) / (far || 1)
         vx = (later.x - body.x) / STEP + (rx - x) * close; vz = (later.z - body.z) / STEP + (rz - z) * close
       }
-      deep = round.options.cruiseDepth
+      if (off > C.passing + 4) deep = round.options.cruiseDepth
       if (seek && end === Infinity) {
         met = far < .8 ? met + STEP : 0
         if (met > .6) end = t + C.settle
@@ -233,8 +233,6 @@ function swim(w: DolphinWater, e: CreatureEvent, prior: DolphinLeg | undefined, 
       to.x = px + ux * C.ahead - uz * side * C.beside; to.z = pz + uz * C.ahead + ux * side * C.beside
       if (!chart.nearest(to.x, to.z, to)) return
       vx = ux * pace + (to.x - x) * 1.1; vz = uz * pace + (to.z - z) * 1.1
-      // Round its guest and not through them.
-      if (off < C.passing) { const push = (C.passing - off) * 3 / (off || 1); vx += dx * push; vz += dz * push }
     } else {
       // Round and round them, the way it already goes.
       spin ||= dx * Math.sin(h) - dz * Math.cos(h) >= 0 ? 1 : -1
@@ -246,6 +244,8 @@ function swim(w: DolphinWater, e: CreatureEvent, prior: DolphinLeg | undefined, 
       vx = (to.x - x) / d * v; vz = (to.z - z) / d * v
       top = Math.max(C.idle, v)
     }
+    // Round its guest and not through them, on its way home too.
+    if ((moving || t >= leave) && off < C.passing) { const push = (C.passing - off) * 3 / (off || 1); vx += dx * push; vz += dz * push }
     chart.clearance(x, z, near)
     if (near.room < C.shore) {
       const push = (C.shore - near.room) * .8, grade = Math.hypot(near.gx, near.gz)
@@ -264,8 +264,8 @@ function swim(w: DolphinWater, e: CreatureEvent, prior: DolphinLeg | undefined, 
     const mid = old + turn * STEP / 2, go = (before + speed) / 2 * STEP
     x += Math.cos(mid) * go; z += Math.sin(mid) * go
     if (!chart.open(x, z)) return
-    xs.push(x); zs.push(z); going.push(h, speed, turn); want.push(deep); offs.push(on < 1 || on > C.onward || t >= leave ? Infinity : off)
-    free.push(t >= leave ? 1 : ease((off - C.clear) / 1.5))
+    xs.push(x); zs.push(z); going.push(h, speed, turn); want.push(deep); offs.push(on < 1 || on > C.onward ? Infinity : off)
+    free.push(ease((off - C.clear) / 1.5))
   }
   const count = xs.length
   if (!Number.isFinite(end) || leave === Infinity && !leaving) return
