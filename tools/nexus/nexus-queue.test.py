@@ -126,7 +126,7 @@ class AutoSupersedeTests(QueueCase):
         r_types1, _ = self.add('--by', 't1', 'run', c1, '900-types', '--', 'npm run typecheck')
         r_unit1, _ = self.add('--by', 't1', 'run', c1, '900-unit', '--', 'npx vitest run tests/a.test.ts')
         cap_v1, _ = self.add('--by', 't1', 'capture', c1, '900-look-v1', '--', 'node tools/snap.mjs --a')
-        cap_cmd1, _ = self.add('--by', 't1', 'capture', c1, '900-shot-old', '--', 'node tools/same-script.mjs')
+        cap_distinct1, _ = self.add('--by', 't1', 'capture', c1, '900-shot-alpha', '--', 'node tools/same-script.mjs')
 
         # Backdate s1 so we can verify wait-time inheritance.
         s1_data = self.read_job(self.waiting, s1)
@@ -146,13 +146,14 @@ class AutoSupersedeTests(QueueCase):
         s2, err_s = self.add('--by', 't1', 'suite', c2)
         r_types2, _ = self.add('--by', 't1', 'run', c2, '900-types', '--', 'npm run typecheck')
         cap_v2, _ = self.add('--by', 't1', 'capture', c2, '900-look-v2', '--', 'node tools/snap.mjs --b')
-        cap_cmd2, _ = self.add('--by', 't1', 'capture', c2, '900-shot-new', '--', 'node tools/same-script.mjs')
+        # Distinct name/tag on the same branch + kind must NOT supersede cap_distinct1 even with the same command.
+        cap_distinct2, _ = self.add('--by', 't1', 'capture', c2, '900-shot-beta', '--', 'node tools/same-script.mjs')
 
         self.assertIn(s1, err_s)
         waiting = self.waiting_ids()
-        self.assertEqual(waiting, {s2, r_types2, r_unit1, cap_v2, cap_cmd2, other_run})
+        self.assertEqual(waiting, {s2, r_types2, r_unit1, cap_v2, cap_distinct1, cap_distinct2, other_run})
 
-        for old_id in (s1, r_types1, cap_v1, cap_cmd1):
+        for old_id in (s1, r_types1, cap_v1):
             done = self.read_job(self.done, old_id)
             self.assertEqual(done['rc'], 'replaced')
             self.assertIn('NEXUS REPLACED', (self.results / f'{old_id}.txt').read_text())
@@ -261,7 +262,7 @@ class NonQuietConcurrencyTests(QueueCase):
     def test_defaults_and_room_allow_four_to_six_parallel_runs_with_safety_guards(self):
         mod = load_queue_module(self.home)
         self.assertEqual(mod.MOST['run'], 6)
-        self.assertEqual(mod.FAST_SLOTS, 4)
+        self.assertEqual(mod.FAST_SLOTS, 2)
 
         box = types.SimpleNamespace(idle=24.0, gpu=0.0)
         # Up to 6 parallel runs fit when cores and memory allow.
@@ -279,9 +280,16 @@ class NonQuietConcurrencyTests(QueueCase):
         # Quiet timing / cost slot blocks all concurrent runs.
         self.assertEqual(mod.room('run', ['cost'], [], box, memory=48), 'enough')
 
-        # Fast-lane load guard: 4 under core count, 1 between core count and LOAD_LIMIT, 0 above LOAD_LIMIT.
+        # Shared-machine 75% (24 of 32 cores) busy gate holds the ordinary line intact.
         cores = os.cpu_count()
-        self.assertEqual(mod.fast_slots_now(cores), 4)
+        busy_box = types.SimpleNamespace(idle=cores * 0.20, gpu=0.0)
+        gate_by, _gate_why = mod.holds(busy_box)
+        self.assertIn('cores', gate_by)
+        clear_box = types.SimpleNamespace(idle=cores * 0.50, gpu=0.0)
+        self.assertEqual(mod.holds(clear_box)[0], '')
+
+        # Fast-lane load guard stays capped at 2 under core count, 1 between core count and LOAD_LIMIT, 0 above LOAD_LIMIT.
+        self.assertEqual(mod.fast_slots_now(cores), 2)
         self.assertEqual(mod.fast_slots_now(cores + 1), 1)
         self.assertEqual(mod.fast_slots_now(mod.LOAD_LIMIT), 1)
         self.assertEqual(mod.fast_slots_now(mod.LOAD_LIMIT + 1), 0)
@@ -296,9 +304,9 @@ class NonQuietConcurrencyTests(QueueCase):
             script.write_text(
                 f'#!/bin/bash\n'
                 f'echo "{kind} $2 start $(python3 -c "import time; print(time.time())")" >> "{events}"\n'
-                f'sleep 3\n'
+                f'sleep 5\n'
                 f'echo "{kind} $2 end $(python3 -c "import time; print(time.time())")" >> "{events}"\n'
-                f'echo "NEXUS CAPTURE DONE $2 rc=0 wall=3s"\n'
+                f'echo "NEXUS CAPTURE DONE $2 rc=0 wall=5s"\n'
             )
             script.chmod(0o755)
         cost_script = self.runner / 'nexus-cost.sh'
@@ -306,7 +314,7 @@ class NonQuietConcurrencyTests(QueueCase):
             f'#!/bin/bash\n'
             f'echo "[alone 00:00:00] nothing else of ours is running, load 4.0"\n'
             f'echo "cost $3 start $(python3 -c "import time; print(time.time())")" >> "{events}"\n'
-            f'sleep 2\n'
+            f'sleep 1.5\n'
             f'echo "cost $3 end $(python3 -c "import time; print(time.time())")" >> "{events}"\n'
             f'echo "NEXUS COST rc=0 out=/none"\n'
         )

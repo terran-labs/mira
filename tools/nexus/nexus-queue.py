@@ -9,12 +9,12 @@
   add rest <commit>
         prints the job id. `add --by <thread id> ...` records which Vorteo thread queued it, so that its result
         can find its way back. The commit must already be on Nexus (nexus-fetch.sh). A suite, capture,
-        film or run auto-supersedes any unstarted waiting job on the exact same branch, kind and tag/script from
-        an older commit (never dropping --base baselines, running jobs, quiet/alone/night scheduled slots, or jobs
-        queued with --keep-older). On a branch that came only in a bundle, only jobs of the same thread are
-        superseded. `add --base ...` says that an older commit is meant, the "before" of a comparison, so the job
-        is never skipped as stale or auto-superseded. `add --keep-older ...` opts out of auto-superseding older
-        waiting jobs (and protects the queued job from being auto-superseded later). An issue may
+        film or run auto-supersedes any unstarted waiting job on the exact same branch, kind and job name/tag from
+        an older commit (never dropping distinct checks, --base baselines, running jobs, quiet/alone/night
+        scheduled slots, or jobs queued with --keep-older). On a branch that came only in a bundle, only jobs of
+        the same thread are superseded. `add --base ...` says that an older commit is meant, the "before" of a
+        comparison, so the job is never skipped as stale or auto-superseded. `add --keep-older ...` opts out of
+        auto-superseding older waiting jobs (and protects the queued job from being auto-superseded later). An issue may
         have 8 jobs waiting, short runs not counted: put several captures into one job. `add --here ...` keeps a
         capture or a run on Nexus; otherwise another Mac may take it (nexus-away.py) and send the result back here.
         A run can go only when it is typechecks and named tests, joined with && and nothing else. `add --away` is
@@ -86,9 +86,9 @@ holds the line and since when. The fast lane is the other exception: a `run`
 that asks for 900 s or less (--limit, default 900) may start while the cores are busy, as long as the load is at or
 below its limit and no cost run is waiting for the box. There it is held to 300 s, and one that needs longer goes
 back to its place in the line. Join your checks with && in one job, as long as the whole stays under 300 s: each job
-sets up its own worktree, and non-quiet focused runs scale to 4 to 6 in parallel (up to 4 in the fast lane and 6
-combined across ordinary + fast lanes) alongside captures whenever no quiet timing slot or release quiet hold is active,
-subject to load and memory safety guards. A run that starts several programs side by side, with
+sets up its own worktree, and non-quiet ordinary runs scale to 4 to 6 in parallel alongside captures while the 24-core
+shared-machine busy gate is clear and no quiet timing slot or release quiet hold is active, subject to load and memory
+safety guards; when busy cores hold the ordinary line, the fast lane stays capped at 2. A run that starts several programs side by side, with
 a lone & in its command or in a shell script it calls, does not enter: it holds too much memory.
 One file per job moves through ~/mira-queue/waiting, running and done. The result of job X is
 ~/mira-queue/results/X.txt (the last lines) and X.tgz (everything it kept, for one transfer to the host)."""
@@ -136,9 +136,9 @@ BESIDE_FILM = 2  # captures beside a film
 # none took over 300 s, so that is who may enter. The lane holds each to FAST_LIMIT_S itself: one that is still
 # going then goes back to its place in the ordinary line, with its own limit, and does not enter again.
 # It keeps to the load limit below, gives way to a frame cost run, and its test runs use four workers.
-# Up to 4 parallel focused fast-lane runs (and 6 combined with the ordinary line) while the load is at or below the
-# core count and no quiet timing slot or release quiet hold is active; above the core count, throttles back to 1.
-FAST_SLOTS = int(os.environ.get('NEXUS_FAST_SLOTS') or 4)
+# Two at once in the fast lane (bypasses the 24-core busy gate only while load <= core count; throttles to 1 above).
+# Non-quiet concurrency of 4 to 6 runs happens in the ordinary line (MOST['run'] = 6) strictly inside the 24-core gate.
+FAST_SLOTS = int(os.environ.get('NEXUS_FAST_SLOTS') or 2)
 FAST_MORE_LOAD = os.cpu_count()
 FAST_ASKS_S = 900
 FAST_LIMIT_S = float(os.environ.get('NEXUS_FAST_LIMIT_S') or 300)
@@ -552,29 +552,28 @@ def is_quiet_slot(job):
     return alone(job) or bool(job.get('night')) or for_night(job) or waits_for_night(job)
 
 
-def same_tag_or_script(job, old):
-    """Whether two waiting jobs of the same kind and branch target the same tag or script."""
+def same_name_or_tag(job, old):
+    """Whether two waiting jobs of the same kind and branch share the same job name or version-stripped tag.
+    Distinct checks on the same branch and kind (different names/tags) never supersede each other."""
     old_name, new_name = old.get('name', ''), job.get('name', '')
     if old_name == new_name:
         return True
     if old['args'][0] == job['args'][0]:
         return False
     old_tag, new_tag = VERSION.sub('', old_name), VERSION.sub('', new_name)
-    if old_tag and old_tag == new_tag:
-        return True
-    return job['type'] in ('capture', 'film', 'run') and old['args'][-1] == job['args'][-1]
+    return bool(old_tag and old_tag == new_tag)
 
 
 def can_supersede(job, old, keep_older=False, base=False):
-    """Whether queueing `job` should auto-supersede unstarted waiting job `old`.
-    Never drops --base baselines, quiet/scheduled slots, or jobs opted out with --keep-older."""
+    """Whether queueing `job` should auto-supersede unstarted waiting job `old` on matching (branch, kind, name/tag).
+    Never drops distinct checks, --base baselines, quiet/scheduled slots, or jobs opted out with --keep-older."""
     if keep_older or base or old.get('keep_older') or is_base(old) or is_quiet_slot(old):
         return False
     if job['type'] not in ('capture', 'film', 'run', 'suite') or old.get('type') != job['type']:
         return False
     if not job.get('branch') or old.get('branch') != job['branch'] or not one_owner(job, old):
         return False
-    if not same_tag_or_script(job, old):
+    if not same_name_or_tag(job, old):
         return False
     old_commit, new_commit = old['args'][0], job['args'][0]
     if old_commit != new_commit:
