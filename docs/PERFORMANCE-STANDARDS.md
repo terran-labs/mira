@@ -556,6 +556,8 @@ How the governor applies them:
 
 ## 4. Mesh density and levels of detail
 
+**Fire ground plants in the Forest Islands study (#1992).** Two grids share the existing ground cover draw. A 4 m grid carries the long view and a 0.8 m grid fills gaps at the driver’s feet. The far clumps start beyond 25 m. Desktop Medium reaches 109 m, desktop High reaches 182 m and phone Medium reaches 62 m. At Medium, count both grids together against 120,000 triangles on desktop and 35,000 on the phone. Count every batch before camera culling. These are design limits. A phone profile on a desktop cannot establish phone frame cost.
+
 Owner's decision, 4 December 2026: an object has a number of discrete levels of detail, and
 the game switches between them per object by proximity and graphics level. Do not make one
 mesh and thin it by graphics level. Other vehicles use the detail distance in section 3.

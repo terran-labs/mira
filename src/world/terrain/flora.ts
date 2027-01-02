@@ -26,6 +26,7 @@ import { fireflyGlades, wildflowers } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import { volcanicBlooms, volcanicInk, volcanicLight } from './volcanicPalette'
 import { fireLook, greenCover } from './fireLook'
+import { clubMoss, groundFern, horsetailStand, seedling } from './fireFlora/groundShapes'
 import { fireSoilGrid } from './fireSoil'
 import { touchesLaunch, type LaunchCorridor } from './launchCorridor'
 import type { HeightSampler } from './sampler'
@@ -84,6 +85,8 @@ export interface Plant {
 export interface PlantShape {
   geometry: THREE.BufferGeometry
   far?: THREE.BufferGeometry
+  /** Prebuilt close detail for the larger plants on Fire. */
+  close?: THREE.BufferGeometry
 }
 
 export interface LayerSpec {
@@ -121,6 +124,8 @@ export interface LayerSpec {
    * level's `cover.undergrowth` row as well as its flowers row.
    */
   undergrowth?: boolean
+  /** Fire keeps its low plants standing past the usual thinning distance. */
+  fireFloor?: boolean
   /**
    * Several kinds of plant on one grid: `grow` picks one per cell by setting `Plant.shape`.
    * One pass over the ground plants them all, where a layer each would walk it once per kind.
@@ -1800,9 +1805,8 @@ function ember(c: Ground, h: number, out: Plant): void {
 /** Wild Fire groundcover follows the warm edges of lava flows. */
 export const FIRE_BANK_FLOW = 0.32
 
-/** Only the flower brush can plant in cool hollows. Look 5 keeps volcanicLayers. */
-// The distant tint follows the probability used here. There is no second
-// patch field, and the two layers share the same soil and slope limits.
+/** Both grids take their roots from the same dry soil. The broad grid
+ * carries groups across the valley. The small ferns fill the foreground. */
 function fireUnderstory(sampler: HeightSampler): LayerSpec[] {
   const { data } = sampler, country = data.fireCountry
   if (!country) return []
@@ -1812,25 +1816,38 @@ function fireUnderstory(sampler: HeightSampler): LayerSpec[] {
     const lane = (shelf as typeof shelf & { corridor?: LaunchCorridor }).corridor
     if (lane) lanes.push(lane)
   }
-  const common = {
-    ownRockRule: true, undergrowth: true, clumps: false, patch: false, region: false, flow: false,
-    maxRoll22: greenCover(1, 1, 0, look),
-    grow(c: Ground, h: number, out: Plant) {
-      const soil = field.at(c.x, c.z)
-      if (soil <= 0) return
-      const up = sampler.normalAt(c.x, c.z, normal).y
-      if (unit(h, 22) >= greenCover(soil, up, c.y, look)) return
-      for (const lane of lanes) {
-        if (touchesLaunch(lane, c.x, c.z, 1.2, data.size)) return
-      }
-      out.scale = 0.85 + 0.6 * unit(h, 2)
-      const tint = 0.9 + 0.2 * unit(h, 12)
-      out.r = tint * 1.12; out.g = tint; out.b = tint * 0.96
-    },
+  const density = look === 'B' ? 1 : look === 'C' ? .5 : .25
+  function layer(small: boolean, plants: ReturnType<typeof groundFern>[]): LayerSpec {
+    const shapes = plants.map(({ geometry, middle, far }) =>
+      ({ geometry: middle, close: geometry, far: small ? undefined : far }))
+    return {
+      n: small ? 48 : 120, spacing: small ? .8 : 4,
+      geometry: shapes[0].geometry, far: shapes[0].far, shapes, share: small ? .56 : .45,
+      ownRockRule: true, undergrowth: true, fireFloor: true, stands: 'leaves',
+      clumps: false, patch: false, region: false, flow: false,
+      maxRoll22: density,
+      grow(c, h, out) {
+        const soil = field.at(c.x, c.z)
+        if (soil <= 0) return
+        const up = sampler.normalAt(c.x, c.z, normal).y
+        if (unit(h, 22) >= density * greenCover(soil, up, c.y, 'B')) return
+        for (const lane of lanes) {
+          if (touchesLaunch(lane, c.x, c.z, 1.2, data.size)) return
+        }
+        const pick = unit(h, 12)
+        out.shape = small ? (pick < .5 ? 0 : pick < .8 ? 1 : 2)
+          : pick < .4 ? 0 : pick < .55 ? 1 : pick < .7 ? 2 : pick < .85 ? 3 : 4
+        out.scale = .86 + .20 * unit(h, 2)
+        const cool = unit(h, 8), tint = .87 + .2 * unit(h, 1)
+        out.r = tint * (1.06 - .18 * cool)
+        out.g = tint
+        out.b = tint * (.9 + .22 * cool)
+      },
+    }
   }
   return [
-    { ...common, n: 64, spacing: 1.6, geometry: sierraFern(), far: sierraFern(true), stands: 'leaves' },
-    { ...common, n: 64, spacing: 0.8, geometry: sierraSward(), far: sierraSward(true), stands: 'blades' },
+    layer(false, [groundFern(), horsetailStand(), seedling(), seedling(1, 'rosette'), clubMoss()]),
+    layer(true, [groundFern(2, true), clubMoss(2), seedling(2, 'rosette')]),
   ]
 }
 

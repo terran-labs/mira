@@ -583,6 +583,19 @@ const reachScale = uniform(1).setGroup(renderGroup)
 const thinStart = uniform(0.5).setGroup(renderGroup)
 const thinSpan = uniform(0.45).setGroup(renderGroup)
 const invReachScale = uniform(1).setGroup(renderGroup)
+// Fire's larger groups use a 240 m half grid. Leave a whole scrolling
+// block outside the visible circle. Both layers share this scale and
+// follow the existing draw distance slider through preset changes.
+const fireReach = uniform(1).setGroup(renderGroup)
+const fireInvReach = uniform(1).setGroup(renderGroup)
+const FIRE_STEP = 3.2
+// Standing colour is complete 1.2 fade bands in from the end of the plant.
+const FIRE_FIRST_END = .6 * .95 + 1.2 * .2
+const FIRE_END_SPAN = .95 - FIRE_FIRST_END
+
+export function fireFloorReach(reach: number, mobile: boolean): number {
+  return mobile ? Math.min(reach * .6, .27) : Math.min(.8, reach * Math.min(1, .2 + reach))
+}
 const hermite = (x: GroundNode, e0: number | GroundNode, invSpan: number | GroundNode): THREE.Node<'float'> => {
   const t = (e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan)).clamp(0, 1).toVar()
   return t.mul(t).mul(float(3).sub(t.mul(2)))
@@ -838,7 +851,7 @@ const PLANT_FLOATS = 16
 /** Floats per shape vertex in the merged shape buffer: position, colour and aShape, a vec4 each. */
 const SHAPE_FLOATS = 12
 
-export interface CoverEntry { batch: Batch; shape: THREE.BufferGeometry; reach: number; stands?: LayerSpec['stands'] }
+export interface CoverEntry { batch: Batch; shape: THREE.BufferGeometry; reach: number; stands?: LayerSpec['stands']; fireFloor?: boolean }
 
 /**
  * Every plant batch of a world in one draw call instead of one per shape: 12 to 17 draws a frame
@@ -876,6 +889,7 @@ export class MergedCover {
   private readonly verts: Int32Array
   private readonly shapeAt: Int32Array
   private readonly reaches: Float64Array
+  private readonly fireRows: Uint8Array | null
   /** Per batch, how it leaves at the end of its reach (standing). */
   private readonly stands: Float64Array
   /** Per batch: where its plants were sorted round (the camera then), and the farthest plant from there. */
@@ -904,6 +918,7 @@ export class MergedCover {
     const n = entries.length
     this.plantAt = new Int32Array(n); this.verts = new Int32Array(n); this.shapeAt = new Int32Array(n)
     this.reaches = new Float64Array(n)
+    this.fireRows = entries.some(e => e.fireFloor) ? new Uint8Array(n) : null
     this.stands = new Float64Array(n)
     this.centre = new Float64Array(n * 2); this.farR = new Float64Array(n)
     this.keyStart = new Int32Array(n * (KEYS + 1))
@@ -953,6 +968,8 @@ export class MergedCover {
     const plant = uint(rowData.y).add(plantInRow).mul(4).toVar()
     const vertex = uint(rowData.w).add(rel.sub(plantInRow.mul(per))).mul(3).toVar()
     const reachRow = reachNode.element(found).toVar()
+    const range = this.fireRows ? mix(reachScale, fireReach, reachRow.z) : reachScale
+    const inverse = this.fireRows ? mix(invReachScale, fireInvReach, reachRow.z) : invReachScale
     const inputs: CoverInputs = {
       origin: plantNode.element(plant).xyz as unknown as CoverV3,
       param: plantNode.element(plant.add(1)) as unknown as CoverV4,
@@ -962,9 +979,12 @@ export class MergedCover {
       baseColor: shapeNode.element(vertex.add(1)).xyz as unknown as CoverV3,
       trackFoot: shapeNode.element(vertex.add(1)).w as unknown as CoverF,
       shape: shapeNode.element(vertex.add(2)) as unknown as CoverV4,
-      drawnReach: reachScale.mul(reachRow.x) as unknown as CoverF,
-      invBandReach: invReachScale.mul(reachRow.y) as unknown as CoverF,
-      invFarReach: invReachScale.mul(reachRow.z) as unknown as CoverF,
+      drawnReach: range.mul(reachRow.x) as unknown as CoverF,
+      invBandReach: inverse.mul(reachRow.y) as unknown as CoverF,
+      // On Fire the third column selects the floor's reach and fade.
+      // The far reciprocal follows directly from the fifth-width band.
+      invFarReach: inverse.mul(this.fireRows ? reachRow.y.mul(1 / (5 * .47)) : reachRow.z) as unknown as CoverF,
+      ...(this.fireRows ? { floor: reachRow.z as unknown as CoverF } : {}),
       // Only a world with plants that stand asks: every other world's shader text is what it was.
       ...(entries.some((e) => e.stands) ? { stands: reachRow.w as unknown as CoverF } : {}),
     }
@@ -1003,6 +1023,7 @@ export class MergedCover {
     shapeArr.fill(0)
     entries.forEach(({ batch, shape: g, reach, stands }, i) => {
       this.reaches[i] = reach
+      if (this.fireRows) this.fireRows[i] = entries[i].fireFloor ? 1 : 0
       this.stands[i] = standing(stands)
       batch.merged = (b) => this.take(i, b)
       const index = g.index, pos = g.getAttribute('position'), col = g.getAttribute('color'), sh = g.getAttribute('aShape')
@@ -1022,6 +1043,7 @@ export class MergedCover {
    * False, and nothing changed, when these batches would not fit where the last ones were.
    */
   adopt(entries: readonly CoverEntry[]): boolean {
+    if (!!this.fireRows !== entries.some(e => e.fireFloor)) return false
     if (entries.length !== this.batches.length) return false
     if (!entries.every(({ batch, shape: g }, i) => batch.room === this.batches[i].room && (g.index ? g.index.count : g.getAttribute('position').count) === this.verts[i])) return false
     for (const b of this.batches) b.merged = null
@@ -1137,7 +1159,7 @@ export class MergedCover {
       if (row + 1 > written) written = row + 1
       const reach = this.reaches[i]
       rows[row].set(first, this.plantAt[i] + from, this.verts[i], this.shapeAt[i])
-      reachRows[row].set(reach, 5 / reach, 1 / (0.47 * reach), this.stands[i])
+      reachRows[row].set(reach, 5 / reach, this.fireRows ? this.fireRows[i] : 1 / (0.47 * reach), this.stands[i])
       first += (to - from) * this.verts[i]
       row++
     }
@@ -1226,7 +1248,7 @@ class Layer {
    * where it has one. Most layers have one shape; a meadow's flowers have several, and the
    * cell's `grow` picks between them (Plant.shape).
    */
-  private readonly batches: { near: Batch; far: Batch | null; maxScale: number; invMaxScale: number }[]
+  private readonly batches: { near: Batch; far: Batch | null; close: Batch | null; maxScale: number; invMaxScale: number }[]
   /** Which shape each slot grows. */
   private readonly slotShape: Uint8Array
   private readonly hasFar: boolean
@@ -1384,9 +1406,15 @@ class Layer {
     // five kinds of flower take about the instance memory one kind did.
     const room = spec.shapes ? Math.ceil(count * Math.min(1, spec.share ?? 1)) : count
     this.batches = layerShapes(spec).map((shape) => {
-      const maxScale = MAX_PLANT_HEIGHT / Math.max(1e-3, plantTop(shape.geometry))
+      // Keep a single scale through both detail changes, even if a frond
+      // is taller in the close mesh than in its simplified silhouette.
+      const top = plantTop(shape.geometry)
+      const maxScale = MAX_PLANT_HEIGHT / Math.max(1e-3, top, shape.close ? plantTop(shape.close) : 0,
+        spec.fireFloor && shape.far ? plantTop(shape.far) : 0)
       return {
-        near: new Batch(shape.geometry, room, material),
+        // The 4 m grid never sends the two detailed forms beyond 36 m.
+        near: new Batch(shape.geometry, spec.fireFloor && shape.far ? Math.min(room, 400) : room, material),
+        close: shape.close ? new Batch(shape.close, shape.far ? Math.min(room, 128) : room, material) : null,
         far: shape.far ? new Batch(shape.far, room, material) : null,
         // The largest scale the shape may take and stay under MAX_PLANT_HEIGHT.
         maxScale,
@@ -1477,10 +1505,17 @@ class Layer {
     this.qCount++
   }
 
-  get meshes(): THREE.Mesh[] { return this.batches.flatMap((b) => (b.far ? [b.near.mesh, b.far.mesh] : [b.near.mesh])) }
+  get meshes(): THREE.Mesh[] { return this.allBatches.map(b => b.mesh) }
 
   /** Every batch, full and far shapes, in drawing order. */
-  get allBatches(): Batch[] { return this.batches.flatMap((b) => (b.far ? [b.near, b.far] : [b.near])) }
+  get allBatches(): Batch[] {
+    return this.batches.flatMap(b => {
+      const list = [b.near]
+      if (b.far) list.push(b.far)
+      if (b.close) list.push(b.close)
+      return list
+    })
+  }
 
   /**
    * The first fill, round (camX, camZ), a few cells at a time, before anybody looks. Once it is
@@ -1490,8 +1525,9 @@ class Layer {
     rivers: ReturnType<typeof waterRiverLines> | undefined): Generator<SliceStep, void> {
     if (this.filled) return
     const { n } = this.spec, count = n * n
-    const lowX = this.lowX = Math.floor(camX * this.invBlockSpacing) * BLOCK - this.halfN
-    const lowZ = this.lowZ = Math.floor(camZ * this.invBlockSpacing) * BLOCK - this.halfN
+    const centre = this.spec.fireFloor ? .5 : 0
+    const lowX = this.lowX = Math.floor(camX * this.invBlockSpacing + centre) * BLOCK - this.halfN
+    const lowZ = this.lowZ = Math.floor(camZ * this.invBlockSpacing + centre) * BLOCK - this.halfN
     this.refreshNearClearances(lowX, lowZ)
     for (let s = 0; s < count; s++) {
       if (s % 256 === 0) yield
@@ -1525,8 +1561,9 @@ class Layer {
     const { n } = this.spec
     const count = n * n
     const wasFilled = this.filled
-    const lowX = Math.floor(camX * this.invBlockSpacing) * BLOCK - this.halfN
-    const lowZ = Math.floor(camZ * this.invBlockSpacing) * BLOCK - this.halfN
+    const centre = this.spec.fireFloor ? .5 : 0
+    const lowX = Math.floor(camX * this.invBlockSpacing + centre) * BLOCK - this.halfN
+    const lowZ = Math.floor(camZ * this.invBlockSpacing + centre) * BLOCK - this.halfN
     // With all the time there is, one lap over everything does it, from its beginning: this one has passed some cells by.
     const unhurried = deadline === Infinity
     if (this.first && (unhurried || !this.filled)) this.lapDone()
@@ -1643,7 +1680,7 @@ class Layer {
     // Keep wide-block layers (wildflowers, 12.8 m margin) stepping every 6.4 m for LOD swaps,
     // while aligning dense grass (6.4 m margin, 9.6 m randomized LOD transition band) with its
     // 6.4 m treadmill block so driving does not trigger an extra full buffer re-sort & upload every 3.2 m.
-    const step = this.hasFar ? Math.min(this.margin, Math.max(this.margin * 0.5, 6.4)) : this.margin
+    const step = this.spec.fireFloor ? FIRE_STEP : this.hasFar ? Math.min(this.margin, Math.max(this.margin * 0.5, 6.4)) : this.margin
     if (!(done && this.dirty) && movedDx * movedDx + movedDz * movedDz < step * step) {
       if (done) this.lapDone()
       return false
@@ -1823,7 +1860,7 @@ class Layer {
     if (activeCount === 0) {
       let allEmpty = true
       for (let b = 0; b < batches.length; b++) {
-        if (batches[b].near.drawn !== 0 || (batches[b].far && batches[b].far!.drawn !== 0)) { allEmpty = false; break }
+        if (batches[b].near.drawn || batches[b].far?.drawn || batches[b].close?.drawn) { allEmpty = false; break }
       }
       if (allEmpty) {
         if (this.emptyBound) return
@@ -1831,6 +1868,7 @@ class Layer {
         // Ensure initial GPU buffer binding on first empty compact, then skip future empty passes.
         for (let b = 0; b < batches.length; b++) {
           batches[b].near.begin(); batches[b].near.end()
+          batches[b].close?.begin(); batches[b].close?.end()
           if (batches[b].far) { batches[b].far!.begin(); batches[b].far!.end() }
         }
         return
@@ -1840,7 +1878,10 @@ class Layer {
     // No plant is drawn past 0.95 of the reach (see coverMaterial), so those beyond it are
     // left out: the corners of the square treadmill on every device, and the outer ring
     // on the levels that draw a shorter distance.
-    const far = this.spec.n * this.spec.spacing * 0.5 * 0.95 * reachScale.value + this.margin
+    const floor = this.spec.fireFloor
+    const radius = this.spec.n * this.spec.spacing * .5 * (floor ? fireReach.value : reachScale.value)
+    const far = radius * .95 + (floor ? FIRE_STEP : this.margin)
+    const full = radius * FIRE_FIRST_END + FIRE_STEP
     const far2 = far * far
     const sP = this.slotParam, sO = this.slotOrigin, sT = this.slotTint, sG = this.slotGround, sLod = this.slotLodMul
     const active = this.activeSlots
@@ -1917,7 +1958,7 @@ class Layer {
       return
     }
     const shapeOf = this.slotShape
-    for (let b = 0; b < batches.length; b++) { batches[b].near.begin(); batches[b].far?.begin() }
+    for (let b = 0; b < batches.length; b++) { batches[b].near.begin(); batches[b].far?.begin(); batches[b].close?.begin() }
     for (let idx = 0; idx < activeCount; idx++) {
       const s = active[idx]
       if (skip?.has(s)) continue
@@ -1925,7 +1966,26 @@ class Layer {
       const dx = sO[s3] - camX, dz = sO[s3 + 2] - camZ
       const d2 = dx * dx + dz * dz
       if (d2 > far2) continue
-      const { near, far: distant } = batches[shapeOf[s]]
+      const { near, far: distant, close } = batches[shapeOf[s]]
+      if (floor) {
+        // Do not submit the outer clumps the shader has already folded
+        // away. Keep one scroll in hand and keep both sides of a rounded
+        // turn near the discontinuity in fract(yaw * 1.37).
+        if (d2 > full * full) {
+          const phase = sP[s * 4] * 1.37
+          const pick = phase - Math.floor(phase)
+          const end = full + radius * FIRE_END_SPAN * pick + .01
+          if (pick > .00001 && d2 > end * end) continue
+        }
+        // The middle form holds the silhouette down to phone distance.
+        // Allow a full scroll before the coarse form could come within 25 m.
+        const edge = 25 + FIRE_STEP + 12 * (sLod[s] - .8)
+        const detail = Math.min(lodNear * .55, 16) * sLod[s]
+        const batch = distant && d2 > edge * edge ? distant
+          : close && lodNear >= 24 && d2 < detail * detail ? close : near
+        batch.add(sO, sP, sT, sG, s)
+        continue
+      }
       if (distant) {
         let isFar = d2 > nearMax2
         if (!isFar && d2 > nearMin2) {
@@ -1937,7 +1997,7 @@ class Layer {
       }
       near.add(sO, sP, sT, sG, s)
     }
-    for (let b = 0; b < batches.length; b++) { batches[b].near.end(); batches[b].far?.end() }
+    for (let b = 0; b < batches.length; b++) { batches[b].near.end(); batches[b].far?.end(); batches[b].close?.end() }
   }
 
   /**
@@ -2010,17 +2070,18 @@ class Layer {
     for (let i = 0; i < this.batches.length; i++) {
       this.batches[i].near.setLayerVisible(on)
       this.batches[i].far?.setLayerVisible(on)
+      this.batches[i].close?.setLayerVisible(on)
     }
   }
 
   /** How many plants this layer draws now. */
-  get drawn(): number { let n = 0; for (const b of this.batches) n += b.near.drawn + (b.far?.drawn ?? 0); return n }
+  get drawn(): number { let n = 0; for (const b of this.batches) n += b.near.drawn + (b.far?.drawn ?? 0) + (b.close?.drawn ?? 0); return n }
 
   /** How many of them are drawn with the full shape. */
-  get drawnNear(): number { let n = 0; for (const b of this.batches) n += b.near.drawn; return n }
+  get drawnNear(): number { let n = 0; for (const b of this.batches) n += b.near.drawn + (b.close?.drawn ?? 0); return n }
 
   /** How many plants of each shape this layer draws now, full and far shapes together. */
-  get drawnByShape(): number[] { return this.batches.map((b) => b.near.drawn + (b.far?.drawn ?? 0)) }
+  get drawnByShape(): number[] { return this.batches.map((b) => b.near.drawn + (b.far?.drawn ?? 0) + (b.close?.drawn ?? 0)) }
   /** Slots where something grows, drawn or not (for diagnostics). */
   get planted(): number { return this.activeCount }
   /** The layer's floor form or kind, so diagnostics can name it. */
@@ -2616,7 +2677,7 @@ class Layer {
     if (this.slotLod) this.slotLod[s] = 0
     // Soft cap: small plants keep their size, tall ones are pressed under the limit
     // gradually, so a layer near the cap keeps its variety instead of all stopping at it.
-    P[s * 4 + 1] = batch.maxScale * Math.tanh(p.scale * batch.invMaxScale)
+    P[s * 4 + 1] = this.spec.fireFloor ? Math.min(p.scale, batch.maxScale) : batch.maxScale * Math.tanh(p.scale * batch.invMaxScale)
     P[s * 4 + 2] = p.lx
     P[s * 4 + 3] = p.lz
     this.setActive(s, true)
@@ -2636,7 +2697,7 @@ class Layer {
   }
 
   dispose(): void {
-    for (const b of this.batches) { b.near.dispose(); b.far?.dispose() }
+    for (const b of this.batches) { b.near.dispose(); b.far?.dispose(); b.close?.dispose() }
   }
 }
 
@@ -2770,6 +2831,7 @@ interface CoverInputs {
   /** Where this vertex's blade reads the track map, from the plant's middle (packTrackFoot). */
   trackFoot: CoverF
   drawnReach: CoverF; invBandReach: CoverF; invFarReach: CoverF
+  floor?: CoverF
   /** How the plant leaves at the end of its reach (standing); absent where every plant shrinks. */
   stands?: CoverF
 }
@@ -2843,7 +2905,8 @@ export function narrows(come: GroundNode, stands: GroundNode): GroundNode {
 }
 
 /** One layer's batches drawn by instancing: plant data per instance, the shape per vertex, the reach as constants. */
-function attributeInputs(reach: number, stands?: LayerSpec['stands']): CoverInputs {
+function attributeInputs(reach: number, stands?: LayerSpec['stands'], floor = false): CoverInputs {
+  const range = floor ? fireReach : reachScale, inverse = floor ? fireInvReach : invReachScale
   return {
     origin: attribute<'vec3'>('aOrigin', 'vec3'),
     param: attribute<'vec4'>('aParam', 'vec4'),
@@ -2853,17 +2916,18 @@ function attributeInputs(reach: number, stands?: LayerSpec['stands']): CoverInpu
     baseColor: attribute<'vec4'>('color', 'vec4').xyz as unknown as CoverV3,
     trackFoot: attribute<'vec4'>('color', 'vec4').w as unknown as CoverF,
     shape: attribute<'vec4'>('aShape', 'vec4'),
-    drawnReach: reachScale.mul(reach),
-    invBandReach: invReachScale.mul(5 / reach),
-    invFarReach: invReachScale.mul(1 / (0.47 * reach)),
+    drawnReach: range.mul(reach),
+    invBandReach: inverse.mul(5 / reach),
+    invFarReach: inverse.mul(1 / (0.47 * reach)),
+    ...(floor ? { floor: float(1) as unknown as CoverF } : {}),
     // A uniform, so leaves and stalks are one shader text and one pipeline.
     ...(stands ? { stands: uniform(standing(stands)) as unknown as CoverF } : {}),
   }
 }
 
-function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: THREE.Texture | null = null, stands?: LayerSpec['stands']): THREE.MeshStandardNodeMaterial {
+function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: THREE.Texture | null = null, stands?: LayerSpec['stands'], floor = false): THREE.MeshStandardNodeMaterial {
   // A layer's reach and the way its plants stand are both part of its shader.
-  return coverMaterialFrom(attributeInputs(reach, stands), look, coverMap, `:to${reach}${stands ? `:${stands}` : ''}`)
+  return coverMaterialFrom(attributeInputs(reach, stands, floor), look, coverMap, `:to${reach}${stands ? `:${stands}` : ''}${floor ? ':ferns' : ''}`)
 }
 
 /** `ownName` is added to the shader's name when `inputs` read buffers that belong to this material alone (MergedCover), or when its plants stand. */
@@ -2891,7 +2955,10 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
     const inView = viewOrigin.z.lessThanEqual(2.5).and(viewOrigin.x.abs().lessThanEqual(viewOrigin.z.negate().max(0).mul(1.85).add(5.0)))
     If(inView, () => {
       const dReach = drawnReach.toVar()
-      const goneAt = pick.mul(thinSpan).add(thinStart).mul(dReach).toVar()
+      // Standing leaves finish taking their colour 1.2 bands inside their
+      // limit. Even the first to leave are solid to .6 of the visible .95.
+      const cutoff = pick.mul(thinSpan).add(thinStart)
+      const goneAt = (inputs.floor ? mix(cutoff, pick.mul(FIRE_END_SPAN).add(FIRE_FIRST_END), inputs.floor) : cutoff).mul(dReach).toVar()
       const d2 = viewOrigin.xyz.dot(viewOrigin.xyz).toVar()
       If(d2.lessThan(goneAt.mul(goneAt)), () => {
         const d = d2.sqrt().toVar()
@@ -3670,6 +3737,10 @@ export class GroundCover implements System {
   private applyBudget(): void {
     const was = this.budget
     const density = coverDensity.value, reach = coverReach.value, detailNear = coverDetail.value
+    if (this.sampler.data.fireCountry) {
+      fireReach.value = fireFloorReach(reach, resolvedQualityProfile() === 'mobile')
+      fireInvReach.value = 1 / (fireReach.value || 1)
+    }
     const flowers = coverFlowers.value, bend = coverBend.value, nightlife = coverNightLife.value
     if (was.density === density && was.reach === reach && was.detailNear === detailNear && was.flowers === flowers
       && was.bend === bend && was.nightlife === nightlife
@@ -4400,9 +4471,10 @@ export class GroundCover implements System {
       const reach = spec.n * spec.spacing * 0.5
       let m: THREE.Material | undefined = spec.motes
         ? (this.flyLook ??= data.settings.look === MIRE_LOOK ? mireFlyMaterial() : fireflyMaterial(reach, reachScale))
-        : this.material.find((x) => x.userData.reach === reach && x.userData.stands === spec.stands)
+        : this.material.find((x) => x.userData.reach === reach && x.userData.stands === spec.stands && x.userData.floor === spec.fireFloor)
       if (!m) {
-        const made = coverMaterial(reach, this.look, this.coverTex, spec.stands)
+        const made = coverMaterial(reach, this.look, this.coverTex, spec.stands, spec.fireFloor)
+        made.userData.floor = spec.fireFloor
         made.userData.reach = reach
         made.userData.stands = spec.stands
         this.material.push(made)
@@ -4814,7 +4886,7 @@ export class GroundCover implements System {
       this.layers.forEach((layer, i) => {
         if (layer.kind === 'motes') return
         const spec = cpuSpecs[i], reach = spec.n * spec.spacing * 0.5
-        for (const batch of layer.allBatches) entries.push({ batch, shape: batch.shape, reach, stands: spec.stands })
+        for (const batch of layer.allBatches) entries.push({ batch, shape: batch.shape, reach, stands: spec.stands, fireFloor: spec.fireFloor })
       })
       if (kept?.adopt(entries)) { this.merged = kept; kept = null }
       else if (entries.length > 0) {
