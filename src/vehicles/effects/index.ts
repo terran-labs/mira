@@ -956,12 +956,12 @@ class VehicleEffects {
     const jet=vehicle.kind==='jet',hover=vehicle.kind==='hovercraft'
     // The jet's points are at its design size; it is drawn at jet.length (jetgen/size.ts).
     const s=this.size=jet?(vehicle as {size?:number}).size??1:1
+    if(vehicle.kind==='cyber'&&vehicle.config===0)this.stopPool={object:vehicle.object,pose:CYBER_STOPS,size:s,strength:0,brake:true}
     // Every view of the headlights reads this one pose (lamps.ts): the lamp glows, the real spot
     // lights, the beam in mist and the ground pool.
     const pose=lampPoseFor(vehicle.kind, vehicle.config)
     const width=pose.x*s,front=-pose.z*s,lampY=pose.y*s
     this.pool={object:vehicle.object,pose,size:s,strength:0,near0:0,near1:0,farRatio:1,graze:0,local:false,skipCaveFloor:false}
-    if(vehicle.kind==='cyber'&&vehicle.config===0)this.stopPool={object:vehicle.object,pose:CYBER_STOPS,size:s,strength:0,brake:true}
     this.lampAt.set(pose.x,pose.y,pose.z)
     this.mounts=headlampMounts(vehicle.kind,pose,s)
     for(const sign of [-1,1]){

@@ -96,14 +96,14 @@ const BEAM = POOL_BEAM_COLOUR
 
 /** One vehicle's pool to draw this frame. */
 export interface PoolSource {
-  /** A short red reflection behind a vehicle. Shares the existing terrain mesh and water split. */
-  readonly brake?: boolean
   readonly object: T.Object3D
   /** The vehicle's one lamp pose (lamps.ts), and the scale its lamp points are drawn at. */
   readonly pose: LampPose
   readonly size: number
   /** 0 to 1 and beyond: night ramp times the lamp's and the kind's factors times groundPools. */
   readonly strength: number
+  /** A short red reflection behind a vehicle. Shares the existing terrain mesh and water split. */
+  readonly brake?: boolean
   /** The local driver's Ride view only (rideLamp.ts): metres from the lamp where its light starts and is full. */
   readonly near0?: number
   readonly near1?: number
