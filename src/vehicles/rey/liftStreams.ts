@@ -13,8 +13,8 @@ const dust = new T.Color('#ffcc84'), ice = new T.Color('#9eeaff')
 export function liftStreams() {
   const geometry = new T.BufferGeometry()
   const count = 2 * (STEPS + 1) * COUNT
-  const positions = new T.BufferAttribute(new Float32Array(3 * count), 3).setUsage(T.DynamicDrawUsage)
-  const colors = new T.BufferAttribute(new Float32Array(4 * count), 4).setUsage(T.DynamicDrawUsage)
+  const positions = new T.BufferAttribute(new Float32Array(3 * count), 3).setUsage(T.StreamDrawUsage)
+  const colors = new T.BufferAttribute(new Float32Array(4 * count), 4).setUsage(T.StreamDrawUsage)
   const coords = new T.BufferAttribute(new Float32Array(2 * count), 2)
   const indices: number[] = []
   for (let k = 0; k < count; k += 2) {
