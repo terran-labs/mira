@@ -1,3 +1,4 @@
+import type { LaunchCorridor } from '../launchCorridor'
 import { fireRegionAt } from '../fireRegions'
 import { spread, type Direction } from './direction'
 import { placeShelves, rootClear } from './ramps'
@@ -16,6 +17,9 @@ export interface BladeCluster extends Direction { x: number; z: number; ground: 
 export interface Shelf extends Direction {
   x: number; z: number; ground: number
   length: number; width: number; rise: number; thick: number; seed: number
+  /** Present on a driveable lip. The receiving bank of a one-way jump has no lip. */
+  corridor?: LaunchCorridor
+  overRiver?: boolean
 }
 
 export function bladeClusters(data: TerrainData): readonly BladeCluster[] {

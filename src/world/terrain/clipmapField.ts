@@ -801,10 +801,11 @@ export class ClipmapField {
     // values describe the pit, not the hill drawn over it) plus their own occlusion for that case. The rings carry a zero frame, so both
     // have one vertex layout and one pipeline. An inset vertex keeps its own position: no morph,
     // no clamp, no atlas height. Its world x and z read the atlas exactly as a ring vertex's do.
-    // 1: a cave's piece of its hill; 2: a far RTIN chunk (rtin/), which also sinks under the near rings; 3: a cave's lip.
+    // 1: a cave's hill; 2: a far RTIN chunk that sinks under the rings; 3: a cave's lip; 4: a Fire launch shelf.
     const inset = uniform(0).onObjectUpdate(({ object }) => Number(object?.userData.clipmapInset ?? 0))
     const insetFrame = attribute('insetFrame', 'vec4')
     const isInset = inset.greaterThan(0.5)
+    const launch = inset.greaterThan(3.5)
     const world: GroundNode = Fn(() => {
       const w = initial.toVar()
       If(step.lessThanEqual(this.maxMorphStep).and(deltaMax.greaterThan(this.morphBand.x)).and(isInset.not()), () => {
@@ -1007,7 +1008,12 @@ export class ClipmapField {
     }
     const normal = Fn(() => {
       const n = shaded.toVar()
-      If(isInset, () => { n.assign(insetNormal()) })
+      If(isInset, () => {
+        // Continue the ground tangent over the buried apron. Use the
+        // same atlas share for the shading normal and the ground colour.
+        const own = insetNormal()
+        n.assign(select(launch, mix(own, shaded, insetFrame.w.sub(8190)).normalize(), own))
+      })
       // In orbit the bend lowers distant RTIN and cave insets along with the
       // grid. Leaving their normals upright stamps a rectangle across a slope.
       const height = select(isInset, positionGeometry.y, raw)
@@ -1070,6 +1076,9 @@ export class ClipmapField {
           out.assign(float(0.12).mul(float(1).sub(smoothstep(float(0), float(8), inside.negate()))))
         })
       })
+      // Hide slivers of the launch under the last fraction of a metre
+      // of ground. Stay within the contact skin, with zero shift at the lip.
+      If(launch, () => { out.assign(insetFrame.w.sub(8190).mul(.025)) })
       return out
     })()
     /**
@@ -1086,6 +1095,13 @@ export class ClipmapField {
         // The cave's piece of hill too: its cut edge turns in behind the lip, and what shows of it holds the hill's snow.
         out.assign(select(insetFrame.w.lessThan(0), vec4(share.sub(1), float(1).sub(smoothstep(0.2, 1, under.mul(shaded.y))), steeper, under),
           vec4(share, float(1).sub(insetFrame.w.mul(1 / 8192).floor().mul(1 / 7)), inset.lessThan(1.5).select(steeper.mul(share), float(0)), under)))
+      })
+      // Launches stand above the hill. Reuse the two cave depth channels
+      // for extra distance along the climb, in world XZ. No new varying.
+      If(launch, () => {
+        const axis = insetFrame.xz
+        const extra = insetFrame.xyz.length().sub(1).max(0)
+        out.zw.assign(axis.mul(extra.negate().div(axis.length().max(.001))))
       })
       return out
     })().toVarying('vClipNative')
@@ -1198,7 +1214,9 @@ export class ClipmapField {
       /** On a land cave's lip and the cut edge of its hill: how much steeper they stand than the hill, one minus the normal's y. */
       steeper: lip.z,
       /** How far a cave's surface lies under its uncut hill, metres. */
-      under: lip.w,
+      under: select(launch, float(0), lip.w),
+      /** Extra surface metres on Fire's shelves. Only the pattern walks up the slope. */
+      launchOffset: select(launch, lip.zw, vec2(0)),
       hasMicro: () => this.hasMicro(),
       onMicroEnable: (listener: () => void) => this.onMicroEnable(listener),
     }

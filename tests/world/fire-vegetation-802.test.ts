@@ -8,6 +8,7 @@ import { PLANETS } from '../../src/world/planets'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { inLaunch } from '../../src/world/terrain/launchCorridor'
 import { materializationPointOf } from '../../src/world/terrain/spawn'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
@@ -57,7 +58,13 @@ describe('Fire vegetation (#802)', () => {
     const sites = fireSites(sampler, liquid, banks)
     expect(new Set(sites.map((s) => s.kind))).toEqual(new Set(species))
     expect(sites).toEqual(fireSites(sampler, liquid, banks))
-    const occupied = structuralOccupancy(data)
+    // Launch reservation discs extend beyond the lane. Keep the structural
+    // setback elsewhere and check the full spread of each rigid plant in the lane.
+    const occupied = structuralOccupancy({ ...data, fireShelves: undefined })
+    expect(sites.find(site => {
+      const { reach, trunkRadius } = fireFootprint(site)
+      return trunkRadius > 0 && inLaunch(data, site.x, site.z, reach)
+    })).toBeUndefined()
     const pads = [...data.layout.spawns, materializationPointOf(sampler)]
     const hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
     const v = data.layout.volcano
