@@ -99,7 +99,7 @@ import { FarPool, POOL_OVER_DARK, POOL_STEEPEST, poolSurface, throughPool } from
 import { FAR_GRADE_SIDE, copyGrade, frameGrade, frameTone, gradeCube, noGrade, sameGrade, shownTone, unposted, worldGrade } from './farGrade'
 import { FAR_FINE_CUT, FAR_FINE_REACH, FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, emptyFarMesh, farDeckStone, farGroundRings, farMeshIndices, farRingIndices, type FarDeck, type FarMesh } from './farMesh'
 import {
-  fullPainting, FAR_LAYERS_ARC, FAR_LAYERS_SLICES, FAR_PAINT_PIECES, FAR_PICTURE_BACK, FAR_PICTURE_EYE, FAR_ROWS_LEVEL, farWorldRows, type FarLayer, type FarRows,
+  fullPainting, FAR_LAYERS_ARC, FAR_LAYERS_SLICES, FAR_PAINT_PIECES, FAR_DRIVER_EYE, FAR_PICTURE_BACK, FAR_PICTURE_EYE, FAR_ROWS_LEVEL, farWorldRows, type FarLayer, type FarRows,
 } from './farLayers'
 import { drawnAt, farEyeOverSill, farLines, farPictureFit, horizonFall, type FarLines } from './farSight'
 import { own } from './farLight'
@@ -1661,7 +1661,7 @@ export class FarView {
       this.day = null
       const [x, y, z] = site.pose.p
       this.daySteps = farDaySteps(farRecipe(dest), {
-        hour, sun: sun ?? undefined, place: site === STAND_IN ? undefined : [x, z], plain, eye: y - H / 2 + FAR_PICTURE_EYE, strength,
+        hour, sun: sun ?? undefined, place: site === STAND_IN ? undefined : [x, z], plain, eye: y - H / 2 + FAR_DRIVER_EYE, strength,
       }, this.dayTables)
     }
     if (!this.daySteps) { this.stepShade(); return }
@@ -2629,6 +2629,8 @@ export class FarView {
           const uv: N = uvOf(seen(place), layer, rows).toVar(), shown: N = vec4(0, 0, 0, 0).toVar(), other = this.uSpare
           If(other.lessThan(1), () => { shown.addAssign(texture(light, uv, float(0)).mul(float(1).sub(other))) })
           If(other.greaterThan(0), () => { shown.addAssign(texture(spare, uv, float(0)).mul(other)) })
+          // The steps can end on land that stands well off the line, a hill where this eye sees sky. Only what the picture itself puts where they end is there.
+          shown.mulAssign(step(abs(stands(vec2(shown.a, texture(places, uv, float(0)).r), place).sub(place)), place.mul(0.1).add(0.5)))
           if (nearness) nearness.addAssign(flat.div(place).mul(shown.a).mul(float(1).sub(got.a)))
           got.addAssign(shown.mul(float(1).sub(got.a)))
         })
