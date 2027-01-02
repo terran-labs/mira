@@ -31,7 +31,7 @@ import { builtOn, makesRoom } from '../../src/world/terrain/madeGround'
 import { mireLaid, mirePlants } from '../../src/world/terrain/mireFlora/planting'
 import { treeInsideKeepOut, type KeepOut } from '../../src/world/terrain/scatter'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { openGround, shapeOpenGround } from './homeGround'
+import { shapeOpenGround } from './homeGround'
 import { sharedTerrain } from '../world/sharedTerrain'
 import { visitorGround } from '../world/visitorGround'
 
@@ -46,16 +46,8 @@ async function buildPlanet(planet: string, seed: number) {
   const base = sharedTerrain(seed, currentTerrainSettings())
   const plain = await visitorGround(), sea = worldLavaAltitude.value, leads = new LeadKeeper()
   leads.sync(plain, 1, planet === 'ice')
-  const shaped = (piece: KeepOut, made: TerrainData) => shapeOpenGround(base, { scatterKeepOut: [piece] }, made)
-  // Mars gives up its canyon landing once somebody has built there. Who was there before still holds the made world with the
-  // landing. Who arrives now is sent one that never had it.
-  const neverLanded = plain.riftStart && openGround(structuredClone(base)), arrivals = new Map<TerrainData, TerrainData>()
   /** Every version of it holds the same made one, as in the game. */
-  const withPiece = (piece: KeepOut): TerrainData => {
-    const data = shaped(piece, plain)
-    if (neverLanded) arrivals.set(data, shaped(piece, neverLanded))
-    return data
-  }
+  const withPiece = (piece: KeepOut): TerrainData => shapeOpenGround(base, { scatterKeepOut: [piece] }, plain)
   const water = (x: number, z: number, of: TerrainData) => lavaSurfaceAt(of.lava, wrapCoord(x, of.size), wrapCoord(z, of.size), sea)
   const plantsOf = (sampler: NotingSampler): Partial<WorldFaunaContext> => {
     const { liquid, banks } = fireBaseGround(sampler)
@@ -81,7 +73,7 @@ async function buildPlanet(planet: string, seed: number) {
       ...plantsOf(sampler),
     } as WorldFaunaContext
   }
-  const built = { plain, withPiece, arrivals, context, first: undefined as Map<string, unknown> | undefined }
+  const built = { plain, withPiece, context, first: undefined as Map<string, unknown> | undefined }
   return built
 }
 
@@ -104,8 +96,7 @@ async function planetOf(planet: string, seed: number) {
 type World = Awaited<ReturnType<typeof buildPlanet>>
 
 /** What each family does for somebody who arrives in this world now. */
-function arrive({ context, arrivals }: World, standing: TerrainData) {
-  const data = arrivals.get(standing) ?? standing
+function arrive({ context }: World, data: TerrainData) {
   const cast = createCast(context(new NotingSampler(data), new THREE.Scene()))!, theirs = rounds(cast)
   cast.dispose()
   return theirs
