@@ -5,10 +5,11 @@ import { toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { DeepFalls, fallMesh, fallNearness } from '../../src/world/terrain/caves/deep/deepFalls'
 import { deepCavern } from '../../src/world/terrain/caves/deep/deepPlacement'
 import { poolDepth, raisePlan } from '../../src/world/terrain/caves/deep/deepPlan'
-import { deepCavity } from '../../src/world/terrain/caves/deep/deepRock'
+import { deepCavity, THROAT } from '../../src/world/terrain/caves/deep/deepRock'
 import { deepSystem } from '../../src/world/terrain/caves/deep/deepSystem'
 
-it.each([1, 2, 77, 4711])('falls clear of the rock into the pool, in rock %s', seed => {
+const studyRock = [255104, 151831, 397952, 982014].map(seed => seed ^ 0x1999)
+it.each([1, 2, 77, 4711, ...studyRock])('falls clear of the rock into the pool, in rock %s', seed => {
   const c = deepCavern(raisePlan(deepSystem('water'), 52), { x: 300, z: -120, dirX: 0.6, dirZ: -0.8 }, seed, () => 64), plan = c.deep!
   const f = plan.falls[0], pool = plan.pools[0], made = fallMesh(c, f)!, P = made.geometry.getAttribute('position'), flight = made.geometry.getAttribute('flight'), at = { s: 0, t: 0 }
   const inRock: string[] = []
@@ -20,7 +21,15 @@ it.each([1, 2, 77, 4711])('falls clear of the rock into the pool, in rock %s', s
     // The mesh of the rock has corners a metre apart: a hand's breadth is not seen.
     if (y > pool.surface + 1 && deepCavity(plan, c.seed, at.s, at.t, y) > 0.3) inRock.push(`${at.s.toFixed(1)}, ${at.t.toFixed(1)}, ${(y - f.foot).toFixed(1)}`)
     const across = (at.s - f.s) * f.dirS + (at.t - f.t) * f.dirT
-    if (clock.getY(i) === 0) { crest.set(i, across); expect(y).toBeCloseTo(f.lip) }
+    if (clock.getY(i) === 0) {
+      crest.set(i, across)
+      expect(y).toBeCloseTo(f.lip)
+      // Directly below the crest there must be stone. A short step towards
+      // the pool at that height must already have cleared the shelf.
+      const below = y - THROAT.bed - 0.3
+      expect(deepCavity(plan, seed, at.s, at.t, below)).toBeGreaterThanOrEqual(-0.001)
+      expect(deepCavity(plan, seed, at.s - 0.25 * f.dirT, at.t + 0.25 * f.dirS, below)).toBeLessThan(0.001)
+    }
     if (flight.getX(i) === 1) {
       expect(y).toBeCloseTo(pool.surface)
       expect(poolDepth(pool, at.s, at.t)).toBeGreaterThan(0)
