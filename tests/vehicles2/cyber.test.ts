@@ -1,5 +1,5 @@
 /**
- * The Cyber truck (issue 450), Standard configuration. What must stay true: it is built when
+ * The Cyber truck (issue 450), Rocketman configuration. What must stay true: it is built when
  * asked for and offered only while its preview is on; it rests upright on its four wheels at
  * the height its drawing and its readouts assume; it drives and steers; it has no wings; its
  * tyre and lift settings change its stance live without throwing it; and its generated body is
@@ -61,7 +61,7 @@ describe('the Cyber truck is a preview', () => {
     expect(v).toBeInstanceOf(Cyber)
     expect(v.kind).toBe('cyber')
     expect(v.config).toBe(0)
-    expect(vehicleConfigs('cyber')[0]).toMatchObject({ id: 0, name: 'Standard' })
+    expect(vehicleConfigs('cyber')[0]).toMatchObject({ id: 0, name: 'Rocketman' })
     expect(VEHICLE_KINDS.some(k => k.kind === 'cyber')).toBe(true)
     expect(cleanKind('cyber')).toBe('cyber')
   })
@@ -75,7 +75,7 @@ describe('the Cyber truck is a preview', () => {
     expect(playVehicles().some(v => v.id === 'cyber')).toBe(false)
     expect(sanitizeVehicleChoice({ vehicleKind: 'cyber' }).vehicleKind).toBe('buggy-syn3h')
     expect(canonicalVehicleKind('cyber')).toBe('buggy')
-    // Default (on), regular player (not creator/admin, #450): offered beside Omega with Standard (0) as default.
+    // Default (on), regular player (not creator/admin, #450): offered beside Omega with Rocketman (0) as default.
     params.set('vehicles.newTrucks', 1)
     setCreatorSession(false)
     expect(isVehicleAvailable('cyber')).toBe(true)
@@ -222,7 +222,7 @@ describe('the Cyber truck\'s generated body', () => {
     skin.dispose()
   })
 
-  it('aligns the Standard stand-in with the measured body and ground', () => {
+  it('aligns the Rocketman stand-in with the measured body and ground', () => {
     const skin = new CyberSkin(CYBER_WHEELS)
     const box = new THREE.Box3()
     skin.object.updateMatrixWorld(true)
@@ -294,16 +294,16 @@ describe('the Cyber truck\'s generated body', () => {
   })
 })
 
-describe('Cyber live configurations (Standard, Behemoth, Tracks, Leviathan 6x6)', () => {
-  it('registers all four configurations in order (Tracks lab-only), with thrusters strictly on Standard only', () => {
+describe('Cyber live configurations (Rocketman, Behemoth, Tracks, Leviathan 6x6)', () => {
+  it('registers all four configurations in order (Tracks lab-only), with thrusters strictly on Rocketman only', () => {
     expect(vehicleConfigs('cyber').map(c => [c.id, c.name])).toEqual([
-      [0, 'Standard'],
+      [0, 'Rocketman'],
       [1, 'Behemoth'],
       [3, 'Leviathan'],
     ])
     const cfgs = vehicleConfigs('cyber', { includeLabOnly: true })
     expect(cfgs.map(c => [c.id, c.name])).toEqual([
-      [0, 'Standard'],
+      [0, 'Rocketman'],
       [1, 'Behemoth'],
       [2, 'Tracks'],
       [3, 'Leviathan'],
@@ -314,7 +314,7 @@ describe('Cyber live configurations (Standard, Behemoth, Tracks, Leviathan 6x6)'
     }
   })
 
-  it('Baja Knobby stands taller on larger tyres than Standard and stays upright', () => {
+  it('Baja Knobby stands taller on larger tyres than Rocketman and stays upright', () => {
     const std = truck(CYBER_CONFIG.standard)
     const knobby = truck(CYBER_CONFIG.knobby)
     std.h.step(std.v, 300)
@@ -402,7 +402,7 @@ describe('Cyber cold-gas thrusters (Space, 9-DOF)', () => {
     return { right, up, forward: back.negate() }
   }
 
-  it('Space alone pops Standard straight up off the ground, burns the tank and refills it (disabled on non-Standard configs)', () => {
+  it('Space alone pops Rocketman straight up off the ground, burns the tank and refills it (disabled on non-Rocketman configs)', () => {
     const { h, v, input, finite } = truck(CYBER_CONFIG.standard)
     h.step(v, 100)
     const p0 = v.body.translation()
@@ -567,7 +567,7 @@ describe('Cyber cold-gas thrusters (Space, 9-DOF)', () => {
     skin.dispose()
   })
 
-  it('attaches water-ordered cold-gas plumes on Standard and exposes them during covered warm draws', () => {
+  it('attaches water-ordered cold-gas plumes on Rocketman and exposes them during covered warm draws', () => {
     const std = truck(CYBER_CONFIG.standard)
     expect(COLD_GAS.shown?.(std.v)).toBe(true)
     const skin = new CyberSkin(CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.standard)
@@ -591,7 +591,7 @@ describe('Cyber cold-gas thrusters (Space, 9-DOF)', () => {
     skin.dispose()
   })
 
-  it('exposes the Leviathan solar tonneau during covered warm draws on both Standard and Leviathan when enabled (#408)', () => {
+  it('exposes the Leviathan solar tonneau during covered warm draws on both Rocketman and Leviathan when enabled (#408)', () => {
     const prev = params.get('cyber.solarArray')
     params.set('cyber.solarArray', 1)
     try {
@@ -647,7 +647,7 @@ describe('Cyber cold-gas thrusters (Space, 9-DOF)', () => {
 
 describe('Cyber stance, landings and fenders', () => {
   it.each([
-    ['Standard', CYBER_CONFIG.standard, CYBER_SHAPE.ground],
+    ['Rocketman', CYBER_CONFIG.standard, CYBER_SHAPE.ground],
     ['Baja', CYBER_CONFIG.knobby, CYBER_SHAPE.ground + 0.527 - 0.31],
     ['Leviathan', CYBER_CONFIG.leviathan, LEVIATHAN_SHAPE.ground],
   ])('%s rests on its drawing\'s ground, so its tyres fill the arches as drawn', (_l, cfg, drawn) => {
@@ -658,7 +658,7 @@ describe('Cyber stance, landings and fenders', () => {
   })
 
   it.each([
-    ['Standard', CYBER_CONFIG.standard, 9.81], ['Baja', CYBER_CONFIG.knobby, 9.81], ['Baja on Mars', CYBER_CONFIG.knobby, 3.71], ['Leviathan', CYBER_CONFIG.leviathan, 9.81],
+    ['Rocketman', CYBER_CONFIG.standard, 9.81], ['Baja', CYBER_CONFIG.knobby, 9.81], ['Baja on Mars', CYBER_CONFIG.knobby, 3.71], ['Leviathan', CYBER_CONFIG.leviathan, 9.81],
   ])('%s dropped 100 m soaks the landing up instead of rebounding high (gravity %s)', (_l, cfg, g) => {
     const h = harness(g)
     const input = new Input(new EventTarget() as unknown as Window)
@@ -678,7 +678,7 @@ describe('Cyber stance, landings and fenders', () => {
   })
 
   it.each([
-    ['Standard', CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.standard],
+    ['Rocketman', CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.standard],
     ['Baja', OFFROAD_WHEELS, OFFROAD_SHAPE, CYBER_CONFIG.knobby],
     ['Leviathan', LEVIATHAN_WHEELS, LEVIATHAN_SHAPE, CYBER_CONFIG.leviathan],
   ])('%s never draws a wheel into its fender, however far the suspension compresses', (_l, layout, shape, cfg) => {
@@ -934,7 +934,7 @@ describe('Leviathan solar tonneau (3 x 3 book fold)', () => {
 
 describe('Cyber sealed hull floats and drives on water as a passable boat', () => {
   it.each([
-    ['Standard 4x4', CYBER_CONFIG.standard],
+    ['Rocketman 4x4', CYBER_CONFIG.standard],
     ['Leviathan 6x6', CYBER_CONFIG.leviathan],
   ])('%s floats cleanly on deep water at rest without sinking, paddles forward and steers', (_label, cfg) => {
     const surface = 20
@@ -967,7 +967,7 @@ describe('Cyber sealed hull floats and drives on water as a passable boat', () =
   })
 
   it.each([
-    ['Standard 4x4 water shore', CYBER_CONFIG.standard, 'water' as const],
+    ['Rocketman 4x4 water shore', CYBER_CONFIG.standard, 'water' as const],
     ['Leviathan 6x6 water shore', CYBER_CONFIG.leviathan, 'water' as const],
     ['Leviathan 6x6 lava pool', CYBER_CONFIG.leviathan, 'lava' as const],
   ])('%s leaves a 4 m pool and climbs onto dry land under its own power', (_label, cfg, liquid) => {

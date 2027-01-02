@@ -73,14 +73,14 @@ describe('#482: Omega public selectability, in-game Tracks removal, and Solar La
     expect(resolveInitialVehicleKind('rey', 'buggy-syn3h')).toBe('rey')
   })
 
-  it('excludes Tracks (2) from in-game selectors and sanitizes saved 2 -> 0 while keeping unified Standard/Behemoth/Leviathan', () => {
+  it('excludes Tracks (2) from in-game selectors and sanitizes saved 2 -> 0 while keeping both base builds, Behemoth and Leviathan', () => {
     expect(vehicleConfigs('omega').map(c => [c.id, c.name])).toEqual([
       [0, 'Standard'],
       [1, 'Behemoth'],
       [3, 'Leviathan'],
     ])
     expect(vehicleConfigs('cyber').map(c => [c.id, c.name])).toEqual([
-      [0, 'Standard'],
+      [0, 'Rocketman'],
       [1, 'Behemoth'],
       [3, 'Leviathan'],
     ])
