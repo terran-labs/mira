@@ -92,6 +92,17 @@ function makeEnv(world: WorldId, seed = 882876) {
     const directY = isNightKey ? NIGHT_SKY_DIR_Y : Math.max(0, y)
     const directOnGround = (directLum * directY) / Math.PI
     const floor = Math.max(skyAccessLight.night, skyAccessLight.duskFloor)
+    const snapSky = skyAccessLight.sky
+    const snapBounce = skyAccessLight.bounce
+    const snapKeyDirY = skyAccessLight.keyDir.y
+    const snapNight = skyAccessLight.night
+    const snapDuskFloor = skyAccessLight.duskFloor
+    const snapGroundLight = skyAccessLight.groundLight
+    const snapKey = skyAccessLight.key
+    const snapMoonUp = skyAccessLight.moonUp
+    const snapHeadlight = Number(scene.userData.headlightLevel ?? 0)
+    const snapFireLevel = vehicleFireFillLevel(scene)
+    const snapEnvLift = Number(showroomLights.envLift.value ?? 1)
     const minExposed = exposedForShown(
       openGroundTarget(nightGroundMinimum.def.default, caveMinimum.def.default),
       grade,
@@ -103,21 +114,21 @@ function makeEnv(world: WorldId, seed = 882876) {
 
     const terrainDisplay = (albedo: number, shaded: boolean) => {
       const diff = albedo * (directOnGround * (shaded ? 0.14 : 1) + skyL * (shaded ? 0.52 : 1))
-      const nLight = nightLightOnFace(1, isNightKey ? NIGHT_SKY_DIR_Y : 0, skyL, bounceL, skyAccessLight.key)
+      const nLight = nightLightOnFace(1, isNightKey ? NIGHT_SKY_DIR_Y : 0, skyL, bounceL, snapKey)
       const litRatio = openMinK > 0 ? (albedo * nLight) / Math.max(openMinK * form, 1e-9) : Infinity
       const floorShare = openMinK > 0
-        ? nightMinimumShare(albedo, litRatio, nightGroundRelief.def.default, nightReliefOnFace(1, nLight, skyAccessLight.groundLight))
+        ? nightMinimumShare(albedo, litRatio, nightGroundRelief.def.default, nightReliefOnFace(1, nLight, snapGroundLight))
         : 0
       const outdoorFloor = openMinK * form * floorShare
       let fireExtra = 0
       if (world === 'volcanic') {
         const sr = fireSkyReturn(
-          skyAccessLight.sky,
-          skyAccessLight.bounce,
-          skyAccessLight.keyDir.y,
-          skyAccessLight.night,
-          skyAccessLight.duskFloor,
-          skyAccessLight.groundLight,
+          snapSky,
+          snapBounce,
+          snapKeyDirY,
+          snapNight,
+          snapDuskFloor,
+          snapGroundLight,
           exposure,
         )
         const body = Math.sqrt(Math.min(0.053, albedo))
@@ -145,17 +156,15 @@ function makeEnv(world: WorldId, seed = 882876) {
       const bouncePart = bounceL * (shaded ? groundBounceScale : 1)
       const hemiRad = diffAlb * (bouncePart + (skyPart - bouncePart) * up)
       // Baseline nightFill (shipped formula):
-      const hl = Number(scene.userData.headlightLevel ?? 0)
-      const baseFillRad = hl > 0
-        ? luminance(rgb) * hl * 0.025 + (0.2126 * 0.009 + 0.7152 * 0.012 + 0.0722 * 0.018) * edge * edge * hl
+      const baseFillRad = snapHeadlight > 0
+        ? luminance(rgb) * snapHeadlight * 0.025 + (0.2126 * 0.009 + 0.7152 * 0.012 + 0.0722 * 0.018) * edge * edge * snapHeadlight
         : 0
       // Fire-only outdoor fill:
-      const fireLevel = vehicleFireFillLevel(scene)
-      const fireScale = vehicleNightFillScale(fireLevel, exposure, grade, tone)
+      const fireScale = vehicleNightFillScale(snapFireLevel, exposure, grade, tone)
       const tint: [number, number, number] = [
-        openMinimumTint(0, skyAccessLight.moonUp),
-        openMinimumTint(1, skyAccessLight.moonUp),
-        openMinimumTint(2, skyAccessLight.moonUp),
+        openMinimumTint(0, snapMoonUp),
+        openMinimumTint(1, snapMoonUp),
+        openMinimumTint(2, snapMoonUp),
       ]
       const fireFillRad = luminance(vehicleNightFillRadiance(rgb, up, edge, fireScale, tint, openAir))
       return display(hemiRad + Math.max(baseFillRad, fireFillRad))
@@ -163,9 +172,9 @@ function makeEnv(world: WorldId, seed = 882876) {
 
     return {
       exposure,
-      headlightLevel: Number(scene.userData.headlightLevel ?? 0),
-      vehicleDuskFill: Number(scene.userData.vehicleDuskFill ?? 0),
-      envLift: Number(showroomLights.envLift.value ?? 1),
+      headlightLevel: snapHeadlight,
+      vehicleDuskFill: snapFireLevel,
+      envLift: snapEnvLift,
       terrainDisplay,
       vehicleDisplay,
     }
@@ -211,13 +220,22 @@ describe('Fire / Volcanic dusk & night vehicle-to-terrain lighting balance (#212
       const noonShaded = noon.terrainDisplay(0.025, true)
       expect(noonLit).toBeGreaterThan(noonShaded + 5)
 
-      // Coherent Fire outdoor IBL lift against Fire ground's FIRE_REFLECTION = 1 / 0.15.
+      // Coherent Fire outdoor IBL lift against Fire ground's FIRE_REFLECTION = 1 / 0.15:
+      // default weather (storminess = 0.5) lifts clearly above 1 and stays below clear-sky peak,
+      // while clear sky (storminess = 0) reaches full lift and heavy storm ash eases it down.
       expect(fireVehicleEnvLift(0, 0)).toBe(1)
       expect(fireVehicleEnvLift(1, 0)).toBeGreaterThan(3.5)
       expect(fireVehicleEnvLift(1, 1)).toBeLessThan(fireVehicleEnvLift(1, 0))
-      // Fire's usual weather holds a light storm, so the lift sits between the full storm's and the clear sky's.
-      expect(dusk.envLift).toBeGreaterThan(fireVehicleEnvLift(1, 1))
+      expect(dusk.envLift).toBeGreaterThan(2.5)
       expect(dusk.envLift).toBeLessThanOrEqual(fireVehicleEnvLift(1, 0))
+      params.set('weather.storminess', 0)
+      const clearDuskLift = env.sample(0.24).envLift
+      params.set('weather.storminess', 0.9)
+      const stormDuskLift = env.sample(0.24).envLift
+      params.set('weather.storminess', 0.5)
+      expect(clearDuskLift).toBeCloseTo(fireVehicleEnvLift(1, 0), 3)
+      expect(stormDuskLift).toBeLessThan(dusk.envLift)
+      expect(stormDuskLift).toBeGreaterThan(1.5)
 
       // Dusk (sunY = 0.24, exact owner shot): Fire terrain stays dark & grounded (below midday,
       // keeping hill-shadow contrast) while Omega paint, upper rim, and wheels stay clearly readable
