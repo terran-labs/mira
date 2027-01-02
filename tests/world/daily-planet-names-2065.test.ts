@@ -183,13 +183,17 @@ describe('#2065 daily public planet naming, overflow consistency, and generator 
 
   it('returns two-line daily planet name + biome labels for all 8 lobby worlds', () => {
     const now = Date.UTC(2027, 0, 1, 12, 0, 0)
-    const captionText = (world: Parameters<typeof planetLabelText>[0]) =>
+    const captionText = (world: Parameters<typeof planetLabelText>[0] & { land: number; sea: number; glow: boolean }) =>
       Shell.prototype['galaxyCaptionText'].call({}, world)
     const names = new Set<string>()
     for (const recipeId of WORLD_IDS) {
       const recipe = planetById(recipeId)!
       const pair = dailyPublicPlanetFor(recipeId, now, 1)
-      const caption = captionText({ id: recipeId, recipe: recipeId, label: recipe.label, ...pair })
+      const caption = captionText({
+        id: recipeId, recipe: recipeId, label: recipe.label,
+        land: recipe.swatch[0], sea: recipe.swatch[1], glow: recipe.values['world.seaKind'] === 0,
+        ...pair,
+      })
       expect(caption.name).toBe(worldName(pair.nameSeed, pair.seed))
       expect(caption.biome).toBe(recipe.label.toLowerCase())
       expect(caption.name.toLowerCase()).not.toBe(caption.biome)

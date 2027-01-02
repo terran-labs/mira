@@ -702,7 +702,7 @@ export class Room {
     this.creatorHash = cleanKeyHash(opts.creatorKeySha256)
     this.devOpenPortalCreator = opts.devOpenPortalCreator === true && opts.creatorKeySha256 === undefined
     this.reserved = this.creatorHash ? parseReservedNames(opts.reservedNames) : []
-    this.setDefaults(reason === 'idle')
+    this.setDefaults()
     this.activeAt = this.now()
     this.startedAt = this.now()
   }
