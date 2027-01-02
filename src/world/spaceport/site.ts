@@ -1,7 +1,7 @@
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { PAD_X, PAD_Y, PAD_Z } from './shuttle'
 import { crossingPoint, flightAt, liftWeight, type FlightSite, type SitePoint } from './schedule'
-import type { HeightSampler } from '../terrain/sampler'
+import { HeightSampler } from '../terrain/sampler'
 import { skyHeight } from '../riftTraffic/skyline'
 
 export interface HlsSite {
@@ -53,6 +53,14 @@ export const PROPELLANT_FARM_OFFSETS: readonly { x: number; z: number; kind: 'lo
   { x: -46, z: -42, kind: 'lox' },
   { x: 46, z: -42, kind: 'ch4' },
 ]
+
+/**
+ * Flights are planned over the planet's own ground, which everybody in a room holds (#2180). A hill
+ * somebody raises ahead of the landing then moves no ship for those who arrive after it.
+ */
+export function flightGround(ground: HeightSampler): HeightSampler {
+  return ground.data.made ? new HeightSampler(ground.data.made) : ground
+}
 
 export function canyonCrossing(site: PortSite, ground: HeightSampler) {
   const pad=ground.data.riftStart

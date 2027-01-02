@@ -53,7 +53,7 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
 }
 
 export function surveyRift(data: TerrainData, sea: number) {
-  if (!hasMarsOceans(data.settings) || data.shaped || data.built?.length) return
+  if (!hasMarsOceans(data.settings)) return
   const s = new HeightSampler(data), pad = designedArrival(s), parts = data.spaceBases?.length ? baseParts(s) : []
   const { size, cell, heights, resolution } = data, period = resolution - 1, mask = period - 1
   const inv = 1 / cell, half = size / 2

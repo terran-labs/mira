@@ -9,17 +9,23 @@
  *
  * What stands on the ground at a fixed height must then keep its ground, or a carve would leave it
  * in the air. This says how firmly each sample is held: 1 under a landmark, a base, a cave, an arrival
- * pad or the world arch and the way through it (#993), fading to 0 a little beyond it. Roads are not held: they lie on the ground, so a road
+ * pad, Rift's town and port (#2180) or the world arch and the way through it (#993), fading to 0 a little beyond it. Roads are not held: they lie on the ground, so a road
  * rises over a hill raised under it (sculpt.ts).
  */
 import { archClearingDiscs } from '../arch/archClearing'
 import { spaceBaseDiscs } from '../architecture/baseFootprint'
+import { mastAt } from '../riftTraffic/mast'
 import type { TerrainData } from './generate'
 
 /** How far beyond a structure its hold fades out, m: a bank a vehicle can drive, not a wall at the paving. */
 export const HOLD_FADE = 20
 /** Ground kept round an arrival pad's centre, m: its staging surface and the first length driven off it. */
 const PAD_HOLD = 22
+/** Rift's town and port with their graded ground and outermost lots, the shuttle's pad and the relay's foot, m. */
+const TOWN_HOLD = 120
+const PORT_HOLD = 88
+const SHUTTLE_HOLD = 20
+const MAST_HOLD = 14
 /** Ground kept beyond a river's water, m, and how far that fades. */
 const RIVER_BANK = 5
 const RIVER_FADE = 14
@@ -75,6 +81,12 @@ export function structureHold(data: TerrainData): Hold {
   for (const base of data.spaceBases ?? []) {
     for (const d of spaceBaseDiscs(base)) discs.push({ x: d.x, z: d.z, r: d.r })
     if (base.featured) discs.push({ x: base.featured.x, z: base.featured.z, r: 36 })
+  }
+  for (const p of data.riftStart ? [data.riftStart, ...data.riftStart.beside] : []) discs.push({ x: p.x, z: p.z, r: PAD_HOLD })
+  if (data.riftTraffic) {
+    const { town, port, townPad, beacon } = data.riftTraffic
+    discs.push({ x: town.x, z: town.z, r: TOWN_HOLD }, { x: port.x, z: port.z, r: PORT_HOLD }, { x: townPad.x, z: townPad.z, r: SHUTTLE_HOLD })
+    if (beacon) discs.push({ ...mastAt(town, beacon, data.size), r: MAST_HOLD })
   }
   if (data.worldArch) for (const d of archClearingDiscs(data.worldArch)) discs.push({ x: d.x, z: d.z, r: d.radius })
   let hold: Hold = null
