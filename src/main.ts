@@ -1308,6 +1308,13 @@ async function main(): Promise<void> {
       onRestored: at => cameBackToBuild(at),
       entrySearch: () => lobbyAddress.playURL().search,
     }), 'Session resume')
+    // A link's start is still to come as well when no room answers: what stands there is prepared under the cover too (#1477).
+    if (linkStart.asks) game.add({
+      pendingResume: () => {
+        const at = linkStart.coming({ terrain, planet: currentPlanet().id })
+        return at && { p: [at.x, at.y, at.z], v: [0, 0, 0] }
+      },
+    }, 'Link landing')
   }
   let preparedArrival = false
   shell.onChooseWorld = () => archTransit?.cancel()

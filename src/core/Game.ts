@@ -294,7 +294,7 @@ export interface System {
   nearGear?(): Iterable<GearPiece>
   /** Things that stand together and can be prepared after the landing when nobody sees them from there (#1477). */
   farGroups?(): Iterable<FarGroup>
-  /** A saved landing still to come after graphics preparation if no room answered. */
+  /** A landing still to come after graphics preparation if no room answered: a saved place, or a link's. */
   pendingResume?(): { p: number[]; v: number[] } | undefined
   /** World-space fixtures that depend on the vehicle currently being prepared. */
   precompileVehicleMeshes?(vehicleRoot?: THREE.Object3D): Iterable<THREE.Mesh>
