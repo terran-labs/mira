@@ -17,6 +17,7 @@ import {
   ELEVATOR_X,
   ELEVATOR_Z,
   VESTIBULE_DEPTH,
+  VESTIBULE_MAX_Z,
   VESTIBULE_Z,
 } from './tower'
 
@@ -73,6 +74,14 @@ export function portCollision(world: RAPIER.World, site: PortSite, staged = fals
       const vestMidX = (vestMinX + vestMaxX) * 0.5
       const vestW = vestMaxX - vestMinX
       place(p, D.cuboid(vestW * 0.5, 0.45, VESTIBULE_DEPTH * 0.5), vestMidX, CAA_DECK_Y - 0.45, VESTIBULE_Z, true)
+      // Physical overlook guardrail matching the visual rail along the outer +Z edge (leaving the CAA boarding entry open).
+      const railMinX = inboardSign > 0 ? CAA_HINGE_X + CAA_WIDTH * 0.5 + 0.2 : vestMinX
+      const railMaxX = inboardSign > 0 ? vestMaxX : -(CAA_HINGE_X + CAA_WIDTH * 0.5 + 0.2)
+      const railW = railMaxX - railMinX
+      if (railW > 0.4) {
+        const railMidX = (railMinX + railMaxX) * 0.5
+        place(p, D.cuboid(railW * 0.5, 0.35, 0.12), railMidX, CAA_DECK_Y + 0.35, VESTIBULE_MAX_Z - 0.07, true)
+      }
     }
   }
 

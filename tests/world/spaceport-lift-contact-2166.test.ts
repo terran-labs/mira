@@ -9,6 +9,7 @@ import type { WorldPerson } from '../../src/world/people'
 import { portCollision } from '../../src/world/spaceport/collision'
 import {
   ELEVATOR_BOTTOM_Y,
+  ELEVATOR_MAX_SPEED,
   HLS_ELEVATOR_TOP_Y,
   type ElevatorController,
 } from '../../src/world/spaceport/elevator'
@@ -112,6 +113,8 @@ function runElevatorRoundTrip(
     let ascentMinDelta = Infinity
     let ascentMaxDelta = -Infinity
     let ascentCruiseMaxAbsDelta = 0
+    let ascentCruiseSamples = 0
+    let ascentSteadyTicks = 0
     let ascentUngrounded = 0
     let ascentSteps = 0
 
@@ -124,8 +127,15 @@ function runElevatorRoundTrip(
         ascentSteps++
         if (delta < ascentMinDelta) ascentMinDelta = delta
         if (delta > ascentMaxDelta) ascentMaxDelta = delta
-        if (snap.velocityY > 4.0) {
-          ascentCruiseMaxAbsDelta = Math.max(ascentCruiseMaxAbsDelta, Math.abs(delta))
+        if (Math.abs(snap.velocityY - ELEVATOR_MAX_SPEED) < 0.01) {
+          ascentSteadyTicks++
+          // Allow 1.0 s after reaching constant cruise velocity for the 1.5 m/s^2 ramp transient to damp out.
+          if (ascentSteadyTicks > 60) {
+            ascentCruiseSamples++
+            ascentCruiseMaxAbsDelta = Math.max(ascentCruiseMaxAbsDelta, Math.abs(delta))
+          }
+        } else {
+          ascentSteadyTicks = 0
         }
         if (vehicle.wheelsGrounded < expectedWheels) ascentUngrounded++
       }
@@ -134,6 +144,7 @@ function runElevatorRoundTrip(
     expect(ctrl.snapshot().state).toBe('at_top')
     expect(ctrl.snapshot().deckY).toBeCloseTo(expectedTopY, 2)
     expect(ascentSteps).toBeGreaterThan(300)
+    expect(ascentCruiseSamples).toBeGreaterThan(100)
 
     // Brief dwell at top, then trigger full descent back to bottom.
     for (let i = 0; i < 30; i++) stepOnce(false)
@@ -141,6 +152,8 @@ function runElevatorRoundTrip(
     let descentMinDelta = Infinity
     let descentMaxDelta = -Infinity
     let descentCruiseMaxAbsDelta = 0
+    let descentCruiseSamples = 0
+    let descentSteadyTicks = 0
     let descentUngrounded = 0
     let descentSteps = 0
 
@@ -153,8 +166,14 @@ function runElevatorRoundTrip(
         descentSteps++
         if (delta < descentMinDelta) descentMinDelta = delta
         if (delta > descentMaxDelta) descentMaxDelta = delta
-        if (snap.velocityY < -4.0) {
-          descentCruiseMaxAbsDelta = Math.max(descentCruiseMaxAbsDelta, Math.abs(delta))
+        if (Math.abs(snap.velocityY + ELEVATOR_MAX_SPEED) < 0.01) {
+          descentSteadyTicks++
+          if (descentSteadyTicks > 60) {
+            descentCruiseSamples++
+            descentCruiseMaxAbsDelta = Math.max(descentCruiseMaxAbsDelta, Math.abs(delta))
+          }
+        } else {
+          descentSteadyTicks = 0
         }
         if (vehicle.wheelsGrounded < expectedWheels) descentUngrounded++
       }
@@ -163,6 +182,7 @@ function runElevatorRoundTrip(
     expect(ctrl.snapshot().state).toBe('at_bottom')
     expect(ctrl.snapshot().deckY).toBeCloseTo(ELEVATOR_BOTTOM_Y, 2)
     expect(descentSteps).toBeGreaterThan(300)
+    expect(descentCruiseSamples).toBeGreaterThan(100)
 
     return {
       restHeight,
@@ -299,19 +319,19 @@ describe('Spaceport lift suspension contact and stowed CAA upper exit (#2166)', 
         const deckWorldY = site.origin.y + CAA_DECK_Y
         const restOverDeck = vehicle.body.translation().y - deckWorldY
 
-        // Phase 1: Reverse (+Z in tower-local space) straight off the elevator onto the upper landing.
-        // Target localZ = -10.4 (past VESTIBULE_MIN_Z = -14.7 and well before VESTIBULE_MAX_Z = -6.5),
-        // putting the entire truck cleanly on the upper transfer landing while CAA stays stowed!
-        const targetExitTowerZ = -10.4
+        // Phase 1: Reverse (+Z in tower-local space) straight off the elevator onto the upper landing
+        // at a controlled docking pace (~2.5 m/s) so the truck parks cleanly centered on the 8.2 m landing.
+        const targetExitTowerZ = -11.0
         let reachedLanding = false
-        for (let i = 0; i < 360; i++) {
+        for (let i = 0; i < 420; i++) {
           const t = vehicle.body.translation()
+          const vz = vehicle.body.linvel().z
           const towerZ = t.z - mount.z
           if (towerZ >= targetExitTowerZ) {
             reachedLanding = true
             break
           }
-          stepDrive(-0.35, false)
+          stepDrive(vz < 2.2 ? -0.35 : 0, vz > 2.6)
         }
         // Brake cleanly to a stop on the upper transfer landing.
         for (let i = 0; i < 90; i++) stepDrive(0, true)
@@ -319,22 +339,23 @@ describe('Spaceport lift suspension contact and stowed CAA upper exit (#2166)', 
         const onLanding = vehicle.body.translation()
         const landingTowerZ = onLanding.z - mount.z
         expect(reachedLanding).toBe(true)
-        expect(landingTowerZ).toBeGreaterThan(VESTIBULE_MIN_Z + 3.5)
-        expect(landingTowerZ).toBeLessThan(VESTIBULE_MAX_Z)
+        expect(landingTowerZ).toBeGreaterThan(VESTIBULE_MIN_Z + 3.0)
+        expect(landingTowerZ).toBeLessThan(VESTIBULE_MAX_Z - 0.5)
         expect(Math.abs(onLanding.y - deckWorldY - restOverDeck)).toBeLessThan(0.25)
         expect(vehicle.wheelsGrounded).toBe(wheels)
         expect(caa.snapshot().deploy).toBe(0)
 
         // Phase 2: Drive forward (-Z in tower-local space) smoothly back onto the elevator deck.
         let returnedToElevator = false
-        for (let i = 0; i < 360; i++) {
+        for (let i = 0; i < 420; i++) {
           const t = vehicle.body.translation()
+          const vz = vehicle.body.linvel().z
           const towerZ = t.z - mount.z
           if (towerZ <= ELEVATOR_Z + 0.8) {
             returnedToElevator = true
             break
           }
-          stepDrive(0.35, false)
+          stepDrive(vz > -2.2 ? 0.35 : 0, vz < -2.6)
         }
         for (let i = 0; i < 30; i++) stepDrive(0, true)
 
