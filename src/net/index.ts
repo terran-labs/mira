@@ -982,11 +982,13 @@ export class NetClient implements System {
       // Only a new room consumes the hello's world. An existing room sends its own clock back.
       const world = params.snapshot('world', true)
       const room = this.ctx.room
-      if (publicRecipeOf(room) && !createdPublicRoom(room)) {
+      const recipe = publicRecipeOf(room)
+      if (recipe && !createdPublicRoom(room)) {
         // A sparse hello normally omits seed 1. The preview pair must travel together.
         const pair = publicOffer({ seed: worldSeed.value, nameSeed: worldNameSeed.value },
           this.disconnectedAt ? Date.now() - this.disconnectedAt : 0,
-          roomBuild.stands && this.droppedFrom?.room === room && this.droppedFrom.started)
+          roomBuild.stands && this.droppedFrom?.room === room && this.droppedFrom.started,
+          recipe)
         world['world.seed'] = pair.seed
         world['world.nameSeed'] = pair.nameSeed
       }

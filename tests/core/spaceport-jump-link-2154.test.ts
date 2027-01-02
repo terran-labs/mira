@@ -36,6 +36,7 @@ import {
   spaceportJumpStart,
   spaceportSiteFromPlan,
 } from '../../src/world/spaceport/jumpSpawn'
+import { dailySeed } from '../../shared/publicWorldIdentity'
 import {
   clearSpaceportClockOffset,
   effectivePortTime,
@@ -222,7 +223,8 @@ describe('/spaceport instant Rift + Cyber Behemoth client drop (#2154)', () => {
     const drawnSeed = 102488
     expect(applyStartWorld(query, null, () => drawnSeed, undefined, false, '/spaceport').source).toBe('link')
     expect(currentPlanet().id).toBe('ares')
-    expect(worldSeed.value).toBe(drawnSeed)
+    // Updated for #2063: /spaceport enters public-ares on today's UTC daily Rift seed.
+    expect(worldSeed.value).toBe(dailySeed('ares'))
 
     vi.stubGlobal('location', { protocol: 'https:', host: 'mira.cc' })
     const { room } = joinRoom('lobby', currentPlanet().id)

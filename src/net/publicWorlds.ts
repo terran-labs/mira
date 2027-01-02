@@ -1,5 +1,5 @@
 import { PUBLIC_EMPTY_MS, createdPublicRoom } from '../../shared/publicRooms'
-import { randomPublicPlanet } from '../../shared/publicWorldIdentity'
+import { dailyPublicPlanet } from '../../shared/publicWorldIdentity'
 import type { RecipeId } from '../../shared/recipes'
 import { sessionStore } from '../core/safeStorage'
 import { randomNameSeed } from '../world/worldName'
@@ -33,13 +33,20 @@ export class PublicWorldError extends Error {
 }
 
 /**
- * The world a page offers a planet's public room when it connects. The room takes it only if nobody
- * is there. After `awayMs` cut off the room has let its planet go, so a new one is offered, as on
- * any visit (#1464). Not while a base this player built stands on the one they are looking at
- * (`ownBase`): a dropped connection is no visit, and it would take the ground from under it (#542).
+ * The world a page offers a planet's public room when it connects. Default public rooms stay on
+ * today's UTC daily planet across the full 24-hour day (#2063), rolling over to the new UTC day's
+ * planet only when reconnecting past `PUBLIC_EMPTY_MS` (and never replacing the ground under a
+ * base this player built while `ownBase` holds, #542).
  */
-export function publicOffer(shown: PublicWorldSeeds, awayMs: number, ownBase: boolean): PublicWorldSeeds {
-  return awayMs >= PUBLIC_EMPTY_MS && !ownBase ? randomPublicPlanet() : shown
+export function publicOffer(
+  shown: PublicWorldSeeds,
+  awayMs: number,
+  ownBase: boolean,
+  recipe?: string | null,
+  nowMs = Date.now(),
+): PublicWorldSeeds {
+  if (awayMs < PUBLIC_EMPTY_MS || ownBase) return shown
+  return recipe ? dailyPublicPlanet(recipe, nowMs) : shown
 }
 
 async function publicWorldRequest(path: string, init: RequestInit): Promise<unknown> {

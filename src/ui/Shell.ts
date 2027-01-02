@@ -25,7 +25,8 @@ import { frozenResourceURL } from '../core/frozenResources'
 import { LobbyAddress } from './LobbyAddress'
 import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from '../core/roomAddress'
 import { onCurrentAlpineGround } from '../core/alpineRooms'
-import { PublicPreviews, isNamedWorldRoom, publicRoomFor } from '../core/publicWorlds'
+import { PublicPreviews, dailyPublicPlanet, isNamedWorldRoom, nextUtcMidnightMs, publicRecipeOf, publicRoomFor } from '../core/publicWorlds'
+import { UTC_DAY_MS } from '../../shared/publicWorldIdentity'
 import { modeChoices, modeName } from './modeAvailability'
 import { GEAR_LABELS, type GearRack, type GearId } from '../gear/Gear'
 import { persistGatewayGun } from '../gear/portal/preference'
@@ -3306,12 +3307,25 @@ export class Shell implements System {
       const net = this.sessionNet()
       const room = net?.actualRoomName ?? net?.room
       if (room && this.isPublicSession && !createdPublicRoom(room)) {
-        this.previews.show(room, { seed: worldSeed.value, nameSeed: worldNameSeed.value }, Date.now() + PUBLIC_EMPTY_MS)
+        const now = Date.now()
+        const recipe = publicRecipeOf(room)
+        const pair = { seed: worldSeed.value, nameSeed: worldNameSeed.value }
+        const today = recipe ? dailyPublicPlanet(recipe, now) : null
+        const yesterday = recipe ? dailyPublicPlanet(recipe, now - UTC_DAY_MS) : null
+        const staleYesterday = Boolean(today && yesterday && pair.seed === yesterday.seed && pair.nameSeed === yesterday.nameSeed
+          && (pair.seed !== today.seed || pair.nameSeed !== today.nameSeed))
+        const until = staleYesterday ? 0 : Math.min(now + PUBLIC_EMPTY_MS, nextUtcMidnightMs(now))
         clearTimeout(this.previewExpiry)
-        this.previewExpiry = setTimeout(() => {
+        if (until > now) {
+          this.previews.show(room, pair, until)
+          this.previewExpiry = setTimeout(() => {
+            this.paintPublicPreviews()
+            this.biomeBanner?.nameMeet()
+          }, Math.max(1, until - now))
+        } else {
           this.paintPublicPreviews()
           this.biomeBanner?.nameMeet()
-        }, PUBLIC_EMPTY_MS)
+        }
       }
       net?.leaveWorld()
       void this.ascent()
