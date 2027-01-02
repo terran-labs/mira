@@ -147,7 +147,7 @@ const placeNode = (d: N, lies: N): N => {
 }
 /** The direction a place in a map stands for (fromMap). `at` is -1 to 1, times the map's reach. */
 const directionNode = (at: N, lies: N): N => {
-  const r2 = dot(at, at).toVar(), flat = float(1).div(r2.add(1)).toVar(), s = r2.min(1).toVar()
+  const r2: N = dot(at, at).toVar(), flat: N = float(1).div(r2.add(1)).toVar(), s: N = r2.min(1).toVar()
   const whole = lies.y.greaterThan(0.5).toVar()
   const side = select(whole, sqrt(s.oneMinus()).mul(2).mul(sqrt(s.div(r2.max(1e-9)))), flat.mul(2)).toVar()
   return vec3(at.x.mul(side), select(whole, s.mul(2).oneMinus(), r2.oneMinus().mul(flat)).mul(lies.x), at.y.mul(side))
