@@ -223,7 +223,12 @@ def top(steel, trim, windows, level, runtime=False):
         start = TAIL if a < PEAK else a
         for s in (-1, 1):
             def rail(dst, role, w0, w1, dz, depth):
-                lo, hi = (start+0.001, b-0.001) if role == DARK else (start, b)
+                # The bed seals end under the cap, just past the last slat.
+                # Only the stainless folds continue to the tailgate face.
+                lo, hi = start, b
+                if role == DARK:
+                    lo = TAIL+0.030 if start == TAIL else start+0.001
+                    hi = b-0.001
                 dst.sheet(role, [(s*(outer(y)-w), y, roof(y)+dz)
                                  for y, w in ((lo, w0), (lo, w1), (hi, w1), (hi, w0))], (0, 0, -depth))
             rail(steel, STEEL, 0, RAIL, 0.0002, 0.021)
