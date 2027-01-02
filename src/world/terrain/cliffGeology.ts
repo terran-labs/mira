@@ -82,7 +82,9 @@ export const GEOLOGY_STYLES: readonly GeologyStyle[] = [
   { bed: 1.8, tone: 0.14, parting: 0.18, cast: 0.02, silt: 0.05, dip: 4, throw: 0, joints: 0.4, seam: 1, block: 40 },
   { bed: 2.6, tone: 0.42, parting: 0.50, cast: 0.08, silt: 0.50, dip: 0.5, throw: 3, joints: 0.5, seam: 1, block: 40 }, // desert: warm sandstone, as its arches
   { bed: 1.4, tone: 0.34, parting: 0.70, cast: 0.03, silt: 0.25, dip: 6, throw: 4, joints: 0.7, seam: 1, block: 40 }, // alpine: fractured slate and granite
-  { bed: 2.2, tone: 0.32, parting: 0.45, cast: 0.05, silt: 0.35, dip: 5, throw: 5, joints: 0.6, seam: 1, block: 40 }, // archipelago: coastal cliff rock
+  // archipelago / Tropic (#2095): Kauai fluted volcanic basalt. Zero fault throw eliminates jagged
+  // pitch-black tectonic cracks across exterior cliff and cave faces while preserving subtle flows.
+  { bed: 2.6, tone: 0.24, parting: 0.22, cast: 0.03, silt: 0.08, dip: 3, throw: 0, joints: 0.16, seam: 1, block: 40 }, // archipelago: Kauai volcanic basalt
   { bed: 3.2, tone: 0.30, parting: 0.65, cast: -0.04, silt: 0.10, dip: 3, throw: 6, joints: 0.8, seam: 1, block: 40 }, // ice: cool bedded slate (#1441)
   { bed: 2.0, tone: 0.20, parting: 0.60, cast: 0.01, silt: 0.05, dip: 4, throw: 4, joints: 0.7, seam: 1, block: 40 }, // obsidian: dark glassy ledges
   { bed: 3.0, tone: 0.50, parting: 0.45, cast: 0.10, silt: 0.45, dip: 1, throw: 3, joints: 0.4, seam: 1, block: 40 }, // badlands: banded canyon walls

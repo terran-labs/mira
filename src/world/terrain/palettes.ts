@@ -64,12 +64,13 @@ export const PALETTES: readonly Palette[] = [
     sparkle: 0, accent: 0xb08a6a, accentShore: 0,
     track: 0,
   },
-  // 3 Archipelago: bright tropical green over white sand and pale coral rock.
+  // 3 Archipelago / Tropic (#2095): Kauai volcanic island — deep weathered charcoal-olive basalt
+  // cliffs, lush emerald jungle turf, and warm tropical sand.
   {
-    groundDark: 0x4a9440, groundLight: 0xa6c95e, rockDark: 0xa89a7c, rockLight: 0xe2d6b6,
-    darkRockA: 0x8c8672, darkRockB: 0xb8b09a, shore: 0xf8efcf,
-    roadDark: 0x9a8660, roadLight: 0xb39c74, roadLine: 0xfff6d8, ...PLAIN, seaDeep: 0x0b5f92, seaShallow: 0x58ecd8,
-    sparkle: 0.5, accent: 0, accentShore: 0,
+    groundDark: 0x265422, groundLight: 0x5c8b34, rockDark: 0x2f342d, rockLight: 0x565c50,
+    darkRockA: 0x222721, darkRockB: 0x3e443a, shore: 0xdccaa4,
+    roadDark: 0x4b4032, roadLight: 0x6b5c47, roadLine: 0xd8ccb0, ...PLAIN, seaDeep: 0x0b5f92, seaShallow: 0x58ecd8,
+    sparkle: 0.45, accent: 0, accentShore: 0,
     track: 0.8,
   },
   // 4 Ice moon: white and pale cyan ice, glinting; blue only in shadowed cliffs and cracks

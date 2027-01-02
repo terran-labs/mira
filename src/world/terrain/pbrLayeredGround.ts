@@ -6,7 +6,7 @@ import {
   PACK_ROLE_COVER, PACK_ROLE_LOOSE, PACK_ROLE_SHORE, PACK_ROLE_WALL, packAlbedoLayer, packNormalLayer,
   type LayeredGroundLook,
 } from './pbrTerrainPackRegistry'
-import { luma, sampleAlbedoGrad, sampleNormRoughGrad } from './pbrTerrainPacks'
+import { TURF_FAR_SPREAD, luma, sampleAlbedoGrad, sampleNormRoughGrad, turfGrainU } from './pbrTerrainPacks'
 
 /**
  * Layered ground shading for a biome ground pack (#926): the pack's four roles laid over the
@@ -237,6 +237,14 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       const facing: GroundNode = cut.div(max(dot(cut, vec3(1)), 1e-4)).toVar()
 
       const wetOwn = look.wetDarken > 0 ? float(1).sub(wetK.mul(look.wetDarken)).toVar() : null
+      // #1035: widen albedo gradients on distant ground cover so turf/loam blurs cleanly to its mean past turfGrainFar
+      // without repeating tile grids (zero extra texture taps; Fire's glossy glass flows stay untouched).
+      const coverSpread = !flow
+        ? (() => {
+          const gone = camD.sub(float(turfGrainU.x)).mul(float(turfGrainU.y)).clamp(0, 1)
+          return gone.mul(gone).mul(TURF_FAR_SPREAD).add(1).toVar()
+        })()
+        : null
       const laid = vec3(0).toVar(), laidTilt = vec4(0).toVar()
       // The three low layers turn the same coordinates and gradients. Their scales
       // differ, but the rotation and the broad tile's shift are common to all three.
@@ -257,7 +265,9 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
         const site = point.mul(scale)
         const uv = (plane.start[0] || plane.start[1] ? site.add(vec2(...plane.start)) : site).add(start).toConst()
         const dx = x.mul(scale).toConst(), dy = y.mul(scale).toConst()
-        const colour = () => { to.colour.addAssign(part(sampleAlbedoGrad(packNode, uv, dx, dy, int(packAlbedoLayer(role))))) }
+        const cdx = role === PACK_ROLE_COVER && coverSpread ? dx.mul(coverSpread) : dx
+        const cdy = role === PACK_ROLE_COVER && coverSpread ? dy.mul(coverSpread) : dy
+        const colour = () => { to.colour.addAssign(part(sampleAlbedoGrad(packNode, uv, cdx, cdy, int(packAlbedoLayer(role))))) }
         if (to.colour) {
           if (to.seen) If(to.seen, colour)
           else colour()

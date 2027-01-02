@@ -148,7 +148,7 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
   },
   tropic: {
     id: 'tropic',
-    layers: ['weathered-coral-rock', 'pebble-bank', 'coral-sand', 'leafy-turf'],
+    layers: ['kauai-fluted-basalt', 'moss-draped-basalt', 'wet-volcanic-cobbles', 'tropical-jungle-loam-turf'],
     world: { look: 3 },
     // With this pack the ground samples 17 textures at Desktop Ultra, the whole #772 budget
     // (tests/world/terrain-pbr-762.test.ts prints the count). The next sampled texture added to
@@ -156,24 +156,25 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
     ground: {
       kind: 'layered',
       look: {
-        // Printed by tools/terrain-pack-build.mjs for the desktop file, 24 December 2026.
-        mean: [[0.406, 0.344, 0.276], [0.175, 0.131, 0.079], [0.230, 0.175, 0.109], [0.327, 0.240, 0.105]],
-        wallRoughness: 0.814,
-        // Pale coral rock, a rubble bank, warm white sand and leafy turf, beside the look's palette (palettes.ts).
-        colour: [[0.44, 0.4, 0.32], [0.27, 0.235, 0.165], [0.52, 0.45, 0.33], [0.12, 0.155, 0.045]],
-        // The cliff keeps the generated rock's colour and beds, the turf the generated green.
-        share: [0, 0.8, 0.6, 0],
-        hue: [0.05, 1, 1, 0.5],
-        relief: [1.5, 1.4, 1.3, 1.2],
-        lean: [[-0.002, 0], [-0.006, 0.023], [0.004, 0.002], [0.001, 0.001]],
-        tile: [3.4, [9, 2.2], [15, 3.6], [7, 2]],
-        shoreTop: [1.1, 2.6],
-        wallSlope: [0.16, 0.3],
-        looseSlope: [0.07, 0.17],
-        looseStrength: 0.7,
-        tideRock: [-1.6, 1.3],
-        tideRockStrength: 0.75,
-        wetDarken: 0.42,
+        // Printed by tools/terrain-pack-build.mjs for the desktop Kauai basalt/moss pack (#2095).
+        mean: [[0.075, 0.082, 0.063], [0.049, 0.092, 0.035], [0.076, 0.076, 0.067], [0.040, 0.094, 0.013]],
+        wallRoughness: 0.751,
+        // Weathered Kauai volcanic basalt, moss-draped talus, wet volcanic coastal cobbles, and rich jungle loam/turf.
+        colour: [[0.082, 0.090, 0.072], [0.068, 0.105, 0.046], [0.165, 0.152, 0.125], [0.065, 0.120, 0.032]],
+        // Wall keeps the procedural Kauai fluted basalt, mineral seepage, and ledge moss; turf keeps the
+        // procedural jungle loam & lush grass fields (blurring to mean at distance via #1035).
+        share: [0, 0.35, 0.45, 0],
+        hue: [0.22, 0.85, 0.75, 0.65],
+        relief: [1.55, 1.45, 1.35, 1.25],
+        lean: [[0, 0], [0, 0], [0, 0], [-0.001, -0.001]],
+        tile: [3.8, [8.5, 2.2], [11, 2.8], [6.5, 1.9]],
+        shoreTop: [1.0, 2.4],
+        wallSlope: [0.15, 0.29],
+        looseSlope: [0.06, 0.16],
+        looseStrength: 0.72,
+        tideRock: [-1.6, 1.4],
+        tideRockStrength: 0.78,
+        wetDarken: 0.45,
       },
     },
   },

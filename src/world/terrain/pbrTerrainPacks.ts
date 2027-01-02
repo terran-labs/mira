@@ -60,9 +60,9 @@ export const terrainTurfGrainFar = defineParam({
   label: 'Meadow ground: metres to where no turf grain is left (0 keeps it at any distance)', default: 200, min: 0, max: 1200, step: 10,
 })
 /** Sampling gradients are widened by up to this at the far distance: about seven mip levels, past one whole tile a pixel. */
-const TURF_FAR_SPREAD = 128
+export const TURF_FAR_SPREAD = 128
 const turfGrain = new THREE.Vector2()
-const turfGrainU: GroundNode = uniform(turfGrain).setGroup(renderGroup).onRenderUpdate(() => {
+export const turfGrainU: GroundNode = uniform(turfGrain).setGroup(renderGroup).onRenderUpdate(() => {
   const far = terrainTurfGrainFar.value
   // (near, 1 / span); a zero span leaves the blur at 0 everywhere.
   const near = Math.max(0, Math.min(terrainTurfGrainNear.value, far - 1))

@@ -42,7 +42,8 @@ import { compactFireAsh, fireGround } from './fireGround'
 import { fireGroundLighting } from './fireReflection'
 import { exposedGlass, openGlass, openGlassLighting, volcanicRifts } from './volcanicRifts'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
-import { PLANET_ROAD_SURFACES, rasterCauseway, roadSurfacePaletteFor, volcanicMasonry } from './routeSurface'
+import { LOOK_ARCHIPELAGO, PLANET_ROAD_SURFACES, rasterCauseway, roadSurfacePaletteFor, volcanicMasonry } from './routeSurface'
+import { applyTropicKauaiColour, applyTropicKauaiRoughness, makeTropicSignal } from './tropicGround'
 import type { Road } from './roads'
 import { LOOK_ALPINE, isLandlocked, terrainRoadStyle } from './settings'
 import { waterBodiesOf } from '../water/waterBody'
@@ -2844,7 +2845,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let biomeSparkle = false
   let biomeMars = false
   let biomeDesert = false
+  let biomeTropic = false
   let curDesertAeolian: GroundNode | null = null
+  let curTropicSignal: GroundNode | null = null
   let biomeKalraith = false
   let biomeBadlands = false
   let biomeGlacial = false
@@ -3173,6 +3176,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const snowIndent = curSnowIndent
     const snowDeform = curSnowDeform
     const desertSand = curDesertAeolian
+    const tropicSignal = curTropicSignal
     const ascentStone = curAscentGranite
     const pbrAlpine = curPbrAlpine
     const sierra = biomeSierra
@@ -3340,6 +3344,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // Anchor the shared grain before the natural-ground branch so colour
       // and the other material outputs can reference it in the same scope.
       if (sierraCloseGrain) anchor(sierraCloseGrain)
+      if (tropicSignal) anchor(tropicSignal)
       if (withWetShore) anchor(shoreWet)
       if (withSnow) anchor(curSnow)
       if (withRouteLook) for (const field of [weight, uLook, patternStrength, uLookSmooth, legacyPaved]) anchor(field)
@@ -3439,6 +3444,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         paintBadlandsProvinces(out, curBadlandsProv, { y: p.y, big, mid, fine, cliff, rockAmount: base.rockAmount }, {
           paved, rut, keep: withRouteLook ? float(1).sub(curLookPat.z.mul(uLookOn).mul(0.8)) : float(1),
         }, { shift: curBed ? float(curBed.x) : null })
+      }
+      if (tropicSignal) {
+        applyTropicKauaiColour(out, tropicSignal, cliff, aboveSea, paved, bakedCavity, big, mid, fine, curCloseGrain.y)
       }
       // The crack at a fault holds no light, whatever the rock's own colour (#898). Drawn at every level: it is what the
       // offset beds end at, and a phone has no other line there.
@@ -3935,11 +3943,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })()
     }
     const desertSand = curDesertAeolian
+    const tropicSignal = curTropicSignal
     const withDesertSand = (r: GroundNode): GroundNode => desertSand ? applyAeolianSandRoughness(r, desertSand, glintNode) : r
+    const withTropic = (r: GroundNode): GroundNode => tropicSignal ? applyTropicKauaiRoughness(r, tropicSignal, cliff, aboveSea, paved, fine) : r
     // A crack at a fault is rough and holds no highlight: polished rock would mirror the sky from inside it (#898).
     const crack = crackDark()
     const withCrack = (r: GroundNode): GroundNode => crack ? mix(r, float(1), crack) : r
-    if (!withGeo) return steadyHighlight(withDesertSand(withGlacial(wetted(withAscentIce(withCrack(withGlass(applyMarsRoughness(shipped))))))), shadedNormal, glintNode)
+    if (!withGeo) return steadyHighlight(withTropic(withDesertSand(withGlacial(wetted(withAscentIce(withCrack(withGlass(applyMarsRoughness(shipped)))))))), shadedNormal, glintNode)
     // Cliff geology (issue 448): rock takes its beds' roughness, and close ground its grain's.
     const withGeology = Fn((_: unknown[], builder: GroundNode) => {
       const out = float(shipped).toVar()
@@ -3972,7 +3982,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
       return out
     })()
-    return steadyHighlight(withDesertSand(withGlacial(wetted(withAscentIce(withCrack(withGlass(applyMarsRoughness(withGeology))))))), shadedNormal, glintNode)
+    return steadyHighlight(withTropic(withDesertSand(withGlacial(wetted(withAscentIce(withCrack(withGlass(applyMarsRoughness(withGeology)))))))), shadedNormal, glintNode)
   }
 
   const buildNormal = (richSurface: boolean, withGeo = geologyOn, withRouteLook = biomeRouteLook, withSparkle = biomeSparkle, withGlint = biomeSnow || biomeSparkle, withMars = biomeMars, withTrack = biomeTrack, isLeanMobile = leanMobile) => {
@@ -3983,6 +3993,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const snowIndent = curSnowIndent
     const snowDeform = curSnowDeform
     const desertSand = curDesertAeolian
+    const tropicSignal = curTropicSignal
     const ascentStone = curAscentGranite
     const pbrAlpine = curPbrAlpine
     return Fn(() => {
@@ -4133,6 +4144,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // Ledge steps and joint grooves on exposed Sierra granite (#762).
     if (ascentStone && curGraniteFace) {
       terrainHeight = terrainHeight.add(float(curGraniteFace.w).mul(ascentStone.w).mul(uCliffRelief).mul(uRelief))
+    }
+    // Kauai vertical rain-carved volcanic basalt fluting on Tropic cliffs (#2095).
+    if (tropicSignal) {
+      terrainHeight = terrainHeight.add(tropicSignal.x.mul(uCliffRelief.div(0.35)).mul(bedRelief))
     }
     const totalH = (glacial
       ? terrainHeight.mul(float(1).sub(glacial.ice.mul(0.87)).sub(glacial.snow.mul(0.8))).add(glacial.relief)
@@ -4314,7 +4329,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const switches = () => [
     rich, geologyOn, geoTier2, leanMobile, includeDecking, graniteGrainOn, banks && biomeLava, !!coverShade,
     biomeSnow, biomeLava, biomeSeam, biomeFire, biomeAlpine, biomeAscent, biomeSierra, biomeGranitic, biomePbrRocks && biomeGranitic,
-    biomeRouteLook, biomeSparkle, biomeMars, biomeDesert, biomeTrack, biomeAccent, biomeVolcanicBands, biomeWetShore,
+    biomeRouteLook, biomeSparkle, biomeMars, biomeDesert, biomeTropic, biomeTrack, biomeAccent, biomeVolcanicBands, biomeWetShore,
     biomeKalraith, biomeBadlands, biomeGlacial, biomeGranitic && resolvedQualityProfile() === 'mobile', bedBreakOn, bedBlocks, biomeDdgi,
     biomeLayeredPack ? 1 + TERRAIN_PBR_PACK_IDS.indexOf(biomeLayeredPack) : 0,
   ]
@@ -4345,6 +4360,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     curParting,
     curMarsSignal,
     curDesertAeolian,
+    curTropicSignal,
     curKalraithObs,
     curBadlandsProv,
     curGlacial,
@@ -4400,6 +4416,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curParting = saved.curParting
       curMarsSignal = saved.curMarsSignal
       curDesertAeolian = saved.curDesertAeolian
+      curTropicSignal = saved.curTropicSignal
       curKalraithObs = saved.curKalraithObs
       curBadlandsProv = saved.curBadlandsProv
       curGlacial = saved.curGlacial
@@ -4563,6 +4580,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           cliff: base.cliff, rockAmount: base.rockAmount, paved: curRoadPad.paved,
           shoreWet: biomeWetShore ? shoreWet : float(0),
           richRipples: rich && !leanMobile,
+        })
+        : null
+      curTropicSignal = biomeTropic
+        ? makeTropicSignal({
+          pN, surfaceNormal, bakedCavity, big, mid, fine,
+          cliff: base.cliff, aboveSea, paved: curRoadPad.paved,
+          camDist, resolved, rich: rich && !leanMobile,
         })
         : null
       curRift = volcanicGround
@@ -4907,6 +4931,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const nextSparkle = c.sparkle > 0
       const nextMars = Math.round(look) === LOOK_MARS
       const nextDesert = Math.round(look) === LOOK_DESERT_SAND
+      const nextTropic = Math.round(look) === LOOK_ARCHIPELAGO
       const nextKalraith = Math.round(look) === LOOK_KALRAITH
       uKalraithObs.value = nextKalraith ? 1 : 0
       uSierraLakeBed.value = nextSierra ? 1 : 0
@@ -4933,6 +4958,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       biomeSparkle = nextSparkle
       biomeMars = nextMars
       biomeDesert = nextDesert
+      biomeTropic = nextTropic
       biomeKalraith = nextKalraith
       biomeBadlands = nextBadlands
       biomeGlacial = nextGlacial

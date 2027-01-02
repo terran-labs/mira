@@ -1299,7 +1299,13 @@ bundle and a bitmap is a separate request and megabytes on a phone. What the bui
   60 frames a second held everywhere (slowest block 59.94). A frame over 20 ms fell in 5 of 50 blocks with
   the photographs and in 14 of 70 without. The faster clock is the price in heat. Three walls lie between
   1.0 and 1.5 ms at one clock; they were accepted by decision, not by the 1.0 ms limit. One phone was
-  measured, and it says nothing about a weaker one.
+  measured, and it says nothing about a weaker one. Tropic's Kauai volcanic basalt and moss upgrade (`#2095`,
+  1 January 2027; `src/world/terrain/tropicGround.ts`, `src/assets/terrain/tropic-512.ktx2`,
+  `src/assets/terrain/tropic-1k.ktx2`) keeps the same single `texture_2d_array` binding (0 extra textures,
+  samplers, varyings, or passes), compiles its procedural fluting, seepage, moss, and loam shader strictly on
+  Tropic (`look === 3`), applies `#1035` gradient widening to layered cover layers at zero extra taps, and
+  reduces Tropic's pack download from 486.4 KiB / 1,223.2 KiB to 445.4 KiB mobile / 1,140.2 KiB desktop.
+  Reference phone and quiet desktop frame cost for `#2095` are unmeasured.
 
 No byte or first-frame budget is set beyond these. `tools/startup-profile.mjs` measures where
 the time to the first frame goes (cold runs, empty cache, optional CPU and network throttling):
