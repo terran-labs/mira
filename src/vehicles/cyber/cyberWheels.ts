@@ -1,15 +1,9 @@
 /**
  * Photorealistic procedural wheel and mechanical track-pod builders for Cyber (#450).
  *
- * Zero external assets, zero Lego cylinders, zero floating black boxes:
- *   - Config 0 (Standard) & Config 3 (Leviathan 6x6): lathe-profiled rounded-sidewall 35"/44"
- *     tyre ('tyre' showroom role supplies procedural chevron tread & sidewall ribs) on a deep
- *     7-spoke dark-satin geometric Cyber aero wheel with machined rim lip, lug nuts, ventilated
- *     brake rotor, and stationary accent brake caliper.
- *   - Config 1 (Behemoth) & Config 3 (Leviathan 6x6): wide tall-sidewall off-road carcass with a
- *     smooth crown driven by the unified `tyre` TSL shader plus 16 staggered macro 3D outer-shoulder
- *     buttress lugs on the sidewall edge only (Option A Hybrid, zero double-stacking), on a deep-dish
- *     6-spoke beadlock wheel with stainless beadlock ring & bolt heads.
+ *   - Standard, Behemoth and Leviathan share seven folded aero ribs.
+ *   - Behemoth and Leviathan add large shoulder blocks to a smooth crown.
+ *     The tire shader supplies the rolling tread on all three.
  *   - Config 2 (Tracks): genuinely mechanical triangular rubber-track drive pod with sculpted
  *     A-frame steel carrier, twin angled coilover struts, rotating toothed top drive sprocket,
  *     front & rear idler wheels, 3 lower bogie road wheels, continuous profiled rubber belt
@@ -18,6 +12,8 @@
  */
 import * as T from 'three/webgpu'
 import { mergeStatic } from '../skins/mergeStatic'
+import { StockParts } from '../omega/stockGeometry'
+import { aeroCover } from './aeroCover'
 
 export interface CyberWheelMaterials {
   readonly steel: T.MeshStandardMaterial
@@ -91,8 +87,22 @@ function addBrakeCaliper(parent: T.Group, radius: number, halfWidth: number, sid
   parent.add(cal)
 }
 
+/** Keep the synchronous fallback on the same cover as the mounted wheels. */
+function addAeroCover(spinner: T.Group, radius: number, w: number, side: number, mats: CyberWheelMaterials, owned: T.BufferGeometry[]) {
+  const parts = new StockParts()
+  aeroCover(parts, radius, w)
+  for (const mesh of [...parts.build().children]) {
+    if (!(mesh instanceof T.Mesh)) continue
+    if (side < 0) mesh.geometry.rotateY(Math.PI)
+    owned.push(mesh.geometry)
+    mesh.material.dispose()
+    mesh.material = mesh.name === 'CyberAlloy' ? mats.darkAlloy : mats.frame
+    spinner.add(mesh)
+  }
+}
+
 /**
- * Config 0 (Standard 35" Cyberbeast) & Config 3 (Leviathan 6x6):
+ * Config 0 (Standard 35" Cyberbeast):
  * Rounded-sidewall tyre + 7-spoke dark-satin geometric Cyber aero rim + brake disc & caliper.
  */
 export function buildAeroWheel(radius: number, halfWidth: number, side: number, mats: CyberWheelMaterials): BuiltWheelCorner {
@@ -152,14 +162,6 @@ export function buildAeroWheel(radius: number, halfWidth: number, side: number, 
   backMesh.receiveShadow = true
   spinner.add(backMesh)
 
-  // Thin machined brushed-steel outer rim ring for crisp specular catchlight.
-  const lipGeo = new T.TorusGeometry(rimR * 0.95, radius * 0.014, 6, 24)
-  lipGeo.rotateY(Math.PI / 2)
-  lipGeo.translate(side * w * 0.82, 0, 0)
-  owned.push(lipGeo)
-  const lipMesh = new T.Mesh(lipGeo, mats.steel)
-  lipMesh.receiveShadow = true
-  spinner.add(lipMesh)
 
   // Ventilated brake rotor disc inside the wheel barrel.
   const rotorGeo = new T.CylinderGeometry(rimR * 0.70, rimR * 0.70, w * 0.14, 18)
@@ -170,47 +172,7 @@ export function buildAeroWheel(radius: number, halfWidth: number, side: number, 
   rotorMesh.receiveShadow = true
   spinner.add(rotorMesh)
 
-  // 7 sculpted geometric Cyber aero spoke blades + inner bevelled hub cap.
-  const spokeCount = 7
-  for (let i = 0; i < spokeCount; i++) {
-    const a = (i / spokeCount) * Math.PI * 2
-    const spoke = new T.BoxGeometry(w * 0.15, rimR * 0.76, rimR * 0.21)
-    spoke.translate(0, rimR * 0.52, 0)
-    spoke.rotateX(a)
-    spoke.translate(side * w * 0.66, 0, 0)
-    owned.push(spoke)
-    const m = new T.Mesh(spoke, mats.darkAlloy)
-    m.castShadow = m.receiveShadow = true
-    spinner.add(m)
-
-    // Subtle steel accent ridge along each aero blade.
-    const rib = new T.BoxGeometry(w * 0.06, rimR * 0.58, rimR * 0.045)
-    rib.translate(0, rimR * 0.55, 0)
-    rib.rotateX(a)
-    rib.translate(side * w * 0.74, 0, 0)
-    owned.push(rib)
-    const rm = new T.Mesh(rib, mats.steel)
-    rm.receiveShadow = true
-    spinner.add(rm)
-  }
-
-  // Hexagonal sculpted Cyber center hubcap + 6 lug nuts.
-  const capGeo = new T.CylinderGeometry(rimR * 0.26, rimR * 0.30, w * 0.22, 6)
-  capGeo.rotateZ(Math.PI / 2)
-  capGeo.translate(side * w * 0.70, 0, 0)
-  owned.push(capGeo)
-  const capMesh = new T.Mesh(capGeo, mats.frame)
-  capMesh.castShadow = capMesh.receiveShadow = true
-  spinner.add(capMesh)
-
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2 + Math.PI / 6
-    const lug = new T.CylinderGeometry(rimR * 0.036, rimR * 0.036, w * 0.14, 6)
-    lug.rotateZ(Math.PI / 2)
-    lug.translate(side * w * 0.74, Math.cos(a) * rimR * 0.20, Math.sin(a) * rimR * 0.20)
-    owned.push(lug)
-    spinner.add(new T.Mesh(lug, mats.steel))
-  }
+  addAeroCover(spinner, radius, w, side, mats, owned)
 
   mergeStatic(spinner, true)
   root.add(spinner)
@@ -222,7 +184,7 @@ export function buildAeroWheel(radius: number, halfWidth: number, side: number, 
  * Config 1 (Behemoth) & Config 3 (Leviathan 6x6) fallback (Option A Hybrid):
  * Tall-sidewall wide off-road tyre carcass with a smooth crown for the unified procedural `tyre`
  * shader plus 16 staggered macro 3D outer-shoulder buttress lugs on the sidewall edge only,
- * mounted on a deep-dish 6-spoke beadlock wheel.
+ * mounted on the armored seven-spoke wheel.
  */
 export function buildBajaWheel(radius: number, halfWidth: number, side: number, mats: CyberWheelMaterials): BuiltWheelCorner {
   const root = new T.Group()
@@ -268,7 +230,7 @@ export function buildBajaWheel(radius: number, halfWidth: number, side: number, 
     }
   }
 
-  // Deep-dish inward-wound gunmetal alloy barrel + solid backing plate + 6 sculpted star spokes (#1280).
+  // Inward facing barrel and solid backing plate behind the cover.
   const outX = side * w * 0.76
   const inX = -side * w * 0.76
   const dish = revolveX(side > 0
@@ -294,38 +256,7 @@ export function buildBajaWheel(radius: number, halfWidth: number, side: number, 
   dishBackMesh.receiveShadow = true
   spinner.add(dishBackMesh)
 
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2
-    const spoke = new T.BoxGeometry(w * 0.18, rimR * 0.78, rimR * 0.20)
-    spoke.translate(0, rimR * 0.48, 0)
-    spoke.rotateX(a)
-    spoke.translate(side * w * 0.46, 0, 0)
-    owned.push(spoke)
-    spinner.add(new T.Mesh(spoke, mats.darkAlloy))
-  }
-
-  // Brushed stainless beadlock ring + 12 perimeter beadlock bolts.
-  const ringGeo = new T.TorusGeometry(rimR * 0.94, radius * 0.028, 8, 24)
-  ringGeo.rotateY(Math.PI / 2)
-  ringGeo.translate(side * w * 0.79, 0, 0)
-  owned.push(ringGeo)
-  spinner.add(new T.Mesh(ringGeo, mats.steel))
-
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2
-    const bolt = new T.CylinderGeometry(radius * 0.015, radius * 0.015, w * 0.08, 6)
-    bolt.rotateZ(Math.PI / 2)
-    bolt.translate(side * w * 0.83, Math.cos(a) * rimR * 0.94, Math.sin(a) * rimR * 0.94)
-    owned.push(bolt)
-    spinner.add(new T.Mesh(bolt, mats.frame))
-  }
-
-  // Central machined hub & brake rotor.
-  const hubGeo = new T.CylinderGeometry(rimR * 0.26, rimR * 0.30, w * 0.32, 12)
-  hubGeo.rotateZ(Math.PI / 2)
-  hubGeo.translate(side * w * 0.56, 0, 0)
-  owned.push(hubGeo)
-  spinner.add(new T.Mesh(hubGeo, mats.steel))
+  addAeroCover(spinner, radius, w, side, mats, owned)
 
   const rotorGeo = new T.CylinderGeometry(rimR * 0.70, rimR * 0.70, w * 0.14, 18)
   rotorGeo.rotateZ(Math.PI / 2)

@@ -82,13 +82,14 @@ export function applyStartWorld(
   query: URLSearchParams, storage: Pick<Storage, 'getItem'> | null = sessionStore(), random: () => number = randomSeed,
   publicWorld?: PublicWorldPreset,
   claimingPublicWorld = false,
+  pathname?: string,
 ): { saved: ResumeSnapshot | null; source: StartSource; freshAlpineSelection: boolean } {
   legacyAlpineHost = undefined
   let source: StartSource = 'link'
   // ?world=... opens a shared world exactly; ?planet=alpine picks a kind (with ?seed= or a
   // fresh seed). Both go through the parameter registry, so the room shares them.
   const shared = query.get('world')
-  const direct = directMeet(query)
+  const direct = directMeet(query, pathname)
   const sharedWorld = linkWorld(query)
   const roomRecipe = publicRecipeOf(query.get('room'))
   const created = createdPublicRoom(query.get('room'))

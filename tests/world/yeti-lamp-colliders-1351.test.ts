@@ -27,11 +27,11 @@ import { sunDayLength } from '../../src/world/sky/skyParams'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { findYetiHomeCavern } from '../../src/world/terrain/caves/yetiHomeCave'
 import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { planGlacialFlora } from '../../src/world/terrain/glacialFlora/glacialPlacement'
 import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
-import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 import { timberImpact } from '../../src/world/terrain/timber'
 import { blankSolid, treeCollider, treeSolidsOf } from '../../src/world/terrain/trees'
 import { yetiHallAccess } from '../../src/world/yetiCamp/cave/access'
@@ -48,8 +48,7 @@ const SEEDS = [827566, 526290, 1, 42, 7] as const
 const OMEGA_WIDTH = LEVIATHAN_ENVELOPE.width // 2.8 m
 
 function buildGlacial(seed: number) {
-  const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
-  sealSeam(data)
+  const data = structuredClone(sharedTerrain(seed, settingsForRecipe(planetById('ice')!), { sealed: true }))
   applyRealHoleOpenings(data)
   const sampler = new HeightSampler(data)
   return { data, sampler }

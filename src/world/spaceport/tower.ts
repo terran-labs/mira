@@ -1,8 +1,9 @@
 import { drain } from '../../core/sliced'
 import { Group, type Object3D } from 'three/webgpu'
 import { basesNightLights, nightLevel } from '../architecture/baseNight'
-import { Metalwork, PortLighting, type Detail, type Ground, type Point } from './metalwork'
+import { Metalwork, PortLighting, tau, type Detail, type Ground, type Point } from './metalwork'
 import { HINGE_X, HINGE_Z, STAND, portPose } from './flight'
+import { BLAST_APRON_EDGE, BLAST_APRON_RADIUS, type PortSite } from './site'
 import { landingPad } from './shuttle'
 import { buildShip } from './ship'
 
@@ -10,11 +11,32 @@ const sides = [-1, 1]
 const rear = -23.5, front = -15.5, crown = 76
 const deck = STAND + 1
 
-function abutment(m: Metalwork, detail: Detail, s: number) {
+/** Mechazilla Tower Vehicle/Cargo Elevator & Crew/Cargo Access Arm (CAA) geometry constants (tower-local metres). */
+export const ELEVATOR_X = 13.4
+export const ELEVATOR_Z = -16.5
+export const ELEVATOR_SHAFT_HALF_W = 4.25
+export const ELEVATOR_SHAFT_HALF_L = 5.25
+export const ELEVATOR_CROWN_Y = 43.2
+export const CAA_DECK_Y = 35.5
+export const CAA_HINGE_X = 7.6
+export const CAA_HINGE_Z = -10.2
+export const CAA_WIDTH = 5.2
+export const CAA_LENGTH = 10.65
+/** Angle from tower local +Z toward Starship upper boarding hatch at (-padSide * 4.55, CAA_DECK_Y, 0). */
+export const CAA_DEPLOY_ANGLE = Math.atan2(4.55 - CAA_HINGE_X, 0 - CAA_HINGE_Z)
+/** Stowed angle swinging outward into the open plaza away from Starship & elevator shaft before ignition. */
+export const CAA_STOW_OFFSET = 1.15
+export const QD_ARM_Y = 22.0
+export const QD_HINGE_X = 6.2
+export const QD_HINGE_Z = -13.5
+export const QD_LENGTH = 13.6
+
+function abutment(m: Metalwork, detail: Detail, s: number, skirtY: number) {
   const x = s * 6.55
-  // A continuous tapered plinth with no slots between supports at wheel height.
-  // Everything below the crossheads stays outside the ten metre lane.
-  m.plate('stone', [[5.14, -5], [8.68, -5], [8.68, .3], [7.76, 5.1], [7.27, 5.65], [5.14, 5.65]]
+  const footY = Math.min(-5, skirtY)
+  // A continuous tapered concrete/sintered-basalt plinth buried below lowest rim slope,
+  // keeping everything below the crossheads strictly outside the ten metre drive-through lane.
+  m.plate('stone', [[5.14, footY], [8.88, footY], [8.88, .3], [7.76, 5.1], [7.27, 5.65], [5.14, 5.65]]
     .map(([u, y]) => [s * u, y]), -10, 32, detail === 'far' ? 0 : .12)
   m.box('iron', [x, 6.9, -10], [2.6, 2.55, 30])
   for (const z of [front, rear, -4, 4]) {
@@ -61,6 +83,105 @@ function abutment(m: Metalwork, detail: Detail, s: number) {
   }
 }
 
+/** Starbase-style Orbital Launch Mount (OLM) support legs & flush recessed flame deflector grate.
+ * Keeps the central drive-through lane (|x| < 5, y in [0.05, 7]) 100% unobstructed. */
+function orbitalLaunchMount(m: Metalwork, detail: Detail, skirtY: number) {
+  const far = detail === 'far'
+  const legBaseY = Math.min(-4, skirtY)
+  // Six angled concrete/steel OLM support legs around the launch ring perimeter, outside |x| > 5.2 m.
+  for (const s of sides) {
+    for (const z of [-4.6, 0, 4.6]) {
+      const baseX = s * 7.1, topX = s * 6.05
+      m.beam('stone', [baseX, legBaseY, z * 1.08], [baseX, 1.8, z * 1.05], 1.55, 1.55)
+      m.beam('iron', [baseX, 1.4, z * 1.05], [topX, 8.2, z * .92], 1.15, 1.25)
+      if (!far) {
+        m.box('copper', [topX, 8.25, z * .92], [.9, .45, 1.35])
+      }
+    }
+  }
+  // Flush recessed water-cooled steel blast deflector plate directly under the engines (y <= 0.04 m).
+  m.box('coal', [0, -.08, 0], [8.8, .18, 12.6])
+  if (!far) {
+    for (let z = -5.2; z <= 5.2; z += 1.3) {
+      m.box('iron', [0, .01, z], [8.2, .05, .26])
+    }
+    for (const s of sides) {
+      m.box('copper', [s * 4.45, .02, 0], [.28, .04, 11.4])
+    }
+  }
+}
+
+/** Vertical steel elevator guide shaft & upper Crew/Cargo transfer vestibule on the inboard tower flank. */
+function elevatorShaft(m: Metalwork, detail: Detail, inboardSign: number, skirtY: number) {
+  const far = detail === 'far'
+  const cx = inboardSign * ELEVATOR_X
+  const cz = ELEVATOR_Z
+  const hw = ELEVATOR_SHAFT_HALF_W
+  const hl = ELEVATOR_SHAFT_HALF_L
+  const footY = Math.min(-4, skirtY)
+  const topY = ELEVATOR_CROWN_Y
+  const colH = topY - footY
+  const colMidY = (topY + footY) * .5
+
+  // Four vertical guide-rail corner columns anchored below bedrock + overhead hoist crown frame.
+  for (const sx of sides) {
+    for (const sz of sides) {
+      const px = cx + sx * hw, pz = cz + sz * hl
+      m.box('iron', [px, colMidY, pz], [.62, colH, .62])
+      if (!far) {
+        m.box('steel', [px - sx * .26, topY * .5, pz - sz * .26], [.18, topY, .18])
+      }
+    }
+  }
+  // Illuminated vertical guide-rail channels & horizontal tie-beams into the Mechazilla lattice mast.
+  const innerX = cx - inboardSign * hw
+  const towerEdgeX = inboardSign * HINGE_X
+  for (let i = 0; i <= 5; i++) {
+    const y = 8.5 + i * 6.9
+    m.beam('frame', [towerEdgeX, y, cz - hl + .6], [innerX, y, cz - hl + .6], .48)
+    m.beam('frame', [towerEdgeX, y, cz + hl - .6], [innerX, y, cz + hl - .6], .48)
+    if (!far) {
+      m.box('iron', [cx, y, cz - hl], [hw * 2, .42, .42])
+      m.box('warm', [cx + inboardSign * hw, y, cz], [.14, .22, hl * 1.6])
+    }
+  }
+  // Crown hoist bridge & drive sheaves at top of elevator shaft.
+  m.box('frame', [cx, topY + .45, cz - hl], [hw * 2 + .8, .85, .85])
+  m.box('frame', [cx, topY + .45, cz + hl], [hw * 2 + .8, .85, .85])
+  m.box('iron', [cx - hw, topY + .45, cz], [.85, .85, hl * 2 + .8])
+  m.box('iron', [cx + hw, topY + .45, cz], [.85, .85, hl * 2 + .8])
+  if (!far) {
+    m.box('ice', [cx + inboardSign * (hw + .36), topY * .5 + 1, cz - hl + .4], [.12, topY - 2, .12])
+    m.box('ice', [cx + inboardSign * (hw + .36), topY * .5 + 1, cz + hl - .4], [.12, topY - 2, .12])
+    m.wheel(cx - hw + .5, topY + 1.15, cz, detail === 'near' ? 16 : 10)
+    m.wheel(cx + hw - .5, topY + 1.15, cz, detail === 'near' ? 16 : 10)
+  }
+
+  // Fixed upper Crew/Cargo Transfer Vestibule meeting the elevator +Z exit cleanly (z = -11.7..-8.0) and linking to CAA hinge.
+  const vestMinX = inboardSign > 0 ? CAA_HINGE_X - 2.2 : cx - hw - .2
+  const vestMaxX = inboardSign > 0 ? cx + hw + .2 : -(CAA_HINGE_X - 2.2)
+  const vestMidX = (vestMinX + vestMaxX) * .5
+  const vestW = vestMaxX - vestMinX
+  const vestZ = -9.85
+  m.box('iron', [vestMidX, CAA_DECK_Y - .45, vestZ], [vestW, .9, 3.7])
+  if (!far) {
+    m.box('satin', [vestMidX, CAA_DECK_Y - .02, vestZ], [vestW - .3, .06, 3.4])
+    // Leave the CAA swing-arm boarding entry (around inboardSign * CAA_HINGE_X, width CAA_WIDTH) open;
+    // rail only the outer elevator overlook side along +Z so vehicles drive smoothly onto the CAA bridge.
+    const railMinX = inboardSign > 0 ? CAA_HINGE_X + CAA_WIDTH * .5 + .2 : vestMinX
+    const railMaxX = inboardSign > 0 ? vestMaxX : -(CAA_HINGE_X + CAA_WIDTH * .5 + .2)
+    const railW = railMaxX - railMinX
+    if (railW > .4) {
+      const railMidX = (railMinX + railMaxX) * .5
+      m.box('warm', [railMidX, CAA_DECK_Y + .52, vestZ + 1.75], [railW, .14, .14])
+      m.box('frame', [railMidX, CAA_DECK_Y + .25, vestZ + 1.78], [railW, .65, .22])
+    }
+  }
+  // Ground elevator pit concrete pad buried to footY (top offset at y = -0.025 m to prevent Z-fighting with blast apron at y = 0).
+  const pitTopY = -.025
+  m.box('stone', [cx, (footY + pitTopY) * .5, cz], [hw * 2 + 1.8, pitTopY - footY, hl * 2 + 2.4])
+}
+
 function hoist(m: Metalwork, detail: Detail, s: number) {
   const x = s * HINGE_X
   // Continuous rope loops over the head sheaves return to the winches in the plinth.
@@ -96,8 +217,16 @@ function laneStripes(m: Metalwork, ground: Ground) {
 function frame(detail: Detail, ground: Ground, padSide: number) {
   const m = new Metalwork()
   const far = detail === 'far', n = far ? 20 : detail === 'near' ? 72 : 40
+  let lowestGround = 0
+  for (const gx of [-18, -8, 0, 8, 18]) {
+    for (const gz of [-24, -12, 0, 8]) {
+      lowestGround = Math.min(lowestGround, ground(gx, gz))
+    }
+  }
+  const skirtY = Math.min(-5, lowestGround - 3.5)
+
   for (const s of sides) {
-    abutment(m, detail, s)
+    abutment(m, detail, s, skirtY)
     const x = s * HINGE_X
     for (const z of [rear, front]) m.box('frame', [x, 42, z], [.96, 68, .96])
     for (let i = 0; i < 8; i++) {
@@ -109,6 +238,9 @@ function frame(detail: Detail, ground: Ground, padSide: number) {
     }
     hoist(m, detail, s)
   }
+  orbitalLaunchMount(m, detail, skirtY)
+  elevatorShaft(m, detail, -padSide, skirtY)
+
   for (let i = 0; i <= 8; i++) {
     for (const z of [rear, front]) m.box('iron', [0, 8 + i * 8.5, z], [11.2, .64 - i * .039, .63])
   }
@@ -130,6 +262,145 @@ function frame(detail: Detail, ground: Ground, padSide: number) {
   if (!far) laneStripes(m, ground)
   landingPad(m, detail, ground, padSide)
   return m
+}
+
+/** Retractable Crew/Cargo Access Swing Arm (CAA) pivoting from (0, 0, 0) along local +Z. */
+export function buildAccessArm(detail: Detail = 'middle') {
+  const m = new Metalwork()
+  const far = detail === 'far'
+  const len = CAA_LENGTH
+  const hw = CAA_WIDTH * .5
+
+  // Heavy cylindrical hinge knuckle + main drivable steel bridge deck (top surface at local y = 0).
+  m.turn('iron', [[1.15, -1.6], [1.15, 2.2]], far ? 10 : 20, 0, tau, 0, 0)
+  m.box('iron', [0, -.42, len * .5], [CAA_WIDTH, .84, len])
+  m.box('satin', [0, -.01, len * .5], [CAA_WIDTH - .5, .04, len - .2])
+  // Under-deck tapered structural spine truss.
+  m.beam('rib', [0, -1.85, .6], [0, -.55, len - .6], .72, .55)
+
+  // Low drivable side safety rails & illuminated boarding corridor arches (open overhead clearance >= 4.4 m).
+  for (const s of sides) {
+    m.box('frame', [s * (hw - .16), .42, len * .5], [.32, .84, len])
+    if (!far) {
+      m.box('ice', [s * (hw - .28), .68, len * .5], [.08, .14, len - .6])
+      for (let z = 2.4; z <= len - 2; z += 3.2) {
+        m.box('iron', [s * (hw - .16), 2.45, z], [.24, 4.1, .24])
+      }
+    }
+  }
+  if (!far) {
+    for (let z = 2.4; z <= len - 2; z += 3.2) {
+      m.box('iron', [0, 4.52, z], [CAA_WIDTH, .26, .26])
+      m.box('warm', [0, 4.35, z], [CAA_WIDTH - 1.2, .1, .16])
+    }
+    // Starship white-room docking bellows collar at the boarding tip.
+    m.box('enamel', [0, 2.15, len - .18], [CAA_WIDTH - .3, 4.3, .42])
+    m.box('copper', [0, 4.25, len - .12], [CAA_WIDTH - .2, .22, .52])
+    m.box('warm', [0, .12, len - .35], [CAA_WIDTH - 1.0, .08, .35])
+  }
+  return m.mesh('Crew and cargo access arm')
+}
+
+/** Retractable Quick-Disconnect (QD) Propellant Umbilical Arm pivoting from (0, 0, 0) along local +Z. */
+export function buildQdArm(detail: Detail = 'middle') {
+  const m = new Metalwork()
+  const far = detail === 'far'
+  const len = QD_LENGTH
+  m.turn('iron', [[.65, -.9], [.65, .9]], far ? 8 : 14)
+  m.box('frame', [0, 0, len * .5], [1.1, .85, len])
+  m.box('satin', [0, .55, len * .5], [.42, .36, len - .4])
+  if (!far) {
+    for (const s of sides) {
+      m.box('enamel', [s * .45, -.28, len * .5], [.24, .24, len - .6])
+    }
+    // Cryogenic quick-disconnect plate & amber status indicator at umbilical head.
+    m.box('copper', [0, 0, len], [1.45, 1.35, .45])
+    m.box('warm', [0, .78, len - .1], [.75, .18, .22])
+  }
+  return m.mesh('Quick disconnect umbilical arm')
+}
+
+/** Grounded Spaceport Concrete Blast Apron (with buried foundation skirt & zero-lip perimeter ramps)
+ * plus Cryogenic LOX & CH4 Propellant Sphere Farms off to the safe flanks. */
+export function buildGroundedApronAndTanks(site: PortSite, ground: Ground) {
+  const m = new Metalwork()
+  const rInner = site.apronRadius ?? BLAST_APRON_RADIUS
+  const rOuter = BLAST_APRON_EDGE
+  const skirtY = Math.min(-4, site.skirtBottom ?? -6)
+  const segs = 48
+
+  // Level sintered-basalt concrete blast apron slab with buried foundation skirt & feathered zero-lip lead-in ramps.
+  m.turn('stone', [[rInner, 0], [0, 0]], segs, 0, tau, 0, 0)
+  for (let i = 0; i < segs; i++) {
+    const a0 = (i / segs) * tau
+    const a1 = ((i + 1) / segs) * tau
+    const s0 = Math.sin(a0), c0 = Math.cos(a0)
+    const s1 = Math.sin(a1), c1 = Math.cos(a1)
+    const ix0 = rInner * s0, iz0 = rInner * c0
+    const ix1 = rInner * s1, iz1 = rInner * c1
+    const ox0 = rOuter * s0, oz0 = rOuter * c0
+    const ox1 = rOuter * s1, oz1 = rOuter * c1
+    const gy0 = Math.min(-.18, ground(ox0, oz0) - .25)
+    const gy1 = Math.min(-.18, ground(ox1, oz1) - .25)
+    // Gentle beveled perimeter ramp feathering smoothly into surrounding Martian regolith.
+    m.face('stone', [ox0, gy0, oz0], [ox1, gy1, oz1], [ix1, 0, iz1], [ix0, 0, iz0])
+    // Vertical buried concrete foundation skirt beneath outer rim so zero gap ever shows on any slope.
+    m.face('iron', [ox0, skirtY, oz0], [ox1, skirtY, oz1], [ox1, gy1, oz1], [ox0, gy0, oz0])
+  }
+
+  // Painted plaza guidance markings & luminous safety perimeter beacons (flush at y = 0.025 m).
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * tau
+    m.box('warm', [Math.sin(a) * (rInner - 1.2), .08, Math.cos(a) * (rInner - 1.2)], [.9, .16, .35], a)
+  }
+  // Central plaza access boulevard striping leading toward the parked HLS Cargo Starship & both tower elevators.
+  for (let z = -22; z <= 52; z += 6) {
+    m.box('enamel', [0, .018, z], [.24, .03, 3.2])
+  }
+
+  // Cryogenic LOX / CH4 Propellant Sphere Farms off to the safe rear flanks.
+  const farms = site.propellantFarms ?? []
+  const sphereProfile = (radius: number, cy: number): [number, number][] => {
+    const pts: [number, number][] = []
+    const rings = 10
+    for (let i = 0; i <= rings; i++) {
+      const phi = -Math.PI * .5 + (i / rings) * Math.PI
+      pts.push([Math.max(0, Math.cos(phi) * radius), cy + Math.sin(phi) * radius])
+    }
+    return pts
+  }
+  for (const farm of farms) {
+    const fx = farm.x, fz = farm.z
+    const fSkirt = Math.min(skirtY, farm.skirtBottom)
+    const plinthH = .45 - fSkirt
+    m.box('stone', [fx, (fSkirt + .45) * .5, fz], [24, plinthH, 16])
+    m.box('iron', [fx, .5, fz], [24.2, .12, 16.2])
+    const tankOffsets = [[-7.2, -2.5], [0, 2.5], [7.2, -2.5]] as const
+    const tankRadius = 3.9
+    const tankCenterY = 6.2
+    const tankPaint = farm.kind === 'lox' ? 'enamel' : 'satin'
+    for (const [ox, oz] of tankOffsets) {
+      const tx = fx + ox, tz = fz + oz
+      m.turn(tankPaint, sphereProfile(tankRadius, tankCenterY), 20, 0, tau, tx, tz)
+      // Equatorial weld belt + copper safety band.
+      m.turn('copper', [[tankRadius + .06, tankCenterY - .18], [tankRadius + .06, tankCenterY + .18]], 20, 0, tau, tx, tz)
+      // Six braced steel legs anchoring each cryogenic sphere onto the concrete plinth.
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * tau
+        const lx = tx + Math.sin(a) * (tankRadius * .86)
+        const lz = tz + Math.cos(a) * (tankRadius * .86)
+        m.beam('iron', [lx, .45, lz], [tx + Math.sin(a) * (tankRadius * .78), tankCenterY - .5, tz + Math.cos(a) * (tankRadius * .78)], .38)
+      }
+      // Top pressure-relief beacon.
+      m.box(farm.kind === 'lox' ? 'ice' : 'warm', [tx, tankCenterY + tankRadius + .35, tz], [.45, .45, .45])
+    }
+    // Insulated cryogenic feed manifold running toward the nearest Mechazilla launch mount.
+    const towardTowerX = fx < 0 ? fx + 10 : fx - 10
+    m.beam('satin', [fx, 1.4, fz + 7.5], [towardTowerX, 1.4, -12], .75, .75)
+    m.box('copper', [towardTowerX, 1.4, -12], [1.4, 1.2, 1.4])
+  }
+
+  return m.mesh('Grounded spaceport apron and propellant farm')
 }
 
 function arm(detail: Detail, side: number, lighting: PortLighting) {

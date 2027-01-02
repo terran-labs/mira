@@ -5,9 +5,9 @@ import { terrainCaves } from '../../shared/previewParams'
 import '../../src/world/terrain/settings'
 import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { INSET_CARVE_ROAD_CLEAR } from '../../src/world/terrain/terrainInsets'
-import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 import {
   floorAt, hasSpringFan, isBurrow, toWorld,
 } from '../../src/world/terrain/caves/cavernShape'
@@ -25,8 +25,7 @@ afterEach(() => {
 function buildWorld(planet: string, seed: number) {
   applyPlanet(planet, seed, { nameSeed: 1 })
   params.set(terrainCaves.def.id, 1)
-  const data = generateTerrain(seed, currentTerrainSettings())
-  sealSeam(data)
+  const data = structuredClone(sharedTerrain(seed, currentTerrainSettings(), { sealed: true }))
   return { data, ground: new HeightSampler(data) }
 }
 
