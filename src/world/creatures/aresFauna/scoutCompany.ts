@@ -41,8 +41,8 @@ export const SCOUT = {
   gain: 5, brake: 3.4, hardest: 5.5, halts: 9,
   /** Waiting for Rey before it goes home, and the last look at goodbye. */
   hold: 7, farewell: 2.1,
-  /** The steepest it rolls, metres up or down for each along. */
-  steep: .45,
+  /** The steepest it rolls, metres up or down for each along, and where there is no other way home. */
+  steep: .45, steepest: .6,
   /** Under this many metres it goes on its feet. */
   trot: 3, pace: 1.5,
   /** The room takes nothing more than twelve metres from where it last saw Rey. */
@@ -338,8 +338,11 @@ class Course {
     const places = this.world.back?.between(this.at, to)
     if (!places) return
     const way = this.laid([...places, to], steep) ?? this.way(undefined, [...places, to], steep)
-    const { at, rey } = this, d = gap(at, rey)
-    if ((way && !way.cut) || d > 5 || d < .5) return way
+    if (way && !way.cut) return way
+    const { at, rey, near } = this, d = gap(at, rey)
+    // Somebody who walks is gone by the time it goes home, and until then it has other legs.
+    if (near.vx || near.vz) return laid(this.world, [at, ...places, to], steep) ?? way
+    if (d > 15 || d < .5) return way
     // Rey stands right on it. Then it goes past them, on either side.
     for (const side of [PASSES, -PASSES]) {
       const past = this.way(undefined, [{ x: rey.x - (rey.z - at.z) / d * side, z: rey.z + (rey.x - at.x) / d * side }, ...places, to], steep)
@@ -353,7 +356,12 @@ class Course {
     if (d >= SCOUT.trot) {
       // The way home is asked for many ends in a row, and its round stands still for most of them.
       let way = this.known.find(k => k.from === this.at && k.steep === steep && k.to.x === to.x && k.to.z === to.z)
-      if (!way) this.known.push(way = { from: this.at, to, steep, path: this.home(to, steep) })
+      if (!way) {
+        // Home may lie on a slope. Then it takes it a little steeper, still less than its own dune.
+        let path = this.home(to, steep)
+        if ((!path || path.cut) && steep < SCOUT.steepest) path = this.home(to, SCOUT.steepest) ?? path
+        this.known.push(way = { from: this.at, to, steep, path })
+      }
       const { path } = way
       if (!path || path.cut) return false
       if (!this.roll(path, path.s[path.s.length - 1], speed)) return false
@@ -629,11 +637,15 @@ function tooSoon(aresPlan: AresPlan, world: ScoutWorld, { at, clock }: Course, e
   return clock + gap(at, still) / SCOUT.sprint + JOIN > end
 }
 
-/** Whether a world is worth a trip: the scout has a lip of its own, and a way home from most of the ground round it. */
+/** Where it shows somebody the way to and says goodbye: the lip and the foot of its dune, or its nest where it has none. */
+export function stageOf(aresPlan: AresPlan): { lip: Spot; foot: Spot } {
+  const down = duneLegs(aresPlan)?.down, { ax, az } = aresPlan.routines[0].legs[0], nest = { x: ax, z: az }
+  return down ? { lip: { x: down.ax, z: down.az }, foot: { x: down.bx, z: down.bz } } : { lip: nest, foot: nest }
+}
+
+/** Whether a world is worth a trip: the scout has a way home from most of the ground round its dune, or its nest. */
 export function* worthATrip(aresPlan: AresPlan, world: ScoutWorld): Generator<SliceStep, boolean> {
-  const dune = duneLegs(aresPlan)
-  if (!dune) return false
-  const back = world.back = new WayBack(world, { x: dune.down.bx, z: dune.down.bz }, SCOUT.far)
+  const back = world.back = new WayBack(world, stageOf(aresPlan).foot, SCOUT.far)
   yield* back.fill()
   return back.share > WORTH
 }
@@ -663,9 +675,9 @@ export class ScoutCompany {
   /** Where Rey is on this side of the world's edge, and where they will be as the next leg begins. */
   private readonly pos: Spot = { x: 0, z: 0 }
   private readonly will: Spot = { x: 0, z: 0 }
-  /** The lip and the foot of its dune. */
-  private readonly lip?: Spot
-  private readonly foot?: Spot
+  /** The lip and the foot of its dune, or its nest. */
+  private readonly lip: Spot
+  private readonly foot: Spot
   private epoch = -1
   private calm = 0
   private idle = 0
@@ -703,8 +715,8 @@ export class ScoutCompany {
   private lastWho = -1
   private driving: readonly Parked[] = NOBODY
   constructor(private readonly aresPlan: AresPlan, private readonly world: ScoutWorld, private readonly offered: boolean) {
-    const down = duneLegs(aresPlan)?.down
-    if (down) { this.lip = { x: down.ax, z: down.az }; this.foot = { x: down.bx, z: down.bz } }
+    const { lip, foot } = stageOf(aresPlan)
+    this.lip = lip; this.foot = foot
   }
 
   /** True while it is away from its round, and then where it is. */
@@ -800,7 +812,7 @@ export class ScoutCompany {
     const does = prior.parts[partAt(prior.parts, start)]
     if (walking && goesAlong(last.cue) && does.kind === 'roll' && start < does.start + does.go) return
     if (s.trot > 0 || (s.speed > 0 && s.tuck < 1) || (!walking && s.speed === 0 && s.tuck > 0)) return
-    const atDune = !!foot && !!lip && prior.count > 3 && min(gap(pos, foot), gap(pos, lip), gap(s, lip)) < SCOUT.dune
+    const atDune = prior.count > 3 && min(gap(pos, foot), gap(pos, lip), gap(s, lip)) < SCOUT.dune
     if (!rey.onFoot || this.gone > SCOUT.lostFor ||
       start - prior.since > COMPANY_SECONDS - 62 || prior.count >= COMPANY_HOPS - 2 || (atDune && this.idle > 1.2 && t >= this.invite && ((s.speed === 0 && apart <= SCOUT.over) || this.idle > LINGERS))) {
       this.ask(start, rey, parked, pos, COMPANY.goodbye, rey.heading ?? 0, prior)
@@ -837,7 +849,7 @@ export class ScoutCompany {
     // Somebody built in its way home, or dug there. It asks for another way while it can.
     if (this.blocked) { this.ask(start, rey, parked, pos, cue ?? COMPANY.rest, rey.heading ?? 0, prior); return }
     if (cue === COMPANY.play && (last.cue !== COMPANY.play || age > 3)) { this.ask(start, rey, parked, pos, cue, rey.heading ?? 0, prior); return }
-    if (foot && !rey.resting && t >= this.invite && this.idle > 2.5 && age > 3) {
+    if (!rey.resting && t >= this.invite && this.idle > 2.5 && age > 3) {
       const d = gap(pos, foot)
       if (d > SCOUT.dune && d < SCOUT.near) {
         this.ask(start, rey, parked, pos, COMPANY.guide, atan2(pos.x - foot.x, pos.z - foot.z), prior)
@@ -948,7 +960,7 @@ export class ScoutCompany {
     if (!best) return
     // Somebody crosses the way to its lip just now. It stays with Rey a little longer and asks again.
     const { lip, foot } = this
-    if (cue === COMPANY.goodbye && lip && foot && prior && !overDune(best) && prior.leave - start > 2 && min(gap(at, foot), gap(at, lip)) < SCOUT.dune) return
+    if (cue === COMPANY.goodbye && lip !== foot && prior && !overDune(best) && prior.leave - start > 2 && min(gap(at, foot), gap(at, lip)) < SCOUT.dune) return
     // Too late for the others to hear it in time. A goodbye has the longest ways to look at, and no hurry: it asks further ahead.
     if (this.now > start - .15) { if (cue === COMPANY.goodbye) this.early = min(.9, this.early + .3); return }
     // Rey has stopped or turned meanwhile. The room knows them a moment late, and would refuse a place further off than that.

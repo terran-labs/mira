@@ -28,7 +28,7 @@ import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../.
 import { aresKeepOut, builtInto, createAresFauna } from '../../src/world/creatures/aresFauna'
 import { planAres, TUMBLER_RADIUS, TUMBLERS, type AresPlan } from '../../src/world/creatures/aresFauna/plan'
 import { followRoll, newTumblerState, tumblerPose } from '../../src/world/creatures/aresFauna/pose'
-import { atHome, duneLegs, newScoutState, SCOUT, ScoutCompany, worthATrip, type ScoutLeg, type ScoutWorld } from '../../src/world/creatures/aresFauna/scoutCompany'
+import { atHome, duneLegs, newScoutState, SCOUT, ScoutCompany, stageOf, worthATrip, type ScoutLeg, type ScoutWorld } from '../../src/world/creatures/aresFauna/scoutCompany'
 import { laid, onTrail, trail, type Trail } from '../../src/world/creatures/aresFauna/trail'
 import { creatureFinds } from '../../src/world/guide/worldIndex'
 import { forEachWildlife } from '../../src/world/wildlifeRegistry'
@@ -149,7 +149,14 @@ function meeting<T>(plan: AresPlan, world: ScoutWorld, find: (from: { x: number;
   throw Error('no stop with a way to walk')
 }
 
-const WORLDS = [canonicalSeed('ares'), 1, 4242]
+/** The way down its dune. Where it has none, a step down to its nest stands for it. */
+function slope(plan: AresPlan): { ax: number; az: number; bx: number; bz: number } {
+  const { foot } = stageOf(plan)
+  return duneLegs(plan)?.down ?? { ax: foot.x + 1, az: foot.z, bx: foot.x, bz: foot.z }
+}
+
+/** World 5 has no lip for the scout. */
+const WORLDS = [canonicalSeed('ares'), 1, 4242, 5]
 
 describe.each(WORLDS)('the scout of Mars %i', seed => {
   const { plan, world, clear, ground, data } = mars(seed)
@@ -207,7 +214,7 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
       else if (phase === 5 && t > since + 5) {
         phase = 6
         // Beside the foot of the dune, not on it.
-        const { down } = duneLegs(plan)!, long = Math.hypot(down.bx - down.ax, down.bz - down.az)
+        const down = slope(plan), long = Math.hypot(down.bx - down.ax, down.bz - down.az)
         const foot = { x: down.bx - 4 * (down.bz - down.az) / long, z: down.bz + 4 * (down.bx - down.ax) / long }
         const places = [...world.back!.between(rey, foot) ?? [], foot]
         // Where the scout can roll too, if there is such a way.
@@ -215,10 +222,11 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
         if (homeward) walk.go(homeward, pace)
       }
       if (last?.cue === COMPANY.goodbye && !goodbye) goodbye = t
-      if (goodbye && Math.hypot(pose.x - duneLegs(plan)!.down.ax, pose.z - duneLegs(plan)!.down.az) < .1) dune = true
+      // Without a lip it says goodbye at its nest, and there is no last roll to wait for.
+      if (goodbye && (!duneLegs(plan) || Math.hypot(pose.x - slope(plan).ax, pose.z - slope(plan).az) < .1)) dune = true
       // The same roll with a car that somebody has parked half way down since.
-      if (goodbye && away) {
-        const { down } = duneLegs(plan)!, car = { x: (down.ax + down.bx) / 2, z: (down.az + down.bz) / 2, radius: 1.2 }
+      if (goodbye && away && duneLegs(plan)) {
+        const down = slope(plan), car = { x: (down.ax + down.bx) / 2, z: (down.az + down.bz) / 2, radius: 1.2 }
         mine.sample(t, aside, [car])
         most.past = Math.min(most.past, Math.hypot(aside.x - car.x, aside.z - car.z) - car.radius)
         if (past) most.round = Math.max(most.round, Math.hypot(aside.x - past.x, aside.z - past.z))
@@ -313,7 +321,7 @@ describe.each(WORLDS)('the scout of Mars %i', seed => {
 
   it.each([7.5, 14])('goes round a car in its way and one by its dune, and a house somebody builds behind it, at %f m/s', pace => {
     if (!plan || !offered) return
-    const pose = newScoutState(), { down } = duneLegs(plan)!
+    const pose = newScoutState(), down = slope(plan)
     const long = Math.hypot(down.bx - down.ax, down.bz - down.az)
     // A car half way along some way, and room for Rey to walk round it.
     const found = meeting(plan, world, from => {

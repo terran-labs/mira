@@ -127,8 +127,12 @@ export class WayBack {
       places.push(at = { x: this.x(cells[on]), z: this.z(cells[on]) })
       k = on + 1
     }
-    // The last one is beside where it goes.
+    // The last one is beside where it goes. A corner it can do without may be one that no ball can take.
     places.pop()
+    for (let k = places.length - 1; k >= 0; k--) {
+      const before = places[k - 1] ?? from, after = places[k + 1] ?? to
+      if (this.straight(before.x, before.z, after.x, after.z)) places.splice(k, 1)
+    }
     return places
   }
 
