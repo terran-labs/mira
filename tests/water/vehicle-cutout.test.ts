@@ -12,13 +12,16 @@ import { resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import {
-  COCKPIT_VOLUMES, activeCockpitTopY, cockpitDistance, cockpitVolumeOf, insideCockpit, refreshCutout, setCutoutSubject, syncCutout,
+  COCKPIT_VOLUMES, activeCockpitTopY, cockpitDistance, cockpitVolumeOf, insideCockpit, isInsideActiveCockpit, refreshCutout, setCutoutSubject, syncCutout,
 } from '../../src/world/water/vehicleCutout'
 import { waterVehicleCutout } from '../../src/world/water/params'
 import { lensCockpitDryNow, lensCoverNow, lensNearSeaNow, setLensCamera, setLensCockpitDry, updateDrawnSea } from '../../src/world/water/drawnSurface'
 import { Underwater, cameraMedium } from '../../src/world/water/underwater'
-import { CYBER_COCKPIT, LEVIATHAN_COCKPIT, Cyber } from '../../src/vehicles/cyber/Cyber'
+import { CYBER_COCKPIT, LEVIATHAN_COCKPIT, OFFROAD_COCKPIT, Cyber } from '../../src/vehicles/cyber/Cyber'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
+import { LEVIATHAN_CARRY } from '../../src/vehicles/cyber/leviathanCarry'
+import { CYBER_DRAWING_GROUND, LEVIATHAN_DRAWING_GROUND, doorSkinX, sideGlassX } from '../../src/vehicles/cyber/shape'
+import { belt as variantBelt, roof as variantRoof } from '../../src/vehicles/cyber/variantPanels'
 import { OMEGA_COCKPIT_4X4, OMEGA_COCKPIT_6X6, Omega } from '../../src/vehicles/omega/Omega'
 import { OMEGA_EYE, OMEGA_SEAT } from '../../src/vehicles/omega/omegaBody'
 import { makeBed } from '../vehicles/harness'
@@ -357,5 +360,194 @@ describe('dry cockpit keeps interior dry while preserving outside-world per-pixe
     } finally {
       underwater.dispose()
     }
+  })
+})
+
+describe('Cyber cabin cutout covers glass roof, windshield, side windows and doors while hugging exterior hull (#2114)', () => {
+  // Production Standard envelope (standard.py / cyber-base.glb) in body space (ground = 0.645, z = -y_blender)
+  const STD_GROUND = 0.645
+  const STD_TAIL = -2.84145
+  const STD_PEAK = 0.50
+  const STD_HEIGHT = 1.7938
+  const stdRoof = (yb: number) =>
+    yb < STD_PEAK
+      ? STD_HEIGHT - ((STD_PEAK - yb) * (STD_HEIGHT - 1.363)) / (STD_PEAK - STD_TAIL)
+      : yb < 2.18
+        ? STD_HEIGHT - ((yb - STD_PEAK) * (STD_HEIGHT - 1.243)) / (2.18 - STD_PEAK)
+        : 1.243 - (yb - 2.18) * 0.35
+  const stdBelt = (yb: number) => 1.363 + ((yb - STD_TAIL) * (stdRoof(2.57) - 1.363)) / (2.57 - STD_TAIL)
+  const stdGlassX = (yb: number, zb: number) => 1.0 - 0.395 * (zb - stdBelt(yb))
+  const stdSideX = (yb: number, zb: number) =>
+    zb < 0.622 ? 0.987 + ((zb - 0.622) * 0.039) / 0.162 : 1 - (0.013 * (stdBelt(yb) - zb)) / (stdBelt(yb) - 0.622)
+
+  // Class A Offroad / Leviathan hull (#1993 variantPanels.ts + shape.ts)
+  const OFF_GROUND = CYBER_DRAWING_GROUND
+  const offRoof = variantRoof
+  const offBelt = variantBelt
+  const offSideX = (yb: number, zb: number) => Math.min(sideGlassX(yb, zb), doorSkinX(zb))
+
+  it('keeps every Standard interior glass, door, dash, and floor point strictly inside CYBER_COCKPIT and exterior hull/wheel-arch points outside', () => {
+    for (let yb = -0.85; yb <= 2.13; yb += 0.12) {
+      const z = -yb
+      const rY = stdRoof(yb) - STD_GROUND
+      const gx = stdGlassX(yb, stdRoof(yb)) - 0.036
+      for (const fx of [0, 0.5, 0.95]) {
+        expect(cockpitDistance(gx * fx, rY - 0.02, z, CYBER_COCKPIT), `std roof z=${z.toFixed(2)} fx=${fx}`).toBeLessThan(0)
+        expect(cockpitDistance(-gx * fx, rY - 0.02, z, CYBER_COCKPIT), `std roof -x z=${z.toFixed(2)} fx=${fx}`).toBeLessThan(0)
+      }
+      if (yb >= -0.80 && yb <= 1.75) {
+        const lowZ = stdBelt(yb) + 0.084
+        const highZ = stdRoof(yb) - 0.062
+        if (highZ > lowZ + 0.02) {
+          for (const fy of [0.1, 0.5, 0.9]) {
+            const zb = lowZ + (highZ - lowZ) * fy
+            expect(cockpitDistance(stdGlassX(yb, zb) - 0.02, zb - STD_GROUND, z, CYBER_COCKPIT), `std sideglass z=${z.toFixed(2)}`).toBeLessThan(0)
+          }
+        }
+      }
+      if (yb >= -0.85 && yb <= 1.38) {
+        for (const y of [-0.15, 0.0, 0.25, 0.45]) {
+          expect(cockpitDistance(stdSideX(yb, y + STD_GROUND) - 0.025, y, z, CYBER_COCKPIT), `std door z=${z.toFixed(2)} y=${y}`).toBeLessThan(0)
+        }
+      } else if (yb >= 1.40 && yb <= 2.12) {
+        for (const y of [0.36, 0.48]) {
+          if (y < rY - 0.03) {
+            const sx = Math.min(stdGlassX(yb, y + STD_GROUND), stdSideX(yb, y + STD_GROUND)) - 0.025
+            expect(cockpitDistance(sx, y, z, CYBER_COCKPIT), `std dash z=${z.toFixed(2)} y=${y}`).toBeLessThan(0)
+          }
+        }
+      }
+    }
+
+    // Exterior envelope and front wheel arches must remain outside CYBER_COCKPIT (no outer gap or dry wheel well).
+    for (let yb = -2.80; yb <= 2.80; yb += 0.14) {
+      const z = -yb
+      const rY = stdRoof(yb) - STD_GROUND
+      const bY = stdBelt(yb) - STD_GROUND
+      expect(cockpitDistance(0, rY + 0.015, z, CYBER_COCKPIT), `std above roof z=${z.toFixed(2)}`).toBeGreaterThan(0)
+      for (const y of [-0.25, -0.15, 0.1, 0.4, bY]) {
+        expect(cockpitDistance(stdSideX(yb, y + STD_GROUND) + 0.015, y, z, CYBER_COCKPIT), `std outside door z=${z.toFixed(2)} y=${y}`).toBeGreaterThan(0)
+      }
+      if (rY > bY + 0.05) {
+        for (const fy of [0.25, 0.6, 1.0]) {
+          const y = bY + (rY - bY) * fy
+          expect(cockpitDistance(stdGlassX(yb, y + STD_GROUND) + 0.015, y, z, CYBER_COCKPIT), `std outside glass z=${z.toFixed(2)}`).toBeGreaterThan(0)
+        }
+      }
+      if (yb >= 1.42 && yb <= 2.52) {
+        for (const y of [-0.2, 0.05, 0.32]) {
+          expect(cockpitDistance(0.85, y, z, CYBER_COCKPIT), `std front arch z=${z.toFixed(2)} y=${y}`).toBeGreaterThan(0)
+        }
+      }
+    }
+  })
+
+  it('keeps Behemoth, Tracks (OFFROAD_COCKPIT) and Leviathan 6x6 (LEVIATHAN_COCKPIT) interior cabins dry and exterior flanks uncut', async () => {
+    const bed = await makeBed()
+    const behemoth = bed.add(new Cyber(bed.game, bed.terrain, new THREE.Vector3(0, 1.5, 0), 0, undefined, CYBER_CONFIG.knobby))
+    const tracks = bed.add(new Cyber(bed.game, bed.terrain, new THREE.Vector3(6, 1.5, 0), 0, undefined, CYBER_CONFIG.tracks))
+    const leviathan = bed.add(new Cyber(bed.game, bed.terrain, new THREE.Vector3(12, 1.8, 0), 0, undefined, CYBER_CONFIG.leviathan))
+    expect(behemoth.cockpitCutout()).toBe(OFFROAD_COCKPIT)
+    expect(tracks.cockpitCutout()).toBe(OFFROAD_COCKPIT)
+    expect(leviathan.cockpitCutout()).toBe(LEVIATHAN_COCKPIT)
+
+    // Offroad (Behemoth & Tracks) interior vs exterior against live #1993 Class A panels
+    for (let yb = -0.85; yb <= 2.13; yb += 0.12) {
+      const z = -yb
+      const rY = offRoof(yb) - OFF_GROUND
+      const rx = sideGlassX(yb, offRoof(yb)) - 0.036
+      expect(cockpitDistance(0, rY - 0.02, z, OFFROAD_COCKPIT), `offroad roof z=${z.toFixed(2)}`).toBeLessThan(0)
+      expect(cockpitDistance(rx * 0.95, rY - 0.02, z, OFFROAD_COCKPIT), `offroad roof edge z=${z.toFixed(2)}`).toBeLessThan(0)
+      if (yb >= -0.80 && yb <= 1.75) {
+        const lowZ = offBelt(yb) + 0.084
+        const highZ = offRoof(yb) - 0.062
+        if (highZ > lowZ + 0.02) {
+          for (const fy of [0.1, 0.5, 0.9]) {
+            const zb = lowZ + (highZ - lowZ) * fy
+            expect(cockpitDistance(sideGlassX(yb, zb) - 0.02, zb - OFF_GROUND, z, OFFROAD_COCKPIT), `offroad sideglass z=${z.toFixed(2)}`).toBeLessThan(0)
+          }
+        }
+      }
+      const ys = yb <= 1.29 ? [-0.15, 0.1, 0.45] : [0.40, 0.50]
+      for (const y of ys) {
+        if (y < rY - 0.03) {
+          expect(cockpitDistance(offSideX(yb, y + OFF_GROUND) - 0.025, y, z, OFFROAD_COCKPIT), `offroad interior z=${z.toFixed(2)} y=${y}`).toBeLessThan(0)
+        }
+      }
+      expect(cockpitDistance(0, rY + 0.015, z, OFFROAD_COCKPIT), `offroad above roof z=${z.toFixed(2)}`).toBeGreaterThan(0)
+      expect(cockpitDistance(doorSkinX(0.2 + OFF_GROUND) + 0.015, 0.2, z, OFFROAD_COCKPIT), `offroad outside flank z=${z.toFixed(2)}`).toBeGreaterThan(0)
+    }
+    expect(cockpitDistance(0.85, 0.2, -1.6, OFFROAD_COCKPIT), 'offroad front arch').toBeGreaterThan(0)
+    expect(cockpitDistance(behemoth.ridePosition.position.x, behemoth.ridePosition.position.y, behemoth.ridePosition.position.z, OFFROAD_COCKPIT), 'behemoth ride eye').toBeLessThanOrEqual(-0.06)
+    expect(cockpitDistance(tracks.ridePosition.position.x, tracks.ridePosition.position.y, tracks.ridePosition.position.z, OFFROAD_COCKPIT), 'tracks ride eye').toBeLessThanOrEqual(-0.06)
+
+    // Leviathan 6x6 interior vs exterior (LEVIATHAN_CARRY-transformed #1993 Class A panels)
+    const carry = LEVIATHAN_CARRY.elements
+    const W6 = carry[0], H6 = carry[5], KA = carry[10], TZ = carry[14], G6 = LEVIATHAN_DRAWING_GROUND
+    for (let yb = -0.85; yb <= 2.13; yb += 0.12) {
+      const z = KA * -yb + TZ
+      const rY = offRoof(yb) * H6 - G6
+      const rx = (sideGlassX(yb, offRoof(yb)) - 0.036) * W6
+      expect(cockpitDistance(0, rY - 0.025, z, LEVIATHAN_COCKPIT), `lev roof z=${z.toFixed(2)}`).toBeLessThan(0)
+      expect(cockpitDistance(rx * 0.95, rY - 0.025, z, LEVIATHAN_COCKPIT), `lev roof edge z=${z.toFixed(2)}`).toBeLessThan(0)
+      if (yb >= -0.80 && yb <= 1.75) {
+        const lowZ = offBelt(yb) + 0.084
+        const highZ = offRoof(yb) - 0.062
+        if (highZ > lowZ + 0.02) {
+          for (const fy of [0.1, 0.5, 0.9]) {
+            const zb = lowZ + (highZ - lowZ) * fy
+            expect(cockpitDistance(sideGlassX(yb, zb) * W6 - 0.025, zb * H6 - G6, z, LEVIATHAN_COCKPIT), `lev sideglass z=${z.toFixed(2)}`).toBeLessThan(0)
+          }
+        }
+      }
+      const ys = z >= -1.38 ? [-0.18, 0.15, 0.65] : [0.50, 0.60]
+      for (const y of ys) {
+        if (y < rY - 0.04) {
+          expect(cockpitDistance(offSideX(yb, (y + G6) / H6) * W6 - 0.03, y, z, LEVIATHAN_COCKPIT), `lev interior z=${z.toFixed(2)} y=${y}`).toBeLessThan(0)
+        }
+      }
+      expect(cockpitDistance(0, rY + 0.02, z, LEVIATHAN_COCKPIT), `lev above roof z=${z.toFixed(2)}`).toBeGreaterThan(0)
+      expect(cockpitDistance(doorSkinX((0.25 + G6) / H6) * W6 + 0.02, 0.25, z, LEVIATHAN_COCKPIT), `lev outside flank z=${z.toFixed(2)}`).toBeGreaterThan(0)
+    }
+    expect(cockpitDistance(1.05, 0.25, -1.7, LEVIATHAN_COCKPIT), 'lev front arch').toBeGreaterThan(0)
+    expect(cockpitDistance(leviathan.ridePosition.position.x, leviathan.ridePosition.position.y, leviathan.ridePosition.position.z, LEVIATHAN_COCKPIT), 'leviathan ride eye').toBeLessThanOrEqual(-0.06)
+  })
+
+  it('activates syncCutout() on floating/wave poses and matches isInsideActiveCockpit() across clipped planes and wheel notch', () => {
+    waterVehicleCutout.value = 1
+    // Floating Cyber at owner-reported pose (y = 0.2, water/wave crest rising from y = 0.0 to y = 1.2)
+    const obj = vehicleAt(new THREE.Vector3(497.6, 0.2, 125.3), -0.37, 0.12)
+    let waveY = 0.35
+    setCutoutSubject(
+      () => ({ kind: 'cyber', object: obj, cockpitCutout: () => CYBER_COCKPIT }),
+      (_x, y, _z) => Math.abs(y - waveY) < 5,
+    )
+    expect(syncCutout()).toBe(true)
+    expect(activeCockpitTopY()).toBeGreaterThan(1.3)
+
+    // Windshield interior, roof interior, and left door interior are all cut; above-windshield and front wheel arch are not.
+    const checkPoints: readonly [number, number, number, boolean, string][] = [
+      [0, 0.55, -2.0, true, 'under front windshield'],
+      [-0.72, 1.02, -0.5, true, 'under glass roof peak'],
+      [-0.90, 0.15, -0.4, true, 'inside port door at waterline'],
+      [0.90, 0.15, 0.4, true, 'inside starboard door at waterline'],
+      [0, 0.85, -2.0, false, 'in open air above windshield'],
+      [0.85, 0.15, -1.75, false, 'inside front wheel arch'],
+      [1.04, 0.15, -0.4, false, 'outside exterior steel flank'],
+    ]
+    const inv = inverseOf(obj)
+    for (const [lx, ly, lz, expected, label] of checkPoints) {
+      const wp = world(obj, lx, ly, lz)
+      expect(insideCockpit(wp.x, wp.y, wp.z, inv, CYBER_COCKPIT), `insideCockpit ${label}`).toBe(expected)
+      expect(isInsideActiveCockpit(wp.x, wp.y, wp.z), `isInsideActiveCockpit ${label}`).toBe(expected)
+    }
+
+    // High wave crest (+1.4 m) still activates cutout; dry mountain (+20 m away from sea) disables it cleanly.
+    waveY = 1.4
+    expect(syncCutout()).toBe(true)
+    waveY = -20
+    expect(syncCutout()).toBe(false)
+    const dryPt = world(obj, 0, 0.4, -0.5)
+    expect(isInsideActiveCockpit(dryPt.x, dryPt.y, dryPt.z)).toBe(false)
   })
 })

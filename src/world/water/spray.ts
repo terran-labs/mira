@@ -9,6 +9,7 @@ import { graphicsLevel, resolvedQualityProfile } from '../../core/quality'
 import { applyCurve } from '../curve'
 import { waterWakeLook, type Ripples } from './ripples'
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
+import { cutCockpit } from './vehicleCutout'
 import { SpraySim, sizeScale, sprayCapacity, type SprayWater, type WakeShape } from './spraySim'
 export const waterSpray=defineParam<boolean>({id:'water.spray',label:'Spray and wakes',group:'Water',scope:'client',default:true})
 export const waterSprayScale=defineParam({id:'water.sprayScale',label:'Spray size',group:'Water',scope:'client',default:1,min:.25,max:3,step:.05})
@@ -595,7 +596,7 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
   // Algebraic mix on binary isLava (0 or 1) instead of select(lavaOn, shaped.xyz, ...)
   // evaluates `shaped` once at top-level before opacityNode reads shaped.w instead of
   // emitting 3 duplicate copies of the 380-line droplet/mist/wisp fragment shader (-29 KB).
-  m.colorNode = shaped.xyz.mul(mix(light, vec3(1, 1, 1), isLava))
+  m.colorNode = cutCockpit(shaped.xyz.mul(mix(light, vec3(1, 1, 1), isLava)), positionWorld)
   m.opacityNode = shaped.w
   return m
 }
@@ -755,7 +756,7 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
     })
     return out
   })().toVar()
-  m.colorNode = shaded.xyz
+  m.colorNode = cutCockpit(shaded.xyz, positionWorld)
   m.opacityNode = shaded.w
   return m
 }

@@ -69,16 +69,53 @@ function cyberAxlePair(axle: number, front: boolean, steerShare = 1): [WheelSpec
 }
 
 /**
- * Sealed cabin water cutout volumes (issue 424), keeping water out of the stainless cockpit and
- * enclosed vault in Boat Mode while leaving the exterior body and fenders meeting the waterline.
+ * Sealed cabin water cutout volumes (issue 424, #2114), fitted inside the 1.2 to 1.8 cm shell wall
+ * thickness of every Cyber build via symmetric greenhouse/flank clip planes and a lower-front wheel
+ * arch notch. Keeps water, wake foam, and spray out of the windshield, glass roof, side windows,
+ * doors, and floor pan at any waterline/pitch/roll while hugging the exterior steel flanks and
+ * leaving front wheel wells uncut.
  */
-export const CYBER_COCKPIT: CockpitVolume = { centre: [0, 0.38, -0.26], half: [0.83, 0.52, 1.16], radius: 0.20 }
-export const OFFROAD_COCKPIT: CockpitVolume = { ...CYBER_COCKPIT }
-const carry = LEVIATHAN_CARRY.elements
+export const CYBER_COCKPIT: CockpitVolume = {
+  centre: [0, 0.455, -0.625],
+  half: [0.978, 0.685, 1.545],
+  radius: 0.04,
+  planes: [
+    // Front windshield (z = -2.18.. -0.50), inset 1.2 cm inside outer glass (standard.py)
+    [0, 0.9502328, -0.3115406, 1.2353978],
+    // Rear glass roof (z = -0.50.. +0.92), inset 1.2 cm inside outer glass (standard.py)
+    [0, 0.9917912, 0.1278677, 1.0634359],
+    // Upper side glass tumblehome (dx/dy = -0.395 along sloped belt), inset 1.2 cm
+    [0.9299306, 0.3673226, -0.0174109, 1.1321960],
+    // Lower door taper below fold (y < -0.023), inset 1.2 cm inside steel flank
+    [0.9722455, -0.2339622, 0, 0.9529795],
+  ],
+  frontNotch: [-1.40, 0.335],
+}
+export const OFFROAD_COCKPIT: CockpitVolume = {
+  centre: [0, 0.455, -0.630],
+  half: [0.978, 0.685, 1.540],
+  radius: 0.04,
+  planes: [
+    // Class A variantPanels.ts / shape.ts windshield, rear roof, side glass, and door skin (#1993, inset 1.2 cm)
+    [0, 0.9502328, -0.3115406, 1.2353978],
+    [0, 0.9915948, 0.1293823, 1.0624529],
+    [0.9299393, 0.3673260, -0.0168698, 1.1319325],
+    [0.9723873, -0.2333730, 0, 0.9531138],
+  ],
+  frontNotch: [-1.31, 0.380],
+}
 export const LEVIATHAN_COCKPIT: CockpitVolume = {
-  centre: [0, (CYBER_COCKPIT.centre[1] + CYBER_SHAPE.ground) * carry[5] - LEVIATHAN_SHAPE.ground,
-    carry[14] + CYBER_COCKPIT.centre[2] * carry[10]],
-  half: [CYBER_COCKPIT.half[0] * carry[0], CYBER_COCKPIT.half[1] * carry[5], CYBER_COCKPIT.half[2] * carry[10]], radius: 0.24,
+  centre: [0, 0.515, -0.345],
+  half: [1.215, 0.765, 1.895],
+  radius: 0.05,
+  planes: [
+    // LEVIATHAN_CARRY-transformed Class A windshield, rear roof, side glass, and door skin (#1993, inset 1.5 cm)
+    [0, 0.9574035, -0.2887534, 1.2691872],
+    [0, 0.9928734, 0.1191742, 1.2509416],
+    [0.9204297, 0.3905596, -0.0165003, 1.3615870],
+    [0.9683354, -0.2496529, 0, 1.1725047],
+  ],
+  frontNotch: [-1.40, 0.465],
 }
 
 export const CYBER_WHEELS: readonly WheelSpec[] = [

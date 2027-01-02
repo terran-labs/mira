@@ -592,10 +592,21 @@ async function main(): Promise<void> {
     shell.hornVehicle = () => slot.current
     if (linkStart.asks) shell.firstLook.stands = () => linkHold?.held === true
     // The sea is not drawn inside the cockpit of whichever vehicle is being driven (vehicleCutout.ts).
-    // Skip per-pixel SDF evaluation across the ocean whenever the vehicle is more than 5 m from any water surface.
+    // Skip per-pixel SDF evaluation across the ocean whenever the vehicle is more than 5 m from any
+    // water surface, also probing fore/aft along the hull so straddling a bank never drops the cutout.
     setCutoutSubject(() => slot.current, (x, y, z) => {
       const ly = terrain.liquidHeightAt?.(x, z)
-      return ly !== undefined && Number.isFinite(ly) && Math.abs(y - ly) < 5
+      if (ly !== undefined && Number.isFinite(ly) && Math.abs(y - ly) < 5) return true
+      const cur = slot.current
+      if (!cur) return false
+      if (cur.liquidState.wasImmersed || cur.liquidState.hullWet > 0) return true
+      const m = cur.object.matrixWorld.elements
+      const reach = 3.0
+      for (const sign of [-1, 1]) {
+        const py = terrain.liquidHeightAt?.(x + m[8] * reach * sign, z + m[10] * reach * sign)
+        if (py !== undefined && Number.isFinite(py) && Math.abs(y - py) < 5) return true
+      }
+      return false
     })
     setReportContext(() => ({ backend: game.backend, vehicle: slot.current.kind, recipe: recipeIdForLook(params.get('terrain.look')?.value) ?? undefined }))
     game.vehicleKind = () => slot.current.kind

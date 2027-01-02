@@ -29,6 +29,14 @@ import { waterVehicleCutout } from './params'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
+/**
+ * Optional symmetric half-space clip plane `[nx, ny, nz, d]` evaluated against `(|x|, y, z)` in
+ * the vehicle's frame: a point sits inside only where `nx * |x| + ny * y + nz * z - d < 0`.
+ * Lets wedge-shaped cabins (Cyber windshield, glass roof, tumblehome side glass, lower flanks)
+ * fit tightly inside the shell thickness without cutting outside the hull (#2114).
+ */
+export type CutoutPlane = readonly [nx: number, ny: number, nz: number, d: number]
+
 /** A rounded box in the vehicle's frame (+X right, +Y up, -Z forward), metres. */
 export interface CockpitVolume {
   /** The box's middle. */
@@ -37,6 +45,10 @@ export interface CockpitVolume {
   half: readonly [number, number, number]
   /** The radius its edges and corners are rounded by. At most the least half extent. */
   radius: number
+  /** Up to 4 optional symmetric clip planes on `(|x|, y, z)`. */
+  planes?: readonly CutoutPlane[]
+  /** Optional lower-front exclusion `[zCut, yCut]` keeping front wheel wells (`z < zCut && y < yCut`) uncut. */
+  frontNotch?: readonly [zCut: number, yCut: number]
 }
 
 /**
@@ -83,7 +95,21 @@ export function cockpitDistance(x: number, y: number, z: number, v: CockpitVolum
   const qy = Math.abs(y - v.centre[1]) - (v.half[1] - r)
   const qz = Math.abs(z - v.centre[2]) - (v.half[2] - r)
   const outside = Math.hypot(Math.max(qx, 0), Math.max(qy, 0), Math.max(qz, 0))
-  return outside + Math.min(Math.max(qx, qy, qz), 0) - r
+  let d = outside + Math.min(Math.max(qx, qy, qz), 0) - r
+  if (v.planes) {
+    const ax = Math.abs(x)
+    const count = Math.min(v.planes.length, 4)
+    for (let i = 0; i < count; i++) {
+      const p = v.planes[i]
+      const pd = p[0] * ax + p[1] * y + p[2] * z - p[3]
+      if (pd > d) d = pd
+    }
+  }
+  if (v.frontNotch) {
+    const nd = Math.min(v.frontNotch[0] - z, v.frontNotch[1] - y)
+    if (nd > d) d = nd
+  }
+  return d
 }
 
 /**
@@ -128,11 +154,25 @@ export function setCutoutSubject(
   liquidCheck = nearLiquid ?? null
 }
 
+const NO_PLANE = 1e6
+const NO_NOTCH = -1e6
+
 const inverse = new Matrix4()
 const box = new Vector4(0, 0, 0, 0)
 const offset = new Vector4(0, 0, 0, 0)
+const plane0 = new Vector4(0, 0, 0, NO_PLANE)
+const plane1 = new Vector4(0, 0, 0, NO_PLANE)
+const plane2 = new Vector4(0, 0, 0, NO_PLANE)
+const plane3 = new Vector4(0, 0, 0, NO_PLANE)
+const notch = new Vector4(NO_NOTCH, NO_NOTCH, 0, 0)
+const planeVecs = [plane0, plane1, plane2, plane3] as const
 let cockpitTopY = -Infinity
 let refreshed = -1
+
+function clearCutoutShapes(): void {
+  for (let i = 0; i < 4; i++) planeVecs[i].set(0, 0, 0, NO_PLANE)
+  notch.set(NO_NOTCH, NO_NOTCH, 0, 0)
+}
 
 /**
  * Immediately refresh the cutout state for CPU-side particle/bubble exclusion (#534) using the
@@ -146,6 +186,7 @@ export function syncCutout(): boolean {
   if (!vehicle || !volume) {
     box.w = 0
     cockpitTopY = -Infinity
+    clearCutoutShapes()
     return false
   }
   const m = vehicle.object.matrixWorld.elements
@@ -153,6 +194,7 @@ export function syncCutout(): boolean {
     if (!liquidCheck(m[12], m[13], m[14])) {
       box.w = 0
       cockpitTopY = -Infinity
+      clearCutoutShapes()
       return false
     }
   }
@@ -163,6 +205,7 @@ export function syncCutout(): boolean {
   if (!Number.isFinite(sum) || sum === 0) {
     box.w = 0
     cockpitTopY = -Infinity
+    clearCutoutShapes()
     return false
   }
   const centreWorldY = m[1] * volume.centre[0] + m[5] * volume.centre[1] + m[9] * volume.centre[2] + m[13]
@@ -170,6 +213,14 @@ export function syncCutout(): boolean {
   cockpitTopY = centreWorldY + topExtentY
   box.set(volume.half[0], volume.half[1], volume.half[2], 1)
   offset.set(volume.centre[0], volume.centre[1], volume.centre[2], volume.radius)
+  const planes = volume.planes
+  for (let i = 0; i < 4; i++) {
+    const p = planes && i < planes.length ? planes[i] : undefined
+    if (p) planeVecs[i].set(p[0], p[1], p[2], p[3])
+    else planeVecs[i].set(0, 0, 0, NO_PLANE)
+  }
+  if (volume.frontNotch) notch.set(volume.frontNotch[0], volume.frontNotch[1], 0, 0)
+  else notch.set(NO_NOTCH, NO_NOTCH, 0, 0)
   return true
 }
 
@@ -193,7 +244,15 @@ export function isInsideActiveCockpit(wx: number, wy: number, wz: number, margin
   const qy = Math.abs(y - offset.y) - (box.y - r)
   const qz = Math.abs(z - offset.z) - (box.z - r)
   const outside = Math.hypot(Math.max(qx, 0), Math.max(qy, 0), Math.max(qz, 0))
-  const d = outside + Math.min(Math.max(qx, qy, qz), 0) - r
+  let d = outside + Math.min(Math.max(qx, qy, qz), 0) - r
+  const ax = Math.abs(x)
+  for (let i = 0; i < 4; i++) {
+    const p = planeVecs[i]
+    const pd = p.x * ax + p.y * y + p.z * z - p.w
+    if (pd > d) d = pd
+  }
+  const nd = Math.min(notch.x - z, notch.y - y)
+  if (nd > d) d = nd
   return Number.isFinite(d) && d < margin
 }
 
@@ -213,6 +272,26 @@ const cutoutInvMatrix = uniform(inverse).setGroup(renderGroup).onRenderUpdate((f
 const cutoutBox = uniform(box).setGroup(renderGroup).onRenderUpdate((frame: Frame) => { refreshCutout(frame.frameId) })
 /** The box's middle in the vehicle's frame, and its corner radius in w. */
 const cutoutOffset = uniform(offset).setGroup(renderGroup).onRenderUpdate((frame: Frame) => { refreshCutout(frame.frameId) })
+/** Optional symmetric half-space clip planes on (|x|, y, z), no-op (0, 0, 0, 1e6) when unused (#2114). */
+const cutoutPlane0 = uniform(plane0).setGroup(renderGroup).onRenderUpdate((frame: Frame) => { refreshCutout(frame.frameId) })
+const cutoutPlane1 = uniform(plane1).setGroup(renderGroup).onRenderUpdate((frame: Frame) => { refreshCutout(frame.frameId) })
+const cutoutPlane2 = uniform(plane2).setGroup(renderGroup).onRenderUpdate((frame: Frame) => { refreshCutout(frame.frameId) })
+const cutoutPlane3 = uniform(plane3).setGroup(renderGroup).onRenderUpdate((frame: Frame) => { refreshCutout(frame.frameId) })
+/** Optional lower-front wheel-well notch (zCut, yCut), no-op (-1e6, -1e6) when unused (#2114). */
+const cutoutNotch = uniform(notch).setGroup(renderGroup).onRenderUpdate((frame: Frame) => { refreshCutout(frame.frameId) })
+
+function cockpitDistanceNode(local: N): N {
+  const radius = (cutoutOffset as N).w
+  const q: N = abs(local.sub((cutoutOffset as N).xyz)).sub((cutoutBox as N).xyz.sub(radius)).toVar()
+  const boxD = length(max(q, vec3(0))).add(max(q.x, max(q.y, q.z)).min(float(0))).sub(radius)
+  const sym = vec3(abs(local.x), local.y, local.z)
+  const p0 = sym.dot((cutoutPlane0 as N).xyz).sub((cutoutPlane0 as N).w)
+  const p1 = sym.dot((cutoutPlane1 as N).xyz).sub((cutoutPlane1 as N).w)
+  const p2 = sym.dot((cutoutPlane2 as N).xyz).sub((cutoutPlane2 as N).w)
+  const p3 = sym.dot((cutoutPlane3 as N).xyz).sub((cutoutPlane3 as N).w)
+  const notchD = (cutoutNotch as N).x.sub(local.z).min((cutoutNotch as N).y.sub(local.y))
+  return boxD.max(p0.max(p1).max(p2.max(p3))).max(notchD)
+}
 
 /**
  * Returns 0 when `worldPosition` lies inside (or within `margin` metres of) the active
@@ -222,9 +301,7 @@ export const outsideCockpit = Fn(([worldPosition, margin]: [N, N]) => {
   const keep = float(1).toVar()
   If((cutoutBox as N).w.greaterThan(0.5), () => {
     const local = (cutoutInvMatrix as N).mul(vec4(worldPosition, 1)).xyz
-    const radius = (cutoutOffset as N).w
-    const q: N = abs(local.sub((cutoutOffset as N).xyz)).sub((cutoutBox as N).xyz.sub(radius)).toVar()
-    const distance = length(max(q, vec3(0))).add(max(q.x, max(q.y, q.z)).min(float(0))).sub(radius)
+    const distance = cockpitDistanceNode(local)
     If(distance.lessThan(margin), () => { keep.assign(0) })
   })
   return keep
@@ -237,9 +314,7 @@ export const outsideCockpit = Fn(([worldPosition, margin]: [N, N]) => {
 export const cutCockpit = Fn(([colour, worldPosition]: [N, N]) => {
   If((cutoutBox as N).w.greaterThan(0.5), () => {
     const local = (cutoutInvMatrix as N).mul(vec4(worldPosition, 1)).xyz
-    const radius = (cutoutOffset as N).w
-    const q: N = abs(local.sub((cutoutOffset as N).xyz)).sub((cutoutBox as N).xyz.sub(radius)).toVar()
-    const distance = length(max(q, vec3(0))).add(max(q.x, max(q.y, q.z)).min(float(0))).sub(radius)
+    const distance = cockpitDistanceNode(local)
     Discard(distance.lessThan(0))
   })
   return colour
