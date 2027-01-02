@@ -775,7 +775,7 @@ export const worldCrabCatchlight = defineParam<number>({
 })
 /** How dark a burrow mark is in the sand. */
 export const worldCrabBurrowMark = defineParam<number>({
-  id: 'world.crabBurrowMark', label: 'Beach crabs: burrow mark darkness', group: 'World', scope: 'client', default: 0.9, min: 0, max: 1, step: 0.05,
+  id: 'world.crabBurrowMark', label: 'Beach crabs: burrow mark darkness', group: 'World', scope: 'client', default: 0.42, min: 0, max: 1, step: 0.05,
 })
 
 /** The crab's light, one colour for the whole kind: sea-glass green, warmed a little by the colony's shell. */
@@ -1100,6 +1100,7 @@ export class SpaceCrabs implements System {
     }
     this.groundQuery.size = data.size
     const look = data.settings.look
+    this.marks.setBiome(look)
     const pal = CRAB_BIOME_PALETTES[look] ?? DEFAULT_CRAB_PALETTE
     // The colour the owner was shown and liked ("super cute") was the palette's linear colour squared: the
     // first material applied it twice by accident. Kept on purpose, applied once.

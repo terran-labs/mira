@@ -1,11 +1,33 @@
-import { Matrix4, Vector3, type Scene } from 'three/webgpu'
+import { Color, Matrix4, Vector3, type Scene } from 'three/webgpu'
 import { clipmapSpacing } from '../../../shared/previewParams'
 import { nearestImage } from '../../../shared/wrap'
 import { markRange } from '../../fx/updateRanges'
 import type { GroundPatch } from './groundPatch'
 import { ScorchMarks } from '../../gear/impact/ScorchMarks'
 import { skyAccessLight } from './caves/skyAccessNodes'
+import { paletteFor } from './palettes'
 import type { SpaceCrabAgent, SpaceCrabsTerrain } from './SpaceCrabs'
+
+const _shore = new Color()
+const _earth = new Color()
+
+/**
+ * Biome-matched damp soil / wet sand shade for crab burrow interiors (linear RGB, #2112).
+ * Derives from the biome's shore and worn earth tones in `palettes.ts` so burrows blend into
+ * sunlit Mire moss, Tropic coral sand, Alpine shingle, Desert dunes, and Badlands clay without
+ * ever stamping void black `(0, 0, 0)`.
+ */
+export function burrowTintForLook(look: number, out = new Color()): Color {
+  const pal = paletteFor(look)
+  _shore.setHex(pal.shore)
+  _earth.setHex(pal.roadDark)
+  out.copy(_shore).lerp(_earth, 0.55)
+  const lum = out.r * 0.2126 + out.g * 0.7152 + out.b * 0.0722
+  out.r = Math.max(0.008, (lum + (out.r - lum) * 1.25) * 0.14)
+  out.g = Math.max(0.008, (lum + (out.g - lum) * 1.25) * 0.14)
+  out.b = Math.max(0.004, (lum + (out.b - lum) * 1.25) * 0.14)
+  return out
+}
 
 interface Hole {
   owner: SpaceCrabAgent
@@ -32,14 +54,33 @@ export class CrabBurrows extends ScorchMarks {
   private readonly holes: Hole[] = []
   private readonly matrix = new Matrix4()
   private readonly lamp: Vector3
+  private readonly tint: Vector3
+  private readonly baseTint = burrowTintForLook(3)
   private readonly heights = new Float64Array(7 * 7)
   private pitch = 0
   private dirty = false
 
   constructor(dark: { value: number }, private readonly lifetime: number, scene?: Scene) {
     const lamp = new Vector3()
-    super({ scene, dark, name: 'crab burrow', burrows: { lamp, sun: skyAccessLight.keyDir, capacity } })
+    const tint = new Vector3()
+    super({ scene, dark, name: 'crab burrow', burrows: { lamp, sun: skyAccessLight.keyDir, tint, capacity } })
     this.lamp = lamp
+    this.tint = tint
+    this.syncTint()
+  }
+
+  /** Update the damp-soil / wet-sand interior tint for the active biome (`terrain.look`). */
+  setBiome(look: number): void {
+    burrowTintForLook(look, this.baseTint)
+    this.syncTint()
+  }
+
+  private syncTint(): void {
+    // Fade interior soil fill smoothly to zero through dusk/night so burrows never glow in the dark.
+    const sunY = skyAccessLight.keyIsSky > 0.5 ? 0 : Math.max(0, skyAccessLight.keyDir.y)
+    const night = Number.isFinite(skyAccessLight.night) ? Math.max(0, Math.min(1, skyAccessLight.night)) : 0
+    const dayFactor = Math.max(0, Math.min(1, (sunY - 0.02) / 0.45)) * (1 - night)
+    this.tint.set(this.baseTint.r * dayFactor, this.baseTint.g * dayFactor, this.baseTint.b * dayFactor)
   }
 
   override clear(): void {
@@ -84,6 +125,7 @@ export class CrabBurrows extends ScorchMarks {
   seat(terrain: SpaceCrabsTerrain, driver: { x: number; z: number } | undefined, strength: number,
     camera?: { x: number; z: number }): void {
     this.lamp.set(driver?.x ?? 0, driver?.z ?? 0, driver ? strength : 0)
+    this.syncTint()
     if (!this.holes.length) return
     const pitch = clipmapSpacing.value < 1 ? .5 : 1
     const size = terrain.data?.size ?? terrain.size ?? 0

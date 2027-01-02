@@ -22,7 +22,8 @@ import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
-import { CrabBurrows } from '../../src/world/terrain/CrabBurrows'
+import { CrabBurrows, burrowTintForLook } from '../../src/world/terrain/CrabBurrows'
+import { skyAccessLight } from '../../src/world/terrain/caves/skyAccessNodes'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
 import { updateGroundPatch, type GroundPatch } from '../../src/world/terrain/groundPatch'
 import { ScorchMarks } from '../../src/gear/impact/ScorchMarks'
@@ -46,6 +47,7 @@ import {
   createSpaceCrabAgents,
   createSpaceCrabMaterial,
   stepSpaceCrabAgent,
+  worldCrabBurrowMark,
   worldCrabCatchlight,
   worldSpaceCrabs,
 } from '../../src/world/terrain/SpaceCrabs'
@@ -55,6 +57,7 @@ afterEach(() => {
   applyPlanet('volcanic', 1, { nameSeed: 0 })
   params.set(worldSpaceCrabs.def.id, worldSpaceCrabs.def.default)
   params.set(worldCrabCatchlight.def.id, worldCrabCatchlight.def.default)
+  params.set(worldCrabBurrowMark.def.id, worldCrabBurrowMark.def.default)
   params.set(qualityLevel.def.id, qualityLevel.def.default)
   shaderF16Enabled.value = true
 })
@@ -90,6 +93,54 @@ describe('Procedural beach space crabs (#707)', () => {
     }
     expect(worldCrabCatchlight.def.min).toBe(0)
     expect(worldCrabCatchlight.def.max).toBe(1.5)
+    expect((worldCrabBurrowMark.def as { betaDefault?: unknown }).betaDefault).toBeUndefined()
+    expect(worldCrabBurrowMark.def.default).toBe(0.42)
+    expect(typeof DESCRIPTIONS[worldCrabBurrowMark.def.id]).toBe('string')
+    expect(DESCRIPTIONS[worldCrabBurrowMark.def.id].length).toBeGreaterThan(20)
+  })
+
+  it('derives non-black biome-matched damp soil/sand burrow tints and zeroes daytime fill at night (#2112)', () => {
+    const tints = [1, 2, 3, 6, 8].map(look => burrowTintForLook(look))
+    for (const c of tints) {
+      expect(Number.isFinite(c.r) && Number.isFinite(c.g) && Number.isFinite(c.b)).toBe(true)
+      expect(c.r).toBeGreaterThan(0.005)
+      expect(c.g).toBeGreaterThan(0.005)
+      expect(c.b).toBeGreaterThan(0.003)
+      expect(c.r).toBeLessThan(0.15)
+      expect(c.g).toBeLessThan(0.15)
+      expect(c.b).toBeLessThan(0.15)
+    }
+    const tropic = burrowTintForLook(3)
+    const mire = burrowTintForLook(8)
+    // Bright coral sand beach stays lighter and warmer than damp olive Mire shore.
+    expect(tropic.r).toBeGreaterThan(mire.r * 2)
+    expect(tropic.g).toBeGreaterThan(mire.g * 2)
+
+    const prevKeyIsSky = skyAccessLight.keyIsSky
+    const prevNight = skyAccessLight.night
+    const prevKeyY = skyAccessLight.keyDir.y
+    const marks = new CrabBurrows({ value: worldCrabBurrowMark.def.default }, 9)
+    try {
+      const liveTint = (marks as unknown as { tint: THREE.Vector3 }).tint
+      skyAccessLight.keyIsSky = 0
+      skyAccessLight.night = 0
+      skyAccessLight.keyDir.y = 0.6
+      marks.setBiome(8)
+      expect(liveTint.x).toBeGreaterThan(0.005)
+      expect(liveTint.y).toBeGreaterThan(0.005)
+
+      skyAccessLight.keyIsSky = 1
+      skyAccessLight.night = 1
+      marks.seat(flatBeachGround(), undefined, 0)
+      expect(liveTint.x).toBe(0)
+      expect(liveTint.y).toBe(0)
+      expect(liveTint.z).toBe(0)
+    } finally {
+      skyAccessLight.keyIsSky = prevKeyIsSky
+      skyAccessLight.night = prevNight
+      skyAccessLight.keyDir.y = prevKeyY
+      marks.dispose()
+    }
   })
 
   it('places crabs strictly on gentle dry ocean beaches clear of roads/caverns, and zero on Moon or lava seas', () => {
@@ -321,9 +372,15 @@ describe('Procedural beach space crabs (#707)', () => {
         holes.setCrabHabitat(active)
         for (const pool of [gear, holes]) {
           expect(pool.mesh.material).toBe(pool.beyond.material)
-          const { vertex, fragment } = buildStages(pool.mesh, THREE.WGSLNodeBuilder)
-          expect(vertex.includes('vBurrow')).toBe(active)
-          expect(fragment.includes('vBurrow')).toBe(active)
+          for (const f16 of [true, false]) {
+            shaderF16Enabled.value = f16
+            const wgsl = buildStages(pool.mesh, THREE.WGSLNodeBuilder)
+            expect(shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl'), `marks wgsl active=${active} f16=${f16}`).toEqual([])
+            expect(wgsl.vertex.includes('vBurrow')).toBe(active)
+            expect(wgsl.fragment.includes('vBurrow')).toBe(active)
+          }
+          const glsl = buildStages(pool.mesh, THREE.GLSLNodeBuilder)
+          expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl'), `marks glsl active=${active}`).toEqual([])
         }
       }
     } finally { holes.dispose(); gear.dispose() }
