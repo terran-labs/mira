@@ -211,7 +211,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     if (top.visible && faunaShield.value) forEachActiveShot(shot)
     for (const a of residents) {
       const {root,actor,field,bounds} = a
-      if (present(a) && top.visible && faunaShield.value && stepCreatureShield(field,actor,vehicles,last,
+      if (!a.small && present(a) && top.visible && faunaShield.value && stepCreatureShield(field,actor,vehicles,last,
         faunaShieldBounce.value,bounce,undefined,cooldowns,data.size)) {
         deflectVehicle(bounce.vehicleId,bounce.vx,bounce.vy,bounce.vz,bounce.wx,bounce.wy,bounce.wz)
       }

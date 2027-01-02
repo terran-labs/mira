@@ -22,6 +22,7 @@ import {
   absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
   type CreatureShieldState, type ShieldActor,
 } from '../shield'
+import { createTinyEvadeState, stepTinyGroundEvade, type TinyEvadeState } from '../tinyYield'
 import { CreatureShieldVisual } from '../shieldVisual'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import type { TerrainData } from '../../terrain/generate'
@@ -184,6 +185,9 @@ interface Small extends Traveller {
   trip?: CreatureVisit
   visitor?: number
   settled?: number
+  /** Tiny ground critters (chipmunk, cottontails) scatter aside instead of bouncing vehicles. */
+  yields: boolean
+  evade?: TinyEvadeState
 }
 // Names, kinds, sculpt seeds, body lengths and clearances for the small groups, in SIERRA_SMALL_GROUPS order.
 const SMALL = [
@@ -243,6 +247,8 @@ interface Actor extends Traveller {
   roomVisit?: boolean
   /** Poses the shield survey can miss on an ordinary swimming round. */
   furthest?: readonly (() => void)[]
+  /** Tiny aquatic critters (pond turtles) yield instead of bouncing vehicles. */
+  yields?: boolean
   phase: number
   range: number
   radius: number
@@ -576,6 +582,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         phase:poses()*36,range:Math.max(24,(mobile ? 86 : 156)*length),
         shieldState: createCreatureShieldState(),
         shieldRadius: sRad, shieldRx: sRx, shieldRy: sRy, shieldRz: sRz, shieldOffsetX: 0, shieldOffsetY: sOffY,
+        yields: kind !== 'beaver',
+        evade: kind !== 'beaver' ? createTinyEvadeState(g * 4 + m) : undefined,
       })
       yield
     }
@@ -837,6 +845,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         fallbackPos: { x: glide.x, y: lakeWaterY, z: glide.z },
         shieldState: createCreatureShieldState(),
         shieldRadius: 0.24 * scale, shieldRx: 0.26 * scale, shieldRy: 0.14 * scale, shieldRz: 0.20 * scale, shieldOffsetX: 0, shieldOffsetY: 0.05,
+        yields: true,
       })
     }
   }
@@ -1456,7 +1465,24 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       fade.begin(shown,animal.passage.course)
       model.posture(pose,member,look)
       if (following) animal.passage.limitStep(root.position,pose,member.spec.species.fast.speed*member.spec.scale*dt)
-      if (!paused) syncShield(animal,pose.x,pose.y,pose.z,pose.yaw,false,dt,simTime,vehicles,mobile || distance > 40*40)
+      if (animal.yields && animal.evade) {
+        if (!paused) {
+          stepTinyGroundEvade(animal.evade, pose.x, pose.y, pose.z, vehicles, dt, wrapSize, 'dart')
+          if (Math.abs(animal.evade.ox) + Math.abs(animal.evade.oz) > 1e-4) {
+            const tx = pose.x + animal.evade.ox, tz = pose.z + animal.evade.oz
+            if (land(tx, tz) > lakeWaterY) {
+              const dy = land(tx, tz) - land(pose.x, pose.z)
+              pose.x = tx; pose.z = tz; pose.y += dy
+              for (const foot of pose.feet) {
+                foot.y += land(foot.x + animal.evade.ox, foot.z + animal.evade.oz) - land(foot.x, foot.z)
+                foot.x += animal.evade.ox
+                foot.z += animal.evade.oz
+              }
+            }
+          }
+        }
+        hideShield(animal)
+      } else if (!paused) syncShield(animal,pose.x,pose.y,pose.z,pose.yaw,false,dt,simTime,vehicles,mobile || distance > 40*40)
       applyCreaturePose(model.rig,member,pose)
       animal.shade.visible = root.userData.level < 2
       animal.shade.rotation.set(pose.roll,0,pose.pitch)
@@ -1553,7 +1579,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       // submerged (>= 0.65) they stay clear without a force field, while a fast vehicle
       // contacting them on the surface or a basking log still gets bounced off a tight shield.
       if (!paused) {
-        if (root.visible) syncShield(actor,root.position.x,root.position.y,root.position.z,root.rotation.y,submerged >= .65,dt,simTime,vehicles,mobile || distance > 45*45)
+        if (root.visible && !actor.yields) syncShield(actor,root.position.x,root.position.y,root.position.z,root.rotation.y,submerged >= .65,dt,simTime,vehicles,mobile || distance > 45*45)
         else hideShield(actor)
       }
     }

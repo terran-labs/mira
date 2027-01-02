@@ -21,6 +21,7 @@ import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch } from '../worldFauna/batch'
 import { joint, randomStream } from '../worldFauna/sculpt'
 import { guardResidents, type Resident } from './guards'
+import { createTinyEvadeState, stepTinyFlyerEvade } from '../tinyYield'
 import { basaltTortoiseSteps, cinderMothSteps, volcanicMaterials } from './models'
 import { homeAhead, homeSteps, staysHome } from '../home'
 import { roundsOf } from '../ways'
@@ -109,7 +110,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     const wing = joint(top, 'Cinder moth ' + (n + 1)), variant = n % 4
     wing.scale.setScalar(pose.scale)
     const model = yield* batch.alikeSteps(`moth ${variant}`, () => cinderMothSteps(coat, wing, variant))
-    return { root: wing, model, pose, light: fireLightFor(wing, sampler, 0, game.renderer, ctx.lavaBanks, top.position) }
+    return { root: wing, model, pose, evade: createTinyEvadeState(n), light: fireLightFor(wing, sampler, 0, game.renderer, ctx.lavaBanks, top.position) }
   }
   type Family = ReturnType<typeof tortoise> extends Generator<unknown, infer T> ? T : never
   type Moth = ReturnType<typeof moth> extends Generator<unknown, infer T> ? T : never
@@ -131,7 +132,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     for (const wing of moths) {
       const fit = batch.fitEllipsoid(wing.root, [-1, 0, 1].map(stroke => () =>
         wing.model.pose({ ...wing.pose.wings, beat: stroke, spread: 1 })), .025)!
-      residents.push({ root: wing.root, bounds: fit, moth: true })
+      residents.push({ root: wing.root, bounds: fit, moth: true, yields: true })
     }
     yield
   }
@@ -177,10 +178,28 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       volcanicPose(plan!, i, shown, hour, land, frame, visitor, glow.value, beat.value)
       applyCreaturePose(model.rig, member, frame.body)
       model.pose(frame.look, frame.body)
-      for (const wing of moths) {
-        const p = wing.pose
+      for (let j = 0; j < moths.length; j++) {
+        const wing = moths[j], p = wing.pose, evade = wing.evade
+        stepTinyFlyerEvade(evade, p.x, p.y, p.z, vehicles, dt, data.size)
+        p.x += evade.ox
+        p.y += evade.oy
+        p.z += evade.oz
+        let yaw = p.yaw
+        if (evade.flare > 0.01) {
+          const flare = evade.flare
+          p.wings.spread = Math.max(p.wings.spread, Math.min(1, flare * 1.6))
+          const burst = Math.sin(shown * (32 + j * 4 + i) * beat.value)
+          p.wings.beat = p.wings.beat * (1 - flare) + burst * flare
+          p.wings.sweep = Math.cos(shown * (32 + j * 4 + i) * beat.value) * flare + (p.wings.sweep ?? 0) * (1 - flare)
+          if (evade.ox * evade.ox + evade.oz * evade.oz > 0.0025) {
+            const dartYaw = Math.atan2(-evade.oz, evade.ox)
+            const diff = Math.atan2(Math.sin(dartYaw - yaw), Math.cos(dartYaw - yaw))
+            yaw += diff * flare
+            p.yaw = yaw
+          }
+        }
         wing.root.position.set(p.x, p.y, p.z)
-        wing.root.rotation.set(p.bank, p.yaw, 0, 'YXZ')
+        wing.root.rotation.set(p.bank, yaw, 0, 'YXZ')
         wing.model.pose(p.wings)
       }
     }

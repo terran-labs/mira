@@ -1,6 +1,7 @@
 import { MathUtils } from 'three/webgpu'
 import type { WorldPerson } from '../../people'
 import { roofHeight } from './birdTraffic'
+import { glasswingCorridorAvoid, type CorridorAvoidOut } from '../tinyYield'
 import type { CreatureGround } from '../pose'
 import type { GlasswingPose } from './models/types'
 import type { GlassBank } from './glassBank'
@@ -11,6 +12,7 @@ export const GLASSWING_SPEED = 12
 export const GRIP_OFFSET = .21*GLIDER_SIZE
 const tau = Math.PI*2
 const ease = (t: number) => MathUtils.smoothstep(t,0,1)
+const corridor: CorridorAvoidOut = { dx: 0, dz: 0, lift: 0, flare: 0 }
 
 export function gliderFrame() {
   const pose: GlasswingPose = { spread:0, flex:0, flap:0, dihedral:0, billow:0, headYaw:0,
@@ -37,10 +39,15 @@ export function glassFlight(bank: GlassBank, i: number, time: number, ground: Cr
   frame.hx = bank.hx*Math.cos(angle)-bank.hz*Math.sin(angle)
   frame.hz = bank.hz*Math.cos(angle)+bank.hx*Math.sin(angle)
   const roof = cars && cars.length ? roofHeight(frame.x,home,frame.z,size,cars) : 0
-  const air = Math.max(fly,lift,Math.min(1,roof/4.3))
-  const climb = Math.max(4.3*air,roof) + 2.6*fly*Math.sin(Math.PI*u)
+  if (cars && cars.length) glasswingCorridorAvoid(frame.x,home,frame.z,size,cars,i,corridor)
+  else { corridor.dx = 0; corridor.dz = 0; corridor.lift = 0; corridor.flare = 0 }
+  frame.x += corridor.dx
+  frame.z += corridor.dz
+  const evadeRoof = Math.max(roof,corridor.lift)
+  const air = Math.max(fly,lift,Math.min(1,evadeRoof/4.3),corridor.flare)
+  const climb = Math.max(4.3*air,evadeRoof) + 2.6*fly*Math.sin(Math.PI*u)
   const clear = Math.max(0,ground(frame.x,frame.z)-home)
-  frame.y = home+.06+.31*GLIDER_SIZE+climb+clear*fly
+  frame.y = home+.06+.31*GLIDER_SIZE+climb+clear*Math.max(fly,corridor.flare)
   frame.airborne = air>0
   frame.roll = -.49*fly*Math.sin(Math.PI*u)
   // Nose up on the way out and down on the way home. A bird that only makes room for a car stays level: between two
