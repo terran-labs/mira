@@ -12,9 +12,8 @@ import { LOOK_MARS } from '../../src/world/terrain/marsRegolith'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { applyPlanet } from '../../src/world/planets'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
-import { sharedTerrain } from './sharedTerrain'
+import { visitorGround } from './visitorGround'
 
 const WRAP = 8000
 /** Plains with gentle swell, a crater whose wall is steep, and a basin below the sea. */
@@ -50,14 +49,12 @@ describe('where dust devils are', () => {
     }
   })
 
-  it('stands over the real Mars: a devil is usually in reach, never on its volcano flanks', () => {
+  it('stands over the real Mars: a devil is usually in reach, never on its volcano flanks', async () => {
     // The first capture found none: the field was cut too coarse for Mars's 2048 m world, whose
     // shield volcano leaves only about a third of its ground level enough.
     for (const seed of [4, 1]) {
       applyPlanet('ares', seed)
-      // sharedTerrain bypasses ProceduralTerrain.rebuildSteps, which snaps sea level on new ground.
-      snapSeaLevel()
-      const data = sharedTerrain(seed, currentTerrainSettings())
+      const data = await visitorGround()
       const sampler = new HeightSampler(data)
       const mars: DevilTerrain = { wrapSize: data.size, heightAt: (x, z) => sampler.heightAt(x, z) }
       const half = data.size / 2, probe = { gx: 0, gz: 0, slope: 0, y: 0 }
@@ -215,7 +212,7 @@ describe('the dust devils system', () => {
     } finally { devils.dispose() }
   })
 
-  it('draws a visible column in every look: dust over most of its lower third, above the ground', () => {
+  it('draws a visible column in every look: dust over most of its lower third, above the ground', async () => {
     // Round 4 shipped a look that drew nothing; this holds the shader's own numbers (DEVIL_SHADE,
     // through its CPU mirror) to a visible column on flat ground, on a slope and on the real Mars.
     const cases: { name: string; ground: (x: number, z: number) => number; devils: Devil[] }[] = []
@@ -224,8 +221,7 @@ describe('the dust devils system', () => {
     cases.push({ name: 'flat', ground: flat, devils: [mk(10, 60), mk(10, 320)] })
     cases.push({ name: 'slope', ground: slope, devils: [mk(10, 120)] })
     applyPlanet('ares', 4)
-    snapSeaLevel()
-    const data = sharedTerrain(4, currentTerrainSettings()), sampler = new HeightSampler(data)
+    const data = await visitorGround(), sampler = new HeightSampler(data)
     const mars = (x: number, z: number) => sampler.heightAt(x, z), live: Devil[] = []
     devilsNear({ wrapSize: data.size, heightAt: mars }, query({ seed: 4, sea: seaLevel(), max: 6 }), live)
     cases.push({ name: 'Mars', ground: mars, devils: live.filter(d => d.alpha > 0.5).map(d => ({ ...d, alpha: 1 })) })

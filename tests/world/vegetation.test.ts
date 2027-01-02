@@ -487,7 +487,7 @@ describe('vegetation', () => {
     it('excludes all groundcover and flora from inside every materialization pad radius (#178)', () => {
       try {
         for (const biome of ['alpine', 'archipelago', 'badlands', 'volcanic', 'swamp'] as const) {
-          applyPlanet(biome, 17)
+          applyPlanet(biome, 17, { fresh: true })
           const s = currentTerrainSettings()
           s.treeCover = 0.9
           const d = generateTerrain(17, s)

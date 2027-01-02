@@ -61,6 +61,7 @@ import { createGrove } from '../../src/world/terrain/mireFlora/grove'
 import { forEachWildlife, wildlifeCompanyAt } from '../../src/world/wildlifeRegistry'
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { sharedTerrain } from './sharedTerrain'
+import { visitorGround } from './visitorGround'
 import { LONG_SWEEPS } from '../longSweeps'
 import { firePlants, firePlantSites } from './firePlants'
 import { plantGround, plantGrottos } from '../../tools/lib/plantGround'
@@ -167,6 +168,13 @@ const iceLeads = new LeadKeeper()
 const planetBases = new Map<RecipeId, ReturnType<typeof buildBase>>()
 const cachedWorlds = new Map<RecipeId, ReturnType<typeof buildWorld>>()
 
+/** Public Mars as a visitor gets it, with the canyon landing (#2177). The game has done its last steps on it already. */
+const settings = params.snapshot('world')
+applyPlanet('ares', canonicalSeed('ares'), { nameSeed: 1, fresh: true })
+const mars = await visitorGround()
+params.applySnapshot(settings)
+snapSeaLevel()
+
 function buildBase(planet: RecipeId) {
   const seed = canonicalSeed(planet)
   setDayClock(() => T)
@@ -177,9 +185,9 @@ function buildBase(planet: RecipeId) {
   // The seam sealed, the caves open and Fire without the trees its plants replaced, as the game makes them ready.
   // This writes to the shared world, which is safe here: the copy on disk is saved before, the one in memory is this file's alone,
   // and each step does its work once.
-  const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
+  const data = planet === 'ares' ? mars : sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
   if (data.settings.look === 0) { data.trees = new Float32Array(0); delete data.treePlan }
-  applyRealHoleOpenings(data)
+  if (data !== mars) applyRealHoleOpenings(data)
   const sampler = new HeightSampler(data), trees = planet === 'ares' ? new SceneryOccupancy(data.size) : forestOccupancy(data), up = { x: 0, y: 1, z: 0 }
   if (planet === 'ares') for (const r of plantMarsRocks(data, sampler)) if (r.solid) {
     trees.register({ x: r.x, z: r.z, radius: r.radius + .45, clearance: 0, category: 'rock' })

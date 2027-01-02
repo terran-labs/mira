@@ -1,5 +1,6 @@
 import { onTestFinished } from 'vitest'
 import { PerspectiveCamera, Scene } from 'three/webgpu'
+import type { Game } from '../../src/core/Game'
 import { wrapDelta } from '../../shared/wrap'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import { LakeFloorScenery } from '../../src/world/terrain/LakeFloorScenery'
@@ -12,6 +13,7 @@ import { planetById } from '../../src/world/planetRecipes'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { usesGlacialBasinPasses } from '../../src/world/terrain/worldTraits'
 import { sierraBasinFrame } from '../../src/world/terrain/glacialBasinFrame'
+import { createAlpineFauna } from '../../src/world/creatures/worldFauna'
 import { type FaunaFrame, multiLakeFaunaFrame, padKeepOut } from '../../src/world/creatures/worldFauna/species'
 import { sharedTerrain } from './sharedTerrain'
 import { DEFAULT_OUTCROP_RECIPES } from '../../src/world/terrain/outcropRecipes'
@@ -48,4 +50,9 @@ export async function deerWorld(seed: number) {
   const lake = floor.habitat()
   const water = lake?.waterY ?? frame.waterY ?? 0
   return { frame, ground, water, lake, open, size: terrain.size, world: { seed, ground, water, clear } }
+}
+
+/** The deer and the small animals of that valley as the game makes them, on a lake with a small wave on it. */
+export function valleyAnimals(game: Game, { ground, water, world, frame, lake, size }: Awaited<ReturnType<typeof deerWorld>>) {
+  return createAlpineFauna(game, ground, () => water + .04, true, world.clear, frame, undefined, lake, size)
 }

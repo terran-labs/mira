@@ -19,18 +19,20 @@ import type { Game, System } from '../../src/core/Game'
 import { qualityProfile } from '../../src/core/quality'
 import { faunaDetail, faunaRange } from '../../shared/faunaParams'
 import { params } from '../../shared/params'
-import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planetRecipes'
+import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
 import { effectiveDayLength, setDayClock } from '../../src/world/sky/dayCycle'
 import { setVehicleDeflector, setWorldVehicles } from '../../src/world/people'
 import { hourWhere } from '../../src/world/sky/hourWhere'
+import type { TerrainData } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { disturbanceListeners } from '../../src/world/disturbance'
 import { wildlifeSourceCount, forEachWildlife } from '../../src/world/wildlifeRegistry'
 import { ARES_CAST, aresKeepOut, createAresFauna } from '../../src/world/creatures/aresFauna'
 import { ARES, planAres, TUMBLERS, type AresWorld } from '../../src/world/creatures/aresFauna/plan'
 import { newTumblerState, tumblerPose } from '../../src/world/creatures/aresFauna/pose'
-import { sharedTerrain } from './sharedTerrain'
+import { visitorGround } from './visitorGround'
 
 const SEEDS = [canonicalSeed('ares'), 1, 4242, 90210]
 const START = 1_800_000_000
@@ -38,10 +40,19 @@ const ares = PLANETS.find(recipe => recipe.id === 'ares')!
 
 const sea = Number(ares.values['world.lavaAltitude'])
 
+/** Each Mars as a visitor gets it, with the canyon landing (#2177). Everything else here goes by the settings from before. */
+const lands = new Map<number, TerrainData>(), settings = params.snapshot('world')
+for (const seed of SEEDS) {
+  applyPlanet('ares', seed, { fresh: true })
+  lands.set(seed, await visitorGround())
+}
+params.applySnapshot(settings)
+snapSeaLevel()
+
 afterEach(() => { setDayClock(() => Date.now() / 1000); params.set(qualityProfile.def.id, 0) })
 
 function worldOf(seed: number) {
-  const data = sharedTerrain(seed, settingsForRecipe(ares)), sampler = new HeightSampler(data)
+  const data = lands.get(seed)!, sampler = new HeightSampler(data)
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   const pad = new Arrival(data, sampler)
   const clear = aresKeepOut(data, (x, z, r) => pad.open(x, z, r))
