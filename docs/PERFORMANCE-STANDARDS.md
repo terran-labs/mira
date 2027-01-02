@@ -1200,8 +1200,8 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   faded out, its blank occlusion and contact shadow inputs still define the scene
   shader. High keeps those inputs while the post budget recovers. The covered
   draw uses the destination bloom strength and separates glass by cloud shape.
-  A player returning to High also needs the original clearcoat materials warmed
-  on both High targets with the velocity attachment added by Cinematic.
+  Returning to High also needs the player's original clearcoat materials and the
+  nearby bots' canopies warmed on both targets with Cinematic's velocity attachment.
 - **One lit shader per scene, effects on or off (23 December 2026, `#882`):** the screen-space
   inputs a lit material reads (occlusion, contact shadow, and Ultra's indirect light) come through
   shared textures that stay bound to a blank when the effects are dropped. A lit shader never holds

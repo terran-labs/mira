@@ -2546,7 +2546,9 @@ export class Game {
             ? this.systems.find(system => system.drawCoveredLowFleet) : undefined
           let submit = () => fleet?.drawCoveredLowFleet ? fleet.drawCoveredLowFleet(drawVariants) : drawVariants()
           const targetKey = chain.coveredVariantKey?.(preset)
-          if (entryLevel <= 3) {
+          // The parked buggy supplies the bot canopy on both High targets
+          // after a climb. The player's model alone cannot cover it (#1932).
+          if (entryLevel <= 3 || returning) {
             const playerDraw = submit
             // Distant bot LODs only need a full-fleet sweep at Minimal when Minimal draws onto a separate
             // direct-to-canvas target ('off'); on the shared base post path Low/High already compiled them (#1252).

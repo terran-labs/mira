@@ -2,7 +2,7 @@ import { Group, Mesh, MeshBasicMaterial, Scene } from 'three/webgpu'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Game } from '../../src/core/Game'
 import { CoveredPipelines } from '../../src/core/coveredPipelines'
-import { lobbyVehiclePreload, lobbyWorldPreload } from '../../src/core/quality'
+import { lobbyVehiclePreload, lobbyWorldPreload, vehicleShading } from '../../src/core/quality'
 import { defaultForChannel } from '../../shared/params'
 import { drawLobbyLook, warmVehicleLooks } from '../../src/core/lobbyWarm'
 import { curveParam, syncCurveObject } from '../../src/world/curve'
@@ -373,6 +373,38 @@ it.each([true, false])('prepares every bot pose on the reachable reduced target 
   await game.warmEntry(new AbortController().signal, () => Infinity)
   expect(renders).toEqual(geometryAvailable ? ['arrivals', 'world', 'vehicle', 'vehicle'] : ['arrivals', 'world', 'vehicle', 'world', 'vehicle', 'world'])
   expect(terrain.layers.mask).not.toBe(0)
+})
+
+it.each([true, false])('covers both High bot canopy targets only after a climb (climbed: %s, #1932)', async climbed => {
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => frame())
+  const game = flightGame()
+  game.renderer.backend = {}
+  game.quality.governor = { level: 4, auto: true }
+  game.quality.levelChanges = climbed ? [{ from: 3, to: 4, by: 'governor', covered: true }] : []
+  game.quality.renderPreset = (level: number, _auto: boolean, shed = false) => ({ level, shed, value: () => 2 })
+  const covered: boolean[] = []
+  let high: boolean | undefined
+  game.postChain = {
+    coveredVariantKey: (preset: { level: number; shed?: boolean }) => String(preset.level) + Boolean(preset.shed),
+    async warmCovered(warm: { draw(): void }, preset: { level: number; shed?: boolean }) {
+      if (preset.level === 3) high = !!preset.shed
+      try { warm.draw() } finally { high = undefined }
+    },
+    render() {},
+  }
+  game.systems = [{ drawReliefFleet(all: boolean, submit: (roots: Mesh[]) => void) {
+    if (high !== undefined) {
+      expect(all).toBe(false)
+      covered.push(high)
+    }
+    submit([])
+  } }]
+  const saved = vehicleShading.value
+  try {
+    vehicleShading.value = 3
+    await game.warmEntry(new AbortController().signal, () => Infinity)
+    expect(new Set(covered)).toEqual(new Set(climbed ? [false, true] : []))
+  } finally { vehicleShading.value = saved }
 })
 
 it('draws near actors and their real arrival on current terrain before a distant pose can stall entry', async () => {
