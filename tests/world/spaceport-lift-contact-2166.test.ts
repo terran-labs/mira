@@ -219,11 +219,16 @@ describe('Spaceport lift suspension contact and stowed CAA upper exit (#2166)', 
 
   it.each(wheeledCases)(
     'keeps $label cleanly seated with zero tire sink on ascent and zero detach on descent on the Mechazilla tower elevator',
-    ({ kind, config, wheels }) => {
+    ({ label, kind, config, wheels }) => {
       const m = runElevatorRoundTrip(kind, config, wheels, e => e.towerElevators[0], CAA_DECK_Y)
+      console.log(
+        `LIFT_CONTACT tower ${label}: rest=${m.restHeight.toFixed(3)}m ` +
+        `up(min=${(m.restHeight + m.ascentMinDelta).toFixed(3)}m max=${(m.restHeight + m.ascentMaxDelta).toFixed(3)}m cruiseErr=${m.ascentCruiseMaxAbsDelta.toFixed(4)}m ungrounded=${m.ascentUngrounded}/${m.ascentSteps}) ` +
+        `down(min=${(m.restHeight + m.descentMinDelta).toFixed(3)}m max=${(m.restHeight + m.descentMaxDelta).toFixed(3)}m cruiseErr=${m.descentCruiseMaxAbsDelta.toFixed(4)}m ungrounded=${m.descentUngrounded}/${m.descentSteps})`,
+      )
       // Constant-speed climb/descent (+/-4.4 m/s) stays within a few centimetres of parked rest height (no 43 cm sink/float).
-      expect(m.ascentCruiseMaxAbsDelta).toBeLessThan(0.05)
-      expect(m.descentCruiseMaxAbsDelta).toBeLessThan(0.05)
+      expect(m.ascentCruiseMaxAbsDelta).toBeLessThan(0.03)
+      expect(m.descentCruiseMaxAbsDelta).toBeLessThan(0.03)
       // Even during the 1.5 m/s^2 acceleration/braking ramps on Mars, suspension stays well inside travel.
       expect(m.ascentMinDelta).toBeGreaterThan(-0.15)
       expect(m.ascentMaxDelta).toBeLessThan(0.15)
@@ -239,12 +244,18 @@ describe('Spaceport lift suspension contact and stowed CAA upper exit (#2166)', 
   it.each([
     { label: 'Cyber Behemoth (config 1)', kind: 'cyber' as VehicleKind, config: CYBER_CONFIG.knobby, wheels: 4 },
     { label: 'Buggy', kind: 'buggy' as VehicleKind, config: 0, wheels: 4 },
+    { label: 'Omega', kind: 'omega' as VehicleKind, config: 0, wheels: 4 },
   ])(
     'keeps $label cleanly seated on the parked HLS cargo lander exterior flank lift',
-    ({ kind, config, wheels }) => {
+    ({ label, kind, config, wheels }) => {
       const m = runElevatorRoundTrip(kind, config, wheels, e => e.hlsElevator!, HLS_ELEVATOR_TOP_Y)
-      expect(m.ascentCruiseMaxAbsDelta).toBeLessThan(0.05)
-      expect(m.descentCruiseMaxAbsDelta).toBeLessThan(0.05)
+      console.log(
+        `LIFT_CONTACT hls ${label}: rest=${m.restHeight.toFixed(3)}m ` +
+        `up(min=${(m.restHeight + m.ascentMinDelta).toFixed(3)}m max=${(m.restHeight + m.ascentMaxDelta).toFixed(3)}m cruiseErr=${m.ascentCruiseMaxAbsDelta.toFixed(4)}m ungrounded=${m.ascentUngrounded}/${m.ascentSteps}) ` +
+        `down(min=${(m.restHeight + m.descentMinDelta).toFixed(3)}m max=${(m.restHeight + m.descentMaxDelta).toFixed(3)}m cruiseErr=${m.descentCruiseMaxAbsDelta.toFixed(4)}m ungrounded=${m.descentUngrounded}/${m.descentSteps})`,
+      )
+      expect(m.ascentCruiseMaxAbsDelta).toBeLessThan(0.03)
+      expect(m.descentCruiseMaxAbsDelta).toBeLessThan(0.03)
       expect(m.ascentMinDelta).toBeGreaterThan(-0.15)
       expect(m.descentMaxDelta).toBeLessThan(0.15)
       expect(m.ascentUngrounded).toBe(0)
@@ -255,8 +266,13 @@ describe('Spaceport lift suspension contact and stowed CAA upper exit (#2166)', 
 
   it('keeps Hovercraft smoothly cushioned over the ascending and descending tower elevator', () => {
     const m = runElevatorRoundTrip('hovercraft', 0, 4, e => e.towerElevators[0], CAA_DECK_Y)
-    expect(m.ascentCruiseMaxAbsDelta).toBeLessThan(0.12)
-    expect(m.descentCruiseMaxAbsDelta).toBeLessThan(0.12)
+    console.log(
+      `LIFT_CONTACT tower Hovercraft: rest=${m.restHeight.toFixed(3)}m ` +
+      `up(min=${(m.restHeight + m.ascentMinDelta).toFixed(3)}m max=${(m.restHeight + m.ascentMaxDelta).toFixed(3)}m cruiseErr=${m.ascentCruiseMaxAbsDelta.toFixed(4)}m ungrounded=${m.ascentUngrounded}/${m.ascentSteps}) ` +
+      `down(min=${(m.restHeight + m.descentMinDelta).toFixed(3)}m max=${(m.restHeight + m.descentMaxDelta).toFixed(3)}m cruiseErr=${m.descentCruiseMaxAbsDelta.toFixed(4)}m ungrounded=${m.descentUngrounded}/${m.descentSteps})`,
+    )
+    expect(m.ascentCruiseMaxAbsDelta).toBeLessThan(0.05)
+    expect(m.descentCruiseMaxAbsDelta).toBeLessThan(0.05)
     expect(m.ascentMinDelta).toBeGreaterThan(-0.25)
     expect(m.ascentUngrounded).toBe(0)
     expect(m.descentUngrounded).toBe(0)
@@ -268,7 +284,7 @@ describe('Spaceport lift suspension contact and stowed CAA upper exit (#2166)', 
     { label: 'Tower 2 (index 1) + Cyber Leviathan', tower: 1 as const, config: CYBER_CONFIG.leviathan, wheels: 6 },
   ])(
     'lets $label reverse cleanly off the top elevator onto the upper landing and drive back aboard while CAA is STOWED',
-    ({ tower, config, wheels }) => {
+    ({ label, tower, config, wheels }) => {
       const { h, site, port } = makeSpaceportHarness(0)
       const elevs = port.elevators!
       const ctrl = elevs.towerElevators[tower]
@@ -362,6 +378,9 @@ describe('Spaceport lift suspension contact and stowed CAA upper exit (#2166)', 
         const backOnLift = vehicle.body.translation()
         const liftTowerZ = backOnLift.z - mount.z
         const liveDeckY = site.origin.y + ctrl.snapshot().deckY
+        console.log(
+          `CAA_EXIT ${label}: landingZ=${landingTowerZ.toFixed(2)}m (vest=[${VESTIBULE_MIN_Z}, ${VESTIBULE_MAX_Z}]) returnZ=${liftTowerZ.toFixed(2)}m wheels=${vehicle.wheelsGrounded}/${wheels} caaDeploy=${caa.snapshot().deploy}`,
+        )
         expect(returnedToElevator).toBe(true)
         expect(liftTowerZ).toBeLessThan(VESTIBULE_MIN_Z - 3.0)
         expect(Math.abs(backOnLift.y - liveDeckY - restOverDeck)).toBeLessThan(0.25)
