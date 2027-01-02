@@ -31,7 +31,7 @@ import { CYBER_CONFIG, cyberWrapTint } from './params'
 import { BAJA_LIFT, BAJA_TUB_X, BAJA_TYRE_SCALE, TRACK_CHASSIS_LIFT, BAJA_WHEEL_OUTSET, TRACK_WHEEL_OUTSET, LEVIATHAN_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, CYBER_THRUSTER_SPEC, cyberArches, cyberMaxHubY, type ArchOutline, type CyberShape, type Station } from './shape'
 import type { ThrusterOut } from '../chassis/ThrusterPack'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
-import { CyberLinkages } from './cyberLinkages'
+import { CyberLinkages, type LinkageFrame } from './cyberLinkages'
 import { appendCyberUnderbody } from './cyberUnderbody'
 import { solarDraw } from './solarDraw'
 import { SolarTonneau, coverFrame, cyberSolarArray } from './solarTonneau'
@@ -674,7 +674,7 @@ export class CyberSkin implements BuggySkin {
         darkAlloy: this.darkAlloy,
         liner: this.liner,
         rotor: this.rotor,
-      })
+      }, this.linkageFrame(this.config === CYBER_CONFIG.knobby))
     })
 
     const appendPlainLodWheels = (target: T.Group, segments: number, far: boolean) => {
@@ -922,12 +922,12 @@ export class CyberSkin implements BuggySkin {
     return this.shape.wheelRadius - lift
   }
 
-  /** The running gear for every Cyber configuration (including Tracks, #1269), in the wheels' group so it shares their level of detail. */
-  private mountLinkages(bajaHardware = false): void {
+  /** Shared kinematic linkage frame used by both dynamic `CyberLinkages` and static upper shock towers. */
+  private linkageFrame(bajaHardware = false): LinkageFrame {
     const six = this.config === CYBER_CONFIG.leviathan
     const tracks = this.config === CYBER_CONFIG.tracks
     const knobby = this.config === CYBER_CONFIG.knobby
-    this.linkages = new CyberLinkages(this.layout, {
+    return {
       wall: bajaHardware ? BAJA_TUB_X : tracks ? 0.498 : 0.54 * (six ? LEVIATHAN_CARRY.elements[0] : 1),
       restHubY: this.restHubY(),
       ground: this.shape.ground,
@@ -943,7 +943,12 @@ export class CyberSkin implements BuggySkin {
       hubZ: this.shape.hub.z,
       bajaHardware,
       isTracks: tracks,
-    }, {
+    }
+  }
+
+  /** The running gear for every Cyber configuration (including Tracks, #1269), in the wheels' group so it shares their level of detail. */
+  private mountLinkages(bajaHardware = false): void {
+    this.linkages = new CyberLinkages(this.layout, this.linkageFrame(bajaHardware), {
       arm: bajaHardware ? this.forgedAlum : this.castAlum,
       shock: this.rotor,
       spring: this.springMat,

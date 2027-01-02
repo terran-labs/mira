@@ -17,9 +17,10 @@
 import * as T from 'three/webgpu'
 import { CYBER_CONFIG } from './params'
 import {
-  BAJA_TUB_X, CYBER_FRONT, CYBER_REAR, CYBER_THRUSTER_SPEC,
+  BAJA_TUB_X, CYBER_FRONT, CYBER_REAR, CYBER_THRUSTER_SPEC, cyberArches,
 } from './shape'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
+import { cyberAxleAnchors, type LinkageFrame } from './cyberLinkages'
 
 export interface CyberUnderbodyMaterials {
   readonly steel: T.MeshStandardMaterial
@@ -212,10 +213,12 @@ export interface CyberUnderbodyClearanceZones {
   readonly rearSkid: T.Box3
   readonly batteryPan: T.Box3
   readonly bayCeilingY: number
+  /** Exact body-frame bounding boxes of the cast-aluminum upper shock towers seated over every wheel's shockTop. */
+  readonly shockTowers: readonly T.Box3[]
 }
 
-/** Exact body-frame bounding zones of the front/rear aluminum bash skid shields and structural battery pan (for clearance tests). */
-export function cyberUnderbodyZones(config: number, ground: number): CyberUnderbodyClearanceZones {
+/** Exact body-frame bounding zones of the front/rear aluminum bash skid shields, battery pan, and upper shock towers. */
+export function cyberUnderbodyZones(config: number, ground: number, frame?: LinkageFrame): CyberUnderbodyClearanceZones {
   const L = layoutFor(config)
   const boxOf = (profile: readonly (readonly [z: number, y: number])[], halfX: number): T.Box3 => {
     let minZ = Infinity, maxZ = -Infinity, minY = Infinity, maxY = -Infinity
@@ -230,6 +233,34 @@ export function cyberUnderbodyZones(config: number, ground: number): CyberUnderb
       new T.Vector3(halfX + 0.022, maxY - ground + 0.008, maxZ),
     )
   }
+  const shockTowers: T.Box3[] = []
+  if (frame) {
+    const baja = !!frame.bajaHardware
+    const arches = cyberArches(config)
+    const archRoofAt = (z: number) => {
+      const arch = arches.find(a => {
+        const zs = a.points.map(p => p[0])
+        return z >= Math.min(...zs) - 0.1 && z <= Math.max(...zs) + 0.1
+      })
+      return arch ? Math.max(...arch.points.map(p => p[1])) : (frame.archTopY ?? 0.40) + ground
+    }
+    for (const az of L.axles) {
+      const anchors = cyberAxleAnchors(frame, az)
+      const topZ = az - (baja ? 0.155 : 0.04)
+      const topY = anchors.shockTopY
+      const roofY = Math.max(topY + 0.06, archRoofAt(az) - ground - 0.005)
+      const isRear = az > 0
+      const outReach = config === CYBER_CONFIG.leviathan && isRear ? 0.095 : baja ? 0.065 : isRear ? 0.062 : 0.044
+      for (const s of [-1, 1]) {
+        const xIn = s * (anchors.wallX - 0.045)
+        const xOut = s * (anchors.wallX + outReach)
+        shockTowers.push(new T.Box3(
+          new T.Vector3(Math.min(xIn, xOut), topY - 0.025, topZ - 0.11),
+          new T.Vector3(Math.max(xIn, xOut), roofY, topZ + 0.11),
+        ))
+      }
+    }
+  }
   return {
     frontSkid: boxOf(L.frontSkid, L.frontSkidHalfX),
     rearSkid: boxOf(L.rearSkid, L.rearSkidHalfX),
@@ -238,17 +269,19 @@ export function cyberUnderbodyZones(config: number, ground: number): CyberUnderb
       new T.Vector3(L.panHalfX, L.panY - ground + 0.095, L.panZ[1]),
     ),
     bayCeilingY: L.bayY - ground,
+    shockTowers,
   }
 }
 
 /**
- * Append authentic static Cybertruck underbody geometry (drawing coordinates) to `target`
- * prior to `mergeStatic`, adding 0 draw calls.
+ * Append authentic static Cybertruck underbody geometry & cast-aluminum upper shock towers
+ * (drawing coordinates) to `target` prior to `mergeStatic`, adding 0 draw calls.
  */
 export function appendCyberUnderbody(
   target: T.Group,
   config: number,
   mats: CyberUnderbodyMaterials,
+  frame?: LinkageFrame,
 ): void {
   const L = layoutFor(config)
   const add = (geo: T.BufferGeometry, mat: T.MeshStandardMaterial, ao: number, name: string) => {
@@ -390,12 +423,22 @@ export function appendCyberUnderbody(
   addSkidShield(L.rearSkid, L.rearSkidHalfX, 'rear')
 
   // -------------------------------------------------------------------------
-  // 3. Cast-Aluminum Gigacasting Upper Subframe Pockets & Ribbed Waffle Trusses
+  // 3. Cast-Aluminum Gigacasting Subframe Pockets, Ribbed Trusses & Engineered Upper Shock Towers
   // -------------------------------------------------------------------------
+  const arches = cyberArches(config)
+  const archRoofAt = (z: number, fallback: number) => {
+    const arch = arches.find(a => {
+      const zs = a.points.map(p => p[0])
+      return z >= Math.min(...zs) - 0.1 && z <= Math.max(...zs) + 0.1
+    })
+    return arch ? Math.max(...arch.points.map(p => p[1])) : fallback
+  }
+
   for (let a = 0; a < L.axles.length; a++) {
     const az = L.axles[a]
     const w = L.bayHalfX
     const yCeil = L.bayY
+    const isRear = az > 0
 
     // Left & right raw cast-aluminum mega-casting longitudinal frame rails framing the axle bay.
     for (const s of [-1, 1]) {
@@ -403,10 +446,68 @@ export function appendCyberUnderbody(
       const rail = beveledRibZ(rx, yCeil + 0.036, yCeil - 0.024, 0.056, 0.044, az - 0.34, az + 0.34)
       add(rail, mats.castAlum, 0.92, 'underbody-gigacast-rail')
 
-      // Sculpted upper wheel-well shock-tower gusset boss seated on the inner wall.
-      const tower = new T.BoxGeometry(0.068, 0.14, 0.19)
-      tower.translate(s * (w - 0.024), yCeil + 0.09, az)
-      add(tower, mats.castAlum, 0.88, 'underbody-gigacast-tower')
+      if (frame) {
+        // Engineered cast-aluminum Upper Shock Tower & Top-Hat Clevis welded cleanly into the inner
+        // megacasting wall AND sweeping all the way up into the wheel-well arch roof (zero empty void!).
+        const anchors = cyberAxleAnchors(frame, az)
+        const baja = !!frame.bajaHardware
+        const topX = anchors.wallX
+        const topY = anchors.shockTopY + frame.ground
+        const topZ = az - (baja ? 0.155 : 0.04)
+        const roofY = Math.max(topY + 0.06, archRoofAt(az, (frame.archTopY ?? 0.40) + frame.ground) - 0.006)
+        // Stay strictly inside full-lock steered tire / rocking track-pod sweep; rear tandem Leviathan
+        // wells have generous clearance for bold exposed megacasting domes.
+        const outReach = config === CYBER_CONFIG.leviathan && isRear ? 0.095 : baja ? 0.065 : isRear ? 0.062 : 0.044
+        const xIn = topX - 0.045
+        const xOut = topX + outReach
+        const xMid = (xIn + xOut) * 0.5
+        const towerW = xOut - xIn
+        const colH = Math.max(0.05, roofY - topY)
+
+        // Heavy cast-aluminum top-hat mounting bucket sitting directly over `shockTop` (receives strut top hat).
+        const bucket = new T.BoxGeometry(towerW, 0.052, 0.21)
+        bucket.translate(s * xMid, topY + 0.014, topZ)
+        add(bucket, mats.castAlum, 0.92, 'underbody-shock-tower-bucket')
+
+        // Machined circular aluminum top-hat collar & 3 recessed flange bolts on the underside of the tower bucket.
+        const collar = new T.CylinderGeometry(Math.min(0.068, towerW * 0.56), Math.min(0.074, towerW * 0.62), 0.026, 8)
+        collar.translate(s * topX, topY - 0.004, topZ)
+        add(collar, mats.steel, 0.96, 'underbody-shock-tower-collar')
+
+        // Dark recessed strut isolator socket inside the collar so the damper rod seats with zero floating gap.
+        const socket = new T.CylinderGeometry(0.038, 0.042, 0.018, 8)
+        socket.translate(s * topX, topY - 0.014, topZ)
+        add(socket, mats.liner, 0.64, 'underbody-shock-tower-socket')
+
+        // Vertical cast-aluminum megacasting tower column bridging cleanly from the top-hat bucket up into the arch roof!
+        const column = new T.BoxGeometry(towerW * 0.86, colH + 0.018, 0.16)
+        column.translate(s * (xIn + towerW * 0.43), topY + colH * 0.5, topZ)
+        add(column, mats.castAlum, 0.86, 'underbody-shock-tower-column')
+
+        // Fore & aft angled cast-aluminum structural gusset ribs bracing the shock tower dome into the inner wall.
+        for (const dz of [-0.095, 0.095]) {
+          const gusset = new T.BoxGeometry(towerW * 0.78, colH + 0.035, 0.024)
+          gusset.translate(s * (xIn + towerW * 0.39), topY + colH * 0.48, topZ + dz)
+          add(gusset, mats.castAlum, 0.90, 'underbody-shock-tower-gusset')
+        }
+
+        // Upper arch-roof mounting flange cap welding the shock tower solidly into the wheel-well ceiling.
+        const roofCap = new T.BoxGeometry(towerW * 1.02, 0.026, 0.25)
+        roofCap.translate(s * xMid, roofY - 0.008, topZ)
+        add(roofCap, mats.darkAlloy, 0.76, 'underbody-shock-tower-roofcap')
+
+        // Twin forged upper control-arm mounting clevis ears on the inner wheel-well wall (at exact upperInY!).
+        const uY = anchors.upperInY + frame.ground
+        for (const dz of [-0.136, 0.136]) {
+          const clevis = new T.BoxGeometry(0.068, 0.062, 0.058)
+          clevis.translate(s * (topX - 0.008), uY, az + dz)
+          add(clevis, mats.castAlum, 0.88, 'underbody-uca-clevis')
+          const bolt = new T.CylinderGeometry(0.012, 0.012, 0.072, 6)
+          bolt.rotateX(Math.PI / 2)
+          bolt.translate(s * (topX + 0.006), uY, az + dz)
+          add(bolt, mats.rotor, 0.96, 'underbody-uca-bolt')
+        }
+      }
     }
 
     // Ribbed die-cast aluminum fore/aft cross-ribs + central X-gusset waffle truss across the bay ceiling.
@@ -423,6 +524,19 @@ export function appendCyberUnderbody(
       rib.rotateY(sign * diagAngle)
       rib.translate(0, yCeil - 0.006, az)
       add(rib, mats.castAlum, 0.84, 'underbody-gigacast-xrib')
+    }
+  }
+
+  // Leviathan 6x6 tandem rear megacasting bridge beam tying both exposed rear upper shock towers together!
+  if (config === CYBER_CONFIG.leviathan && frame && L.axles.length >= 3) {
+    const zMid = L.axles[1] - 0.04
+    const zTail = L.axles[2] - 0.04
+    const anchors = cyberAxleAnchors(frame, L.axles[1])
+    const roofY = archRoofAt(L.axles[1], (frame.archTopY ?? 0.50) + frame.ground) - 0.018
+    for (const s of [-1, 1]) {
+      const bridge = new T.BoxGeometry(0.11, 0.064, zTail - zMid + 0.16)
+      bridge.translate(s * (anchors.wallX + 0.02), roofY - 0.024, (zMid + zTail) * 0.5)
+      add(bridge, mats.castAlum, 0.88, 'underbody-tandem-tower-bridge')
     }
   }
 }

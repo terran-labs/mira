@@ -233,21 +233,27 @@ export function buildRearHArmWeb(): T.BufferGeometry {
   // Fore & aft flared gusset flanges blending into the H-arm side rails.
   const foreFlange = boxPart(1.66, 0.18, 0.58, 0.0, 0.04, 0.0, cast)
   const aftFlange = boxPart(1.66, 0.18, 0.58, 0.0, 0.96, 0.0, cast)
-  // Central machined air-strut fork cradle saddle on the +Z (top) face.
-  const strutSeat = boxPart(0.52, 0.36, 0.34, 0.0, 0.50, 0.24, forged)
+  // Central machined twin-ear air-strut clevis saddle & cross-bolt on the +Z (top) face.
+  const clevisFore = boxPart(0.56, 0.11, 0.44, 0.0, 0.36, 0.28, forged)
+  const clevisAft = boxPart(0.56, 0.11, 0.44, 0.0, 0.64, 0.28, forged)
+  const clevisPin = cylPart(0.11, 0.11, 0.46, 6, 0.0, 0.50, 0.34, 0, 0, dark)
   // Dark shadowed underside pocket recesses framing the central H-rib.
   const pFore = boxPart(0.96, 0.24, 0.06, 0.0, 0.26, -0.19, dark)
   const pAft = boxPart(0.96, 0.24, 0.06, 0.0, 0.74, -0.19, dark)
-  return mergeParts([webPlate, bridgeA, bridgeB, centerRib, foreFlange, aftFlange, strutSeat, pFore, pAft])
+  return mergeParts([webPlate, bridgeA, bridgeB, centerRib, foreFlange, aftFlange, clevisFore, clevisAft, clevisPin, pFore, pAft])
 }
 
-/** Front forged aluminum lower wishbone air-strut bridge with central clevis pocket (~32 tris). */
+/** Front forged aluminum lower wishbone air-strut bridge with twin-ear bolted clevis saddle (~68 tris). */
 export function buildFrontStrutBridge(mainSurface: LinkSurfaceId = LINK_SURFACE.forgedAlum): T.BufferGeometry {
-  return loftBeam([
+  const beam = loftBeam([
     { y: -0.02, pts: hexRing(0.52, 0.48) },
     { y: 0.50, pts: hexRing(0.64, 0.58) },
     { y: 1.02, pts: hexRing(0.52, 0.48) },
   ], mainSurface)
+  const earA = boxPart(0.96, 0.14, 0.72, 0, 0.34, 0.44, mainSurface)
+  const earB = boxPart(0.96, 0.14, 0.72, 0, 0.66, 0.44, mainSurface)
+  const bolt = cylPart(0.20, 0.20, 0.52, 6, 0, 0.50, 0.54, 0, 0, LINK_SURFACE.steelDark)
+  return mergeParts([beam, earA, earB, bolt])
 }
 
 /**
@@ -483,23 +489,30 @@ export function buildAdaptiveAirStrutDamper(): T.BufferGeometry {
   const core = multiLathe([
     {
       surface: LINK_SURFACE.castAlum,
-      profile: [[0, 0], [0.94, 0], [1.18, 0.14]],
+      profile: [[0, 0], [0.96, 0], [1.22, 0.14]],
     },
     {
       surface: LINK_SURFACE.steelDark,
-      profile: [[1.18, 0.14], [1.14, 0.35]],
+      profile: [[1.22, 0.14], [1.14, 0.35]],
     },
     {
       surface: LINK_SURFACE.damperChrome,
-      profile: [[1.14, 0.35], [0.58, 0.38], [0.58, 0.90]],
+      profile: [[1.14, 0.35], [0.58, 0.38], [0.58, 0.88]],
+    },
+    // Elastomer upper isolator bushing collar + heavy cast-aluminum top-hat flange mating into shock tower.
+    {
+      surface: LINK_SURFACE.elastomer,
+      profile: [[0.58, 0.88], [1.28, 0.90], [1.28, 0.93]],
     },
     {
       surface: LINK_SURFACE.castAlum,
-      profile: [[0.58, 0.90], [1.72, 0.93], [1.72, 1.0], [0, 1.0]],
+      profile: [[1.28, 0.93], [1.96, 0.94], [1.96, 1.0], [0, 1.0]],
     },
   ], 8)
-  const fork = boxPart(1.85, 0.12, 1.25, 0, 0.05, 0, LINK_SURFACE.castAlum)
-  return mergeParts([core, fork])
+  // Twin-ear lower clevis yoke + transverse forged bolt locking into the lower control-arm / H-arm saddle.
+  const fork = boxPart(2.05, 0.13, 1.38, 0, 0.05, 0, LINK_SURFACE.castAlum)
+  const bolt = cylPart(0.36, 0.36, 2.45, 6, 0, 0.05, 0, 0, Math.PI / 2, LINK_SURFACE.steelDark)
+  return mergeParts([core, fork, bolt])
 }
 
 /**

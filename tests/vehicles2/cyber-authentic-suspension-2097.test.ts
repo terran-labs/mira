@@ -238,9 +238,12 @@ describe('Authentic Cybertruck underbody & suspension architecture (#2097)', () 
         skin.attachGlbAssets(base, pod ?? wheelSource!, delta)
         const linkages = skin.currentLinkages!
         const frame = linkages.activeFrame
-        const zones = cyberUnderbodyZones(id, spec.shape.ground)
+        const zones = cyberUnderbodyZones(id, spec.shape.ground, frame)
         const lod0 = skin.object.getObjectByName('cyber-lod0')!
         lod0.updateWorldMatrix(true, true)
+
+        // Every wheel corner has a dedicated cast-aluminum upper shock tower dome welded into the wheel-well roof.
+        expect(zones.shockTowers).toHaveLength(spec.wheels.length)
 
         const segmentHitsBox = (a: T.Vector3, b: T.Vector3, box: T.Box3, pad = 0): boolean => {
           const expanded = box.clone().expandByScalar(pad)
@@ -320,6 +323,14 @@ describe('Authentic Cybertruck underbody & suspension architecture (#2097)', () 
               expect(expected.axle.lowerInY, `${tag} lowerInY below bay ceiling`).toBeLessThan(zones.bayCeilingY - 0.04)
               expect(expected.axle.diffY, `${tag} EDM below bay ceiling`).toBeLessThan(zones.bayCeilingY - 0.01)
               expect(expected.axle.rackY, `${tag} rack/RWS below bay ceiling`).toBeLessThan(zones.bayCeilingY - 0.015)
+
+              // Upper shock/air-strut top-hat seats cleanly inside its engineered cast-aluminum upper shock tower
+              // (zero rods poking into an unmounted empty black void, especially on Leviathan's tandem rear wells).
+              const towerHit = zones.shockTowers.some(box => box.containsPoint(strut.b))
+              expect(towerHit, `${tag} strut top-hat seats inside upper shock tower`).toBe(true)
+              // Lower shock clevis seats directly onto the lower control-arm / H-arm clevis saddle midpoint.
+              const saddleMid = shockBar.a.clone().add(shockBar.b).multiplyScalar(0.5)
+              expect(strut.a.distanceTo(saddleMid), `${tag} lower shock clevis meets lower arm saddle`).toBeLessThan(TOL)
 
               // Live raycast against the assembled `cyber-lod0` body mesh on procedural variants
               // (Behemoth, Tracks, Leviathan 6x6) proves zero clipping through skid plates or belly pan:
