@@ -18,14 +18,56 @@ export interface Launch {
   mounts: readonly [SitePoint,SitePoint]
 }
 
+export interface HlsSite {
+  /** Local coordinates relative to port origin (grounded concrete cargo apron). */
+  x: number
+  y: number
+  z: number
+  /** Local yaw around +Y; 0 faces +Z toward the central plaza. */
+  yaw: number
+  /** Concrete cargo apron flat deck radius (m). */
+  apronRadius: number
+  /** Lowest surrounding terrain height relative to HLS apron datum (m, <= 0). */
+  skirtBottom: number
+}
+
+export interface PropellantFarmSite {
+  /** Local coordinates relative to port origin. */
+  x: number
+  y: number
+  z: number
+  /** Tank farm cryogenic product role. */
+  kind: 'lox' | 'ch4'
+  /** Lowest terrain height under the concrete plinth relative to origin.y (m, <= 0). */
+  skirtBottom: number
+}
+
 export interface PortSite extends FlightSite {
   origin: SitePoint
   size: number
   yaw: number
   axis: {x:number;z:number}
+  /** True when seated on solid Martian bedrock with concrete blast aprons and skirts. */
+  grounded?: boolean
+  /** Flat concrete blast apron radius (m). */
+  apronRadius?: number
+  /** Buried perimeter skirt bottom relative to origin.y (m, strictly below lowest rim slope). */
+  skirtBottom?: number
+  /** Adjacent grounded Mars Cargo / HLS Starship berth with exterior flank winch lift. */
+  hls?: HlsSite
+  /** Cryogenic LOX / CH4 propellant sphere clusters off to the safe flanks. */
+  propellantFarms?: readonly PropellantFarmSite[]
 }
 
 export const towers = [0, 1] as const
+export const BLAST_APRON_RADIUS = 70
+export const BLAST_APRON_EDGE = 78
+export const HLS_LOCAL_POS = { x: 0, z: -44 } as const
+export const HLS_APRON_RADIUS = 20
+export const PROPELLANT_FARM_OFFSETS: readonly { x: number; z: number; kind: 'lox' | 'ch4' }[] = [
+  { x: -46, z: -42, kind: 'lox' },
+  { x: 46, z: -42, kind: 'ch4' },
+]
 
 export function canyonCrossing(site: PortSite, ground: HeightSampler) {
   const pad=ground.data.riftStart
@@ -96,4 +138,105 @@ export function canonical(site: PortSite, p: SitePoint) {
     x: wrapCoord(origin.x + c * p.x + s * p.z, size), y: origin.y + p.y,
     z: wrapCoord(origin.z - s * p.x + c * p.z, size),
   }
+}
+
+/**
+ * Anchor an existing PortSite onto solid Martian bedrock so neither launch mount,
+ * blast apron, propellant sphere farm, nor adjacent HLS cargo apron can ever float
+ * on any seed or slope. Computes buried skirt depths strictly below the lowest
+ * surrounding terrain height.
+ */
+export function groundPortSite(site: PortSite, ground: Pick<HeightSampler, 'heightAt'>): PortSite {
+  const sampleAt = (lx: number, lz: number) => {
+    const w = canonical(site, { x: lx, y: 0, z: lz })
+    return ground.heightAt(w.x, w.z)
+  }
+  const prevOriginY = site.origin.y
+  const townWorldY = prevOriginY + site.town.y
+  const cruiseWorldY = prevOriginY + site.cruiseY
+
+  // Seat datum on solid terrain across centre and both launch mounts so no pad slab floats
+  // above the ground or sinks below the mount footprint.
+  const centerY = sampleAt(0, 0)
+  const mount0Y = sampleAt(site.mounts[0].x, site.mounts[0].z)
+  const mount1Y = sampleAt(site.mounts[1].x, site.mounts[1].z)
+  const groundedY = Math.max(centerY, mount0Y, mount1Y)
+
+  site.origin = { x: site.origin.x, y: groundedY, z: site.origin.z }
+  site.mounts = [
+    { x: site.mounts[0].x, y: 0, z: site.mounts[0].z },
+    { x: site.mounts[1].x, y: 0, z: site.mounts[1].z },
+  ]
+  site.town = { x: site.town.x, y: townWorldY - groundedY, z: site.town.z }
+  site.cruiseY = Math.max(cruiseWorldY - groundedY, 115)
+
+  // Survey full blast apron rim (out to BLAST_APRON_EDGE) to guarantee foundation skirts
+  // extend strictly below the lowest surrounding slope.
+  let minApronGround = groundedY
+  for (let r = 16; r <= BLAST_APRON_EDGE; r += 12) {
+    const steps = 24
+    for (let i = 0; i < steps; i++) {
+      const a = (i / steps) * Math.PI * 2
+      const h = sampleAt(Math.sin(a) * r, Math.cos(a) * r)
+      if (h < minApronGround) minApronGround = h
+    }
+  }
+  const skirtBottom = Math.min(-4, minApronGround - groundedY - 3.5)
+
+  // Survey the adjacent HLS cargo apron footprint at (0, -44).
+  let minHlsGround = groundedY
+  for (let r = 8; r <= HLS_APRON_RADIUS + 4; r += 8) {
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2
+      const h = sampleAt(HLS_LOCAL_POS.x + Math.sin(a) * r, HLS_LOCAL_POS.z + Math.cos(a) * r)
+      if (h < minHlsGround) minHlsGround = h
+    }
+  }
+  const hlsSkirtBottom = Math.min(skirtBottom, minHlsGround - groundedY - 3.5)
+
+  const propellantFarms: PropellantFarmSite[] = PROPELLANT_FARM_OFFSETS.map(offset => {
+    let minFarm = groundedY
+    for (let dx = -16; dx <= 16; dx += 8) {
+      for (let dz = -14; dz <= 14; dz += 7) {
+        const h = sampleAt(offset.x + dx, offset.z + dz)
+        if (h < minFarm) minFarm = h
+      }
+    }
+    return {
+      x: offset.x,
+      y: 0,
+      z: offset.z,
+      kind: offset.kind,
+      skirtBottom: Math.min(skirtBottom, minFarm - groundedY - 3.5),
+    }
+  })
+
+  site.grounded = true
+  site.apronRadius = BLAST_APRON_RADIUS
+  site.skirtBottom = skirtBottom
+  site.hls = {
+    x: HLS_LOCAL_POS.x,
+    y: 0,
+    z: HLS_LOCAL_POS.z,
+    yaw: 0,
+    apronRadius: HLS_APRON_RADIUS,
+    skirtBottom: hlsSkirtBottom,
+  }
+  site.propellantFarms = propellantFarms
+  return site
+}
+
+/** Convenience constructor for a fully grounded Spaceport anchored on Martian bedrock. */
+export function groundedPortSite(
+  origin: Pick<SitePoint, 'x' | 'z'> & { y?: number },
+  yaw: number,
+  size: number,
+  landing: SitePoint,
+  cruiseAltitude: number,
+  ground: Pick<HeightSampler, 'heightAt'>,
+  axis = { x: Math.sin(yaw), z: Math.cos(yaw) },
+): PortSite {
+  const initialY = ground.heightAt(origin.x, origin.z)
+  const site = portSite({ x: origin.x, y: initialY, z: origin.z }, yaw, size, landing, cruiseAltitude, axis)
+  return groundPortSite(site, ground)
 }
