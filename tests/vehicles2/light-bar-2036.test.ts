@@ -23,11 +23,25 @@ describe('continuous truck beams', () => {
     expect(max.z).toBeCloseTo(0)
     expect(max.x - min.x).toBeCloseTo(2)
     expect(max.y - min.y).toBeCloseTo(2)
-    const index = geometry.index!, positions = geometry.attributes.position
-    const z = (i: number) => positions.getZ(index.getX(i))
+    const index = geometry.index!, positions = geometry.attributes.position, end = geometry.attributes.stripEnd
+    // On a unit half-width bar, the flat top and bottom each span a
+    // rectangle two units wide in the horizontal projection. A twisted
+    // panel shades part of the beam as a separate streak.
+    const area = [0, 0]
     for (let i = 0; i < index.count; i += 3) {
-      expect(Math.max(z(i), z(i + 1), z(i + 2)) - Math.min(z(i), z(i + 1), z(i + 2))).toBeCloseTo(1)
+      const vertices = [index.getX(i), index.getX(i + 1), index.getX(i + 2)]
+      const z = vertices.map(v => positions.getZ(v))
+      expect(Math.max(...z) - Math.min(...z)).toBeCloseTo(1)
+      const x = vertices.map(v => end.getX(v))
+      if (Math.min(...x) === Math.max(...x)) continue
+      const top = vertices.some(v => positions.getY(v) > 0)
+      for (const v of vertices) {
+        expect(positions.getX(v)).toBeCloseTo(0)
+        expect(positions.getY(v)).toBeCloseTo((top ? -1 : 1) * positions.getZ(v))
+      }
+      area[Number(top)] += Math.abs((x[1]-x[0])*(z[2]-z[0]) - (x[2]-x[0])*(z[1]-z[0])) / 2
     }
+    expect(area).toEqual([2, 2])
   })
 
   for (const kind of ['cyber', 'omega'] as const) {

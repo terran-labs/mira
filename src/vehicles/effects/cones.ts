@@ -19,7 +19,7 @@
 import * as T from 'three/webgpu'
 import {
   Fn, If, abs, attribute, cameraFar, cameraNear, clamp, dot, exp, float, inverseSqrt, max, min, mix, normalize, perspectiveDepthToViewZ,
-  normalGeometry, positionGeometry, positionLocal, positionView, positionWorld, pow, texture, uniform, vec2, vec3, vec4,
+  positionGeometry, positionLocal, positionView, positionWorld, pow, texture, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { GatedViewportDepthTexture, midPassCopyAllowed, midPassCopyNode } from '../../core/midPassCopy'
 import { addCurvePivots, applyCurve, writeCurvePivot } from '../../world/curve'
@@ -211,14 +211,33 @@ function emptyMap(): T.DataTexture {
 
 /** The cone geometry: apex at the origin, opening along -Z, length 1 and end radius 1. */
 function coneGeometry(): T.BufferGeometry {
-  // Keep both triangles of each panel so the apex can open into a line.
-  // A zero top radius in ConeGeometry deletes one of those triangles.
-  const g = new T.CylinderGeometry(1, 1, 1, 32, 1, true)
-  const p = g.getAttribute('position')
-  for (let i = 0; i < p.count; i++) if (p.getY(i) > 0) p.setXYZ(i, 0, .5, 0)
+  // Sweep the point lamp along the bar. Each half cone moves as a unit,
+  // joined by two flat faces. With zero width the faces collapse and the
+  // original 32 triangles remain. Stretching each rim vertex separately
+  // twists the panels and leaves visible stripes in the shaft.
+  const g = new T.BufferGeometry()
+  const positions: number[] = [], ends: number[] = [], indices: number[] = []
+  const steps = 16
+  for (const side of [1, -1]) {
+    const tip = ends.length
+    positions.push(0, 0, 0)
+    ends.push(side)
+    for (let i = 0; i <= steps; i++) {
+      const angle = Math.PI * i / steps
+      positions.push(i === steps ? 0 : side * Math.sin(angle), side * Math.cos(angle), -1)
+      ends.push(side)
+      if (i) indices.push(tip, tip + i + 1, tip + i)
+    }
+  }
+  const left = steps + 2
+  for (const [a, b] of [[0, left], [left, 0]]) {
+    indices.push(a, b + 1, a + steps + 1, a, b, b + 1)
+  }
+  g.setIndex(indices)
+  g.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
+  g.computeVertexNormals()
+  g.setAttribute('stripEnd', new T.Float32BufferAttribute(ends, 1))
   g.setAttribute('lampBar', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 3), 3).setUsage(T.StreamDrawUsage))
-  g.translate(0, -0.5, 0) // apex at the origin, base at y = -1
-  g.rotateX(Math.PI / 2) // y -> z: base at z = -1
   g.setAttribute('lampEye', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 4), 4).setUsage(T.StreamDrawUsage))
   if (!midPassCopyAllowed()) {
     // A height field sees the roof over a tunnel. Allow its floor to replace that height.
@@ -280,10 +299,9 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
   const m = (texture(emptyMap()) as N).sample(vec2(positionWorld.x, positionWorld.z).mul(haze.bankInvSize).add(0.5)).level(float(0))
   haze.bankMaps.push(m)
   // Per-instance colour * CONE_GAIN and inverse cone-normal length (1/sqrt(1+eye.w^2)) are constant across the cone: evaluate once per vertex.
-  // The cylinder normals keep the angle around the rim even at the collapsed
-  // end. Stretch each cross section into an ellipse, starting with a line.
   const bar = attribute('lampBar', 'vec3')
-  material.positionNode = positionLocal.add(bar.mul(normalGeometry.x))
+  const end = attribute('stripEnd', 'float')
+  material.positionNode = positionLocal.add(bar.mul(end))
   const eye = attribute('lampEye', 'vec4')
   const water = attribute('lampWater', 'vec4') as N
   // Under water the shaft is its own, much dimmer control (#732); in air the beam is as tuned.
@@ -293,7 +311,7 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
   // A tenth of the light survives each clarity length of water (water.clarity), out to the eye.
   const absorbPerMetre = uniform(0.15).onRenderUpdate(() => 2.3 / Math.max(1, waterClarity.value))
   const coneMetres = colourIn.w.toVarying('vConeMetres')
-  const strip = vec3(normalGeometry.xy, bar.length().div(max(colourIn.w, .001))).toVarying('vLampStrip')
+  const offset = end.mul(bar.length()).div(max(colourIn.w, .001)).toVarying('vLampOffset')
   // The cone's colour is applied here once (coneColour; #728). Where the froxel volume draws a dry
   // lamp's beam, that lamp's cone carries only the rest of it, weighted on the CPU per lamp
   // (writeVehicleCones, coneHandoff): a submerged lamp's cone stays whole (#732).
@@ -322,18 +340,10 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
       // depth buffer, and fog-bank map, skipping all of them on grazing rims and faded cone ends.
       const along = clamp(positionGeometry.z.negate(), 0, 1).toVar() as N
       const radial = positionGeometry.xy.mul(inverseSqrt(max(dot(positionGeometry.xy, positionGeometry.xy), float(1e-12)))).toVar()
-      const surfaceNormal = vec3(radial, eye.w).mul(vCone.w).toVar()
-      const toEye = eye.xyz.sub(positionGeometry).mul(vec3(eye.w, eye.w, 1)).toVar()
-      If(strip.z.greaterThan(0), () => {
-        // Account for the extra horizontal radius in the normal and view
-        // vector. A circular cone's normal lights the two ends like bulbs.
-        radial.assign(normalize(strip.xy))
-        const radius = max(along.mul(eye.w), 1e-6)
-        const nx = radial.x.mul(radius.div(radius.add(strip.z)))
-        const slope = eye.w.mul(nx.mul(radial.x).add(radial.y.mul(radial.y)))
-        surfaceNormal.assign(normalize(vec3(nx, radial.y, slope)))
-        toEye.x.subAssign(strip.x.mul(strip.z))
-      })
+      const surfaceNormal = vec3(radial, eye.w).mul(vCone.w)
+      // The offset interpolates across the two faces and stays constant
+      // around each end. Only the eye vector needs the translation.
+      const toEye = eye.xyz.sub(positionGeometry).mul(vec3(eye.w, eye.w, 1)).sub(vec3(offset, 0, 0))
       const facing = abs(dot(surfaceNormal, normalize(toEye))).toVar() as N
       const up = float(0).toVar()
       // Lower 40% of cone (radial.y <= -0.2) has up == 0: skip Hermite.
@@ -558,7 +568,7 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     se[11] = 0
     se[12] = pe[12]; se[13] = pe[13]; se[14] = pe[14]; se[15] = 1
     let fade = 1
-    if (camera) fade = insideFadeOrthogonal(se, camera, radius, length)
+    if (camera) fade = insideFadeOrthogonal(se, camera, radius, length, width)
     // While the froxel volume draws the dry-air beams, this cone carries only what the volume
     // does not: none of a lamp in the air, all of one under water, a blend in its first 0.35 m,
     // and the rest of each while the volume is fading.
@@ -569,7 +579,8 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
       const sea = water?.[k * 2 + 1] ?? 0
       const inlandLevel = !sea && depth > 0 ? points[i].matrixWorld.elements[13] + depth : 1e9
       const wetRoot = Math.min(CONE_ROOT, rootMetres / length)
-      lampWater.setXYZW(index, wet, sea, inlandLevel, T.MathUtils.lerp(CONE_ROOT, wetRoot, wet))
+      const dryRoot = width ? Math.min(CONE_ROOT, width / length) : CONE_ROOT
+      lampWater.setXYZW(index, wet, sea, inlandLevel, T.MathUtils.lerp(dryRoot, wetRoot, wet))
     }
     if (!(brightness * fade > 0)) scratch.makeScale(0, 0, 0)
     mesh.setMatrixAt(index, scratch)
@@ -621,20 +632,21 @@ export function writeVehicleFroxelLamps(object: T.Object3D, points: readonly T.O
 }
 
 const inverse = new T.Matrix4(), local = new T.Vector3()
-function insideFadeLocal(radius: number, length: number): number {
+function insideFadeLocal(radius: number, length: number, width = 0): number {
   const along = -local.z
   if (along > 1.2) return 1
   // Metres outside the cone's wall, roughly: the radial gap at this depth, or the distance
   // behind the lamp.
+  const x = width ? Math.max(0, Math.abs(local.x) - width / radius) : local.x
   const outside = along <= 0
-    ? Math.sqrt((local.x * local.x + local.y * local.y) * radius * radius + along * along * length * length)
-    : (Math.sqrt(local.x * local.x + local.y * local.y) - along) * radius
+    ? Math.sqrt((x * x + local.y * local.y) * radius * radius + along * along * length * length)
+    : (Math.sqrt(x * x + local.y * local.y) - along) * radius
   const t = Math.min(1, Math.max(0, outside * (1 / CONE_INSIDE_FADE)))
   return t * t * (3 - 2 * t)
 }
 
 /** Fast orthogonal-column inverse transform for cone world matrices built in writeVehicleCones. */
-function insideFadeOrthogonal(e: ArrayLike<number>, camera: T.Vector3, radius: number, length: number): number {
+function insideFadeOrthogonal(e: ArrayLike<number>, camera: T.Vector3, radius: number, length: number, width: number): number {
   const dx = camera.x - e[12], dy = camera.y - e[13], dz = camera.z - e[14]
   const c0Sq = e[0] * e[0] + e[1] * e[1] + e[2] * e[2]
   const c1Sq = e[4] * e[4] + e[5] * e[5] + e[6] * e[6]
@@ -644,7 +656,7 @@ function insideFadeOrthogonal(e: ArrayLike<number>, camera: T.Vector3, radius: n
     c1Sq > 0 ? (dx * e[4] + dy * e[5] + dz * e[6]) / c1Sq : 0,
     c2Sq > 0 ? (dx * e[8] + dy * e[9] + dz * e[10]) / c2Sq : 0,
   )
-  return insideFadeLocal(radius, length)
+  return insideFadeLocal(radius, length, width)
 }
 
 /**
