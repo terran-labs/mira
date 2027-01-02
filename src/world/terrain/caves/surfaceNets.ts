@@ -180,7 +180,8 @@ export function surfaceNets(field: Float32Array, nx: number, ny: number, nz: num
   return createSurfaceNetsStepper(field, nx, ny, nz).finish()
 }
 
-function sampleField(
+/** Sample the scalar field trilinearly at grid coordinates `(px, py, pz)`; `sy` and `sz` are the Y and Z strides. */
+export function sampleField(
   field: Float32Array, nx: number, ny: number,
   maxX: number, maxY: number, maxZ: number, sy: number, sz: number,
   px: number, py: number, pz: number,

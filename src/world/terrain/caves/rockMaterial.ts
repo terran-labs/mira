@@ -14,7 +14,7 @@
 import * as THREE from 'three/webgpu'
 import { output, vec4 } from 'three/tsl'
 import { glacialSurface } from '../../sky/glacialOrbitNodes'
-import { abs, attribute, cameraPosition, clamp, color, cos, diffuseColor, dot, float, Fn, fract, If, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorldGeometry, positionLocal, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, step, time, uniform, varying, vec2, vec3 } from 'three/tsl'
+import { abs, attribute, cameraPosition, clamp, color, cos, diffuseColor, dot, float, Fn, fract, If, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorldGeometry, positionLocal, positionViewDirection, positionWorld, property, renderGroup, select, sin, smoothstep, step, time, uniform, varying, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
@@ -23,6 +23,7 @@ import { stoneLook } from '../BenthicReef'
 import { KALRAITH_OBSIDIAN_COLORS as glass } from '../regionalGeology'
 import { shadeAt } from '../seamShift'
 import { terrainLook } from '../settings'
+import { magmaLightCompiled, magmaLightOnRock } from './magmaLight'
 import { terminatorLive } from '../../sky/terminator'
 import { caveAccessAt } from '../../sky/terminatorNodes'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
@@ -346,11 +347,15 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     return min(d.x, d.y.add(pinch))
   }
   const surfaceGap = gap(joint)
+  // Track thin bright glass crests and calcite hairlines separately so strong magma bounce
+  // illuminates the dark volcanic stone rather than outlining contour stripes (#1028, #2109).
+  const crests = property('vec3', 'caveGlassCrests')
   const buildColorNode = () => skipInNormalsPrePass(Fn(() => {
     const ny = normalGeometry.y.toVar()
     const stoneGain = stone.gain.toVar()
     const rockVol = select(archOn, volcanic, volcanic.max(0.55))
     const outCol = vec3(stone.anchor, stone.anchor, stone.anchor).toVar()
+    if (magmaLightCompiled(hot())) crests.assign(vec3(0))
     const overHill = painted.greaterThan(0.5).and(lipSnow.lessThan(0.5))
     const wantRock = archOn.or(inside.greaterThan(0.001)).or(overHill)
     const wantGround = archOn.not().and(inside.lessThan(0.999)).and(overHill.not())
@@ -402,8 +407,10 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
           const cleft = mix(color(glass.facetDeep), color(glass.rockLight), polished)
           const band = mix(cleft, color(glass.facetEdge), smoothstep(.91, 1, grain).mul(.34))
           const crust = float(1).sub(smoothstep(gapWidth, gapWidth.add(.16), surfaceGap)).mul(hotZone)
-          const bevel = band.mul(stoneGain).mul(float(1).sub(crust.mul(.78)))
-          rockCol.assign(mix(rockCol, bevel, glassW.mul(.92)))
+          const open = float(1).sub(crust.mul(.78)), glassShare = glassW.mul(.92)
+          const bevel = band.mul(stoneGain).mul(open)
+          rockCol.assign(mix(rockCol, bevel, glassShare))
+          if (magmaLightCompiled(hot())) crests.assign(band.sub(cleft).mul(stoneGain).mul(open).mul(glassShare).mul(inside).mul(light))
         }
         // Damp moss and mineral streaks on Alpine, Tropic, and Mire cave ledges and walls.
         const mossW = biomeA.x.mul(inside).toVar()
@@ -419,7 +426,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const veinPhase = abs(sin(pN.x.mul(0.73).add(pN.y.mul(1.45)).sub(pN.z.mul(0.61)).add(veinWarp)))
         const veinPatch = smoothstep(0.52, 0.90, sin(pN.x.mul(0.29).add(pN.z.mul(0.23))).mul(cos(pN.y.mul(0.37).sub(pN.x.mul(0.17)))).mul(0.5).add(0.5))
         const calcite = smoothstep(0.976, 0.996, veinPhase).mul(veinPatch).mul(veinWall).mul(inside).mul(0.085)
-        rockCol.assign(mix(rockCol, vec3(0.80, 0.82, 0.85), calcite))
+        const mineral = vec3(0.80, 0.82, 0.85)
+        if (magmaLightCompiled(hot())) crests.addAssign(mineral.sub(rockCol).mul(calcite).mul(light))
+        rockCol.assign(mix(rockCol, mineral, calcite))
         // Organic crystalline rime frost and blue-ice glazing on Glacial caves (lit only, never self-luminous).
         const frostW = biomeA.y.mul(inside)
         if (iceCave()) If(frostW.greaterThan(0.001), () => {
@@ -516,6 +525,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const grain = relief.mul(relief).mul(.85).add(.085)
         const jade = vec3(.31,.68,.66).mul(grain).mul(diffuseColor.rgb.mul(3.4).add(.49))
         out.assign(garden.select(jade,glowHue).mul(g).mul(pulse).mul(distFade).mul(tint).mul(dusk))
+        // Turn negative signed glow into physically grounded magma bounce on rock albedo and relief (#2109, #1028).
+        if (magmaLightCompiled(hot())) magmaLightOnRock(out, glow, caveLight.z, diffuseColor.rgb.sub(crests), light)
       })
     })
     if (hot()) {

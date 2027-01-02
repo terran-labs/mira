@@ -30,7 +30,12 @@ import {
 } from './cavernShape'
 import { noise3 } from './field'
 import { wrapDelta } from '../../../../shared/wrap'
-import { createSurfaceNetsStepper, fieldGradient, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
+import { createSurfaceNetsStepper, fieldGradient, sampleField, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
+import {
+  MAGMA_LIGHT, MAGMA_LIGHT_HEIGHT, MAGMA_LIGHT_REACH, POOL_RISES, POOL_TURNS,
+  buildMagmaPoolVisibilityRow, collectMagmaLightPools, evaluateMagmaPoolBounce,
+  magmaPoolShoreMetrics, sampleMagmaPoolVisibility,
+} from './magmaPoolLight'
 import { borderStrip, realHoleOwnSurface, realHoleSkinFor } from './realHoles'
 import { growSpring, type SpringPatch } from './springGeometry'
 
@@ -122,6 +127,7 @@ export interface CavernVolume {
 /** The skin starts to dive under the terrain at this plan distance from the cavity. */
 const SKIN_DIVE = 17
 /** How far the meshed volume reaches past the cavity in plan. */
+export { MAGMA_LIGHT, MAGMA_LIGHT_HEIGHT, MAGMA_LIGHT_REACH }
 const VOLUME_MARGIN = 9
 /** The tunnel breaks the hill's surface only within this plan distance of the outline. */
 const BREACH_REACH = 7
@@ -440,7 +446,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
   // Populated in stage 0
   let patchAo!: Float32Array
   let groundNormals!: Float32Array
-  let endS = 0, s0 = 0, s1 = 0, t0 = 0, t1 = 0, maxCavityH = 0, y0 = 0, yTop = 0, limit = 0
+  let endS = 0, s0 = 0, s1 = 0, t0 = 0, t1 = 0, y0 = 0, yTop = 0, limit = 0
   let pv!: Float32Array, ps!: Float32Array, pt!: Float32Array, covered!: Uint8Array
   let cellsX = 0, cellsZ = 0
   let nx = 0, ny = 0, nz = 0
@@ -468,7 +474,8 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
   const sample: RockSample = { value: 0, skin: 0 }
   const fastSkipPlan = VOLUME_MARGIN + 3
   const isVolcano = isVolcanoChamber(c)
-  const volcanicGlow = c.volcanicGlow ?? (isVolcano ? 0.85 : 0)
+  const magmaPools = collectMagmaLightPools(c)
+  const volcanicGlow = c.volcanicGlow ?? (isVolcano || magmaPools.length > 0 ? 0.85 : 0)
   const grad = { x: 0, y: 0, z: 0 }, nb = { x: 0, y: 0, z: 0 }
 
   const aoBefore = (x: number, z: number) => samplePatch(g, patchAo, cell, half, x, z, false)
@@ -504,6 +511,34 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
     return ix >= 0 && iz >= 0 && ix < cellsX && iz < cellsZ && covered[iz * cellsX + ix] === 1
   }
 
+  /** Driven heightfield round a magma pool, lazily cached on the cavern patch to close 4 m rim slits (#1028). */
+  let poolGround: Float32Array | null = null
+  const drivenAt = (x: number, z: number) => {
+    if (!poolGround) {
+      poolGround = new Float32Array(patchCount)
+      const row = data.resolution, n = row - 1
+      for (let iz = 0; iz < gNz; iz++) for (let ix = 0; ix < gNx; ix++) {
+        poolGround[iz * gNx + ix] = data.heights[(((g.iz0 + iz) % n + n) % n) * row + ((g.ix0 + ix) % n + n) % n]
+      }
+    }
+    return samplePatch(g, poolGround, cell, half, x, z, true)
+  }
+  const hasMagmaBounce = magmaPools.length > 0 && volcanicGlow > 0 && (MAGMA_LIGHT as number) > 0
+  const poolViews: Float32Array[] | null = hasMagmaBounce
+    ? magmaPools.map(() => new Float32Array(POOL_TURNS * (POOL_RISES + 1)))
+    : null
+  const poolGridPos = hasMagmaBounce ? new Float64Array(magmaPools.length * 3) : null
+  let poolViewIdx = 0, poolRow = 0
+  /** Local rock relief around a vertex: positive in hollows, negative on ridges. */
+  const reliefAt = (gx: number, gy: number, gz: number): number => {
+    const flat = Math.hypot(grad.x, grad.z), level = flat > 0.1
+    const ax = level ? -grad.z / flat : 1, az = level ? grad.x / flat : 0
+    const bx = grad.y * az, by = grad.z * ax - grad.x * az, bz = -grad.y * ax, q = 1.8 / voxel
+    const maxX = nx - 1.001, maxY = ny - 1.001, maxZ = nz - 1.001, sy = nx, sz = nx * ny
+    const at = (x: number, y: number, z: number) => sampleField(field, nx, ny, maxX, maxY, maxZ, sy, sz, gx + x * q, gy + y * q, gz + z * q)
+    return (at(ax, 0, az) + at(-ax, 0, -az) + at(bx, by, bz) + at(-bx, -by, -bz)) / 4
+  }
+
   const step = (budgetMs: number): CavernVolume | null => {
     if (result) return result
     const sliceStart = performance.now()
@@ -530,7 +565,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
         }
         const plan = cavernGroundPlan(data, c)
         endS = plan.endS; s0 = plan.s0; s1 = plan.s1; t0 = plan.t0; t1 = plan.t1
-        maxCavityH = plan.maxCavityH; y0 = plan.y0; yTop = plan.yTop
+        y0 = plan.y0; yTop = plan.yTop
         pv = plan.pv; ps = plan.ps; pt = plan.pt; cellsX = plan.cellsX; cellsZ = plan.cellsZ
         covered = plan.covered; limit = plan.limit
         nx = Math.ceil((s1 - s0) / voxel) + 1
@@ -588,12 +623,36 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
         under = new Uint8Array(count)
         floorVertex = new Uint8Array(count)
         vCursor = 0
+        if (poolViews && poolGridPos) {
+          for (let pi = 0; pi < magmaPools.length; pi++) {
+            const p = magmaPools[pi]
+            poolGridPos[pi * 3] = (p.s - s0) / voxel
+            poolGridPos[pi * 3 + 1] = (p.surface + 1 - y0) / voxel
+            poolGridPos[pi * 3 + 2] = (p.t - t0) / voxel
+          }
+          poolViewIdx = 0
+          poolRow = 0
+        }
         stage = 3
         if (deadline !== Infinity && performance.now() >= deadline) return null
       }
 
       if (stage === 3) {
-        const maxVaultH = maxCavityH + 2.5
+        // Raymarch each magma pool's chamber visibility map one elevation row at a time so
+        // even huge deep caves stay strictly inside per-frame slice budgets (#2109, #1028).
+        while (poolViews && poolGridPos && poolViewIdx < poolViews.length) {
+          const p = magmaPools[poolViewIdx]
+          const base = poolViewIdx * 3
+          buildMagmaPoolVisibilityRow(
+            poolViews[poolViewIdx], poolRow++, field, nx, ny, nz, voxel,
+            poolGridPos[base], poolGridPos[base + 1], poolGridPos[base + 2], p.sight,
+          )
+          if (poolRow > POOL_RISES) {
+            poolRow = 0
+            poolViewIdx++
+          }
+          if (deadline !== Infinity && performance.now() >= deadline) return null
+        }
         let vDone = 0
         for (; vCursor < count; vCursor++) {
           const v = vCursor
@@ -702,6 +761,14 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           if (onFloor && c.mineralPool) y = springBed(c, world.x, world.z, y)
           if (onFloor && c.magmaPool) {
             y -= magmaBasinDrop(c, world.x, world.z)
+            // Keep the rim floor above the 4 m heightfield cells straddling the pool edge so no dark slit shows (#1028).
+            if (Math.hypot(world.x - c.magmaPool.x, world.z - c.magmaPool.z) < c.magmaPool.radius + 2.6 + cell) {
+              const h = voxel * 0.5
+              y = Math.max(y, FLOOR_LIFT + Math.max(
+                drivenAt(world.x, world.z), drivenAt(world.x - h, world.z), drivenAt(world.x + h, world.z),
+                drivenAt(world.x, world.z - h), drivenAt(world.x, world.z + h),
+              ))
+            }
           }
           vPos[v3] = vx - c.centreX; vPos[v3 + 1] = y; vPos[v3 + 2] = vz - c.centreZ
           vNor[v3] = nX; vNor[v3 + 1] = nY; vNor[v3 + 2] = nZ
@@ -793,27 +860,49 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             if (hallOccLift > 0) vOcc[v] = Math.min(1, vOcc[v] + (1 - vOcc[v]) * hallOccLift)
           }
           if (volcanicGlow > 0 && skin < 0.5) {
-            const depthFactor = smoothstep(c.portal + 4, c.portal + 24, s) * (1 - skin)
+            const depthFactor = smoothstep(4, 24, distIn) * (1 - skin)
             if (depthFactor > 0.001) {
-              // Light only from what a driver can see (#724): the floor's fissures glow near the magma pool
-              // and only faintly elsewhere, the pool glows and lights the rock round it, and that light falls off
-              // within a few metres of the pool and up the walls. Nothing glows evenly across a chamber,
-              // and a chamber with no pool has no light on its walls at all.
-              const mp = c.magmaPool
-              const poolLight = mp ? 1 - smoothstep(mp.radius * 0.7, mp.radius + 7, Math.hypot(world.x - mp.x, world.z - mp.z)) : 0
+              // Light only from what a driver can see (#724, #1028, #2109): floor fissures glow near
+              // magma pools (faint embers elsewhere), and magma pools (single round or deep oval lists)
+              // throw physically weighted orange-amber bounce onto inner walls, overhangs, and vaulted ceilings.
               if (onFloor) {
+                const { poolLight, hearth } = magmaPools.length > 0 ? magmaPoolShoreMetrics(magmaPools, s, t) : { poolLight: 0, hearth: 0 }
                 const n1 = 1 - Math.abs(noise3(s * 0.21, 0.4, t * 0.21, c.seed + 7051))
                 const n2 = 1 - Math.abs(noise3(s * 0.48 + 7, 1.3, t * 0.48 - 5, c.seed + 7059))
                 const crack = Math.pow(Math.max(0, n1), 7) * 1.05 + Math.pow(Math.max(0, n2), 9) * 0.55
-                const hearth = mp ? 0.72 * (1 - smoothstep(mp.radius * 0.7, mp.radius + 4.5, Math.hypot(world.x - mp.x, world.z - mp.z))) : 0
-                // The glow is stored per vertex on a 1 m floor, which smears noise cracks into broad
-                // patches: bright only near a pool, faint embers elsewhere (#724 frames: the whole
-                // Volcanic 3 chamber floor read as one orange flood).
-                vGlow[v] = Math.min(1.25, volcanicGlow * depthFactor * (crack * (mp ? 0.05 + 0.95 * poolLight : 0.05) + hearth))
-              } else if (poolLight > 0) {
-                const hAbove = Math.max(0, y - floorY)
-                const heightFade = 1 - smoothstep(0.4, Math.min(5, maxVaultH), hAbove)
-                vGlow[v] = Math.min(0.85, volcanicGlow * depthFactor * 0.55 * poolLight * heightFade)
+                vGlow[v] = Math.min(1.25, volcanicGlow * depthFactor * (crack * (magmaPools.length > 0 ? 0.05 + 0.95 * poolLight : 0.05) + hearth))
+              } else if (poolViews && poolGridPos) {
+                const nS = nX * c.dirX + nZ * c.dirZ
+                const nT = -nX * c.dirZ + nZ * c.dirX
+                let totalBounce = 0
+                let closestNormDist = Infinity
+                for (let pi = 0; pi < magmaPools.length; pi++) {
+                  const p = magmaPools[pi]
+                  let light = evaluateMagmaPoolBounce(p, s, y, t, nS, nY, nT)
+                  if (light <= 0.002) continue
+                  const base = pi * 3
+                  const vis = sampleMagmaPoolVisibility(
+                    poolViews[pi], poolGridPos[base], poolGridPos[base + 1], poolGridPos[base + 2],
+                    gx, gy, gz, voxel, grad.x, grad.y, grad.z,
+                  )
+                  if (vis <= 0) continue
+                  light *= vis
+                  totalBounce += light
+                  const nd = Math.hypot(s - p.s, y - p.surface, t - p.t) / p.radius
+                  if (nd < closestNormDist) closestNormDist = nd
+                }
+                if (totalBounce > 0.002) {
+                  // Break up uniform walls with rock-scale patches and hollow/ridge modulation near pools.
+                  const patch = 0.76 + 0.48 * noise3(s * 0.27, y * 0.31, t * 0.27, c.seed + 1028)
+                  const close = smoothstep(5.0, 3.4, closestNormDist)
+                  const dim = 0.85 * patch
+                  const mod = close === 0
+                    ? dim
+                    : dim + close * (Math.min(1.5, Math.max(0.15, 0.85 - 1.1 * reliefAt(gx, gy, gz)))
+                      * Math.max(0.2, patch + 0.3 * noise3(s * 0.52, y * 0.6, t * 0.52, c.seed + 1029)) - dim)
+                  // Negative glow encodes incoming magma bounce light on rock; positive stays emissive fissures.
+                  vGlow[v] = -Math.min(0.90, volcanicGlow * depthFactor * MAGMA_LIGHT * Math.min(1.0, totalBounce) * mod)
+                }
               }
             }
           }

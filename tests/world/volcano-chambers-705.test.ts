@@ -22,9 +22,16 @@ import { distanceToPolyline } from '../../src/world/terrain/raster'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import {
   CAVERN_REACH, cavernMagmaPoolSurfaceAt, centreline, floorAt,
-  isVolcanoChamber, planDistance, toLocal, toWorld,
+  isVolcanoChamber, planDistance, rockField, toLocal, toWorld,
 } from '../../src/world/terrain/caves/cavernShape'
-import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
+import {
+  buildCavernVolume,
+  cavernRoofAt,
+  MAGMA_LIGHT,
+  MAGMA_LIGHT_HEIGHT,
+  MAGMA_LIGHT_REACH,
+} from '../../src/world/terrain/caves/cavernVolume'
+import { collectMagmaLightPools, ellipseEmissionPoint } from '../../src/world/terrain/caves/magmaPoolLight'
 import { FINDS_PER_CAVE, planCaveFinds } from '../../src/world/terrain/caves/caveFinds'
 import {
   MAX_VOLCANO_ENTRY_GRADE, VOLCANO_CALDERA_WALL_CLEARANCE, VOLCANO_ROAD_CLEARANCE,
@@ -195,21 +202,28 @@ describe('#705 Phase 3: Deep volcano interior chambers and catenary lava tubes',
         expect(hill.agree, `${planet} ${seed} smooth outward hill normals`).toBeGreaterThan(0.99)
         expect(vol.rock.glow.every(Number.isFinite)).toBe(true)
 
-        // Light only from what a driver can see (#724): on a hot world the floor's fissures glow and
-        // the magma pool lights the rock round it, falling to nothing a few metres from it; on a cold
-        // world (Alpine) a chamber has no heat and no glow at all. Never on the hill's skin.
+        // Light only from what a driver can see (#724, #1028, #2109): on a hot world the floor's fissures glow
+        // and the magma pool lights the walls and vaulted ceiling that face it; on a cold world (Alpine) a
+        // chamber has no heat and no glow at all. Never on the hill's skin.
         let maxInteriorGlow = 0
+        let maxAbsInteriorGlow = 0
         for (let i = 0; i < vol.rock.glow.length; i++) {
           if (vol.rock.skin[i] >= 0.5) {
             expect(vol.rock.glow[i], `${planet} ${seed} zero exterior glow`).toBe(0)
-          } else if (vol.rock.glow[i] > maxInteriorGlow) {
-            maxInteriorGlow = vol.rock.glow[i]
+          } else {
+            if (vol.rock.glow[i] > maxInteriorGlow) maxInteriorGlow = vol.rock.glow[i]
+            if (Math.abs(vol.rock.glow[i]) > maxAbsInteriorGlow) maxAbsInteriorGlow = Math.abs(vol.rock.glow[i])
           }
         }
         if (planet === 'volcanic') expect(maxInteriorGlow, `${planet} ${seed} fissure and pool glow`).toBeGreaterThan(0)
-        else expect(maxInteriorGlow, `${planet} ${seed} a cold world's chamber does not glow`).toBe(0)
-        // Wall light (rock well above the floor) only near a magma pool.
+        else expect(maxAbsInteriorGlow, `${planet} ${seed} a cold world's chamber does not glow`).toBe(0)
+        // The pool lights the rock walls and ceilings that face it (#1028, #2109), dimming with distance.
+        // Upper vaults far from the pool and rock behind pillars stay dark so the chamber never floods flat orange (#724).
         const mp = c.magmaPool
+        const poolSource = collectMagmaLightPools(c)[0]
+        const emit = { s: 0, t: 0, q: 0, shoreDist: 0 }
+        let lit = 0, far = 0, farCorners = 0
+        const rockSample = { value: 0, skin: 0 }
         for (let i = 0; i < vol.rock.glow.length; i++) {
           if (vol.rock.glow[i] === 0 || vol.rock.skin[i] >= 0.5) continue
           const lx = vol.rock.positions[i * 3], ly = vol.rock.positions[i * 3 + 1], lz = vol.rock.positions[i * 3 + 2]
@@ -217,7 +231,28 @@ describe('#705 Phase 3: Deep volcano interior chambers and catenary lava tubes',
           toLocal(c, lx + c.centreX, lz + c.centreZ, ls)
           if (ly - floorAt(c, Math.max(0, Math.min(c.length, ls.s))) < 1.5) continue
           expect(mp, `${planet} ${seed} wall glow without a pool`).toBeDefined()
-          expect(Math.hypot(lx + c.centreX - mp!.x, lz + c.centreZ - mp!.z), `${planet} ${seed} wall glow far from its pool`).toBeLessThan(mp!.radius + 7.5)
+          expect(vol.rock.glow[i], `${planet} ${seed} wall rock receives bounce light rather than self-glow`).toBeLessThan(0)
+          const arrives = -vol.rock.glow[i]
+          lit = Math.max(lit, arrives)
+          ellipseEmissionPoint(poolSource, ls.s, ls.t, emit)
+          const ew = { x: 0, z: 0 }
+          toWorld(c, emit.s, emit.t, ew)
+          const dx = lx + c.centreX - ew.x, dy = ly - mp!.surface, dz = lz + c.centreZ - ew.z
+          const d = Math.hypot(dx, dy, dz)
+          if (d > mp!.radius * 5) { far += arrives; farCorners++ }
+          if (dy > mp!.radius * MAGMA_LIGHT_HEIGHT[1]) expect(d, `${planet} ${seed} light on distant upper vault`).toBeLessThan(mp!.radius * MAGMA_LIGHT_REACH[1])
+          expect(dx * vol.rock.normals[i * 3] + dy * vol.rock.normals[i * 3 + 1] + dz * vol.rock.normals[i * 3 + 2], `${planet} ${seed} lit rock turned away from pool`).toBeLessThan(0.01)
+          if (arrives < MAGMA_LIGHT * 0.01) continue
+          const cdx = lx + c.centreX - mp!.x, cdz = lz + c.centreZ - mp!.z
+          for (let q = 0.25; q < 0.8; q += 0.05) {
+            const x = lx + c.centreX - cdx * q, z = lz + c.centreZ - cdz * q, y = ly + (mp!.surface + 1 - ly) * q
+            toLocal(c, x, z, ls)
+            expect(rockField(c, ls.s, ls.t, y, cavernRoofAt(data, c, x, z), rockSample).value, `${planet} ${seed} lit rock behind rock`).toBeLessThan(1.2)
+          }
+        }
+        if (mp) {
+          expect(lit, `${planet} ${seed} pool lights chamber rock`).toBeGreaterThan(MAGMA_LIGHT * 0.03)
+          if (farCorners > 0) expect(far / farCorners, `${planet} ${seed} far wall dimmer than near wall`).toBeLessThan(lit * 0.35)
         }
 
         // Unobstructed vehicle corridor from approach apron through portal into chamber, with solid roof overhead.
