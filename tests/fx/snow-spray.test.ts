@@ -5,7 +5,7 @@ import type { Terrain } from '../../src/world/Terrain'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { attachVehicleEffects } from '../../src/vehicles/effects'
 import { snowLightLevels, type ParticleBatch } from '../../src/vehicles/effects/ParticleBatch'
-import { setSnowStudy, tyrePowderGain } from '../../src/vehicles/effects/snowSpray'
+import { tyrePowderGain } from '../../src/vehicles/effects/snowSpray'
 import { LOOK_GLACIAL } from '../../src/world/terrain/glacialFields'
 import { waterSortOf } from '../../src/world/water/acrossSurface'
 
@@ -137,16 +137,11 @@ describe('Glacial snow spray', () => {
   })
 
   it('keeps long frames bounded and spray off hover skirts and other ground', () => {
-    try {
-      for (const look of ['A', 'B', 'C'] as const) {
-        setSnowStudy(look)
-        for (const front of [true, false]) {
-          const samples = drive({ speed: 80, fps: 10, front })
-          expect(samples.length).toBeGreaterThan(0)
-          expect(samples.length).toBeLessThanOrEqual(10 * 12)
-        }
-      }
-    } finally { setSnowStudy('A') }
+    for (const front of [true, false]) {
+      const samples = drive({ speed: 80, fps: 10, front })
+      expect(samples.length).toBeGreaterThan(0)
+      expect(samples.length).toBeLessThanOrEqual(10 * 12)
+    }
     expect(drive({ hover: true }).some(p => p.spray)).toBe(false)
     for (const surface of ['glass', 'sand', 'mud', 'rock'] as const) {
       expect(drive({ surface, speed: 31.4 }).some(p => p.powder)).toBe(false)

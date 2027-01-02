@@ -29,15 +29,6 @@ interface SprayWorld {
   noise(): number
 }
 
-// Study only. Select before the drive so the ring contains just one look.
-const looks = {
-  A: { width: 1, rise: 1, linger: 1, jets: .68, throw: 1, front: .14 },
-  B: { width: .72, rise: .72, linger: .72, jets: 1.45, throw: 1.38, front: 1.45 },
-  C: { width: 1.42, rise: 2.05, linger: 1.36, jets: .5, throw: .92, front: .1 },
-}
-let look = looks.A
-export function setSnowStudy(key: keyof typeof looks) { look = looks[key] }
-
 /** Samples are measured along the wheel path. Keep the unspent fraction between
  * frames and distribute even the capped births across the full swept segment. */
 export class SnowSpray {
@@ -68,8 +59,8 @@ export class SnowSpray {
     const slide = saturate(slip / 9)
     const power = saturate((speed - 1) / 28 + slide * .36)
     const density = Math.min(1.3, Math.sqrt(load)) * Math.sqrt(rate)
-    const sprayRate = cushion ? 0 : (rear ? look.jets : look.front) * power * rate
-    const samples = Math.min(sprayRate > 1 ? 4 : 6, distance * density * (rear ? 2.35 + slide : 1.6 + slide * .6))
+    const sprayRate = cushion ? 0 : (rear ? .68 : .14) * power * rate
+    const samples = Math.min(6, distance * density * (rear ? 2.35 + slide : 1.6 + slide * .6))
     const total = this.fraction + samples
     const scale = (.54 + .54 * power) * Math.min(1.2, Math.pow(load, .3))
     const dx = motion.x / speed, dz = motion.z / speed
@@ -90,20 +81,20 @@ export class SnowSpray {
       this.phase += (.27 + .18 * world.noise()) / density
       const spread = side * (rear ? -1.45 * power + .95 * roll : 1.35 + slide) + .46 * roll
       const back = (.7 + power * 2.8) * (.8 + world.noise() * .4)
-      const rise = (rear ? .68 + 1.64 * power : .42 + .58 * power) * (1 + .39 * roll) * look.rise
-      const life = (rear ? .48 + .5 * power : .27) * look.linger * (.83 + world.noise() * .32)
-      const width = scale * (rear ? 1 : .72) * look.width * (.88 + world.noise() * .26 + .1 * roll)
+      const rise = (rear ? .68 + 1.64 * power : .42 + .58 * power) * (1 + .39 * roll)
+      const life = (rear ? .48 + .5 * power : .27) * (.83 + world.noise() * .32)
+      const width = scale * (rear ? 1 : .72) * (.88 + world.noise() * .26 + .1 * roll)
       birth.lerpVectors(this.previous, point, u)
       birth.y += .12 * width
       kick.set(-dx * back - dz * spread, rise, -dz * back + dx * spread)
       world.dust.emit(birth, kick, life, width, width * 1.78 / life, tint, delay, true)
       if (cushion) continue
-      // The spray has a separate budget. At most two narrow fans per sample and
-      // no more than twelve births in total per contact, even after a long hitch.
+      // Six sheets and at most one crystal fan per sheet bound a long frame
+      // to twelve births per contact. Carry the fractional spray into the next step.
       this.spray += sprayRate
-      while (this.spray >= 1) {
+      if (this.spray >= 1) {
         this.spray--
-        const launch = (.65 + power * 4.7) * look.throw * (.62 + .66 * world.noise())
+        const launch = (.65 + power * 4.7) * (.62 + .66 * world.noise())
         const eject = (.8 + power * 10) * (.6 + world.noise() * .65)
         const lateral = side * (1.1 + power * 3.6) * world.noise() + (world.noise() - .5) * 2
         kick.set(-dx * eject - dz * lateral, launch, -dz * eject + dx * lateral)
