@@ -1243,11 +1243,13 @@ function shadeEnvironment(material: T.MeshStandardNodeMaterial, slotMetalMask?: 
         b.context.irradiance = ambient; b.context.radiance = soft
         if (skyCoat) model.clearcoatRadiance = coat
       }
+      // Fire's dark sky is mirrored stronger on a car, as its ground mirrors it (#2125). Only the sky, never the soft light.
+      const open = showroomSkyVisibility.mul(showroomLights.envLift).toVar()
       const metal = slotMetalMask ? float(1).add(slotMetalMask.mul(+(METALLIC_ENV_GAIN - 1).toFixed(4))) : null
-      ambient.addAssign(sky.mul(metal ? metal.mul(showroomSkyVisibility) : showroomSkyVisibility))
+      ambient.addAssign(sky.mul(metal ? metal.mul(open) : open))
       for (const [sum, seen] of [[soft, mirrored], [coat, skyCoat]]) {
         if (!sum) continue
-        sum.addAssign(seen.mul(showroomSkyVisibility))
+        sum.addAssign(seen.mul(open))
         if (metal) sum.mulAssign(metal)
       }
     }
