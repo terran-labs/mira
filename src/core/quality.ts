@@ -1028,6 +1028,13 @@ export const GOVERNOR = {
   manualSettleMs: 5000,
   /** Slow window: the 90th percentile frame is 25 percent over target, so more than one frame in ten missed. */
   slowFactor: 1.25,
+  /**
+   * #1835. A slow window within this time after a shader build says what the build cost, not what the
+   * scene costs, so it is no evidence for shedding.
+   */
+  buildEchoMs: 1000,
+  /** At most this much slow time in a row is excused that way. A slow device still eases, this much later. */
+  buildExcuseMs: 6000,
   /** Headroom when the display is no faster than the target: 95 percent of frames on time. */
   cleanFactor: 1.1,
   /** Headroom when the display is faster than the target: frames must actually beat it. */
@@ -1063,8 +1070,10 @@ function notAbove(a: RungSettings, b: RungSettings) { return a.pixelRatio <= b.p
  * `base` rung in the middle: above it the boost rungs, resolution the governor may climb to with
  * headroom (up to the display or gfx.maxPixelRatio), the post budget full; below it the post rung
  * (effects faded at the same ratio), then resolution falling along the axis. So a slow device
- * loses boost first, then effects, then resolution; headroom brings them back in reverse. The
- * post rung exists only while a chain is drawing effects, and steps that change nothing are
+ * loses boost first, then effects, then resolution; headroom brings them back in reverse. With
+ * `effectsLast` (a level picked by hand on a computer, #1835) the internal render scale gives way
+ * before the effects do: whoever picks a level picks its effects, and losing them all at once changes
+ * the whole picture, where a smaller scale only softens it. The post rung exists only while a chain is drawing effects, and steps that change nothing are
  * dropped, so every rung costs a real change.
  */
 const round2 = (n: number) => Math.round(n * 100) / 100
@@ -1082,7 +1091,7 @@ export function startRatio(level: QualityLevel, devicePixelRatio = 1, resolution
   const top = topRatio(devicePixelRatio, resolution, maxRatio)
   return renderResolution(resolution) === null ? Math.min(top, levelsForProfile(profile)[level].pixelRatio) : top
 }
-export function buildLadder(level: QualityLevel, devicePixelRatio = 1, postActive = false, resolution: number | null = null, maxRatio = maxPixelRatio.value, terrainAuto = false, profile: QualityProfile = resolvedQualityProfile(), taauAuto = false): RungSettings[] {
+export function buildLadder(level: QualityLevel, devicePixelRatio = 1, postActive = false, resolution: number | null = null, maxRatio = maxPixelRatio.value, terrainAuto = false, profile: QualityProfile = resolvedQualityProfile(), taauAuto = false, effectsLast = false): RungSettings[] {
   const budget = levelsForProfile(profile)[level], top = topRatio(devicePixelRatio, resolution, maxRatio), start = startRatio(level, devicePixelRatio, resolution, maxRatio, profile)
   const baseRadius = Number(presetCell('terrain.lodRadius', level, profile) ?? PRESET_TABLE['terrain.lodRadius'][level])
   // A pinned level can still earn the next prebuilt terrain radius on sustained headroom.
@@ -1119,11 +1128,11 @@ export function buildLadder(level: QualityLevel, devicePixelRatio = 1, postActiv
   }
   if (top > start + 1e-9) push(at(top, postActive ? 1 : 0, 'resolution', baseTaau))
   for (const step of RESOLUTION_LADDER) if (step < top - 1e-9 && step > start + 1e-9) push(at(step, postActive ? 1 : 0, 'resolution', baseTaau))
-  // The level's start. On a high-DPR manual resolution (>= 1.75x) with dynamic TAAU, shed
+  // The level's start. On a high-DPR manual resolution (>= 1.75x), or with `effectsLast`, and dynamic TAAU, shed
   // internal TAAU scale first while keeping post effects intact, then fade post at minTaau.
   // Otherwise fade post first, then slide TAAU scale down before shrinking output pixelRatio.
   push(at(start, postActive ? 1 : 0, 'base', baseTaau))
-  if (chosen !== null && start >= 1.75 && taauStepsDown.length > 0) {
+  if ((effectsLast || (chosen !== null && start >= 1.75)) && taauStepsDown.length > 0) {
     for (const step of taauStepsDown) push(at(start, postActive ? 1 : 0, 'resolution', step))
     push(at(start, 0, 'post', minTaau))
   } else {
@@ -1212,7 +1221,7 @@ export class QualityGovernor {
   ladder: RungSettings[] = []
   ceiling: QualityLevel
   auto: boolean
-  levelPinned: boolean
+  private pinned: boolean
   devicePixelRatio: number
   /** The player's render resolution, or null for Auto. */
   resolution: number | null
@@ -1242,6 +1251,9 @@ export class QualityGovernor {
   private physicsOverBudget = 0
   private slowMs = 0
   private cleanMs = 0
+  /** Clock time until which slow windows are put down to a shader build, and how much slow time in a row was. */
+  private buildUntil = 0
+  private excusedMs = 0
   private readonly backoff = new Map<string, number>()
   private probe: { key: string; until: number } | null = null
   private displaySamples: number[] = []
@@ -1256,7 +1268,7 @@ export class QualityGovernor {
     this.level = options.level
     this.ceiling = options.ceiling ?? 5
     this.auto = options.auto ?? true
-    this.levelPinned = options.levelPinned ?? false
+    this.pinned = options.levelPinned ?? false
     this.devicePixelRatio = options.devicePixelRatio ?? 1
     this.resolution = renderResolution(options.resolution)
     this.frameCap = options.frameCap && options.frameCap > 0 ? options.frameCap : 0
@@ -1266,6 +1278,17 @@ export class QualityGovernor {
     this.taauAuto = options.taauAuto ?? false
     this.ladder = this.ladderFor(this.level)
     this.rung = this.startRung()
+  }
+  /** The player picked this level: the governor eases inside it and never leaves it. */
+  get levelPinned() { return this.pinned }
+  set levelPinned(on: boolean) {
+    if (this.pinned === on) return
+    const from = this.settings
+    this.pinned = on
+    // The order of the steps depends on it (`effectsLast`). What is drawn now stays, or the nearest step below it.
+    this.ladder = this.ladderFor(this.level)
+    const same = this.ladder.findIndex(r => sameSettings(r, from))
+    this.rung = same >= 0 ? same : this.mapRung(from)
   }
   /** The rung where this level starts: its own ratio on the axis, the post budget full. */
   startRung(level: QualityLevel = this.level): number {
@@ -1463,7 +1486,7 @@ export class QualityGovernor {
   }
   /** The phone and tablet profile, whose recovery rules differ (MOBILE_RECOVERY). tools/gl-error-probe.mjs, a release gate, reads it by this name. */
   private get mobile() { return resolvedQualityProfile() === 'mobile' }
-  private ladderFor(level: QualityLevel) { return buildLadder(level, this.devicePixelRatio, this.postActive, this.resolution, this.ratioCap(level), this.terrainAuto, resolvedQualityProfile(), this.taauAuto) }
+  private ladderFor(level: QualityLevel) { return buildLadder(level, this.devicePixelRatio, this.postActive, this.resolution, this.ratioCap(level), this.terrainAuto, resolvedQualityProfile(), this.taauAuto, this.pinned && !this.mobile) }
   /** The viewport's area in CSS pixels (#810). */
   viewportPixels = 0
   /** gfx.maxPixelRatio, lowered on a phone or tablet to the level's render pixel budget (#810). */
@@ -1710,9 +1733,11 @@ export class QualityGovernor {
     if (next) return this.timingOf(next.kind)
     return this.levelPinned || this.level === 0 ? null : RUNG_TIMING.level
   }
-  sample(frameMs: number, visible = true, physicsMs = 0): GovernorChange | null {
+  /** `builds`: shader pipelines made since the last frame (FrameMetrics.pipelinesFresh), 0 where unreadable. */
+  sample(frameMs: number, visible = true, physicsMs = 0, builds = 0): GovernorChange | null {
     if (!visible || !Number.isFinite(frameMs) || frameMs <= 0 || frameMs > 1000) { this.clearEvidence(); return null }
     this.clock += frameMs
+    if (builds > 0) this.buildUntil = this.clock + GOVERNOR.buildEchoMs
     if (this.probe && this.clock >= this.probe.until) {
       this.backoff.set(this.probe.key, Math.max(1, (this.backoff.get(this.probe.key) ?? 1) / 2)); this.probe = null
     }
@@ -1747,6 +1772,9 @@ export class QualityGovernor {
       && Math.abs(w.durationMs / w.frames - target) <= target * GOVERNOR.cadenceTolerance
       && snapInterval(w.p10) === target
     const clean = w.clean <= target * (fastDisplay && !paced ? GOVERNOR.cleanFactorFastDisplay : GOVERNOR.cleanFactor)
+    // A window a shader build fell into, or right after one, is neither slow nor clean evidence: what was gathered stays.
+    if (!slow) this.excusedMs = 0
+    else if (this.clock - w.durationMs < this.buildUntil && this.excusedMs < GOVERNOR.buildExcuseMs) { this.excusedMs += w.durationMs; return null }
     this.slowMs = slow ? this.slowMs + w.durationMs : 0
     // On a phone headroom leaks away through a window that is neither clean nor slow and is lost only to a
     // slow one (MOBILE_RECOVERY). Elsewhere any window that is not clean ends it, as before.
@@ -2824,7 +2852,7 @@ export class QualityController implements QualitySource {
     // ?freeze=1 (core/flashSwitches.ts): no governor step at all, and the render scale stays put.
     if (!this.loading && !flashSwitches.freeze) {
       const moved = this.governor.setDevicePixelRatio(window.devicePixelRatio || 1) ?? this.governor.setViewport(window.innerWidth, window.innerHeight)
-      const change = this.governor.sample(metrics.frameMs, judge && !hidden, metrics.physicsMs) ?? moved
+      const change = this.governor.sample(metrics.frameMs, judge && !hidden, metrics.physicsMs, metrics.pipelinesFresh ?? 0) ?? moved
       if (change) { this.lastReason = change.reason; this.apply('governor') }
     }
     const g=this.governor
