@@ -4,7 +4,7 @@
 
 Coordinator, Triage, Integrator and Release Operator first read `.claude/skills/mira-pico-factory/SKILL.md` from the target revision (reload after handoff/restart; stop if missing).
 Roll `mira-live` fast when features verify or beta ships (no full-suite wait): gate on `typecheck`, `check:rules`, affected tests and visual/handling review (no uninspected WIP); carry `.runtime/mira-live-manifest.json`, pass `tools/preview-nonregression.mjs` (no silent drops, 48h local audit, tree checks), refresh `publish_artifact` and post a 4-section Preview Card (`ops/PROTOCOL.md` section 6).
-Sync the Vorteo checklist live at every transition (zero drift): mark dispatches `in_progress` same turn, completions `completed` + reordered at once, waits `blocked` with reason/unblock, and reconcile on resume (`ops/PROTOCOL.md` section 1).
+Sync the Vorteo checklist live at every transition (zero drift): track each active issue/worker 1:1 `in_progress` same turn, mark `completed` + reorder once live in `mira-live` (issues stay `built-unshipped` until beta), mark waits `blocked` with reason/unblock, and reconcile on resume (`ops/PROTOCOL.md` section 1).
 
 ## Shared rules
 

@@ -12,8 +12,9 @@ Coordinator, Triage, Integrator and Release Operator must read the [Pico Factory
 
 The Coordinator is permanently responsible for keeping the Vorteo thread checklist 100% live-synchronized at every work transition so the owner can glance at it at any time and see every active spinning task without ever having to ask:
 
-- **Same-turn dispatch:** Every new builder, reviewer, or release dispatch adds or marks an `in_progress` checklist item in that exact same turn (never deferred to a later sweep).
-- **Immediate verified completion:** Every verified completion marks its checklist item `completed` and reorders the checklist immediately (completed chronological top, `in_progress` immediately below, pending and blocked below that).
+- **1:1 per active issue or worker granularity:** Track each active builder or issue individually as its own spinning `in_progress` checklist item (recording `agentId` and `issue` in item metadata) rather than hiding multiple workers inside grouped waves.
+- **Same-turn dispatch:** Every new builder, reviewer, or release dispatch adds or marks its individual `in_progress` checklist item in that exact same turn (never deferred to a later sweep).
+- **Co-Pilot Preview Completion Cadence:** Mark a feature's checklist item `completed` and reorder the checklist immediately (completed chronological top, `in_progress` immediately below, pending and blocked below that) the moment it is verified live in the owner's local preview (`mira-live`, with its manifest and bundle verified). This lets the owner review all newly completed items in `mira-live` each time they check in and clear validated items, while GitHub issues remain open with `built-unshipped` until verified live on `beta.mira.cc`.
 - **Explicit blocked transitions:** Every blocked wait switches status to `blocked` with a concrete human-readable reason and the exact expected unblock condition (plus a `wakeCondition` when supported).
 - **Resume and compaction reconciliation:** Every continuation, handoff, or post-compaction turn reconciles stale checklist statuses against live git, GitHub, and agent state before dispatching or reporting.
 

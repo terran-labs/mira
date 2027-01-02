@@ -2,13 +2,17 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
-## Friday 1 January 2027 (8:32 PM PST): Mandatory Live Checklist Synchronization (Zero Drift Rule)
+## Friday 1 January 2027 (8:32 to 8:40 PM PST): Mandatory Live Checklist Synchronization (Zero Drift Rule)
 
-**Decided** by the owner: the Coordinator is permanently responsible for keeping the Vorteo thread checklist 100% live-synchronized at every work transition so the owner can glance at it anytime and see every spinning active task without ever having to ask.
+**Decided** by the owner (set at 8:32 PM PST and refined at 8:40 PM PST): the Coordinator is permanently responsible for keeping the Vorteo thread checklist 100% live-synchronized at every work transition so the owner can glance at it anytime and see every spinning active task without ever having to ask.
 
-**Why.** Stale or deferred checklist updates left active builder, reviewer, and release work invisible until the owner explicitly asked for status.
+**Why.** Stale, grouped, or deferred checklist updates hid individual active builders and made it hard for the owner to see which newly completed features were already live in `mira-live` ready for review.
 
-**What it changes.** Codifies the Zero Drift Rule in `AGENTS.md` (Coordinator section) and `ops/PROTOCOL.md` section 1: every new builder, reviewer, or release dispatch adds or marks an `in_progress` checklist item in that same turn (never deferred); every verified completion marks it `completed` and reorders immediately; every blocked wait switches status to `blocked` with a concrete human reason and expected unblock condition; and every continuation or post-compaction turn reconciles stale statuses against live reality first.
+**What it changes.** Codifies the Zero Drift Rule in `AGENTS.md` (Coordinator section) and `ops/PROTOCOL.md` section 1:
+1. **1:1 per active issue or worker granularity:** track each active builder or issue individually as its own spinning `in_progress` item (storing `agentId` and `issue` in metadata) rather than hiding multiple workers inside grouped waves.
+2. **Same-turn dispatch:** every new builder, reviewer, or release dispatch adds or marks its `in_progress` checklist item in that same turn (never deferred).
+3. **Co-Pilot Preview Completion Cadence:** mark a feature's checklist item `completed` and reorder immediately the moment it is verified live in `mira-live` (manifest and bundle verified), so the owner can review all newly completed items in `mira-live` on each check-in and clear validated items while GitHub issues remain open with `built-unshipped` until live on `beta.mira.cc`.
+4. **Explicit blocked transitions and resume reconciliation:** every blocked wait switches to `blocked` with a concrete human reason and expected unblock condition, and every continuation or post-compaction turn reconciles stale statuses against live reality first.
 
 ## Friday 1 January 2027 (8:09 PM PST): Local Preview Non-Regression & Manifest Standard
 
