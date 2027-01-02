@@ -638,7 +638,7 @@ export class VortexBuilder {
   }
 }
 
-/** Pure triangle mesh collider accumulator split cleanly by physics surface role. */
+/** Pure triangle mesh collider accumulator split cleanly by physics surface role, with watertight vertex welding. */
 export class ColliderAccumulator {
   readonly roadPos: number[] = []
   readonly roadIdx: number[] = []
@@ -649,10 +649,37 @@ export class ColliderAccumulator {
   readonly shellPos: number[] = []
   readonly shellIdx: number[] = []
 
-  private pushQuad(pos: number[], idx: number[], a: Vec3Tuple, b: Vec3Tuple, c: Vec3Tuple, d: Vec3Tuple): void {
-    const base = pos.length / 3
-    pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2])
-    idx.push(base, base + 1, base + 2, base, base + 2, base + 3)
+  private readonly roadWeld = new Map<string, number>()
+  private readonly wallWeld = new Map<string, number>()
+  private readonly guardWeld = new Map<string, number>()
+  private readonly shellWeld = new Map<string, number>()
+
+  private vertex(pos: number[], map: Map<string, number>, p: Vec3Tuple): number {
+    // Weld within 0.1 mm so FIX_INTERNAL_EDGES shares exact indices across radial and longitudinal seams.
+    const key = `${Math.round(p[0] * 10000)},${Math.round(p[1] * 10000)},${Math.round(p[2] * 10000)}`
+    const existing = map.get(key)
+    if (existing !== undefined) return existing
+    const id = pos.length / 3
+    pos.push(p[0], p[1], p[2])
+    map.set(key, id)
+    return id
+  }
+
+  private pushQuad(
+    pos: number[],
+    idx: number[],
+    map: Map<string, number>,
+    a: Vec3Tuple,
+    b: Vec3Tuple,
+    c: Vec3Tuple,
+    d: Vec3Tuple,
+  ): void {
+    const i0 = this.vertex(pos, map, a)
+    const i1 = this.vertex(pos, map, b)
+    const i2 = this.vertex(pos, map, c)
+    const i3 = this.vertex(pos, map, d)
+    if (i0 !== i1 && i1 !== i2 && i2 !== i0) idx.push(i0, i1, i2)
+    if (i0 !== i2 && i2 !== i3 && i3 !== i0) idx.push(i0, i2, i3)
   }
 
   addRoadQuad(a: Vec3Tuple, b: Vec3Tuple, c: Vec3Tuple, d: Vec3Tuple): void {
@@ -661,22 +688,22 @@ export class ColliderAccumulator {
     const vx = c[0] - a[0], vz = c[2] - a[2]
     const ny = uz * vx - ux * vz
     if (ny < 0) {
-      this.pushQuad(this.roadPos, this.roadIdx, a, d, c, b)
+      this.pushQuad(this.roadPos, this.roadIdx, this.roadWeld, a, d, c, b)
     } else {
-      this.pushQuad(this.roadPos, this.roadIdx, a, b, c, d)
+      this.pushQuad(this.roadPos, this.roadIdx, this.roadWeld, a, b, c, d)
     }
   }
 
   addWallQuad(a: Vec3Tuple, b: Vec3Tuple, c: Vec3Tuple, d: Vec3Tuple): void {
-    this.pushQuad(this.wallPos, this.wallIdx, a, b, c, d)
+    this.pushQuad(this.wallPos, this.wallIdx, this.wallWeld, a, b, c, d)
   }
 
   addGuardQuad(a: Vec3Tuple, b: Vec3Tuple, c: Vec3Tuple, d: Vec3Tuple): void {
-    this.pushQuad(this.guardPos, this.guardIdx, a, b, c, d)
+    this.pushQuad(this.guardPos, this.guardIdx, this.guardWeld, a, b, c, d)
   }
 
   addShellQuad(a: Vec3Tuple, b: Vec3Tuple, c: Vec3Tuple, d: Vec3Tuple): void {
-    this.pushQuad(this.shellPos, this.shellIdx, a, b, c, d)
+    this.pushQuad(this.shellPos, this.shellIdx, this.shellWeld, a, b, c, d)
   }
 }
 
@@ -912,9 +939,18 @@ export function appendForestValleyAndVortex(opts: {
     const segs = lod === 0 ? 64 : 32
     const pt = (r: number, a: number, y: number): Vec3Tuple => [Math.cos(a) * r, y, Math.sin(a) * r]
 
+    // Watertight center collider cap so the basin origin (0, 0) lies strictly inside a road triangle
+    // rather than on a 64-way radial fan vertex singularity.
+    collider?.addRoadQuad(
+      [-1.5, M.basinFloorY, -1.2],
+      [-1.5, M.basinFloorY, 1.8],
+      [1.5, M.basinFloorY, 1.8],
+      [1.5, M.basinFloorY, -1.2],
+    )
+
     // Basin radial profile (gently sloped drive-out ramp: 1.30 m rise / 7.2 m run = 0.181 <= MAX_DRIVABLE_RAMP_TAN)
     const basinProfile: readonly [number, number, PaintSpec][] = [
-      [0.01, M.basinFloorY, P.basinStone],
+      [0.0, M.basinFloorY, P.basinStone],
       [M.basinFlatRadius, M.basinFloorY, P.basinStone],
       [11.2, -0.78, P.basinStone],
       [M.basinRadius, M.basinWaterY + 0.02, P.travertineInlay],
@@ -922,8 +958,10 @@ export function appendForestValleyAndVortex(opts: {
     ]
 
     for (let i = 0; i < segs; i++) {
-      const a0 = (i / segs) * Math.PI * 2
-      const a1 = ((i + 1) / segs) * Math.PI * 2
+      // Offset radial ring seams by half a segment so the 4 cardinal drive-through axes (0, pi/2, pi, 3pi/2)
+      // cross straight through quad interiors rather than along a triangle boundary seam.
+      const a0 = ((i + 0.5) / segs) * Math.PI * 2
+      const a1 = ((i + 1.5) / segs) * Math.PI * 2
 
       // Basin floor & gentle sloped edge
       for (let k = 0; k < basinProfile.length - 1; k++) {
@@ -933,7 +971,11 @@ export function appendForestValleyAndVortex(opts: {
         const q1 = pt(r1, a0, y1)
         const q2 = pt(r1, a1, y1)
         const q3 = pt(r0, a1, y0)
-        solid.addQuad(q0, q3, q2, q1, paint)
+        if (r0 <= 1e-6) {
+          solid.addTri(q0, q2, q1, paint)
+        } else {
+          solid.addQuad(q0, q3, q2, q1, paint)
+        }
         collider?.addRoadQuad(q0, q3, q2, q1)
       }
 
@@ -1419,8 +1461,10 @@ export function appendForestValleyAndVortex(opts: {
     // LOD2: Glowing interior botanical canopy silhouette ring visible through the crystal dome
     const segs = 24
     for (let i = 0; i < segs; i++) {
-      const a0 = (i / segs) * Math.PI * 2
-      const a1 = ((i + 1) / segs) * Math.PI * 2
+      // Offset radial ring seams by half a segment so the 4 cardinal drive-through axes (0, pi/2, pi, 3pi/2)
+      // cross straight through quad interiors rather than along a triangle boundary seam.
+      const a0 = ((i + 0.5) / segs) * Math.PI * 2
+      const a1 = ((i + 1.5) / segs) * Math.PI * 2
       const rIn = 34.0, rOut = 47.0
       solid.addQuad(
         [Math.cos(a0) * rIn, 6.5, Math.sin(a0) * rIn],
