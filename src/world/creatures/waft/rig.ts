@@ -194,7 +194,8 @@ export function createRig(seed: number) {
         reach.z += z
         if (task.dome) reach.y += domeHeight(task.dome, x, z, task.yaw ?? 0)
         reach.y += .002 + .285 * lift
-        reach.lerp(rest, 1 - tending)
+        // Release just the waving hand. Its partner keeps brushing the cap.
+        reach.lerp(rest, 1 - tending * (1 - wave))
       } else reach.copy(rest)
       chain.reach(reach)
     }

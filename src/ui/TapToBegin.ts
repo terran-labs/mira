@@ -43,12 +43,15 @@ const IGNORED_KEYS = new Set(['Tab', 'Escape', 'Shift', 'Control', 'Alt', 'Meta'
  * The query the page was opened with. The lobby tidies the address bar before loading ends,
  * so read the navigation's own record of it, which that does not change.
  */
-function entrySearch(): string {
+function entryLocation(): { search: string; pathname: string } {
   try {
     const entry = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
-    if (entry?.name) return new URL(entry.name).search
+    if (entry?.name) {
+      const url = new URL(entry.name)
+      return { search: url.search, pathname: url.pathname }
+    }
   } catch { /* fall back to the address bar */ }
-  return location.search
+  return { search: location.search, pathname: location.pathname }
 }
 /** How long a gesture has to start the clock before the opening goes ahead without sound. */
 const GRACE_MS = 700
@@ -56,12 +59,12 @@ const GRACE_MS = 700
 const SETTLE_MS = 300
 
 /** Whether this load may wait for a tap at all (before asking the browser about sound). */
-export function mayHold(search: string, automated: boolean): boolean {
+export function mayHold(search: string, automated: boolean, pathname = ''): boolean {
   const query = new URLSearchParams(search)
   const asked = query.get('tap')
   if (asked === '0') return false
   if (asked === '1') return true
-  if (automated || directMeet(query)) return false
+  if (automated || directMeet(query, pathname)) return false
   for (let i = 0; i < ENTERING.length; i++) if (query.has(ENTERING[i])) return false
   return true
 }
@@ -89,8 +92,8 @@ export async function soundBlocked(context: AudioContext | undefined = audioCont
 
 /** The hold for LoadingScreen.finish, or undefined where this load never waits. */
 export function tapToBegin(audio: BeginAudio): VeilHold | undefined {
-  const search = entrySearch(), automated = navigator.webdriver
-  if (!mayHold(search, automated)) return undefined
+  const { search, pathname } = entryLocation(), automated = navigator.webdriver
+  if (!mayHold(search, automated, pathname)) return undefined
   const query = new URLSearchParams(search)
   const normalOpening = !automated && !query.has('forge') && !ENTERING.some(key => query.has(key))
   return lift => { void hold(audio, lift, normalOpening) }

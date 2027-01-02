@@ -5,14 +5,24 @@
  * one, to have a little more padding and be styled according to each biome, just like the lobby
  * banners are."
  *
- * Scoped strictly to `.mira-shell.exploration-ui.is-playing` so lobby-only dialogs keep their
- * neutral space look. Reads `--world-land`, `--world-sea`, and `--world-air` stamped onto
+ * Lobby dialogs keep their neutral space look. The exit card retains its theme while
+ * is-exit-asking outlives is-playing during ascent. Reads the biome tokens stamped onto
  * `.mira-shell` by `applyWorldBiomePalette` (biomePalette.ts) from the same `planetCardById` and
  * `atmosphereTint` source as `BiomeBanner.ts` and `planet-tooltip.css`.
  */
 
+/* Fade only the dimmer behind the inert card. The card carries its own radial mask. */
+.mira-shell.exploration-ui .exit-confirm[inert] {
+  pointer-events: none;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transition: background-color 180ms ease-out, backdrop-filter 180ms ease-out;
+}
+
 /* Shared biome-styled smoked glass, iridescent 1 px border, prism sheen, and biome divider for
    compact / inner-scrolling in-world modals. */
+html .mira-shell.exploration-ui.is-exit-asking .exit-confirm-card,
 html .mira-shell.exploration-ui.is-playing :is(
   .exit-confirm-card,
   dialog.play-help-dialog.modal-card,
@@ -59,7 +69,7 @@ html .mira-shell.exploration-ui.is-playing :is(
 }
 
 /* Iridescent 1 px biome rim matching .planet-card::before (planet-tooltip.css). */
-html .mira-shell.exploration-ui.is-playing .exit-confirm-card::before,
+html .mira-shell.exploration-ui:is(.is-playing, .is-exit-asking) .exit-confirm-card::before,
 html .mira-shell.exploration-ui.is-playing dialog.play-help-dialog.modal-card::before,
 html .mira-shell.exploration-ui.is-playing dialog.color-palette-dialog.modal-card::before,
 html .mira-shell.exploration-ui.is-playing dialog.creator-portal.modal-card::before,
@@ -86,7 +96,7 @@ html .mira-shell.exploration-ui.is-playing #lobby-spotlight[open]::before {
 }
 
 /* Diagonal biome prism sheen and fine scan lines behind modal content, matching .planet-card .pc-sheen. */
-html .mira-shell.exploration-ui.is-playing .exit-confirm-card::after,
+html .mira-shell.exploration-ui:is(.is-playing, .is-exit-asking) .exit-confirm-card::after,
 html .mira-shell.exploration-ui.is-playing dialog.play-help-dialog.modal-card::after,
 html .mira-shell.exploration-ui.is-playing dialog.color-palette-dialog.modal-card::after,
 html .mira-shell.exploration-ui.is-playing dialog.creator-portal.modal-card::after,
@@ -167,22 +177,22 @@ html .mira-shell.exploration-ui.is-playing[data-ui-frost="off"] :is(
 /* ---- Generous breathing padding & biome accents per in-world modal ---- */
 
 /* Leave this world (.exit-confirm-card) */
-html .mira-shell.exploration-ui.is-playing .exit-confirm-card {
+html .mira-shell.exploration-ui:is(.is-playing, .is-exit-asking) .exit-confirm-card {
   gap: 14px;
   min-width: min(392px, 100%);
   padding: 36px 44px 32px;
 }
-html .mira-shell.exploration-ui.is-playing .exit-confirm strong {
+html .mira-shell.exploration-ui:is(.is-playing, .is-exit-asking) .exit-confirm strong {
   color: color-mix(in srgb, var(--world-air, #fff) 24%, #fff);
   text-shadow: 0 1px 10px color-mix(in srgb, var(--world-sea, #58ecd8) 25%, transparent);
 }
-html .mira-shell.exploration-ui.is-playing .exit-confirm-actions {
+html .mira-shell.exploration-ui:is(.is-playing, .is-exit-asking) .exit-confirm-actions {
   gap: 14px;
   margin-top: 12px;
 }
 /* Outrank glass.css's 30 px .panel-action rule so Leave World and Eject buttons stay comfortably large (#786). */
-html:is([data-glass-material], *) .mira-shell.exploration-ui.is-playing .exit-confirm button.panel-action:not([hidden]),
-html .mira-shell.exploration-ui.is-playing .exit-confirm button {
+html:is([data-glass-material], *) .mira-shell.exploration-ui:is(.is-playing, .is-exit-asking) .exit-confirm button.panel-action:not([hidden]),
+html .mira-shell.exploration-ui:is(.is-playing, .is-exit-asking) .exit-confirm button {
   height: auto;
   min-height: 54px;
   min-width: 128px;
@@ -193,20 +203,20 @@ html .mira-shell.exploration-ui.is-playing .exit-confirm button {
   white-space: nowrap;
   transition: background-color 180ms cubic-bezier(.22, 1, .36, 1), border-color 180ms cubic-bezier(.22, 1, .36, 1), box-shadow 180ms cubic-bezier(.22, 1, .36, 1), color 180ms cubic-bezier(.22, 1, .36, 1);
 }
-html:is([data-glass-material], *) .mira-shell.exploration-ui.is-playing .exit-confirm button.panel-action:not([hidden]):not(.is-danger),
-html .mira-shell.exploration-ui.is-playing .exit-confirm button:not(.is-danger) {
+html:is([data-glass-material], *) .mira-shell.exploration-ui:is(.is-playing, .is-exit-asking) .exit-confirm button.panel-action:not([hidden]):not(.is-danger),
+html .mira-shell.exploration-ui:is(.is-playing, .is-exit-asking) .exit-confirm button:not(.is-danger) {
   border-color: color-mix(in srgb, var(--world-air, rgb(255 255 255)) 32%, rgb(255 255 255 / .24));
 }
-html:is([data-glass-material], *) .mira-shell.exploration-ui.is-playing .exit-confirm button.panel-action.exit-leave:not([hidden]),
-html .mira-shell.exploration-ui.is-playing .exit-confirm button.exit-leave {
+html:is([data-glass-material], *) .mira-shell.exploration-ui:is(.is-playing, .is-exit-asking) .exit-confirm button.panel-action.exit-leave:not([hidden]),
+html .mira-shell.exploration-ui:is(.is-playing, .is-exit-asking) .exit-confirm button.exit-leave {
   font-weight: 600;
   background: linear-gradient(135deg,
     color-mix(in srgb, var(--world-land, #8fb4c8) 24%, rgb(255 255 255 / .06)),
     color-mix(in srgb, var(--world-sea, #58ecd8) 20%, rgb(255 255 255 / .04)));
   border-color: color-mix(in srgb, var(--world-sea, #58ecd8) 58%, rgb(255 255 255 / .36));
 }
-html:is([data-glass-material], *) .mira-shell.exploration-ui.is-playing .exit-confirm button.panel-action:not([hidden]):not(.is-danger):hover,
-html .mira-shell.exploration-ui.is-playing .exit-confirm button:not(.is-danger):hover {
+html:is([data-glass-material], *) .mira-shell.exploration-ui:is(.is-playing, .is-exit-asking) .exit-confirm button.panel-action:not([hidden]):not(.is-danger):hover,
+html .mira-shell.exploration-ui:is(.is-playing, .is-exit-asking) .exit-confirm button:not(.is-danger):hover {
   border-color: color-mix(in srgb, var(--world-land, #8fb4c8) 65%, white);
   box-shadow: 0 0 14px color-mix(in srgb, var(--world-sea, #58ecd8) 24%, transparent);
 }
@@ -261,15 +271,15 @@ html .mira-shell.exploration-ui.is-playing .in-play-about {
 }
 
 @media (max-width: 520px) {
-  html .mira-shell.exploration-ui.is-playing .exit-confirm-card {
+  html .mira-shell.exploration-ui:is(.is-playing, .is-exit-asking) .exit-confirm-card {
     min-width: min(320px, 100%);
     padding: 28px 26px 26px;
   }
-  html .mira-shell.exploration-ui.is-playing .exit-confirm-actions {
+  html .mira-shell.exploration-ui:is(.is-playing, .is-exit-asking) .exit-confirm-actions {
     gap: 12px;
   }
-  html:is([data-glass-material], *) .mira-shell.exploration-ui.is-playing .exit-confirm button.panel-action:not([hidden]),
-  html .mira-shell.exploration-ui.is-playing .exit-confirm button {
+  html:is([data-glass-material], *) .mira-shell.exploration-ui:is(.is-playing, .is-exit-asking) .exit-confirm button.panel-action:not([hidden]),
+  html .mira-shell.exploration-ui:is(.is-playing, .is-exit-asking) .exit-confirm button {
     min-height: 54px;
     min-width: 112px;
     padding: 14px 22px;
@@ -286,7 +296,7 @@ html .mira-shell.exploration-ui.is-playing .in-play-about {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html .mira-shell.exploration-ui.is-playing .exit-confirm button {
+  html .mira-shell.exploration-ui:is(.is-playing, .is-exit-asking) .exit-confirm button {
     transition: none;
   }
 }

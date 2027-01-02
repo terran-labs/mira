@@ -1,6 +1,6 @@
 import type { RecipeId } from '../../../shared/recipes'
 import { biomeGlyph } from '../../ui/galaxy/biomeGlyphs'
-import { CYBER_MEET, MEET, MEET_LINKS } from '../../world/meetLinks'
+import { CYBER_MEET, MEET, MEET_LINKS, SPACEPORT_MEET } from '../../world/meetLinks'
 import { copyText } from './clipboard'
 
 interface Gem {
@@ -12,6 +12,7 @@ interface Gem {
 
 const visits = {
   cyber: ['Cybertruck on Mars', 'Fire the cold-gas thrusters on a Martian plain.'],
+  spaceport: ['Rift Spaceport', 'Drop straight into a Cyber Behemoth beside a rocket on its launch pad on Rift.'],
   'rust-tumbler': ['Rust Tumblers', 'Follow five tumblers as they curl up and roll across Mars.'],
   'desert-lizard': ['Desert Lizards', 'Watch the lizards race, bowl and sunbathe on Desert.'],
   'lizard-surf': ['Leaf Surfers', 'Watch Desert lizards ride fallen leaves down the sand.'],
@@ -55,7 +56,8 @@ const visits = {
 
 export const encounters: Gem[] = MEET_LINKS.map(name => {
   const [title, description] = visits[name]
-  return { title, description, path: '/?meet=' + name, planet: name === 'cyber' ? CYBER_MEET.planet : MEET[name].planet }
+  const planet = name === 'cyber' ? CYBER_MEET.planet : name === 'spaceport' ? SPACEPORT_MEET.planet : MEET[name].planet
+  return { title, description, path: '/?meet=' + name, planet }
 })
 
 export const discoveries: Gem[] = [
