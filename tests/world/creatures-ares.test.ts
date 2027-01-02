@@ -29,7 +29,8 @@ import { disturbanceListeners } from '../../src/world/disturbance'
 import { wildlifeSourceCount, forEachWildlife } from '../../src/world/wildlifeRegistry'
 import { ARES_CAST, aresKeepOut, createAresFauna } from '../../src/world/creatures/aresFauna'
 import { ARES, planAres, TUMBLERS, type AresWorld } from '../../src/world/creatures/aresFauna/plan'
-import { newTumblerState, tumblerPose } from '../../src/world/creatures/aresFauna/pose'
+import { followRoll, newTumblerState, ringKeeper, tumblerPose } from '../../src/world/creatures/aresFauna/pose'
+import { parking, type Park } from '../../src/world/creatures/aresFauna/traffic'
 import { sharedTerrain } from './sharedTerrain'
 
 const SEEDS = [canonicalSeed('ares'), 1, 4242, 90210]
@@ -317,6 +318,89 @@ it('keeps a detour clear of both cars when the space between them is narrower th
       }
     }
   } finally { setWorldVehicles(() => []); fauna.dispose() }
+})
+
+/** Cars parked on public Mars, metres from the middle of the animals' ground: the two places of the survey, then others drawn by lot (#1303). */
+const PARKED: [number, number][][] = [
+  [[-14, 10.75], [-6.5, 15.75]],
+  [[-14, 10.75], [-19, 5.75]],
+  [[5.75, 28.5], [6.5, 19]],
+  [[3.5, 30.5]],
+  [[-3.75, 18.5], [2.75, 14.25]],
+  [[4, 29.25]],
+  [[-39, -16.5], [-45.5, -13]],
+  [[6.25, 30.25]],
+  [[-38.75, -16.75], [-30.75, -16.5]],
+  [[5.25, 32.5]],
+  [[5.25, 26.75], [0.75, 21.75]],
+  [[-21.5, 12.5]],
+]
+/** A parked Buggy there, on the quarter metre that a room agrees on. */
+const buggyAt = (plan: { site: { x: number; z: number } }, [x, z]: [number, number], k: number) =>
+  ({ id: 900 + k, x: Math.round(4 * (plan.site.x + x)) / 4, y: .7, z: Math.round(4 * (plan.site.z + z)) / 4, vx: 0, vz: 0, beam: 1.15, long: 2, radius: 2.4 })
+
+it('takes the tumblers round parked cars without rolling through each other', () => {
+  const { data, fauna } = build(canonicalSeed('ares')), plan = fauna.plan!
+  fauna.dispose()
+  const o = Array.from({ length: TUMBLERS }, newTumblerState), flat = () => 0
+  const nearest = (parks: Park[]) => {
+    let least = Infinity, when = ''
+    for (let k = 0; k < plan.routines[0].period * 16; k++) {
+      o.forEach((state, i) => tumblerPose(plan, i, START + k / 16, flat, state, undefined, parks))
+      for (let i = 0; i < TUMBLERS; i++) for (let j = 0; j < i; j++) {
+        const d = Math.hypot(o[i].x - o[j].x, o[i].z - o[j].z)
+        if (d < least) { least = d; when = `${j + 1} and ${i + 1} at ${(k / 16).toFixed(1)} s` }
+      }
+    }
+    return { least, when }
+  }
+  let before = 0
+  const close = PARKED.flatMap((cars, n) => {
+    const parks = parking(plan.site, data.size, flat)(START, cars.map((at, k) => buggyAt(plan, at, k)))
+    if (nearest(parks).least < .58) before++
+    const { least, when } = nearest(ringKeeper(plan)(parks, 0, true))
+    // Two shells of the survey met with their middles .61 m apart. Three centimetres are not seen.
+    return least < .58 ? [`cars ${n}: ${when}, ${least.toFixed(2)} m`] : []
+  })
+  expect(close).toEqual([])
+  // Else the cars stand where nobody goes, and this test watches nothing.
+  expect(before).toBeGreaterThan(PARKED.length / 2)
+})
+
+it('lets a tumbler walk over to its new ring when a second car parks, and gives a late arrival the same rings', () => {
+  const { data, fauna } = build(canonicalSeed('ares')), plan = fauna.plan!
+  fauna.dispose()
+  const flat = () => 0, dt = 1 / 60, cars = PARKED[0].map((at, k) => buggyAt(plan, at, k))
+  const parked = parking(plan.site, data.size, flat), rings = ringKeeper(plan)
+  const states = Array.from({ length: TUMBLERS }, newTumblerState)
+  let parks = rings(parked(START, [cars[0]]), 0, true)
+  // Somebody rolls on the arc round the first car, half a metre beyond the nearest it gets to a stop there.
+  const half = () => {
+    for (let t = START; t < START + plan.routines[0].period; t += .1) for (let i = 0; i < TUMBLERS; i++) {
+      const s = tumblerPose(plan, i, t, flat, states[i], undefined, parks)
+      if (s.speed > 3 && Math.abs(Math.hypot(s.x - parks[0].x, s.z - parks[0].z) - parks[0].radius - parks[0].lanes![i]) < .02) return t
+    }
+    throw Error('Nobody rolls round the first car')
+  }
+  const arrives = half(), from = arrives - 1
+  states.forEach((state, i) => tumblerPose(plan, i, from, flat, state, undefined, parks))
+  let agreed: number[] = []
+  for (let k = 1; k <= 24 / dt; k++) {
+    const t = from + k * dt, there = t < arrives ? [cars[0]] : t < arrives + 15 ? cars : [cars[1]]
+    const lanes = parks[0].lanes!.slice()
+    parks = rings(parked(t, there), dt, false)
+    parks[0].lanes!.forEach((lane, i) => { if (Math.abs(lane - lanes[i]) > dt + 1e-9) throw Error(`Tumbler ${i + 1} changes its ring at once`) })
+    states.forEach((state, i) => {
+      const was = { x: state.x, y: state.y, z: state.z }, yaw = state.yaw
+      followRoll(tumblerPose(plan, i, t, flat, state, undefined, parks), was, yaw, parks, dt, flat)
+      const step = Math.hypot(state.x - was.x, state.z - was.z)
+      if (step > ARES.tumbleLimit * dt + 1e-6) throw Error(`Tumbler ${i + 1} jumps ${step.toFixed(2)} m, ${(t - arrives).toFixed(2)} s after the second car`)
+    })
+    if (there.length === 2) agreed = parks[0].lanes!.slice()
+  }
+  const late = (who: typeof cars) => ringKeeper(plan)(parking(plan.site, data.size, flat)(START, who), 0, true)[0].lanes
+  expect(agreed).toEqual(late(cars))
+  expect(parks[0].lanes).toEqual(late([cars[1]]))
 })
 
 it('keeps a rolling tumbler on one side as a Buggy creeps across its line', () => {

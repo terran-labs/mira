@@ -13,7 +13,8 @@
  * of their ground and settle in a ring, all facing in.
  */
 import { ESCORT_SECONDS } from '../../../../shared/creatureEvents'
-import { Activity, ARES, type AresPlan, type Leg, type Routine } from './plan'
+import type { SliceStep } from '../../../core/sliced'
+import { Activity, ARES, TUMBLER_RADIUS, TUMBLERS, type AresPlan, type Leg, type Routine } from './plan'
 import { alongside, joinRoll, passParked, type Driver, type Escort, type Park } from './traffic'
 
 const { PI, sin, cos, atan2, atan, sqrt, abs, min, max, floor } = Math
@@ -77,10 +78,113 @@ function progress(s: Leg, local: number) {
   return s.travel ? ease((local - (s.turns ? ARES.furl : ARES.turn)) / s.travel) : 0
 }
 
-function place(s: Leg, u: number, parked?: readonly Park[]) {
+function place(s: Leg, u: number, parked?: readonly Park[], i = 0) {
   flat.x = s.ax + (s.bx - s.ax) * u
   flat.z = s.az + (s.bz - s.az) * u
-  if (parked?.length) passParked(flat, s, parked)
+  if (parked?.length) passParked(flat, s, parked, i)
+}
+
+/** Metres between two rings round a parked car, and who goes where until it has been worked out. */
+const RING = 3.4 * TUMBLER_RADIUS, FIRST = [4, 3, 1, 0, 2].map(k => k * RING)
+/** Rings there are. The outer two are for the cars that leave no clean order on one ring for each. */
+const RINGS = TUMBLERS + 2
+/** Seconds between two looks at a track. Between them everybody goes straight. */
+const LOOK = .25
+/** Two middles nearer than this are as good as touching. Shells met at .61 m in the survey (#1303). */
+const TOUCH = .7
+
+/**
+ * Who goes round these parked cars on which ring, so that no two meet there (#1303). The first order in which nobody
+ * touches anybody, or the one in which they do for the shortest time.
+ */
+export function* ringsRound(plan: AresPlan, parks: readonly Park[]): Generator<SliceStep, number[]> {
+  const { routines } = plan, steps = Math.ceil(routines[0].period / LOOK), many = RINGS * TUMBLERS
+  const tracks: Float32Array[] = [], meetings: number[] = []
+  function* track(i: number, ring: number): Generator<SliceStep, Float32Array> {
+    const way = new Float32Array(2 * steps + 2), { period, offset } = routines[i], legs = routines[i].legs
+    const cars = parks.map(car => ({ ...car, lanes: undefined, radius: car.radius + ring * RING }))
+    for (let k = 0; k <= steps; k++) {
+      if (k % 128 === 0) yield
+      const at = mod(k * LOOK + offset, period), s = legs[legAt(routines[i], at)]
+      place(s, progress(s, at - s.start), cars)
+      way[2 * k] = flat.x - plan.site.x; way[2 * k + 1] = flat.z - plan.site.z
+    }
+    return way
+  }
+  /** Looks at which two come too close, each on its ring. */
+  const meeting = (a: Float32Array, b: Float32Array) => {
+    let close = 0, x = a[0] - b[0], z = a[1] - b[1]
+    for (let k = 2; k < a.length; k += 2) {
+      const dx = a[k] - b[k] - x, dz = a[k + 1] - b[k + 1] - z, long = dx * dx + dz * dz
+      const u = long ? clamp01(-(x * dx + z * dz) / long) : 0, px = x + u * dx, pz = z + u * dz
+      if (px * px + pz * pz < TOUCH * TOUCH) close++
+      x += dx; z += dz
+    }
+    return close
+  }
+  const order: number[] = []
+  let open = TUMBLERS
+  let best = FIRST.slice(), least = Infinity
+  function* seat(i: number, soFar: number): Generator<SliceStep, void> {
+    if (i === TUMBLERS) { least = soFar; best = order.map(ring => ring * RING); return }
+    for (let ring = 0; ring < open && least; ring++) {
+      if (order.includes(ring)) continue
+      const mine = i * RINGS + ring
+      tracks[mine] ??= yield* track(i, ring)
+      let close = soFar
+      for (let j = 0; j < i && close < least; j++) {
+        const other = j * RINGS + order[j], pair = mine * many + other
+        if (meetings[pair] === undefined) { yield; meetings[pair] = meeting(tracks[mine], tracks[other]) }
+        close += meetings[pair]
+      }
+      if (close >= least) continue
+      order.push(ring)
+      yield* seat(i + 1, close)
+      order.pop()
+    }
+  }
+  for (; open <= RINGS && least; open++) yield* seat(0, 0)
+  return best
+}
+
+/** Pieces a frame for working the rings out, under a tenth of a millisecond each, and metres a second from ring to ring. */
+const PIECES = 8, CHANGE = 1
+
+/**
+ * Gives the parked cars their rings. They are worked out when a car has stopped, in pieces, and `snapped` at once for
+ * somebody who arrives when it stands there already. Nothing but the cars, to the quarter metre, and the plan goes into
+ * it, so everybody gets the same whenever they came. From ring to ring a tumbler walks.
+ */
+export function ringKeeper(plan: AresPlan) {
+  const lanes = FIRST.slice(), known: number[] = []
+  let to: readonly number[] = FIRST, work: Generator<SliceStep, number[]> | undefined
+  return function keep(parks: Park[], dt: number, snapped: boolean): Park[] {
+    if (!parks.length) {
+      // No ring to be seen. The next car finds them as anybody else would who has just come.
+      known.length = 0; work = undefined; to = FIRST
+      FIRST.forEach((lane, i) => { lanes[i] = lane })
+      return parks
+    }
+    let same = known.length === 3 * parks.length
+    parks.forEach((car, n) => [car.x, car.z, car.radius].forEach((v, k) => {
+      const fine = k === 2 ? 20 : 4, q = Math.round(fine * v) / fine
+      if (known[3 * n + k] !== q) { known[3 * n + k] = q; same = false }
+    }))
+    if (!same) {
+      known.length = 3 * parks.length
+      work = ringsRound(plan, parks.map((_, n) => {
+        const x = known[3 * n], z = known[3 * n + 1]
+        return { x, z, radius: known[3 * n + 2], anchor: { x, z } }
+      }))
+    }
+    for (let n = 0; work && (snapped || n < PIECES); n++) {
+      const { done, value } = work.next()
+      if (done) { to = value as number[]; work = undefined }
+    }
+    for (let i = 0; i < TUMBLERS; i++) lanes[i] = snapped ? to[i] : lanes[i] + max(-dt * CHANGE, min(dt * CHANGE, to[i] - lanes[i]))
+    for (const car of parks) car.lanes = lanes
+    return parks
+  }
 }
 
 /** Its tilt along the sand for the heading it has. A ball has none. */
@@ -113,13 +217,13 @@ export function tumblerPose(plan: AresPlan, i: number, t: number, ground: Ground
   const facing = heading(s.ex, s.ez)
   const from = heading(prev.ex, prev.ez)
   let yaw = turnTo(from, facing, ease(local / min(ARES.turn, s.duration)))
-  place(s, u, parked)
+  place(s, u, parked, i)
   const x = flat.x, z = flat.z
   const diverted = abs(x - s.ax - (s.bx - s.ax) * u) + abs(z - s.az - (s.bz - s.az) * u) > .00001
   const lo = max(0, local - .05), hi = min(s.duration, local + .05)
-  place(s, progress(s, lo), parked)
+  place(s, progress(s, lo), parked, i)
   const bx = flat.x, bz = flat.z
-  place(s, progress(s, hi), parked)
+  place(s, progress(s, hi), parked, i)
   const vx = flat.x - bx, vz = flat.z - bz
   out.speed = sqrt(vx * vx + vz * vz) / (hi - lo)
   out.x = x; out.z = z; out.y = ground(x, z)

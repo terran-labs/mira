@@ -44,7 +44,7 @@ import type { TumblerModel, TumblerPose } from './models/types'
 import { planAresSteps, TUMBLERS, type AresPlan } from './plan'
 import { parking, roundWay, type Driver, type Park } from './traffic'
 import { roundThePieces, type Way } from '../ways'
-import { followRoll, newTumblerState, tumblerPose, type TumblerState } from './pose'
+import { followRoll, newTumblerState, ringKeeper, tumblerPose, type TumblerState } from './pose'
 
 /** How far from a pad, a road's edge, a base and a monolith the animals' ground must lie, metres. */
 export const ARES_KEEP = { pad: 34, road: 9, base: 8, monolith: 6 } as const
@@ -267,7 +267,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   const warming = typeof game.add === 'function'
 
   const seen = new Map<number, Driver & { speed: number; seen: number; steady: number; braking: number }>()
-  const parked = parking(site, wrapSize, land)
+  const parked = parking(site, wrapSize, land), rings = ringKeeper(plan)
   let parks: Park[] = []
   const moving: WorldPerson[] = []
   const self: WorldPerson = { id: 0, x: 0, y: 0, z: 0 }
@@ -409,7 +409,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
         // A parked car is an obstacle for the route, never a body for a shield to move.
         if (was.speed > .45) moving.push(person)
       }
-      parks = parked(shown, vehicles, tumblers, seen)
+      parks = rings(parked(shown, vehicles, tumblers, seen), dt, snapped)
       if (seen.size > vehicles.length + 16) for (const [id, entry] of seen) if (simTime - entry.seen > 30) seen.delete(id)
       if (cooldowns.size > 32) for (const [id, at] of cooldowns) if (simTime - at > 10) cooldowns.delete(id)
       if (dt > 0 && faunaShield.value > 0) { shotDt = dt; shotNow = simTime; forEachActiveShot(scanShot) }
@@ -466,7 +466,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   // arrive before the camera or even the first skeleton reaches the site.
   function readTraffic() {
     const now = dayNow()
-    parks = parked(now, worldVehicles())
+    parks = rings(parked(now, worldVehicles()), 0, true)
   }
 
   // The map and Search keep tracking everyone while the batch is out of sight.

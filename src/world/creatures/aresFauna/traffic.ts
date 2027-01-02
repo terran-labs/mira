@@ -5,7 +5,11 @@ import type { WorldPerson } from '../../people'
 import { ARES, TUMBLERS, type AresPlan, type Leg } from './plan'
 
 interface Point { x: number; z: number }
-export interface Park extends Point { radius: number; anchor: Point }
+export interface Park extends Point {
+  radius: number; anchor: Point
+  /** How much farther out than `radius` each tumbler goes round it, metres. */
+  lanes?: readonly number[]
+}
 const { abs, acos, atan2, ceil, cos, hypot, max, min, sin, sqrt } = Math
 
 /** Sample the actual routes, including short trips to a feeding patch. */
@@ -130,21 +134,22 @@ function mergeParks(out: Park[]) {
 }
 
 /** A stop covered by a car moves to its edge. Both legs that meet there use the same stop. */
-function outside(x: number, z: number, car: Park): Point {
+function outside(x: number, z: number, car: Park, r: number): Point {
   const dx = x - car.x, dz = z - car.z, d = hypot(dx, dz)
-  if (d >= car.radius) return { x, z }
-  if (!d) return { x: x + car.radius, z }
-  return { x: car.x + dx * car.radius / d, z: car.z + dz * car.radius / d }
+  if (d >= r) return { x, z }
+  if (!d) return { x: x + r, z }
+  return { x: car.x + dx * r / d, z: car.z + dz * r / d }
 }
 
 /** Replace only the obstructed stretch by its two tangents and the shorter arc
- * between them. Keep the timetable, distributing its travel over the new length. */
-export function passParked(p: Point, s: Leg, cars: readonly Park[]) {
+ * between them. Keep the timetable, distributing its travel over the new length.
+ * Tumbler `i` keeps to its own ring. On one ring for all, every stop under the car became the same stop (#1303). */
+export function passParked(p: Point, s: Leg, cars: readonly Park[], i = 0) {
   for (const car of cars) {
-    const r = car.radius
+    const r = car.radius + (car.lanes?.[i] ?? 0)
     if (abs(p.x - car.x) > 4 * r || abs(p.z - car.z) > 4 * r) continue
     const dx = s.bx - s.ax, dz = s.bz - s.az, length = hypot(dx, dz)
-    if (!length) { Object.assign(p, outside(p.x, p.z, car)); continue }
+    if (!length) { Object.assign(p, outside(p.x, p.z, car, r)); continue }
     const ux = dx / length, uz = dz / length
     const centre = (car.x - s.ax) * ux + (car.z - s.az) * uz
     const nearest = max(0, min(length, centre))
@@ -154,8 +159,8 @@ export function passParked(p: Point, s: Leg, cars: readonly Park[]) {
     // endpoint. It still belongs at the same stop as the following segment.
     const along = min(length, max(0, (p.x - s.ax) * ux + (p.z - s.az) * uz))
     if (along < lo || along > hi || hi <= lo) continue
-    const a = outside(s.ax + ux * lo, s.az + uz * lo, car)
-    const b = outside(s.ax + ux * hi, s.az + uz * hi, car)
+    const a = outside(s.ax + ux * lo, s.az + uz * lo, car, r)
+    const b = outside(s.ax + ux * hi, s.az + uz * hi, car, r)
     const ax = a.x - car.x, az = a.z - car.z, bx = b.x - car.x, bz = b.z - car.z
     const cross = ax * bz - az * bx, dot = ax * bx + az * bz
     const alpha = acos(min(1, r / hypot(ax, az))), beta = acos(min(1, r / hypot(bx, bz)))
