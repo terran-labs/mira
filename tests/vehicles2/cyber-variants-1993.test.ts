@@ -3,7 +3,8 @@ import { expect, it } from 'vitest'
 import { countStats } from '../../src/dev/vehicleLab/logic'
 import { Cyber, cyberBuildFor } from '../../src/vehicles/cyber/Cyber'
 import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
-import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
+import { CYBER_CONFIG, cyberSuspensionLift } from '../../src/vehicles/cyber/params'
+import { cyberWheelLinkPoints } from '../../src/vehicles/cyber/cyberLinkages'
 import { LEVIATHAN_CARRY } from '../../src/vehicles/cyber/leviathanCarry'
 import {
   BAJA_LIP, BAJA_ROCKER_X, bajaRocker, CANTRAIL_WIDTH, deckEdge, OFFROAD_GLASS_END, OFFROAD_PEAK, OFFROAD_TAIL, sideGlassX,
@@ -15,6 +16,63 @@ import { detailDistances, mergedSurfaces, type VehicleDetail } from '../../src/v
 import { loadTrackPod } from '../../src/vehicles/trackPod'
 
 const { knobby, tracks, leviathan } = CYBER_CONFIG
+
+// Use the installed linkage and actual belt vertices. A straight wheel at
+// rest misses the inner shoulder and both raised ends of a rocking pod.
+function checkFrontTravel(skin: CyberSkin, near: T.Object3D, spec: ReturnType<typeof cyberBuildFor>) {
+  const { x, z } = spec.chassis.wheel
+  const hub = new T.Vector3(x, spec.restHubY - cyberSuspensionLift.def.min!, -z * spec.wheels[1].axle)
+  const frame = skin.currentLinkages!.activeFrame
+  if (!spec.isTracks) {
+    const lock = T.MathUtils.degToRad(spec.is6x6 ? 31 : 42)
+    const axis = new T.Vector3(Math.cos(lock), 0, -Math.sin(lock))
+    const { upperOut } = cyberWheelLinkPoints(frame, 1, hub, lock)
+    expect(hub.clone().sub(new T.Vector3(...upperOut)).dot(axis)).toBeGreaterThan(spec.tyreHalfWidth)
+    if (!spec.is6x6) {
+      const reach = spec.baseRadius * Math.sin(lock) + spec.tyreHalfWidth * Math.cos(lock)
+      expect(x - frame.wall).toBeGreaterThan(reach)
+    }
+    return
+  }
+  hub.y += spec.travel / 2
+  const pod = skin.trackPod(1)!
+  const point = new T.Vector3(), top = new T.Vector3()
+  for (const pitch of [-0.45, 0.45]) {
+    skin.setPodRock(1, pitch)
+    skin.setWheel(1, hub, 0, 0)
+    pod.root.updateMatrixWorld(true)
+    top.y = -Infinity
+    for (const belt of pod.belts) {
+      const p = belt.geometry.attributes.position
+      for (let i = 0; i < p.count; i++) {
+        point.fromBufferAttribute(p, i).applyMatrix4(belt.matrixWorld)
+        if (point.y > top.y) top.copy(point)
+      }
+    }
+    expect(top.y).toBeGreaterThan(hub.y)
+    const ray = new T.Raycaster(hub, top.clone().sub(hub).normalize(), 0, hub.distanceTo(top))
+    expect(ray.intersectObject(near)).toHaveLength(0)
+  }
+}
+
+function checkSolarLift(skin: CyberSkin, near: T.Object3D) {
+  const parts = skin.solar.exportParts(0.27)
+  const stack = new T.Box3(), lip = new T.Box3()
+  for (const { part, positions } of parts) {
+    if (part === 'frame') stack.union(new T.Box3().setFromArray(positions))
+    if (part === 'cover') lip.union(new T.Box3().setFromArray(positions))
+  }
+  expect(stack.isEmpty() || lip.isEmpty()).toBe(false)
+  expect(stack.min.z).toBeGreaterThan(lip.max.z)
+  // Measure the inner skin of the tailgate below its light strip.
+  const { y0, y1 } = skin.solar.cover
+  const origin = stack.getCenter(new T.Vector3())
+  origin.y = skin.solar.object.position.y + y1 - y0 - 0.2
+  const ray = new T.Raycaster(origin, new T.Vector3(0, 0, 1))
+  const [gate] = ray.intersectObject(near)
+  expect(stack.max.z).toBeLessThan(gate.point.z)
+  skin.solar.pose(0)
+}
 
 // Measure the mounted surfaces, including separate seats and panes. Check
 // the entire side opening between the lower seal and the roof return.
@@ -67,6 +125,8 @@ it.each([knobby, tracks, leviathan])('keeps the cabin, lights and gear aligned o
     expect(skin.restHubY() - spec.shape.ground).toBeCloseTo(spec.restHubY, 5)
     const near = skin.object.getObjectByName('cyber-lod0')!
     near.updateWorldMatrix(true, true)
+    checkFrontTravel(skin, near, spec)
+    if (config === leviathan) checkSolarLift(skin, near)
     function hit(x: number, y: number, end: number) {
       const ray = new T.Raycaster(new T.Vector3(x, y, 5 * end), new T.Vector3(0, 0, -end))
       const [contact] = ray.intersectObject(near, true)

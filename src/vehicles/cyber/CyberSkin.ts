@@ -28,7 +28,7 @@ import { JetPlume, createPlumeGeometry, shareable, type PlumeFittings, type Plum
 import { params } from '../../../shared/params'
 import { headlightDrl } from '../effects/headlights'
 import { CYBER_CONFIG, cyberWrapTint } from './params'
-import { BAJA_LIFT, BAJA_TYRE_SCALE, TRACK_CHASSIS_LIFT, BAJA_WHEEL_OUTSET, TRACK_WHEEL_OUTSET, LEVIATHAN_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, CYBER_THRUSTER_SPEC, cyberArches, cyberMaxHubY, type ArchOutline, type CyberShape, type Station } from './shape'
+import { BAJA_LIFT, BAJA_TUB_X, BAJA_TYRE_SCALE, TRACK_CHASSIS_LIFT, BAJA_WHEEL_OUTSET, TRACK_WHEEL_OUTSET, LEVIATHAN_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, CYBER_THRUSTER_SPEC, cyberArches, cyberMaxHubY, type ArchOutline, type CyberShape, type Station } from './shape'
 import type { ThrusterOut } from '../chassis/ThrusterPack'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { CyberLinkages } from './cyberLinkages'
@@ -910,10 +910,11 @@ export class CyberSkin implements BuggySkin {
     const tracks = this.config === CYBER_CONFIG.tracks
     const knobby = this.config === CYBER_CONFIG.knobby
     this.linkages = new CyberLinkages(this.layout, {
-      wall: tracks ? 0.498 : 0.54 * (six ? LEVIATHAN_CARRY.elements[0] : 1),
+      wall: bajaHardware ? BAJA_TUB_X : tracks ? 0.498 : 0.54 * (six ? LEVIATHAN_CARRY.elements[0] : 1),
       restHubY: this.restHubY(),
       ground: this.shape.ground,
-      joint: tracks ? 0.21 : bajaHardware ? 0.31 : knobby ? 0.14 : six ? 0.13 : 0.11,
+      joint: tracks ? 0.21 : bajaHardware ? 0.31 : knobby ? 0.14 : six ? this.shape.tyreHalfWidth + 0.07 : 0.11,
+      steeredUpright: bajaHardware || six,
       bellyY: this.config === CYBER_CONFIG.standard ? 0.32 - this.shape.ground : six ? -0.285 : -0.23,
       archTopY: this.config === CYBER_CONFIG.standard ? 0.963 - this.shape.ground : six ? 0.50 : 0.40,
       hubInset: tracks ? 0.16 : 0.04,

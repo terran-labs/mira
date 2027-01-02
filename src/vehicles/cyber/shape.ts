@@ -65,7 +65,9 @@ export const TRACK_CHASSIS_LIFT = 0.125
 export const offroadNoseAt = (x: number) =>
   OFFROAD_NOSE - 0.069 * Math.min(0.67, Math.abs(x)) - 0.587 * Math.max(0, Math.abs(x) - 0.67)
 export const OFFROAD_PROJECTOR = { x: 0.785, h: 0.642, inset: 0.025 }
-export const TRACK_LAMP_RISE = 0.12
+// The raised projector and both bumper returns clear the uphill idler
+// even with the chassis lowered 100 mm at full compression.
+export const TRACK_LAMP_RISE = 0.23
 export const TRACK_WHEEL_OUTSET = 0.05
 export const LEVIATHAN_WHEEL_OUTSET = 0.04
 export const CYBER_SHAPE: CyberShape = {
@@ -145,6 +147,9 @@ export const LEVIATHAN_SHAPE: CyberShape = {
 export const CYBER_BAJA_TYRE_HALF_WIDTH = 0.21
 export const BAJA_WHEEL_OUTSET = 0.14 - (CYBER_BAJA_TYRE_HALF_WIDTH - OFFROAD_SHAPE.tyreHalfWidth) * (1 + (BAJA_TYRE_SCALE - 1) * 0.5)
 export const BAJA_LIP = OFFROAD_SHAPE.hub.x + BAJA_WHEEL_OUTSET + CYBER_BAJA_TYRE_HALF_WIDTH + 0.037
+// At 42 degrees of lock the tread shoulder sweeps inward to x = 0.47 m.
+// Seat the pan, wheel tubs and suspension on the same return.
+export const BAJA_TUB_X = 0.44
 // The window plane continues to the rocker. Intersect it with a constant
 // half width so the bottom of the steel follows the slope of the belt.
 export const BAJA_ROCKER_X = 1.22

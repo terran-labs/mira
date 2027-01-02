@@ -28,7 +28,9 @@ export function cyberCabin(offroad = false) {
   const box = (parts: StockParts, role: string, size: Point, at: Point, turn: Point = [0, 0, 0]) =>
     parts.box(role, size, at, 0, turn, 0)
   if (!offroad) fitCyberCabin(CYBER_CONFIG.standard, interior, seats)
-  dashboard(interior, screen, offroad ? 0.721 : 0.63)
+  // The shared offroad door card ends above the rear idler of the front
+  // pod when it rocks toward the dash at maximum bump.
+  dashboard(interior, screen, offroad ? 0.835 : 0.63)
   box(interior, 'CyberInterior', [0.3, 1.3, 0.22], [0, 0.62, 0.61])
   box(seats, 'CyberSeat', [0.26, 0.42, 0.05], [0, 0.42, 0.745])
   box(interior, 'CyberLiner', [1.1, 0.012, 0.3], [0, -0.948, 1.22])

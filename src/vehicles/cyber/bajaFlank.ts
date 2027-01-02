@@ -1,5 +1,5 @@
 import type { Point, StockParts } from '../omega/stockGeometry'
-import { BAJA_LIP, BAJA_ROCKER_X, bajaRocker, sideGlassX } from './shape'
+import { BAJA_LIP, BAJA_ROCKER_X, BAJA_TUB_X, bajaRocker, sideGlassX } from './shape'
 import { belt, dark, satin, sheet, steel, tail, trim, type Pair } from './variantPanels'
 
 const rearFold = tail + 0.28
@@ -61,8 +61,8 @@ function arch(kit: StockParts, path: Pair[], side: number, front: boolean, near:
       const width = beam ? BAJA_ROCKER_X - 0.042 : Math.min(BAJA_ROCKER_X, sideGlassX(at, h))
       return [side * (width + depth), at, h]
     }
-    const base: Point = [side * 0.55, y, z]
-    const inside: Point = [side * 0.55, y + dy * 0.8, z + dz * 0.8]
+    const base: Point = [side * BAJA_TUB_X, y, z]
+    const inside: Point = [side * BAJA_TUB_X, y + dy * 0.8, z + dz * 0.8]
     if (!near) return [base, p(0, lip), p(1, lip), inside]
     return [base, p(0, -0.002), p(0.14, lip), p(0.78, lip), p(1, 0.002), p(1, -0.019), inside]
   })
@@ -98,7 +98,7 @@ export function bajaReturns(body: StockParts, kit: StockParts, side: number, pat
     return [
       p(1.194, y, z + 0.012), p(BAJA_ROCKER_X, y, z - 0.001),
       p(BAJA_ROCKER_X, foot, 0.436), p(1.193, foot, 0.392),
-      p(0.862, foot, 0.338), p(0.526, foot, 0.346), p(0.526, y, z),
+      p(0.862, foot, 0.338), p(BAJA_TUB_X - 0.014, foot, 0.346), p(BAJA_TUB_X - 0.014, y, z),
     ]
   }), 0)
   kit.rings(dark, [rearFold, rearCut[0][0]].map(y => [

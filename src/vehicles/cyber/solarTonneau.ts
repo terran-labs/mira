@@ -76,24 +76,25 @@ const LEVI_COVER: CoverFrame = {
 }
 export function coverFrame(leviathan: boolean): CoverFrame { return leviathan ? LEVI_COVER : STD_COVER }
 
+// The first slat runs under the housing lip. The stack rises behind it.
+const HOUSING = 0.18
+const COVER_INSET = 0.03
+const SLAT_FRONT = HOUSING - COVER_INSET
+export const PAGE_FRONT = SLAT_FRONT + 0.03
+// Leave the tailgate return and lamp carrier under a fixed rear sill.
+const REAR_SILL = 0.17
+
 /**
  * The page: a rectangle squared off from the cover's trapezoid (its narrower front width, so the
  * side pages hinge on one straight line), the deck's length less a margin. Width across (x) and
  * length along the deck (z), metres.
  */
 export function pageSize(cover: CoverFrame): { w: number; l: number } {
-  return { w: 2 * cover.half0 - 0.02, l: deckLength(cover) - HOUSING - 0.04 }
+  return { w: 2 * cover.half0 - 0.02, l: deckLength(cover) - COVER_INSET - PAGE_FRONT - REAR_SILL }
 }
 
 /** The cover's length along the deck. */
 export function deckLength(cover: CoverFrame): number { return Math.hypot(cover.z1 - cover.z0, cover.y1 - cover.y0) }
-
-/**
- * Where the vault and the pages begin along the deck, from the array's origin (3 cm in from the
- * cover's front edge): behind the housing lip, which covers the cover's first stretch, where the
- * deck still lies over the cab's back wall.
- */
-export const PAGE_FRONT = 0.15
 
 /** How far the deployed array reaches past the cover: each side (x) and behind the tailgate (z). */
 export function solarReach(cover: CoverFrame): { side: number; aft: number } {
@@ -113,8 +114,6 @@ const LAYER = 2 * THICK + 0.0015
 const LIFT = 0.28
 /** The vault's depth under the deck (its floor stays above the rear wheel wells' roof). */
 const VAULT_DEPTH = 0.26
-/** The housing lip at the front of the bed the cover rolls into: its length along the deck from the cover's front edge. */
-const HOUSING = 0.18
 /** Slats in the roll-up cover. */
 const SLATS = 24
 
@@ -268,7 +267,7 @@ export class SolarTonneau {
     const { w, l } = pageSize(cover)
     this.w = w; this.l = l; this.len = deckLength(cover)
     // The array's frame: origin on the deck at the cover's front centre (3 cm in), +Z back along the deck.
-    this.object.position.set(0, cover.y0 - ground, cover.z0 + 0.03)
+    this.object.position.set(0, cover.y0 - ground, cover.z0 + COVER_INSET)
     this.object.rotation.x = Math.atan2(-(cover.y1 - cover.y0), cover.z1 - cover.z0)
     this.object.add(this.array, this.lid)
   }
@@ -276,7 +275,7 @@ export class SolarTonneau {
   /** The cover's half width at `z` along the deck (it widens toward the tailgate). */
   private halfAt(z: number): number {
     const c = this.cover
-    return c.half0 + (c.half1 - c.half0) * Math.max(0, Math.min(1, (z + 0.03) / this.len))
+    return c.half0 + (c.half1 - c.half0) * Math.max(0, Math.min(1, (z + COVER_INSET) / this.len))
   }
 
   private clearMeshes(): void {
@@ -302,7 +301,7 @@ export class SolarTonneau {
     this.cells = new T.InstancedMesh(cell, this.mats.cell, PAGES.length)
     this.backing.name = 'cyber-solar-frame'; this.cells.name = 'cyber-solar-cells'
     // The vault's tub, open at the top: its floor VAULT_DEPTH under the deck, walls on the cover's edges.
-    const front = PAGE_FRONT, rear = PAGE_FRONT + this.l + 0.01, d = -VAULT_DEPTH
+    const front = SLAT_FRONT, rear = PAGE_FRONT + this.l + 0.01, d = -VAULT_DEPTH
     const P = (x: number, y: number, z: number) => new T.Vector3(x, y, z)
     const hf = this.halfAt(front), hr = this.halfAt(rear)
     const inside = P(0, d / 2, (front + rear) / 2), tub: number[] = []
@@ -311,6 +310,8 @@ export class SolarTonneau {
     quadToward(tub, P(hf, d, front), P(hr, d, rear), P(hr, 0, rear), P(hf, 0, front), inside)
     quadToward(tub, P(-hf, d, front), P(hf, d, front), P(hf, 0, front), P(-hf, 0, front), inside)
     quadToward(tub, P(-hr, d, rear), P(hr, d, rear), P(hr, 0, rear), P(-hr, 0, rear), inside)
+    const end = this.len - COVER_INSET, he = this.halfAt(end)
+    quadToward(tub, P(-hr, 0, rear), P(hr, 0, rear), P(he, 0, end), P(-he, 0, end), P(0, 1, end))
     const tubGeo = new T.BufferGeometry()
     tubGeo.setAttribute('position', new T.Float32BufferAttribute(tub, 3))
     tubGeo.computeVertexNormals()
@@ -320,14 +321,14 @@ export class SolarTonneau {
     this.struts = new T.InstancedMesh(pedestal, this.mats.strut, 4)
     this.struts.name = 'cyber-solar-struts'
     // The cover's slats: one unit-wide slat, ribbed by the gaps between them, scaled to the cover's width.
-    const pitch = (this.len - 0.03 - PAGE_FRONT) / SLATS
+    const pitch = (end - SLAT_FRONT) / SLATS
     const slat = new T.BoxGeometry(1, 0.012, pitch * 0.92)
     slat.translate(0, 0.006, 0); slat.deleteAttribute('uv')
     this.slats = new T.InstancedMesh(slat, this.mats.tonneau, SLATS)
     this.slats.name = 'cyber-solar-cover'
     // The housing lip the slats run under, across the front of the bed.
     const lip = new T.BoxGeometry(1, 0.03, HOUSING + 0.01)
-    lip.translate(0, 0.015, (HOUSING + 0.01) / 2 - 0.03); lip.deleteAttribute('uv')
+    lip.translate(0, 0.015, (HOUSING + 0.01) / 2 - COVER_INSET); lip.deleteAttribute('uv')
     const lipMesh = new T.Mesh(lip, this.mats.tonneau)
     lipMesh.scale.x = 2 * this.cover.half0 + 0.01
     lipMesh.name = 'cyber-solar-housing'
@@ -403,7 +404,7 @@ export class SolarTonneau {
     }
     // The cover: every slat slides forward by the roll's share of the cover; one that passes the
     // housing's back edge has gone under it (drawn at no size).
-    const front = PAGE_FRONT, rear = this.len - 0.03, pitch = (rear - front) / SLATS
+    const front = SLAT_FRONT, rear = this.len - COVER_INSET, pitch = (rear - front) / SLATS
     for (let k = 0; k < SLATS; k++) {
       const z = front + (k + 0.5) * pitch - ph.roll * (rear - front + pitch)
       const hidden = z < front - pitch * 0.4

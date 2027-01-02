@@ -4,6 +4,7 @@ import { CYBER_CONFIG } from './params'
 import {
   BAJA_LIP,
   BAJA_ROCKER_X,
+  BAJA_TUB_X,
   bajaRocker,
   CANTRAIL_WIDTH,
   TRACK_WHEEL_OUTSET,
@@ -239,14 +240,15 @@ function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
       }
     }
   }
-  kit.box(dark, [f.tracks ? 0.996 : 1.1, 5.12, 0.108], [0, -0.028, 0.397], 0, [0, 0, 0], 0)
+  const panWidth = baja ? 2 * BAJA_TUB_X : f.tracks ? 0.996 : 1.1
+  kit.box(dark, [panWidth, 5.12, 0.108], [0, -0.028, 0.397], 0, [0, 0, 0], 0)
   // Inboard walls close the wheel tubs on the linkage seat line.
   for (const [a, b, h] of [
     // The tandem wheel tub sits below the aft end of the solar cassette.
     [-2.71, -0.892, f.six ? 1.108 : 1.218],
     [1.36, 2.65, 0.992],
   ]) {
-    kit.box(dark, [f.tracks ? 0.996 : 1.09, b - a, h - 0.438], [0, (a + b) / 2, (h + 0.438) / 2], 0, [0, 0, 0], 0)
+    kit.box(dark, [f.six ? 1.09 : panWidth, b - a, h - 0.438], [0, (a + b) / 2, (h + 0.438) / 2], 0, [0, 0, 0], 0)
   }
 }
 

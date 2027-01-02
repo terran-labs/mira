@@ -13,7 +13,7 @@
  *     plus per-axle central e-drive / differential housing, differential belly hanger, and
  *     steering rack tube.
  *   - `cyber-shocks`: coilover damper body from the lower wishbone shock crossbar midpoint up
- *     into the upper inner wheel-well wall (seated INSIDE the 0.54 m / 0.664 m well wall).
+ *     into the inner wheel tub of each configuration.
  *   - `cyber-springs`: closed multi-turn ribbed coilover spring surrounding the damper body.
  *
  * Frame: body frame (+X right, +Y up, -Z forward), metres.
@@ -30,6 +30,8 @@ export interface LinkageFrame {
   readonly ground: number
   /** How far inboard of the hub the ball joints / kingpin sit. */
   readonly joint: number
+  /** Keep the extended spindle aligned with the wheel on wide tires. */
+  readonly steeredUpright?: boolean
   /** Body-frame height of the steel belly floor (metres). Defaults to -0.23. */
   readonly bellyY?: number
   /** Body-frame height of the wheel-arch roof (metres). Defaults to +0.40. */
@@ -193,7 +195,7 @@ export function cyberAxleAnchors(frame: LinkageFrame, z: number, restOverride?: 
   const rest = restOverride !== undefined && Number.isFinite(restOverride) ? restOverride : frame.restHubY - frame.ground
   // The lifted truck's crossmembers land on a narrower drop cradle.
   // Lengthen the arms inward so the knuckle can turn inside the tire.
-  const wallX = Math.max(0.32, frame.wall - (frame.bajaHardware ? 0.18 : 0.02))
+  const wallX = Math.max(0.32, frame.wall - (frame.bajaHardware ? 0.08 : 0.02))
   const chassisSeatY = bellyY + 0.05
   const lowerInY = Math.min(bellyY - 0.05, rest + (frame.bajaHardware ? 0.055 : -0.08))
   const diffY = Math.min(bellyY - 0.01, rest + 0.01)
@@ -243,7 +245,7 @@ export function cyberWheelLinkPoints(
   const hubInset = frame.hubInset ?? 0.04
   // Keep the long spindle on the steered axle. A fixed lateral offset
   // swings the tire through the upright at full lock and droop.
-  const yaw = frame.bajaHardware ? safeSteer : 0
+  const yaw = frame.steeredUpright ? safeSteer : 0
   const dx = s * Math.cos(yaw), dz = s * Math.sin(yaw)
   const rawKx = hub.x - dx * frame.joint
   const kx = s * Math.max(Math.abs(rawKx), axle.wallX + 0.08)
