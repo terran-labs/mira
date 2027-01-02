@@ -19,7 +19,7 @@ Never run `vitest`, `tsc`, Vite builds, Playwright captures, multi-file edits, `
 
 Apply the [shared protocol](../../../ops/PROTOCOL.md) sections 3 and 4 first. On each completion or hourly wake, refill permitted slots while work remains. A beta launch alone does not suspend builders. Respect the release operator's resource holds. Use the full issue backlog in order.
 
-1. Review unaccepted `built-unshipped` work ahead of live beta.
+1. Review `stage:built` and legacy `built-unshipped` work ahead of live beta.
 2. Fix player-facing bugs.
 3. Pull performance, interface, graphics, physics and feature work.
 4. Pull remaining `factory:ready` issues and tooling debt.
@@ -33,6 +33,7 @@ On every Phase 1 completion and sweep, compare verified player-visible tips agai
 - [Designated roles](roles.md) before assigning or switching lanes.
 - [Quota stewardship](quota.md) before allocating accounts or handling a reset.
 - [Moonshot balance and overnight planning](planning.md) when choosing work or handling the nightly prompt.
+- [PR pipeline](local-operations.md) for branch sweeps, suite receipts and train manifests.
 - [Handoff and verification](handoff.md) before dispatch, review or acceptance.
 - [Release and single preview](release.md) before staging, updating the preview or shipping.
 - [Factory rule evolution](rule-evolution.md) before changing how the factory works.
