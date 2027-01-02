@@ -48,7 +48,7 @@ export const SCOUT = {
   /** The room takes nothing more than twelve metres from where it last saw Rey. */
   reach: 10,
   /** Where Rey stands further off than this, it comes over. Nearer than that it waits where it is: it would meet them as they walk on. */
-  over: 15,
+  over: 8,
   /** Somebody further off than this for so long has gone on without it. Running alone ends nothing. */
   lost: 60, lostFor: 3,
   /** The least room between the middle of Rey and its own, the same where it only brakes, round a parked vehicle, and between two tumblers. */
@@ -414,6 +414,8 @@ const LEAD = CREATURE_EVENT_LEAD + .1, PIECES = 4
  * leg by then. Only where nobody asks for one would the two brush past each other.
  */
 const KIN = 10
+/** Who stands by its dune for so long, seconds, hears goodbye even where it could not come nearer. */
+const LINGERS = 14
 /** How long after Rey stops or turns the scout can be on another leg. */
 const ANSWER = LEAD + .6
 
@@ -771,7 +773,7 @@ export class ScoutCompany {
     if (s.trot > 0 || (s.speed > 0 && s.tuck < 1) || (!walking && s.speed === 0 && s.tuck > 0)) return
     const atDune = !!foot && !!lip && prior.count > 3 && min(gap(pos, foot), gap(pos, lip), gap(s, lip)) < SCOUT.dune
     if (!rey.onFoot || this.gone > SCOUT.lostFor ||
-      start - prior.since > COMPANY_SECONDS - 62 || prior.count >= COMPANY_HOPS - 2 || (atDune && this.idle > 1.2 && t >= this.invite)) {
+      start - prior.since > COMPANY_SECONDS - 62 || prior.count >= COMPANY_HOPS - 2 || (atDune && this.idle > 1.2 && t >= this.invite && ((s.speed === 0 && apart <= SCOUT.over) || this.idle > LINGERS))) {
       this.ask(start, rey, parked, pos, COMPANY.goodbye, rey.heading ?? 0, prior)
       return
     }

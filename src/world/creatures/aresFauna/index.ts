@@ -91,6 +91,32 @@ export function aresKeepOut(data: TerrainData, extra?: (x: number, z: number, ra
   }
 }
 
+/**
+ * Everything solid that the game itself builds on Mars, as circles: bases, monoliths, arches, and what the canyon landing brings
+ * (riftTraffic/plan.ts): the town with its homes, its three raised avenues and its mast, the landing pad beside it, and the port
+ * with its lifts and tanks. Roads on the ground are not in it. Natural rock answers for itself.
+ */
+export function builtInto(data: Pick<TerrainData, 'spaceBases' | 'architectures' | 'arches' | 'monument' | 'riftTraffic'>) {
+  const list: { x: number; z: number; radius: number }[] = []
+  const add = ({ x, z }: { x: number; z: number }, radius: number) => list.push({ x, z, radius })
+  for (const base of data.spaceBases ?? []) add(base, Math.max(base.footprintRadius, base.plinthRadius))
+  for (const built of data.architectures ?? []) add(built, built.radius * built.scale)
+  for (const arch of data.arches ?? []) add(arch, arch.halfSpan + 2 * arch.pierRadius)
+  if (data.monument) add(data.monument, data.monument.radius)
+  const rift = data.riftTraffic
+  if (!rift) return list
+  const { town, beacon } = rift, c = Math.cos(town.yaw), s = Math.sin(town.yaw)
+  const inTown = (x: number, z: number, radius: number) => add({ x: town.x + c * x + s * z, z: town.z + c * z - s * x }, radius)
+  // The outermost homes end 109 m from the hub and the longest avenue at 160 (riftColony/lots.ts, roads.ts).
+  inTown(0, 0, 110)
+  for (const [x, z] of [[0, 1], [-1, 0], [1, 0]]) for (let d = 112; d < 160; d += 10) inTown(d * x, d * z, 12)
+  if (beacon) inTown(beacon.x, beacon.z, 7)
+  add(rift.townPad, 11)
+  // The blast apron ends at 78 m (spaceport/site.ts); the towers, both lifts, the cargo ship and the tanks stand on it.
+  add(rift.port, 80)
+  return list
+}
+
 interface Shielded {
   shieldState: CreatureShieldState
   shieldVisual?: CreatureShieldVisual
@@ -159,10 +185,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   // The scout can leave all this with Rey (#2050), over the world as it was made: on roads and pads too, but round every
   // stone, base and monolith. What players have built since is asked by the one who proposes the way.
   const made = madeWorld(sampler), solid = ctx.asMade?.bare ?? (data.made && ctx.asMade?.clear) ?? ctx.unbuilt?.bare ?? ctx.bare ?? ctx.unbuilt?.clear ?? ctx.clear
-  const stands = [
-    ...(data.spaceBases ?? []).map(b => ({ x: b.x, z: b.z, radius: Math.max(b.footprintRadius, b.plinthRadius) })),
-    ...(data.architectures ?? []).map(b => ({ x: b.x, z: b.z, radius: b.radius * b.scale })),
-  ]
+  const stands = builtInto(data)
   const scoutWorld: ScoutWorld = {
     size: wrapSize, now: land,
     ground: (x, z) => made.heightAt(x, z),
