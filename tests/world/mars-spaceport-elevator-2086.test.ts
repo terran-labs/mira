@@ -44,7 +44,7 @@ const slopedGround = {
 const canyonGround = {
   heightAt(x: number, z: number) {
     // Deep Martian gorge halfway between Citadel (0, 0) and Spaceport (0, -560).
-    const gorge = -26 * Math.exp(-((z + 280) / 85) ** 2)
+    const gorge = -26 * Math.exp(-(((z + 280) / 85) ** 2))
     return 18 + gorge + 1.5 * Math.sin(x * 0.025)
   },
 }
