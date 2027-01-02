@@ -11,7 +11,7 @@ import {
 } from '../../src/world/terrain/lavaBanks'
 import { landMap } from '../../src/world/weather/terrainShade'
 import { lavaContactLocal } from '../../src/world/terrain/lavaContact'
-import { type BankGround, LavaBankRocks, bankContact, plantBankStones, rockShareNow } from '../../src/world/terrain/LavaBankRocks'
+import { type BankGround, LavaBankRocks, bankContact, bankShardGeometry, bankStoneGeometry, plantBankStones, rockShareNow } from '../../src/world/terrain/LavaBankRocks'
 import { KEPT_SWEEP_FRAMES, RETIRE_FRAMES, type RetireRenderer, clearRetired, freeRetired } from '../../src/core/retire'
 import { EMBER_MAX, LavaBankEmbers, emberAt, emberShareNow, emberSites } from '../../src/world/terrain/LavaBankEmbers'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
@@ -35,6 +35,25 @@ const hit = (): BankHit => ({ distance: 0, dirX: 0, dirZ: 0, surface: 0 })
 
 afterEach(() => {
   for (const p of [lavaBankStyle, lavaBankMargin, lavaBankRocks, lavaBankEmbers]) params.set(p.def.id, p.def.default)
+})
+
+describe('fractured glass on Fire banks', () => {
+  it('stays inside the stone culling bounds with lit faces at both distances', () => {
+    for (const fine of [true, false]) {
+      const cut = bankShardGeometry(fine), basalt = bankStoneGeometry(fine ? 3 : 1)
+      try {
+        expect(cut.index!.count).toBeLessThanOrEqual(basalt.index!.count)
+        const p = cut.getAttribute('position'), n = cut.getAttribute('normal')
+        for (let i = 0; i < p.count; i++) {
+          expect(Math.hypot(p.getX(i), p.getY(i), p.getZ(i))).toBeLessThanOrEqual(1.35)
+          expect(Math.hypot(n.getX(i), n.getY(i), n.getZ(i))).toBeCloseTo(1)
+        }
+      } finally {
+        cut.dispose()
+        basalt.dispose()
+      }
+    }
+  })
 })
 
 describe('where the lava is', () => {
@@ -98,6 +117,22 @@ describe('the rolling field', () => {
     } finally {
       field.dispose()
     }
+  })
+
+  it('refreshes a distant bank on entering and leaving Fire even at the same world size', () => {
+    const field = new LavaBankField()
+    const pool = { x: 0.25, z: 0.25, radius: 4, surface: 17 }
+    const lake = { strips: [], discs: [pool], worldSize: 2048 }
+    const x = pool.x + pool.radius + (BANK_NEAR_REACH + BANK_FAR_REACH) / 2
+    params.set(lavaBankStyle.def.id, 1)
+    for (const fire of [false, true, false]) {
+      field.setSources(lake, fire)
+      field.update(0, 0, 1)
+      const sample = field.near.read(x, pool.z)
+      expect(sample.surface).toBe(fire ? pool.surface : 0)
+      expect(sample.dirX).toBe(fire ? -1 : 0)
+    }
+    field.dispose()
   })
 
   it('holds what bankAt answers, texel for texel, near and far', () => {

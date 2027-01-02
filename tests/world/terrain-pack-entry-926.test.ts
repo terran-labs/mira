@@ -1,22 +1,23 @@
 /**
  * The ground pack of the world a player has just chosen (#926).
  *
- * The bugs this catches: the entry waits for a whole download because it started only after the
- * ground was built; a player on a slow line pays for two worlds' files; a file that comes late
- * changes the ground, and builds its shader again, while they are driving; or Alpine, which has no
- * ground under its photographs, is driven in flat stand-in colours for a whole visit; or the shaders
- * of one slow visit are remembered as the ones this world always needs (#904).
+ * A slow line must not hold the cover or change the shader, and the right file must
+ * still reach the current world even after a failed request or a change of profile.
  */
 import * as THREE from 'three/webgpu'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-interface Asked { id: string; signal: AbortSignal; arrive(): void; fail(): void }
+interface Asked { id: string; tier: string; signal: AbortSignal; arrive(): THREE.CompressedArrayTexture; fail(): void }
 const asked = vi.hoisted(() => [] as Asked[])
 vi.mock('../../src/world/terrain/pbrTerrainPackLoad', () => ({
-  fetchAndTranscodeTerrainPack: (id: string, _tier: string, _renderer: unknown, signal: AbortSignal) => new Promise((resolve, reject) => {
+  fetchAndTranscodeTerrainPack: (id: string, tier: string, _renderer: unknown, signal: AbortSignal) => new Promise((resolve, reject) => {
     if (signal.aborted) { reject(signal.reason); return }
     signal.addEventListener('abort', () => reject(signal.reason))
-    asked.push({ id, signal, fail: () => reject(new Error('no such file')), arrive: () => resolve({ texture: new THREE.CompressedArrayTexture([], 4, 4, 8, THREE.RGBA_ASTC_4x4_Format), url: id, wireBytes: 1, fetchMs: 0, transcodeMs: 0, totalMs: 0 }) })
+    asked.push({ id, tier, signal, fail: () => reject(new Error('no such file')), arrive() {
+      const texture = new THREE.CompressedArrayTexture([], 4, 4, 8, THREE.RGBA_ASTC_4x4_Format)
+      resolve({ texture, url: id, wireBytes: 1, fetchMs: 0, transcodeMs: 0, totalMs: 0 })
+      return texture
+    } })
   }),
 }))
 
@@ -91,11 +92,10 @@ async function enterWithFileAfter(ms: number) {
   packs.fetchTerrainPbrPackAhead('volcanic')
   await settled()
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  const seen = packs.pbrPackVersion('volcanic')
   let entered = false
   void packs.terrainPbrPackForEntry().then(() => { entered = true })
   setTimeout(() => asked[0].arrive(), ms)
-  return { seen, entered: () => entered }
+  return { entered: () => entered }
 }
 
 it('waits for a file that comes half a second after everything else', async () => {
@@ -108,82 +108,116 @@ it('waits for a file that comes half a second after everything else', async () =
   expect(packs.terrainPbrPackReady('volcanic').value).toBe(1)
 })
 
-it('lets the player in without a file that comes a second and a half after everything else, for the whole visit', async () => {
-  const entry = await enterWithFileAfter(1500)
-  await vi.advanceTimersByTimeAsync(1400)
-  expect(entry.entered()).toBe(true)
-  await vi.advanceTimersByTimeAsync(5000)
-  // The version decides the ground's shader, the other whether its photographs show.
-  expect(packs.pbrPackVersion('volcanic')).toBe(entry.seen)
-  expect(packs.terrainPbrPackReady('volcanic').value).toBe(0)
-  // Its ground shader is the same with and without them.
-  expect(packs.groundGeneratedForVisit()).toBe(false)
-  vi.useRealTimers()
+it.each(['alpine', 'mire', 'tropic', 'mars', 'desert', 'volcanic'] as const)(
+  'enters %s after one second, then fades in its file through the same bindings', async id => {
+    const { groundReportLine } = await import('../../src/core/groundReport')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    packs.fetchTerrainPbrPackAhead(id)
+    packs.setResidentTerrainPbrPack(id)
+    await settled()
+    const node = packs.terrainPbrPackNode(id), weight = packs.terrainPbrPackReady(id)
+    const changed = vi.fn()
+    packs.onTerrainPbrStateChange(changed)
+    const entered = vi.fn()
+    const beforeWait = performance.now()
+    void packs.terrainPbrPackForEntry().then(entered)
+    await vi.advanceTimersByTimeAsync(999)
+    expect(entered).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(entered).toHaveBeenCalledOnce()
+    expect(groundReportLine()).toContain('still coming')
+    expect(weight.value).toBe(0)
+    const photo = asked[0].arrive()
+    await packs.ensureTerrainPbrPackLoaded(id)
+    expect(packs.terrainPbrPackNode(id)).toBe(node)
+    expect(node.value).toBe(photo)
+    expect(groundReportLine()).toContain(id + ' photographs, arrived ' + ((beforeWait + 1000) / 1000).toFixed(1) + ' s')
+    for (const expected of [0, 0.5, 1]) {
+      weight.update()
+      expect(weight.value).toBeCloseTo(expected)
+      await vi.advanceTimersByTimeAsync(750)
+    }
+    expect(changed).not.toHaveBeenCalled()
+    expect(packs.pbrRocksActive(id)).toBe(true)
+    expect(asked).toHaveLength(1)
+  },
+)
 
-  // The next entry has them.
-  packs.fetchTerrainPbrPackAhead('volcanic')
-  await vi.waitFor(() => { expect(asked).toHaveLength(2) })
-  asked[1].arrive()
-  await packs.terrainPbrPackForEntry()
-  expect(packs.terrainPbrStats('volcanic')?.ready).toBe(true)
-})
-
-it('drives Alpine on its generated ground when its file is late, and with its photographs at the next entry', async () => {
+it('retries four times at the requested intervals, then reports the last error without rebuilding', async () => {
   const { groundReportLine } = await import('../../src/core/groundReport')
-  packs.fetchTerrainPbrPackAhead('alpine')
-  packs.setResidentTerrainPbrPack('alpine')
-  await settled()
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  const told: boolean[] = []
-  packs.onTerrainPbrStateChange(() => { told.push(packs.pbrRocksActive('alpine')) })
-  expect(packs.pbrRocksActive('alpine')).toBe(true)
-  let entered = false
-  void packs.terrainPbrPackForEntry().then(() => { entered = true })
-  await vi.advanceTimersByTimeAsync(1100)
-  // The ground is told before the entry goes on to ask for its shader.
-  expect({ entered, told }).toEqual({ entered: true, told: [false] })
-  expect(groundReportLine()).toContain('generated for this visit; the alpine photographs came too late')
-  // The file landing in play changes nothing.
-  asked[0].arrive()
-  await vi.advanceTimersByTimeAsync(100)
-  expect(packs.pbrRocksActive('alpine')).toBe(false)
-  expect(packs.groundGeneratedForVisit()).toBe(true)
-  vi.useRealTimers()
-
-  packs.fetchTerrainPbrPackAhead('alpine')
-  await vi.waitFor(() => { expect(asked).toHaveLength(2) })
-  asked[1].arrive()
-  await packs.terrainPbrPackForEntry()
-  expect(told).toEqual([false, true])
-  expect(packs.groundGeneratedForVisit()).toBe(false)
-  expect(packs.terrainPbrStats('alpine')?.ready).toBe(true)
-  expect(groundReportLine()).toContain('alpine photographs')
-})
-
-it('gives Alpine its photographs again after a late visit and another world between', async () => {
-  packs.fetchTerrainPbrPackAhead('alpine')
-  packs.setResidentTerrainPbrPack('alpine')
-  await settled()
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  void packs.terrainPbrPackForEntry()
-  await vi.advanceTimersByTimeAsync(1100)
-  vi.useRealTimers()
-  packs.fetchTerrainPbrPackAhead(null)
-  packs.setResidentTerrainPbrPack(null)
-  await packs.terrainPbrPackForEntry()
-  expect(packs.pbrRocksActive('alpine')).toBe(true)
-})
-
-it('tells a visit whose file failed from one where the player has the photographs switched off', async () => {
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   packs.fetchTerrainPbrPackAhead('volcanic')
   await settled()
-  asked[0].fail()
-  await packs.terrainPbrPackForEntry()
-  expect(packs.pbrRocksActive('volcanic')).toBe(false)
-  expect(packs.groundGeneratedForVisit()).toBe(true)
+  vi.useFakeTimers()
+  const changed = vi.fn()
+  packs.onTerrainPbrStateChange(changed)
+  for (const [i, ms] of [2000, 5000, 15000, 30000].entries()) {
+    asked[i].fail()
+    await vi.advanceTimersByTimeAsync(ms - 1)
+    expect(asked).toHaveLength(i + 1)
+    expect(groundReportLine()).toContain('still coming')
+    await vi.advanceTimersByTimeAsync(1)
+    await vi.waitFor(() => expect(asked).toHaveLength(i + 2))
+  }
+  asked[4].fail()
+  await vi.advanceTimersByTimeAsync(60000)
+  await packs.ensureTerrainPbrPackLoaded('volcanic')
+  expect(asked).toHaveLength(5)
+  expect(groundReportLine()).toContain('failed (Error: no such file)')
+  expect(changed).not.toHaveBeenCalled()
+  expect(packs.terrainPbrPackReady('volcanic').value).toBe(0)
+})
 
+it('cancels a pending retry on departure and lets the new world take its own file', async () => {
+  packs.fetchTerrainPbrPackAhead('volcanic')
+  await settled()
+  vi.useFakeTimers()
+  asked[0].fail()
+  await vi.advanceTimersByTimeAsync(1000)
+  packs.setResidentTerrainPbrPack('mire')
+  await vi.waitFor(() => expect(asked).toHaveLength(2))
+  const next = asked[1].arrive()
+  await packs.ensureTerrainPbrPackLoaded('mire')
+  await vi.advanceTimersByTimeAsync(60000)
+  expect(asked.map(a => a.id)).toEqual(['volcanic', 'mire'])
+  expect(packs.terrainPbrPackNode('mire').value).toBe(next)
+})
+
+it('reopens the same world with a fresh request after going back on hold', async () => {
+  const first = packs.terrainPbrPackForEntry()
+  await settled()
+  packs.holdTerrainPbrPacks()
+  await first
+  const reopened = packs.terrainPbrPackForEntry()
+  await vi.waitFor(() => expect(asked).toHaveLength(2))
+  expect(asked[0].signal.aborted).toBe(true)
+  const photo = asked[1].arrive()
+  await reopened
+  expect(packs.terrainPbrPackNode('volcanic').value).toBe(photo)
+  expect(packs.terrainPbrPackReady('volcanic').value).toBe(1)
+})
+
+it('replaces a pending file for a different profile only on the next entry', async () => {
   const { params } = await import('../../shared/params')
-  params.set(packs.terrainPbrRocks.def.id, 0)
-  expect(packs.groundGeneratedForVisit()).toBe(false)
+  params.set('gfx.profile', 2)
+  packs.fetchTerrainPbrPackAhead('volcanic')
+  await settled()
+  const stale = asked[0].arrive()
+  const dispose = vi.spyOn(stale, 'dispose')
+  params.set('gfx.profile', 1)
+  expect(asked[0].signal.aborted).toBe(false)
+  const next = packs.terrainPbrPackForEntry()
+  await vi.waitFor(() => expect(asked.map(a => a.tier)).toEqual(['desktop', 'mobile']))
+  const phone = asked[1].arrive()
+  await next
+  expect(dispose).toHaveBeenCalledOnce()
+  expect(packs.terrainPbrPackNode('volcanic').value).toBe(phone)
+})
+
+it('releases a prefetched texture if the room chooses a different world before installation', async () => {
+  packs.fetchTerrainPbrPackAhead('desert')
+  await settled()
+  const discard = vi.spyOn(asked[0].arrive(), 'dispose')
+  packs.fetchTerrainPbrPackAhead(null)
+  await vi.waitFor(() => expect(discard).toHaveBeenCalledOnce())
 })

@@ -1,6 +1,6 @@
 /**
  * The owner's six notes from his first ride as Rey (31 December 2026, #1753): Space jumps and
- * the board moves to Shift, the glider's board lies across the travel, the glow under the board
+ * Z toggles the board, the glider's board lies across the travel, the glow under the board
  * follows the ground, he turns faster in the air and tucks, the grapple reels faster and he
  * levels out before he meets the ground.
  *
@@ -20,7 +20,7 @@ import { accessoriesOf } from '../../src/vehicles/accessories'
 import { Rey } from '../../src/vehicles/rey/Rey'
 import { GLIDER_GRIP_SPAN, gliderGrip } from '../../src/vehicles/rey/boardGlider'
 import { LEVEL_ASSIST_WINDOW, LEVEL_RATE, airTuck, levelAssist, levelLead } from '../../src/vehicles/rey/boardPhysics'
-import { EnergyHoverboard, GLOW_GROUND_MARGIN, GLOW_MAX_LIFT } from '../../src/vehicles/rey/hoverboard'
+import { EnergyHoverboard, GLOW_FADE_HEIGHT, GLOW_FULL_HEIGHT, GLOW_GROUND_MARGIN, glowSpread, glowStrength } from '../../src/vehicles/rey/hoverboard'
 import { reyGrappleReelMult, reyHoverAirSpin } from '../../src/vehicles/rey/params'
 import { harness } from './harness'
 
@@ -44,7 +44,7 @@ function spawn(y = 1.6) {
   return { rey, input, tick, upY, writes }
 }
 
-describe('Space jumps and Shift is the board, for Rey alone', () => {
+describe('Space jumps and Z is the board, for Rey alone', () => {
   afterEach(() => { vi.unstubAllGlobals() })
   const keyboard = () => {
     const target = new EventTarget() as unknown as Window
@@ -68,7 +68,7 @@ describe('Space jumps and Shift is the board, for Rey alone', () => {
     expect(input.poll().brakes).toBe(false)
   })
 
-  it('holds the jump for as long as Space is down and switches the board once a press of Shift', () => {
+  it('holds Space to jump, Shift to sprint and C to tuck', () => {
     const { input, key } = keyboard()
     input.jumpOnSpace = true
     key('keydown', 'Space')
@@ -77,37 +77,43 @@ describe('Space jumps and Shift is the board, for Rey alone', () => {
     key('keyup', 'Space')
     expect(input.poll().brakes).toBe(false)
     key('keydown', 'ShiftLeft')
-    // A held key repeats: the board is switched by the press, not flipped back by the repeats.
-    key('keydown', 'ShiftLeft', true)
-    key('keydown', 'ShiftLeft', true)
-    expect(input.poll().special).toBe(true)
-    expect(input.poll().brakes).toBe(false)
+    expect(input.poll()).toMatchObject({ sprint: true, special: false, brakes: false })
     key('keyup', 'ShiftLeft')
-    key('keydown', 'ShiftRight')
-    expect(input.poll().special).toBe(false)
+    key('keydown', 'KeyC')
+    expect(input.poll()).toMatchObject({ sprint: false, z: -1 })
+    key('keyup', 'KeyC')
+    expect(input.poll().z).toBe(0)
   })
 
-  it('gives Space back to the Zorb while the ball is out', () => {
+  it('shares Z with the thumb slot and restores the ball for the next vehicle', () => {
     const { input, key } = keyboard()
+    key('keydown', 'KeyZ')
+    expect(input.poll().zorb).toBe(true)
+    key('keyup', 'KeyZ')
     input.jumpOnSpace = true
+    expect(input.poll().zorb).toBe(false)
+    key('keydown', 'KeyZ')
+    key('keydown', 'KeyZ', true)
+    expect(input.poll()).toMatchObject({ special: true, zorb: false })
     input.toggleZorb()
-    key('keydown', 'Space')
-    expect(input.poll().special).toBe(true)
-    expect(input.poll().brakes).toBe(false)
+    expect(input.poll()).toMatchObject({ special: false, zorb: false })
+    input.jumpOnSpace = false
+    input.toggleZorb()
+    expect(input.poll().zorb).toBe(true)
   })
 
   it('names the keys the same way in the left column and in the help', () => {
     const board = accessoriesOf('rey').find(a => a.id === 'hoverboard')!
-    expect(board.cap).toBe('Shift')
-    expect(board.code).toBe('ShiftLeft')
+    expect(board.cap).toBe('Z')
+    expect(board.code).toBe('KeyZ')
     for (const other of ['buggy', 'jet', 'omega'] as const) expect(accessoriesOf(other).some(a => a.cap === 'Shift')).toBe(false)
     const text = (flight: boolean) => helpEntries({
       kind: 'rey', touch: false, locked: false, zorbed: false, flight, canFlip: false, sunk: null, liftOff: false, jetIntro: false,
     }).map(row => `${row.caps.join(' ')}: ${row.text}`).join('\n')
-    expect(text(false)).toMatch(/Space: Jump, vault and wall run/)
-    expect(text(false)).toMatch(/Shift: Hoverboard/)
+    expect(text(false)).toMatch(/Space: Jump, tap again to flip/)
+    expect(text(false)).toMatch(/Z: Hoverboard/)
     expect(text(true)).toMatch(/Hold Space: Crouch, let go to ollie/)
-    expect(text(true)).toMatch(/Shift: Step off the board/)
+    expect(text(true)).toMatch(/Z: Step off the board/)
     for (const flight of [false, true]) {
       expect(text(flight)).toMatch(/Hold Space: Overhead glider while falling/)
       expect(text(flight)).not.toMatch(/Hold Shift/)
@@ -147,63 +153,84 @@ describe('the glider holds the board across the travel, like a small wing', () =
   })
 })
 
-describe('the glow under the board follows the ground', () => {
-  it('bends over a crest and across a slope without ever going under, and lies flat again above open ground', () => {
+describe('the glow under the board is cast on the ground', () => {
+  it('lies on the surface under every corner, wider and fainter with height, and never hangs in the air', () => {
     const board = new EnergyHoverboard()
     onTestFinished(() => board.dispose())
-    // Out and drawn, as under a rider: a stowed board asks nothing of the ground.
+    // Out and drawn, as under a rider: a stowed board casts nothing.
     board.object.visible = true
     board.object.position.set(3, 1, -2)
     board.object.rotation.set(0.12, 0.7, -0.08)
     board.object.updateMatrixWorld(true)
-    const wave = board.waveMesh, position = wave.geometry.getAttribute('position')
-    const flat = Float32Array.from(position.array as Float32Array)
+    const wave = board.waveMesh, position = wave.geometry.getAttribute('position'), reach = wave.geometry.getAttribute('glowReach')
     const p = new Vector3()
-    /** The least height of the glow above the ground, over every corner of it. */
-    const clear = (groundAt: (x: number, z: number) => number) => {
-      let least = Infinity
+    /** Cast it, then: how far the lit corners are from the surface, the strongest of them and how far they spread. */
+    const cast = (surfaceAt: ((x: number, z: number) => number) | undefined) => {
+      board.conformGlow(surfaceAt)
+      let off = 0, most = 0, lit = 0, span = 0
       for (let i = 0; i < position.count; i++) {
         p.fromBufferAttribute(position, i).applyMatrix4(wave.matrixWorld)
         expect(Number.isFinite(p.x + p.y + p.z)).toBe(true)
-        least = Math.min(least, p.y - groundAt(p.x, p.z))
+        const strength = reach.getX(i)
+        expect(strength).toBeGreaterThanOrEqual(0)
+        expect(strength).toBeLessThanOrEqual(1)
+        if (!(strength > 0) || !surfaceAt) continue
+        lit++
+        most = Math.max(most, strength)
+        off = Math.max(off, Math.abs(p.y - surfaceAt(p.x, p.z) - GLOW_GROUND_MARGIN))
+        span = Math.max(span, Math.hypot(p.x - 3, p.z + 2))
       }
-      return least
+      return { off, most, lit, span }
     }
-    const lowest = (groundAt: (x: number, z: number) => number) => { board.conformGlow(groundAt); return clear(groundAt) }
-    // A slope that rises through the board, and a crest across its middle.
-    const slope = (x: number, z: number) => 0.9 + 0.35 * (x - 3) - 0.2 * (z + 2)
+    // A slope under the board, a crest across its middle and a hard ridge, all near the ride height.
+    const slope = (x: number, z: number) => 0.45 + 0.35 * (x - 3) - 0.2 * (z + 2)
     const along = (x: number, z: number) => (x - 3) * 0.64 + (z + 2) * 0.77
-    const crest = (x: number, z: number) => 1.05 - 0.5 * along(x, z) ** 2
-    // Left flat, each of them cuts the glow: the fault the owner saw.
-    expect(clear(slope)).toBeLessThan(-0.05)
-    expect(clear(crest)).toBeLessThan(-0.05)
-    // Every corner is set by the ground under it: a plane, a rounded crest and a hard ridge alike.
-    expect(lowest(slope)).toBeGreaterThan(GLOW_GROUND_MARGIN - 0.005)
-    expect(lowest(crest)).toBeGreaterThan(GLOW_GROUND_MARGIN - 0.005)
-    // The hardest ridge a board crosses, a kink of 1.2 m in 0.7 m, wherever it falls between the asked places.
-    for (const at of [0, 0.05, 0.09, 0.14, 0.31]) {
-      const ridge = (x: number, z: number) => 1.02 - 0.86 * Math.abs(along(x, z) - at)
-      board.conformGlow(undefined)
-      expect(clear(ridge)).toBeLessThan(-0.05)
-      expect(lowest(ridge)).toBeGreaterThan(GLOW_GROUND_MARGIN - 0.005)
+    const crest = (x: number, z: number) => 0.6 - 0.5 * along(x, z) ** 2
+    const ridge = (x: number, z: number) => 0.55 - 0.86 * Math.abs(along(x, z) - 0.09)
+    for (const surface of [slope, crest, ridge]) {
+      const glow = cast(surface)
+      // Every lit corner is on the surface, to a millimetre: none floats under the board.
+      expect(glow.lit).toBe(position.count)
+      expect(glow.off).toBeLessThan(0.001)
+      expect(glow.most).toBeGreaterThan(0.6)
     }
-    // A wall taller than the glow may be lifted stays a wall: the lift has an end, and the numbers stay finite.
-    board.conformGlow(() => 9)
-    let most = 0
-    for (let i = 0; i < position.count; i++) most = Math.max(most, Math.hypot(position.getX(i) - flat[i * 3], position.getY(i) - flat[i * 3 + 1], position.getZ(i) - flat[i * 3 + 2]))
-    expect(most).toBeGreaterThan(GLOW_MAX_LIFT * 0.9)
-    expect(most).toBeLessThan(GLOW_MAX_LIFT * 1.1)
-    // Above open ground it is the flat ribbon again, to the last number.
-    board.conformGlow(() => -50)
-    expect(Array.from(position.array as Float32Array)).toEqual(Array.from(flat))
-    // A stowed board is left alone.
+    // Over level ground the pool widens and thins as the board rises, and is gone high up.
+    let before = cast(() => 1 - 0.3)
+    expect(before.most).toBeGreaterThan(glowStrength(GLOW_FULL_HEIGHT))
+    for (const height of [0.6, GLOW_FULL_HEIGHT, 1.6, 2.4, GLOW_FADE_HEIGHT - 0.3]) {
+      const glow = cast(() => 1 - height)
+      expect(glow.off).toBeLessThan(0.001)
+      expect(glow.most).toBeLessThan(before.most)
+      expect(glow.span).toBeGreaterThan(before.span)
+      expect(glow.span / before.span).toBeLessThan(glowSpread(GLOW_FADE_HEIGHT) / glowSpread(0))
+      before = glow
+    }
+    expect(before.most).toBeLessThan(0.15)
+    for (const height of [GLOW_FADE_HEIGHT + 0.6, GLOW_FADE_HEIGHT + 2, 40]) expect(cast(() => 1 - height).lit).toBe(0)
+    // Its strength falls with height and ends: the numbers the shader is given.
+    expect(glowStrength(0)).toBe(1)
+    for (let h = 0; h < GLOW_FADE_HEIGHT; h += 0.1) expect(glowStrength(h + 0.1)).toBeLessThanOrEqual(glowStrength(h))
+    expect(glowStrength(GLOW_FADE_HEIGHT)).toBe(0)
+    expect(glowStrength(NaN)).toBe(0)
+    // Light is cast down: a wall over the board takes none, nor the sky over a board on its back.
+    expect(cast(() => 9).lit).toBe(0)
+    board.object.rotation.set(0.12, 0.7, Math.PI - 0.08)
+    board.object.updateMatrixWorld(true)
+    expect(cast(slope).lit).toBe(0)
+    board.object.rotation.set(0.12, 0.7, -0.08)
+    board.object.updateMatrixWorld(true)
+    expect(cast(slope).lit).toBe(position.count)
+    // A stowed board, a board with no surface to ask and a surface that is not known are all dark.
     board.object.visible = false
-    board.conformGlow(slope)
-    expect(Array.from(position.array as Float32Array)).toEqual(Array.from(flat))
+    expect(cast(slope).lit).toBe(0)
     board.object.visible = true
-    // A ground that is not known lifts nothing and breaks nothing.
-    board.conformGlow(() => NaN)
-    expect(Array.from(position.array as Float32Array)).toEqual(Array.from(flat))
+    board.conformGlow(undefined)
+    for (let i = 0; i < reach.count; i++) expect(reach.getX(i)).toBe(0)
+    expect(cast(() => NaN).lit).toBe(0)
+    // A hole in what is known beside the board leaves the rest lit and on the ground.
+    const holed = cast((x, z) => along(x, z) > 0.5 ? NaN : slope(x, z))
+    expect(holed.lit).toBeGreaterThan(0)
+    expect(holed.lit).toBeLessThan(position.count)
   })
 })
 

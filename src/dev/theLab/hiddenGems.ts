@@ -12,7 +12,6 @@ interface Gem {
 
 const visits = {
   cyber: ['Cybertruck on Mars', 'Fire the cold-gas thrusters on a Martian plain.'],
-  'dust-skimmer': ['Dust Skimmers', 'Watch three skimmers bank over the red sand of Mars.'],
   'rust-tumbler': ['Rust Tumblers', 'Follow five tumblers as they curl up and roll across Mars.'],
   'desert-lizard': ['Desert Lizards', 'Watch the lizards race, bowl and sunbathe on Desert.'],
   'lizard-surf': ['Leaf Surfers', 'Watch Desert lizards ride fallen leaves down the sand.'],

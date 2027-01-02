@@ -41,6 +41,9 @@ function plumePaint() {
   const swirl = clock.mul(1.25).add(phase.mul(6.28318)).toVarying()
   const u = uv().x, v = uv().y
   const view = modelWorldMatrixInverse.mul(cameraWorldMatrix)
+  const rise = age.mul(age.mul(-7).add(38))
+  const bend = age.mul(age)
+  const draft = vec3(bend.mul(15), rise, bend.mul(-10))
 
   material.positionNode = Fn(() => {
     const at = positionGeometry.toVar()
@@ -56,12 +59,13 @@ function plumePaint() {
       at.y.addAssign(v.mul(2).sub(1).mul(stretch))
       radius.assign(size.mul(age.mul(1.35).add(.78)))
     }).ElseIf(kind.lessThan(1.5), () => {
-      // Tall exterior ridge smoke plume rising +26 m above the snowy ridge and curling downwind.
-      const lift = age.mul(31)
-      const driftX = age.mul(age).mul(11).add(sin(swirl.mul(0.7)).mul(age).mul(.9))
-      const driftZ = age.mul(age).mul(4.2).add(cos(swirl.mul(0.6)).mul(age).mul(.72))
-      at.addAssign(vec3(driftX, lift, driftZ))
-      radius.assign(size.mul(age.mul(3.9).add(2.2)))
+      // The hot core rises fastest at the lip. As it cools, the wind
+      // stretches it out. Neighbouring parcels turn together in the draft.
+      const turn = phase.mul(12.56637).add(age.mul(5))
+      const roll = age.mul(3.4).add(.16)
+      const driftZ = cos(turn).mul(roll).add(sin(turn.mul(2)).mul(age))
+      at.addAssign(draft.add(vec3(sin(turn).mul(roll), 0, driftZ)))
+      radius.assign(size.mul(age.mul(5.6).add(1.85)))
     }).ElseIf(kind.lessThan(2.5), () => {
       // Spiraling warm glowing embers rising through the rock chimney draft to the open sky!
       const lift = age.mul(shaftH.add(5.0))
@@ -92,18 +96,32 @@ function plumePaint() {
       const twinkle = sin(swirl.mul(3.4)).mul(0.22).add(0.78)
       const rad = vec3(3.1, 1.25, 0.16).mul(fleck.mul(fleck)).mul(alive).mul(twinkle)
       rgba.assign(vec4(rad, 0))
+    }).ElseIf(kind.greaterThan(.5), () => {
+      // Carry the turbulent field up with the smoke. Warp the finer folds
+      // with the same eddies that break up the silhouette.
+      const p = positionLocal.sub(draft).sub(vec3(0, shaftH, 0))
+        .mul(.39).add(vec3(phase.mul(3), age.mul(2), phase.mul(5)))
+      const curl = fastNoise3(p)
+      const fold = fastNoise3(p.mul(3.6).add(curl.mul(1.35)))
+      const billow = curl.mul(.66).add(fold.mul(.34))
+      const edge = smoothstep(.02, .98, r2.add(billow.mul(.55).mul(r2.oneMinus().clamp())))
+      const veil = smoothstep(-.24, .39, billow).mul(.93).add(.07)
+      const life = smoothstep(0, .055, age).mul(smoothstep(.38, 1, age).oneMinus())
+      const alpha = edge.oneMinus().mul(veil).mul(life).mul(mix(.42, .31, nightU))
+      const body = mix(vec3(.73, .77, .81), vec3(.15, .17, .22), nightU)
+      const ember = smoothstep(0, .39, age).oneMinus().mul(nightU.mul(.45).add(.16))
+      const rim = edge.mul(.38).add(fold.mul(.14)).max(0)
+      const col = body.add(vec3(1, .45, .16).mul(ember)).add(vec3(.52, .71, 1).mul(rim))
+      rgba.assign(vec4(col.mul(alpha), alpha))
     }).Else(() => {
-      // Soft wispy billowing smoke (warm hearth-lit lower in the shaft, cool moonlit/daylit above the ridge).
-      const isRidge = kind.greaterThan(0.5)
       const n1 = fastNoise3(positionLocal.mul(0.72).sub(vec3(0, clock.mul(0.52), phase.mul(11))))
       const n2 = fastNoise3(positionLocal.mul(1.65).add(vec3(phase.mul(7), clock.mul(0.35), 0)))
       const wisp = smoothstep(-0.18, 0.56, n1.mul(0.72).add(n2.mul(0.28)))
       const life = smoothstep(0.0, 0.16, age).mul(float(1).sub(smoothstep(0.54, 1.0, age)))
-      const density = isRidge.select(mix(float(.35), float(.19), nightU), float(.135))
-      const alpha = radial.mul(wisp.mul(.72).add(.28)).mul(life).mul(density)
+      const alpha = radial.mul(wisp.mul(.72).add(.28)).mul(life).mul(.135)
       const daySmoke = vec3(.79, .82, .86)
       const nightSmoke = vec3(0.24, 0.22, 0.28)
-      const warmUnder = vec3(0.95, 0.48, 0.18).mul(float(1).sub(smoothstep(0.0, 0.48, age))).mul(isRidge.select(float(.47), float(.65)))
+      const warmUnder = vec3(0.95, 0.48, 0.18).mul(float(1).sub(smoothstep(0.0, 0.48, age))).mul(.65)
       const col = mix(daySmoke, nightSmoke, nightU).add(warmUnder)
       rgba.assign(vec4(col.mul(alpha), alpha))
     })
@@ -153,12 +171,18 @@ export function createChimneyPlume(
       (i + rand() * .18) / shaftCount, .8 + rand() * .25 + rand() * .1, .12)
   }
 
-  // 2. Exterior curling Glacial ridge smoke plume rising +26 m above the natural rock vent!
+  // A slower, wider mantle peels off the core. Stratify each layer to
+  // avoid gaps. Both complete whole cycles over the 4096 second clock.
   const ridgeCount = mobile ? 22 : 32
+  const mantleCount = Math.floor(ridgeCount / 3)
+  const coreCount = ridgeCount - mantleCount
   for (let i = 0; i < ridgeCount; i++) {
+    const mantle = i >= coreCount
+    const phase = mantle ? (i - coreCount + .5) / mantleCount : i / coreCount
     const a = i * 2.399 + rand() * 0.5
-    const r = rand() * .6
-    addQuad(Math.cos(a) * r, shaftHeight + .5, Math.sin(a) * r, KIND_RIDGE_PLUME, i / ridgeCount, .9 + rand() * .26, .094)
+    const r = rand() * (mantle ? .85 : .38)
+    addQuad(Math.cos(a) * r, shaftHeight - .85, Math.sin(a) * r, KIND_RIDGE_PLUME,
+      phase, (mantle ? 1.06 : .74) + rand() * .24, (mantle ? 208 : 272) / 4096)
   }
 
   // 3. Drifting warm embers spiraling straight up the rock convection chimney shaft!

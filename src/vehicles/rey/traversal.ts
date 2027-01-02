@@ -26,6 +26,11 @@ export class Traversal {
   private unhook?: (stow?: boolean) => void
   private anchorNormal?: Vector3
   private cooldown = 0
+  private readonly lastWall = new Vector3()
+  private chain = 0
+  kicked = false
+  get chaining() { return this.chain > 0 }
+  get kickNormal() { return this.lastWall }
   private mantle = 0
   private firstStep = false
   private reel = 0
@@ -64,6 +69,7 @@ export class Traversal {
     this.detach()
     this.cliff.mode = undefined
     this.active = false
+    this.chain = 0
     this.mantle = this.cooldown = this.swing.arrival = 0
   }
 
@@ -85,7 +91,8 @@ export class Traversal {
   step(rey: Rey, p: RAPIER.Vector, v: RAPIER.Vector, dt: number, g: number, fx: number, fz: number,
     clearance: number, pressed: boolean, eligible: boolean) {
     const { cliff, swing, delta, forward } = this
-    this.jumped = this.active = false
+    this.kicked = this.jumped = this.active = false
+    this.chain = clearance < .18 && v.y <= 0 ? 0 : Math.max(0, this.chain - dt)
     this.cooldown = Math.max(0, this.cooldown - dt)
     if (!eligible || !(dt > 0 && dt <= .1 && Number.isFinite(p.x + p.y + p.z + v.x + v.y + v.z + g))) {
       this.reset()
@@ -136,11 +143,17 @@ export class Traversal {
     } else {
       const wasWall = !!cliff.mode
       const base = clearance < .18 && input.y < -.25
-      const seek = !this.kick && (wasWall || tether || (input.y > .25 && !pressed && !this.cooldown))
+      // The camera can still be looking at the launch face. Probe along the kick
+      // while crossing the gap, including narrow shafts inside the cooldown.
+      const crossing = !tether && !wasWall && this.chaining
+      if (crossing) forward.copy(this.lastWall).setY(0).normalize()
+      const seek = !this.kick && (wasWall || tether || (input.y > .25 && !pressed && (!this.cooldown || crossing)))
       let found = seek && cliff.find(body, p, forward, across, tether, close && !floor ? this.anchorNormal : undefined)
+      if (found && crossing && cliff.normal.dot(this.lastWall) > .85) found = false
       // An overhead hook may be almost directly above the player.
       if (!found && seek && tether && !wasWall) found = cliff.find(body, p, forward.set(fx, 0, fz), across, true)
       if (found && !base) {
+        this.chain = 0
         if (cliff.normal.y > -.999) forward.copy(cliff.normal).setY(0).normalize().negate()
         const move = input.y || (tether && this.reel > 0 ? 1 : 0)
         // Measure the actual 3D line, including lateral offset. Never
@@ -153,17 +166,28 @@ export class Traversal {
           cliff.drive(body, v, dt, 0, 0, false, delta)
           if (cliff.contacts.every(c => c.supported)) {
             this.stow()
-            // Arrest the winch before gravity, without a release boost or a
-            // frame of free fall. Normal clearance settles on the next step.
+            // Arrest the winch without a release boost or free fall; Rey
+            // holds gravity continuously while cliff.mode is active.
             delta.copy(v).negate()
-            delta.y += g * dt
             this.active = true
             return true
           }
         }
         if (pressed) {
-          delta.copy(cliff.normal).multiplyScalar(9).sub(v)
-          if (cliff.normal.y >= -.15) delta.y = reyJumpSpeed.value + 1.5 - v.y
+          if (cliff.normal.y >= -.15) {
+            if (!tether) {
+              this.lastWall.copy(cliff.normal)
+              this.chain = .75
+              this.kicked = true
+              forward.negate()
+              delta.copy(forward).multiplyScalar(9).sub(v)
+            } else {
+              delta.copy(cliff.normal).multiplyScalar(9).sub(v)
+            }
+            delta.y = reyJumpSpeed.value + 1.5 - v.y
+          } else {
+            delta.copy(cliff.normal).multiplyScalar(9).sub(v)
+          }
           this.jumped = true
           if (tether) {
             // Let the boots clear the contact probe before the wall or a
@@ -193,7 +217,7 @@ export class Traversal {
           const rise = arc ? move + across * offset / radius : move
           const side = arc ? across * height / radius : across
           const approach = 1 - MathUtils.smoothstep(toHold, 0, 1.25)
-          cliff.drive(body, v, dt, rise, side, tether, delta, approach)
+          cliff.drive(body, v, dt, rise, side, tether, delta, rey.sprinting, approach)
           if (tether) {
             // The belay pays out as the boots descend and takes up slack
             // on ascent. Swinging off the wall starts at the actual span.
@@ -202,7 +226,6 @@ export class Traversal {
             swing.tension = g
           }
           delta.sub(v)
-          delta.y += g * dt
         }
       } else if (base && wasWall) {
         this.leave()

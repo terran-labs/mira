@@ -233,7 +233,8 @@ export class GreatWhales {
         model.root.position.y = -lift
         model.root.scale.setScalar(scale)
         model.root.quaternion.copy(watch.turn)
-        const level = detail < 21 * scale * range ? 0 : detail < 63 * scale * range ? 1 : 2
+        // Keep both adults and the calf (scale 0.25) at full LOD 0 past 25 m (#1738).
+        const level = detail < Math.max(25, 21 * scale) * range ? 0 : detail < Math.max(55, 63 * scale) * range ? 1 : 2
         root.userData.level = level
         const breathSec = watch.breathSeconds + 1
         const breathHeight = 10 * scale

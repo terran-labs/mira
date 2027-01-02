@@ -107,7 +107,7 @@ function readDriven(): boolean { try { return localStorage.getItem(DRIVEN_KEY) =
 function writeDriven(): void { try { localStorage.setItem(DRIVEN_KEY, '1') } catch { /* No storage: the hint returns next session. */ } }
 
 /** Each control owns its pointer so driving and tagging can happen simultaneously. */
-export interface TouchGear { attached(): boolean; letGo(): void }
+export interface TouchGear { attached(): boolean; letGo(): void; setReel(direction: 0 | 1): void }
 /** How the Tag button reaches the gear in hand (bound by the Shell; see src/ui/tagStick.ts). */
 export interface TouchTag {
   /** What a press does with the gear in hand now. */
@@ -293,7 +293,8 @@ export class TouchControls {
           if (button.hasPointerCapture?.(id)) try { button.releasePointerCapture(id) } catch {}
         }
         pointers.clear()
-        if (action === 'letOut') { if (wasHeld) this.key('keyup') }
+        if (action === 'special' && this.kind === 'rey' && wasHeld) input.external.z = 0
+        if (action === 'letOut') { if (wasHeld) this.gear?.setReel(0) }
         else if (action === 'brakes') input.external[action] = false
         button.classList.remove('held')
       }
@@ -307,12 +308,13 @@ export class TouchControls {
         pointers.add(event.pointerId)
         if (!first) return
         held = true
-        if (action === 'special') input.pressSpecial()
-        // Zorb mode, the Z key: ride inside a ball. A toggle, like the wings.
+        if (action === 'special' && this.kind === 'rey') input.external.z = -1
+        else if (action === 'special') input.pressSpecial()
+        // The Z slot toggles the board for Rey and the ball for everyone else.
         else if (action === 'zorb') input.toggleZorb()
-        // Bungee: LET GO drops the cord; LET OUT pays it out for as long as it is held (the V key).
+        // Drive the reel directly so a touch can never trigger a keyboard shortcut.
         else if (action === 'letGo') this.gear?.letGo()
-        else if (action === 'letOut') this.key('keydown')
+        else if (action === 'letOut') this.gear?.setReel(1)
         // Flip upright, the U key: offered in BRAKE's place only while it can act (setFlipReady).
         else if (action === 'flip') input.requestFlip()
         else if (action === 'wave') input.requestWave()
@@ -694,9 +696,10 @@ export class TouchControls {
     const label = button.querySelector('.glass-press-label') ?? button
     const airLift = this.isCyberThrusters && this.airLiftReady && !this.input.state.zorb
     const launch = this.launchArmed && !airLift && !this.input.state.zorb
-    label.textContent = airLift ? 'LIFT' : launch ? 'LAUNCH' : 'BRAKE'
+    label.textContent = this.kind === 'rey' ? 'JUMP' : airLift ? 'LIFT' : launch ? 'LAUNCH' : 'BRAKE'
     button.classList.toggle('launch-armed', launch)
-    if (airLift) button.setAttribute('aria-label', 'Hold for belly VTOL lift')
+    if (this.kind === 'rey') button.setAttribute('aria-label', 'Jump, double jump or hold to glide')
+    else if (airLift) button.setAttribute('aria-label', 'Hold for belly VTOL lift')
     else if (launch) button.setAttribute('aria-label', 'Launch armed: touch the throttle, then let go to launch')
     else button.removeAttribute('aria-label')
   }
@@ -704,6 +707,13 @@ export class TouchControls {
   private labelSpecial(): void {
     const kind = this.kind, isOmega = kind === 'omega'
     if (this.waveButton) this.waveButton.hidden = kind !== 'rey' || this.input.state.zorb || !!this.lastCord
+    const z = this.zorbButton
+    if (z) {
+      const label = z.querySelector('.glass-press-label') ?? z
+      label.textContent = kind === 'rey' ? 'BOARD' : 'ZORB'
+      if (kind === 'rey') z.setAttribute('aria-label', 'Toggle energy hoverboard')
+      else z.removeAttribute('aria-label')
+    }
     const special = this.specialButton
     if (special && this.input.state.zorb) {
       const label = special.querySelector('.glass-press-label') ?? special
@@ -716,11 +726,11 @@ export class TouchControls {
       // The Liquid Glass press gathers a button's text into one label (src/fx/post/GlassPress.ts): write into it when it is there.
       const subMode = this.hoverSubActive || this.hoverCanDive
       const label = special.querySelector('.glass-press-label') ?? special
-      label.textContent = kind === 'jet' || subMode ? 'MODE' : kind === 'hovercraft' ? 'HOP' : isOmega ? 'ROOF' : kind === 'cyber' ? 'THRUST' : kind === 'rey' ? 'BOARD' : 'WINGS'
+      label.textContent = kind === 'jet' || subMode ? 'MODE' : kind === 'hovercraft' ? 'HOP' : isOmega ? 'ROOF' : kind === 'cyber' ? 'THRUST' : kind === 'rey' ? 'TUCK' : 'WINGS'
       if (subMode) special.setAttribute('aria-label', this.hoverSubActive ? 'Switch to hover' : 'Switch to sub')
       else if (isOmega) special.setAttribute('aria-label', 'Toggle 4-panel roof')
       else if (kind === 'cyber') special.setAttribute('aria-label', 'Hold to lift, push forward to boost or pull back to brake in flight')
-      else if (kind === 'rey') special.setAttribute('aria-label', 'Toggle energy hoverboard')
+      else if (kind === 'rey') special.setAttribute('aria-label', 'Hold to crouch, slide or tuck in the air')
       else special.removeAttribute('aria-label')
       // Tank has nothing on Space; only Standard Cyber (config 0) carries cold-gas thrusters (#450).
       const hideSpecial = kind === 'tank' || (kind === 'cyber' && this.config !== 0)
@@ -738,8 +748,6 @@ export class TouchControls {
   private gear?: TouchGear
   /** The Bungee, once networking exists. Its two buttons show only while a cord is attached. */
   setGear(gear: TouchGear): void { this.gear = gear }
-  /** The Bungee reads V from the keyboard; holding LET OUT is holding V. */
-  private key(type: 'keydown' | 'keyup'): void { window.dispatchEvent(new KeyboardEvent(type, { code: 'KeyV', key: 'v' })) }
   private syncGearButton(): void {
     const button = this.gearButton
     if (!button) return
@@ -787,12 +795,12 @@ export class TouchControls {
     }
     // Inside the Zorb the vehicle's Space mode is stowed, so the button shows it off; it is the ball's HOP (issue 527).
     const state = this.input.state
-    const specialOn = (this.kind === 'hovercraft' ? this.hoverSubActive : state.special) && !state.zorb
+    const specialOn = this.kind === 'rey' ? state.z < -.25 : (this.kind === 'hovercraft' ? this.hoverSubActive : state.special) && !state.zorb
     if (specialOn !== this.lastSpecialPressed) {
       this.lastSpecialPressed = specialOn
       pressed(this.specialButton, specialOn)
     }
-    const zorbOn = state.zorb
+    const zorbOn = this.kind === 'rey' ? state.special : state.zorb
     if (zorbOn !== this.lastZorbPressed) {
       this.lastZorbPressed = zorbOn
       pressed(this.zorbButton, zorbOn)

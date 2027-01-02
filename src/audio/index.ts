@@ -113,7 +113,7 @@ import type { SurfaceKind } from '../world/terrain/surface'
 import { synthHoverJump, synthHoverLanding } from './VehicleCues'
 import {
   WorldAudio, lavaProximity, sampleAlpineAscentAmbience,
-  type AlpineAscentAmbience, type AudioTerrain, type WorldAudioMix,
+  coastProximity, type AlpineAscentAmbience, type AudioTerrain, type WorldAudioMix,
 } from './WorldAudio'
 import type { Vehicle } from '../vehicles/Vehicle'
 import type { Cyber } from '../vehicles/cyber/Cyber'
@@ -130,9 +130,11 @@ import { worldPeople } from '../world/people'
 import { chimeStage } from './song/chimeStage'
 import { HarpVoice } from './song/HarpVoice'
 import { drumStage, harpStage } from './song/harpStage'
+import { dropStage } from './song/sevenDrops'
+import { DropVoice } from './song/DropVoice'
 import { SongVoice } from './song/SongVoice'
 import { songMusicDip, songVolume } from './song/params'
-import { songStage } from './song/stage'
+import { songStage, vocalCircle } from './song/stage'
 // Seats the camp's family round its song as soon as this loads, whether or not sound is on.
 import './song/yetiCircle'
 import { dayNow } from '../world/sky/dayCycle'
@@ -153,7 +155,7 @@ import { MODES } from './score/Composer'
 import { worldThemeFor } from './score/WorldThemes'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
 import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, footstepVolume, masterVolume, musicMuted, musicVolume, muted, panningModel, playOnSilent } from './params'
-import { voiceVolume, voiceRange, voiceDuck, voiceDuckAttack, voiceDuckRelease } from '../../shared/params'
+import { voiceVolume, voiceRange, voiceDuck, voiceDuckAttack, voiceDuckRelease, voiceWorld } from '../../shared/params'
 import { VehicleLiquidFx, type LiquidFxSink } from '../world/water/vehicleWaterFx'
 import type { VoiceChannel } from '../../shared/voice'
 import { cameraMediumFor, waterUnderwater } from '../world/water/underwater'
@@ -171,6 +173,17 @@ export interface Position { x: number; y: number; z: number }
 const SPEECH_NEAR_DISTANCE = 40
 const SPEECH_MAX_GAIN = 2
 const SPEECH_GAIN_TIME = 0.025
+/**
+ * How far water closes over a Nearby voice at full depth (#868). The world's own lowpass closes to
+ * 320 Hz, which leaves a motor a rumble but takes every consonant from a voice: two players side by
+ * side under water would hear a mumble and think voice was broken.
+ */
+const SPEECH_WATER_HZ = 1200
+/** Move a Nearby voice's lowpass to this depth, 0 above the surface to 1 well under it, as fast as the world's own (applySubmerge). */
+function sinkSpeech(water: BiquadFilterNode, depth: number, now: number): void {
+  const hz = 20_000 * (SPEECH_WATER_HZ / 20_000) ** unit(depth)
+  water.frequency.setTargetAtTime(clampAudioHz(water, hz, 1), now, 0.08)
+}
 // The dip under heard speech (#854, audio.voiceDuck): depth at the slider's top. How fast the game
 // steps back and returns is on the registry (audio.voiceDuckAttack, audio.voiceDuckRelease): a
 // quick attack keeps the first word clear; the slow release stops the mix pumping between sentences.
@@ -292,13 +305,14 @@ export class GameAudio implements System {
   /** The space bases' machine hum (BaseHum.ts) and where it was last sampled. */
   private baseHum?: BaseHumVoice
   private baseHumSample?: BaseHumSample
-  /** The Yetis' song at their fire (song/SongVoice.ts, #1087), built the first time a family gathers to sing. */
+  /** Vocal circles only. The Yeti instruments share the ambient bus below. */
   private song?: SongVoice
   /** The Chime's voice (song/ChimeSong.ts, #1095), built the first time one stands in the world. */
   private chime?: ChimeSong
   /** The Yetis' ice harp (song/HarpVoice.ts, #1437), built the first time one is played near by. */
   private harp?: HarpVoice
   private drum?: HarpVoice
+  private drops?: DropVoice
   private score?: Score
   /** Lowpass on the whole mix, closed while the camera is under a liquid surface. */
   private submerge?: BiquadFilterNode
@@ -332,6 +346,7 @@ export class GameAudio implements System {
   private rollingSample?: Position & { surface?: SurfaceKind }
   private stopRollingTerrainWatch?: () => void
   private lavaNear = 0
+  private shoreNear = 0
   private waterfallNear = 0
   private match: MatchMood | null = null
   private readonly voices = new Set<AudioBufferSourceNode>()
@@ -404,6 +419,7 @@ export class GameAudio implements System {
   private fadeToBackground(): void {
     if (this.disposed || this.backgrounded) return
     this.backgrounded = true
+    this.stopDuet()
     this.offResumeState?.(); this.offResumeState = undefined
     this.rollingSample = undefined
     this.stopRoomArrival?.()
@@ -626,6 +642,7 @@ export class GameAudio implements System {
     // keeps the limiter, the ceiling, the meter and the loading hold.
     this.speechBus = context.createGain(); this.speechBus.gain.value = this.silenced || this.backgrounded ? 0 : masterVolume.value
     this.speechBus.connect(limiter)
+    this.speechNear = context.createGain(); this.speechInWorld = undefined; this.routeSpeech()
     this.connectLoadingOutput(context, ceiling, this.meter)
     this.worldOut = context.createGain(); this.worldOut.connect(this.submerge).connect(this.master)
     this.music = context.createGain(); this.music.gain.value = musicMuted.value ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT)
@@ -653,6 +670,7 @@ export class GameAudio implements System {
     this.engineBus.connect(this.cavernAcoustics.input)
     this.effects.connect(this.cavernAcoustics.input)
     this.remoteBus.connect(this.cavernAcoustics.input)
+    this.speechInWorld = undefined; this.routeSpeech() // the cavern send exists only from here
     this.world = new WorldAudio(context, this.worldBus, this.engine.noise)
     this.biomeAmbience = new BiomeAmbience(context, this.worldBus, this.engine.noise)
     this.planetaryBeds = new PlanetaryMicroBeds(context, this.worldBus, this.engine.noise, worldSeed.value)
@@ -685,10 +703,13 @@ export class GameAudio implements System {
     this.scrapes.clear();this.contacts.reset()
     for(const voice of this.remote.values()){voice.engine.dispose(true);voice.panner.disconnect()}
     this.remote.clear();this.events.clear();this.world?.dispose();this.biomeAmbience?.dispose();this.biomeAmbience=undefined;this.planetaryBeds?.dispose();this.planetaryBeds=undefined;this.weatherWind?.dispose();this.weatherWind=undefined;this.landmark?.dispose();this.landmark=undefined;this.portVoice?.dispose();this.portVoice=undefined;this.song?.dispose();this.song=undefined;this.chime?.dispose();this.chime=undefined;this.harp?.dispose();this.harp=undefined;this.drum?.dispose();this.drum=undefined;this.baseHum?.dispose();this.baseHum=undefined;this.score?.dispose();this.score=undefined;this.submerge?.disconnect();this.submerge=undefined;this.meter?.disconnect();this.meter=undefined
+    this.drops?.dispose(); this.drops = undefined
     this.engine?.dispose(true); this.engine=undefined; this.world=undefined
     this.cavernAcoustics?.dispose(); this.cavernAcoustics=undefined
     this.vehicleImpactCeiling?.dispose(); this.vehicleImpactCeiling=undefined
     this.speechBus?.disconnect(); this.speechBus = undefined; this.speechCount = 0
+    this.speechNear?.disconnect(); this.speechNear = undefined
+    this.speechWater?.disconnect(); this.speechWater = undefined
     for(const bus of [this.master,this.worldOut,this.music,this.labMusic,this.effects,this.engineBus,this.ambientBus,this.cueBus,this.uiCueBus,this.worldBus,this.remoteBus])bus?.disconnect()
     this.master=this.worldOut=this.music=this.labMusic=this.effects=this.engineBus=this.ambientBus=this.cueBus=this.uiCueBus=this.worldBus=this.remoteBus=undefined
     if (this.acoustics) {
@@ -719,6 +740,7 @@ export class GameAudio implements System {
     this.terrain?.alienBase?.silence()
     this.submergeDepth = 0
     this.lavaNear = 0
+    this.shoreNear = 0
     this.waterfallNear = 0
     this.nextSpatial = 0
     if (this.ascentAmbience) this.ascentAmbience.active = false
@@ -727,7 +749,7 @@ export class GameAudio implements System {
     this.submergeAt = now
     if (this.submerge && this.lastSubmergeDepth !== 0) {
       this.lastSubmergeDepth = 0
-      applySubmerge(this.submerge, 0, now)
+      this.sink(0, now)
     }
     this.airMix?.update(undefined, now)
     if (this.score?.mood) this.score.mood.depth = 0
@@ -748,8 +770,8 @@ export class GameAudio implements System {
       this.portVoice?.update(portSound, this.position, this.rotation, false, now)
       this.song?.update(songStage.circles, this.position, false, now, dayNow())
       this.chime?.update(this.position, false, now, dayNow())
-      this.harp?.update(this.position, false, now, dayNow())
-      this.drum?.update(this.position, false, now, dayNow())
+      this.stopDuet()
+      this.drops?.dispose()
       if (this.baseHumSample) this.baseHum?.update(this.baseHumSample, this.position, this.rotation, false, now, 0, 1)
       this.cavernAcoustics?.update(0, 0, 0, false, 0, now)
     }
@@ -876,8 +898,43 @@ export class GameAudio implements System {
   get isPaused(): boolean { return this.paused }
   /** Where received speech plays: beside master, so the pause fade does not silence it (#966). */
   private speechBus?: GainNode
+  /** Every Nearby voice leaves through here, on its way to speechBus. Everyone voices go there directly. */
+  private speechNear?: GainNode
+  /** The water between a Nearby voice and the listener, while audio.voiceWorld is on (#868). */
+  private speechWater?: BiquadFilterNode
+  /** The setting speechNear is wired for: undefined until routed. */
+  private speechInWorld?: boolean
   /** Speech streams attached now (attachSpeech). */
   private speechCount = 0
+  /**
+   * Send Nearby speech through the world (audio.voiceWorld, the default), or straight to the speech
+   * bus when the player switched that off. Through the world means a lowpass that closes with the
+   * listener's own depth under a liquid (sinkSpeech), and the cavern's reverberation (#868). It has
+   * its own lowpass, beside the world's, because the world's output ends at master, which a pause
+   * fades to silence while voice goes on (#966). The cave's reverberation does end there, so a
+   * paused player hears the voice without the ring.
+   */
+  private routeSpeech(): void {
+    const near = this.speechNear, bus = this.speechBus
+    if (!near || !bus) return
+    const world = voiceWorld.value === true
+    if (world === this.speechInWorld) return
+    this.speechInWorld = world
+    near.disconnect()
+    this.speechWater?.disconnect(); this.speechWater = undefined
+    if (!world) { near.connect(bus); return }
+    const context = near.context, water = this.speechWater = context.createBiquadFilter()
+    water.type = 'lowpass'; water.frequency.value = clampAudioHz(context, 20000, 1)
+    kRate(water.frequency)
+    sinkSpeech(water, this.submergeDepth, context.currentTime)
+    near.connect(water).connect(bus)
+    if (this.cavernAcoustics) near.connect(this.cavernAcoustics.input)
+  }
+  /** Close the world's lowpass, and the Nearby voices' own when they have one, to this depth. */
+  private sink(depth: number, now: number): void {
+    applySubmerge(this.submerge!, depth, now)
+    if (this.speechWater) sinkSpeech(this.speechWater, depth, now)
+  }
   /**
    * The player's own pause keeps voice (#966). Speech plays on the audio clock, so while the page
    * is visible and someone's speech is attached, a pause fades the game to silence but leaves the
@@ -909,6 +966,7 @@ export class GameAudio implements System {
   pause(seconds = AUDIO_BG_FADE_OUT): void {
     if (this.paused || this.disposed) return
     this.paused = true
+    this.stopDuet()
     this.fireMixAt = undefined
     this.endHorns()
     this.offResumeState?.(); this.offResumeState = undefined
@@ -976,6 +1034,7 @@ export class GameAudio implements System {
       return
     }
     if (this.silenced) {
+      this.stopDuet()
       this.endHorns()
       this.hushTimer = setTimeout(() => { if (this.silenced && !this.paused && !this.disposed) { this.hushed = true; void context.suspend()?.catch(() => {}) } }, 200)
     } else if (this.hushed || context.state !== 'running') {
@@ -1076,26 +1135,35 @@ export class GameAudio implements System {
     this.mixedFor = this.enabled
   }
 
+  private stopDuet(): void {
+    this.harp?.silence()
+    this.drum?.silence()
+  }
+
   /** Once per frame: the Yetis at their fire and the Chime, and the one dip in the score for either. */
   private updateSingers(now: number, submerged: number, transmission: number): void {
     const hear = this.enabled && submerged <= 0 && songVolume.value > 0 && worldVolume.value > 0
     if (hear && this.context && this.ambientBus) {
       // The first singer can arrive well after the fire lights. Wait for a seat
       // before building the voices, even if the listener arrived at dusk.
-      if (!this.song && songStage.circles.some(c => c.burning && c.singers.some(s => s.seated))) {
+      if (!this.song && songStage.circles.some(vocalCircle)) {
         this.song = new SongVoice(this.context, this.ambientBus, this.engine?.noise)
       }
       if (!this.chime && chimeStage.present) this.chime = new ChimeSong(this.context, this.ambientBus)
       if (!this.harp && harpStage.part?.notes.length) this.harp = new HarpVoice(this.context, this.ambientBus)
       if (!this.drum && drumStage.part?.notes.length) this.drum = new HarpVoice(this.context, this.ambientBus, drumStage)
+      if (!this.drops && dropStage.circle) this.drops = new DropVoice(this.context, this.ambientBus)
     }
-    if (!this.song && !this.chime && !this.harp && !this.drum) return
+    if (!this.song && !this.chime && !this.harp && !this.drum && !this.drops) return
     const room = dayNow(), size = this.worldSize()
     this.song?.update(songStage.circles, this.position, hear, now, room, worldVolume.value, transmission, size)
     this.chime?.update(this.position, hear && !this.silenced, now, room, worldVolume.value, transmission, size, this.motion.throttle)
-    this.harp?.update(this.position, hear && !this.silenced, now, room, worldVolume.value, transmission, size)
-    this.drum?.update(this.position, hear && !this.silenced, now, room, worldVolume.value, transmission, size)
-    this.followFireSong(now, !!this.song?.nearby || !!this.chime?.nearby || !!this.harp?.nearby || !!this.drum?.nearby)
+    const play = hear && !this.silenced && !this.backgrounded && !this.paused && this.context?.state === 'running'
+    this.harp?.update(this.position, play, now, worldVolume.value, transmission, size)
+    this.drum?.update(this.position, play, now, worldVolume.value, transmission, size)
+    const level = hear && !this.silenced ? songVolume.value * worldVolume.value : 0
+    this.drops?.update(this.position, level, room, size, transmission)
+    this.followFireSong(now, !!this.song?.nearby || !!this.chime?.nearby || !!this.harp?.nearby || !!this.drum?.nearby || !!this.drops?.nearby)
   }
 
   /** Fade over two seconds of play. A pause may leave the audio clock running for chat. */
@@ -1122,6 +1190,7 @@ export class GameAudio implements System {
       this.master!.gain.setTargetAtTime(muted.value ? 0 : masterVolume.value, now, 0.03)
     }
     this.levelSpeech(0.03)
+    this.routeSpeech()
     this.syncMusicLevel(now)
     // Speech the player hears keeps its dip through a settings change (setSpeechPresence).
     const duck = this.duck()
@@ -1139,7 +1208,8 @@ export class GameAudio implements System {
   get cueOutput(): GainNode | undefined { return this.uiCueBus }
 
   /**
-   * Spatial speech uses the game listener. Global speech goes straight to the speech bus. Both
+   * Spatial speech uses the game listener, and passes through the world's water and caves when
+   * audio.voiceWorld is on (routeSpeech). Global speech goes straight to the speech bus. Both
    * keep playing through the player's own pause (speechHoldsClock).
    * Pass muted=true to silence either channel. A missing position also silences spatial speech.
    */
@@ -1163,7 +1233,7 @@ export class GameAudio implements System {
     panner.panningModel = panningModel()
     // Speech uses its own rolloff curve. The panner supplies direction only.
     panner.rolloffFactor = 0
-    panner.connect(bus)
+    panner.connect(this.speechNear ?? bus)
     source.connect(gain)
     let routedChannel: VoiceChannel = 'spatial'
     let targetGain: number | undefined
@@ -1514,6 +1584,7 @@ export class GameAudio implements System {
   setPlayer(vehicle:Vehicle,terrain:AudioTerrain):void {
     if (terrain !== this.terrain) {
       this.terrain?.alienBase?.silence()
+      this.shoreNear = 0
       this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity
       this.lavaNear = 0; this.waterfallNear = 0; this.nextSpatial = 0; if (this.baseHumSample) this.baseHumSample.near = 0
       if (this.ascentAmbience) this.ascentAmbience.active = false
@@ -1522,6 +1593,7 @@ export class GameAudio implements System {
         this.rollingSample = undefined
         // A brush stroke (#1508) may have moved water: it is listened for again at once, and nothing playing stops.
         if (terrain.regeneratedByReshape?.()) { this.nextSpatial = 0; return }
+        this.shoreNear = 0
         this.lavaNear = 0; this.waterfallNear = 0; this.nextSpatial = 0; if (this.baseHumSample) this.baseHumSample.near = 0
         if (this.ascentAmbience) this.ascentAmbience.active = false
         this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity
@@ -1847,7 +1919,7 @@ export class GameAudio implements System {
   }
   /** The music line of Copy diagnostics. */
   get musicReportLine(): string { return scoreReportLine(this.score) }
-  get diagnostics(){return {state:this.state,score:this.score?{playing:this.score.playing,mode:this.score.mode,tempo:Math.round(this.score.tempo),stalls:this.score.stalls,mood:{...this.score.mood},nodes:this.score.synth.nodeCount}:null,remoteVoices:this.remote.size,engineNodes:(this.engine?.nodeCount??0)+(this.cavernAcoustics?.nodeCount??0)+(this.biomeAmbience?.nodeCount??0)+(this.weatherWind?.nodeCount??0)+(this.landmark?.nodeCount??0)+(this.portVoice?.nodeCount??0)+(this.song?.nodeCount??0)+(this.chime?.nodeCount??0)+(this.harp?.nodeCount??0)+(this.drum?.nodeCount??0)+(this.baseHum?.nodeCount??0)+[...this.remote.values()].reduce((n,v)=>n+v.engine.nodeCount,0),oneShots:this.voices.size+this.cueStops.size,trackedVehicles:this.events.size,acoustics:this.acoustics?{...this.acoustics}:{cavernEnclosure:0,cavernScale:0,windAtten:1,reverbWet:0,ventProx:0,seaCaveEnclosure:0}}}
+  get diagnostics(){return {state:this.state,score:this.score?{playing:this.score.playing,mode:this.score.mode,tempo:Math.round(this.score.tempo),stalls:this.score.stalls,mood:{...this.score.mood},nodes:this.score.synth.nodeCount}:null,remoteVoices:this.remote.size,engineNodes:(this.engine?.nodeCount??0)+(this.cavernAcoustics?.nodeCount??0)+(this.biomeAmbience?.nodeCount??0)+(this.weatherWind?.nodeCount??0)+(this.landmark?.nodeCount??0)+(this.portVoice?.nodeCount??0)+(this.song?.nodeCount??0)+(this.chime?.nodeCount??0)+(this.harp?.nodeCount??0)+(this.drum?.nodeCount??0)+(this.drops?.nodeCount??0)+(this.baseHum?.nodeCount??0)+[...this.remote.values()].reduce((n,v)=>n+v.engine.nodeCount,0),oneShots:this.voices.size+this.cueStops.size,trackedVehicles:this.events.size,acoustics:this.acoustics?{...this.acoustics}:{cavernEnclosure:0,cavernScale:0,windAtten:1,reverbWet:0,ventProx:0,seaCaveEnclosure:0}}}
   private localVel?: { x: number; y: number; z: number }
   private remoteVel?: { x: number; y: number; z: number }
   private cavernSample?: CavernSample
@@ -2215,7 +2287,7 @@ export class GameAudio implements System {
       this.submergeDepth = 0
       this.submergeAt = now
       this.lastSubmergeDepth = 0
-      applySubmerge(this.submerge, 0, now)
+      this.sink(0, now)
     }
     const heard = this.heardScratch ?? (this.heardScratch = { playing: false, speed: 0, throttle: 0, airborne: false, clearance: 0, altitude: 0, submerged: 0, lava: 0, convoy: this.convoy, relief: undefined, wind: 0 })
     heard.playing = false; heard.speed = 0; heard.throttle = 0; heard.airborne = false
@@ -2316,6 +2388,7 @@ export class GameAudio implements System {
         const panner=this.context.createPanner();panner.panningModel=model;panner.distanceModel='inverse';panner.refDistance=7;panner.rolloffFactor=1.5;panner.connect(this.remoteBus!);this.remote.set(v,{panner,engine:new Engine(this.context,panner,this.engine!.noise,false),px:NaN,py:NaN,pz:NaN})
       }
       this.lavaNear=this.terrain?lavaProximity(this.terrain,this.position):0
+      this.shoreNear = this.enabled && biomeSoundscapes.value ? coastProximity(this.terrain, this.position) : 0
       this.waterfallNear=this.terrain?.waterfallProximity?.(this.position)??0
       const hum=this.baseHumSample??=newBaseHumSample()
       if(this.terrain?.spaceBaseHum)this.terrain.spaceBaseHum(this.position,hum);else hum.near=0
@@ -2425,6 +2498,9 @@ export class GameAudio implements System {
     const wind=this.weatherWind!.update(this.position,this.rotation,now,this.enabled&&submerged<=0,density,cav.enclosure,worldExtras.ascent,this.worldSize())
     const biome = recipeIdForLook(params.get('terrain.look')?.value) ?? undefined
     const biomeBedGain = this.score?.soundscape?.ambienceGain ?? 0.7
+    this.biomeAmbience?.updateSurf?.(this.master!, now, this.position.x, this.position.z,
+      this.enabled && biomeSoundscapes.value && biome ? this.shoreNear * (1 - cav.enclosure) : 0,
+      submerged, worldVolume.value * this.duck() * transmission, underwaterAmbience.value)
     this.biomeAmbience?.update(this.enabled && biomeSoundscapes.value && biome ? biome : 'lobby', m.altitude ?? 0, submerged, wind, this.enabled && biomeSoundscapes.value, biomeBedGain, now)
     if (this.planetaryBeds) {
       const pi = this.planetaryBedInput
@@ -2481,7 +2557,7 @@ export class GameAudio implements System {
     if (submergeDepth > 0) this.yetis?.stopAll()
     if (!(Math.abs(submergeDepth - this.lastSubmergeDepth) <= 1e-4)) {
       this.lastSubmergeDepth = submergeDepth
-      applySubmerge(this.submerge!, submergeDepth, now)
+      this.sink(submergeDepth, now)
     }
     const l = this.context.listener, p = this.position, f = this.forward, u = this.up
     if (l.positionX) {

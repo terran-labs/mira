@@ -1,4 +1,5 @@
-import { wrapCoord, wrapDistance } from '../../../shared/wrap'
+import { MAX_WORLD_VEHICLES } from '../../../shared/params'
+import { wrapCoord, wrapDelta, wrapDistance } from '../../../shared/wrap'
 import { drain } from '../../core/sliced'
 import { NodeHeap } from '../../bots/nav/heap'
 import { nearCavern } from '../terrain/caves/cavernLayout'
@@ -11,8 +12,9 @@ import { flattenRoads, MAX_GRADE, ROAD_WIDTH, type Road, type RoadPoint } from '
 import { HeightSampler, sealSeam } from '../terrain/sampler'
 import { structuralOccupancy } from '../terrain/sceneryOccupancy'
 import { hasMarsOceans } from '../terrain/settings'
-import { riftLanding } from '../terrain/riftLanding'
-import { materializationPointOf } from '../terrain/spawn'
+import { riftFraming } from '../terrain/arrivalView'
+import { surveyRift } from '../terrain/riftLanding'
+import { arrivalPlacesOf, materializationPointOf } from '../terrain/spawn'
 import type { TerrainOutcropping } from '../terrain/TerrainOutcroppings'
 import { destinations } from './sites'
 import { fallenRock } from './talus'
@@ -228,22 +230,45 @@ function grade(data: TerrainData, ground: HeightSampler, path: Point[], protecte
 /** After the cave roofs and pads are final, use exactly the same ground
  * for the worker and a page recovering from a worker failure. */
 export function finishRift(data: TerrainData, sea: number, progress?: (stage: string) => void) {
+  if (!hasMarsOceans(data.settings)) return
+  // Keep the original earthworks and reservations through the survey. Removing
+  // that grading would move roads and the ground under saved buildings.
+  if (data.shaped || data.built?.length) {
+    data.spaceBases = []
+    return
+  }
   const started = performance.now()
-  data.riftStart = riftLanding(data, sea)
+  const survey = surveyRift(data, sea)
+  data.riftStart = survey?.start
+  // If the canyon cannot fit a full room, retain the surveyed open
+  // ground by the road, independently of the buildings on either end.
+  if (!data.riftStart) {
+    const ground = new HeightSampler(data)
+    const places = arrivalPlacesOf(ground)
+    if (places) {
+      const pad = materializationPointOf(ground)
+      data.riftStart = { ...pad, axis: pad.heading, beside: places.slice(1, MAX_WORLD_VEHICLES) }
+    }
+  }
   data.timings.riftLanding = performance.now() - started
-  if (data.shaped || data.built?.length) return
   progress?.('traffic')
   const began = performance.now()
-  data.riftTraffic = planTraffic(data, sea)
+  data.riftTraffic = planTraffic(data, sea, survey?.allows)
+  data.spaceBases = []
   data.timings.riftTraffic = performance.now() - began
 }
 
-export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undefined {
+export function planTraffic(data: TerrainData, sea: number, allows?: (heading: number) => boolean): TrafficPlan | undefined {
   if (!hasMarsOceans(data.settings) || data.shaped || data.built?.length) return
   const { size }=data, ground=new HeightSampler(data)
   // A seed without a safe canyon still gets a road by its original pad.
   const start=data.riftStart ?? {...materializationPointOf(ground),beside:[]}
-  const busy=structuralOccupancy(data)
+  // Keep the old apron clear if a full room still lands on it. On a
+  // canyon start the road can cross the vacant foundations. The buttes
+  // must match the ones surveyed before the landing was chosen.
+  const apronStart = data.spaceBases?.[0]?.featured
+  const onApron = apronStart?.x === start.x && apronStart.z === start.z
+  const busy = structuralOccupancy(onApron ? data : { ...data, spaceBases: [] })
   const rocks=(data.settings.marsButtes??1)>0 ? drain(layMarsSites(data,ground)) : []
   for(const r of [...rocks,...data.marsRocks??[]]) busy.register({x:r.x,z:r.z,radius:r.radius,clearance:0,category:'stone'})
   const blocked=(x:number,z:number,r:number,site=false,fill=false)=>{
@@ -251,12 +276,17 @@ export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undef
     return busy.overlaps(x,z,r,0,site) || nearCavern(data,x,z,r) ||
       ground.heightAt(x,z)<lavaSurfaceAt(data.lava,x,z,fill ? -Infinity : sea)+(site?5:1)
   }
-  const targets=destinations(data,ground,start,(x,z,r)=>blocked(x,z,r,true))
-  if(!targets)return
-  const port=surface(data,targets.port,76)
   const seats=[start,...start.beside]
+  // Keep the shoulder from cutting a step across the first 45 m.
+  // Allow a grid cell beyond each wheel and room for the flat road.
+  const dx=-Math.sin(start.heading),dz=-Math.cos(start.heading)
   function occupied(x:number,z:number,r:number) {
     if(wrapDistance(x,z,start.x,start.z,size)>96) return false
+    if (data.riftStart) {
+      const u=wrapCoord(x-start.x,size),v=wrapCoord(z-start.z,size)
+      const d=Math.min(45,Math.max(0,u*dx+v*dz))
+      if ((u-d*dx)**2+(v-d*dz)**2<Math.min(10,r+1)**2) return true
+    }
     return seats.some(p=>wrapDistance(x,z,p.x,p.z,size)<r)
   }
   // Routes share a four metre sampling grid. Remember tested clearances
@@ -271,28 +301,64 @@ export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undef
   }
   // Leave room for simultaneous arrivals. The road passes the group
   // beyond its seats, never between two of them.
-  const dx=-Math.sin(start.heading),dz=-Math.cos(start.heading)
   // Where the centre is blocked, try a shoulder before giving up.
-  for (const [ahead,side] of [[56,0],[-56,0],[88,0],[128,0],[-104,0],[40,0],[72,0],
-    [72,24],[72,-24],[104,32],[104,-32],[-72,24],[-72,-24],[160,0],[-144,0]]) {
-    const meet=canonical(offset(start,dx,dz,ahead,side),size)
-    if (!clear(meet.x,meet.z,8)) continue
-    const route=routes(ground,meet,targets.town,targets.port,clear,ahead<0)
-    if (!route) continue
-    const pad=townLanding(ground,targets.town,route.points,clearanceBlocked)
-    if(!pad)continue
-    const deepCuts = grade(data,ground,route.points,(x,z,fill)=>occupied(x,z,6)||blocked(x,z,1,false,fill),
-      port,pad,targets.town,route.yaw)
-    if (!deepCuts) continue
-    const town={...targets.town,yaw:route.yaw,y:ground.heightAt(targets.town.x,targets.town.z)}
-    const plan: TrafficPlan = {town,deepCuts,port:port.centre,townPad:pad.centre,solar:canonical(route.solar,size),
-      points:route.points,portStop:route.port,townStop:route.town,rocks}
-    plan.fallen = fallenRock(ground, plan, (x,z,r) => occupied(x,z,r+30) || blocked(x,z,r))
-    plan.beacon = skyline(ground,plan,clearanceBlocked)
-    // The roads have their final grade. Survey the lots here in the terrain worker
-    // while it still owns the heights, before it transfers the world to the page.
-    plan.plots = surveyPlots(town, ground)
-    return plan
+  const exits=[[56,0],[-56,0],[88,0],[128,0],[-104,0],[40,0],[72,0],
+    [72,24],[72,-24],[104,32],[104,-32],[-72,24],[-72,-24],[160,0],[-144,0]]
+  // On a second site try the road ahead first. A boxed-in canyon
+  // can still have a dry pass between the two sites across the seam.
+  for(const targets of destinations(data,ground,start,(x,z,r)=>blocked(x,z,r,true))) {
+    const port=surface(data,targets.port,76)
+    // An occupied vertex at a different height cannot take the level
+    // apron. Reject it before searching any of the junctions.
+    if(port.vertices.some(i=>{
+      if(data.heights[i]===port.centre.y)return false
+      const x=i%data.resolution*data.cell-size/2,z=Math.floor(i/data.resolution)*data.cell-size/2
+      return occupied(x,z,6)||blocked(x,z,1,false,true)
+    }))continue
+    const {town:hub,port:base}=targets
+    const pass={x:hub.x+wrapDelta(hub.x,base.x,size)/2,z:hub.z+wrapDelta(hub.z,base.z,size)/2}
+    for (const [ahead,side] of targets.retry ? [[104,0],[0,0]] : exits) {
+      const meet=canonical(ahead ? offset(start,dx,dz,ahead,side) : pass,size)
+      if (!clear(meet.x,meet.z,8)) continue
+      const route=routes(ground,meet,targets.town,targets.port,clear,ahead<0)
+      if (!route) continue
+      const pad=townLanding(ground,targets.town,route.points,clearanceBlocked)
+      if(!pad)continue
+      const deepCuts = grade(data,ground,route.points,(x,z,fill)=>occupied(x,z,6)||blocked(x,z,1,false,fill),
+        port,pad,targets.town,route.yaw)
+      if (!deepCuts) continue
+      const town={...targets.town,yaw:route.yaw,y:ground.heightAt(targets.town.x,targets.town.z)}
+      const plan: TrafficPlan = {town,deepCuts,port:port.centre,townPad:pad.centre,solar:canonical(route.solar,size),
+        points:route.points,portStop:route.port,townStop:route.town,rocks}
+      plan.beacon = skyline(ground,plan,clearanceBlocked)
+      if (!targets.retry) frameExit(plan)
+      plan.fallen = fallenRock(ground, plan, (x,z,r) => occupied(x,z,r+30) || blocked(x,z,r))
+      // The roads have their final grade. Survey the lots here in the terrain worker
+      // while it still owns the heights, before it transfers the world to the page.
+      plan.plots = surveyPlots(town, ground)
+      return plan
+    }
+  }
+  function frameExit(plan: TrafficPlan) {
+    const pad=data.riftStart
+    if (!pad || !allows) return
+    const framing=riftFraming(ground,pad.x,pad.z)
+    if (plan.beacon || framing(pad.heading,12)) return
+    // Stay on the same sunlit floor. A small turn can put both a
+    // shoulder and the town relay in view after the road is graded.
+    let best=0
+    for (const degrees of [-12,12,-10,10,-8,8,-6,6,-4,4,-2,2,0]) {
+      const heading=pad.axis+degrees*Math.PI/180
+      if (heading===pad.heading || !allows(heading)) continue
+      const wall=framing(heading,12)
+      const beacon=skyline(ground,plan,clearanceBlocked,heading)
+      const score=Number(!!wall)+Number(!!beacon)
+      if (score<=best) continue
+      best=score
+      pad.heading=heading
+      plan.beacon=beacon
+      if (score===2) break
+    }
   }
   function clearanceBlocked(x:number,z:number,r:number) {
     return occupied(x,z,r+8)||blocked(x,z,r,true)

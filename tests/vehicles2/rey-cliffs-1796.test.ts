@@ -355,6 +355,85 @@ it('rounds a convex corner without sticking to empty space', () => {
   expect(p.z).toBeLessThan(0)
 })
 
+it.each(['pause', 'up', 'across'])('keeps continuous four-point contact at a convex edge (%s)', path => {
+  const { input, tick, cliff, rey } = scene()
+  rey.teleport(new Vector3(9.45, 5, .52))
+  input.y = 1
+  tick(3)
+  input.y = 0
+  // At half a metre per second it takes about 92 ticks to reach the
+  // middle of the arc from 55 cm before the edge.
+  input.x = .2
+  if (path !== 'across') {
+    tick(92)
+    input.x = 0
+    input.y = path === 'up' ? .3 : 0
+    tick(30)
+  }
+  const { pelvis, torso, head, leftArm, rightArm, leftLeg, rightLeg } = rey.rig
+  const joints = [pelvis, torso, head, leftArm.wrist, rightArm.wrist, leftLeg.ankle, rightLeg.ankle]
+  const last = joints.map(j => j.getWorldPosition(new Vector3()))
+  const normal = cliff.normal.clone(), point = new Vector3()
+  const start = rey.body.translation()
+  let mode = cliff.mode, changes = 0, misses = 0, turn = 0, motion = 0, travel = 0
+  for (let i = 0; i < 180; i++) {
+    tick()
+    if (cliff.mode !== mode) changes++
+    mode = cliff.mode
+    if (mode !== 'crawl' || cliff.contacts.some(c => !c.supported)) misses++
+    const angle = normal.angleTo(cliff.normal)
+    turn = Math.max(turn, angle)
+    travel += angle
+    normal.copy(cliff.normal)
+    joints.forEach((joint, index) => {
+      joint.getWorldPosition(point)
+      motion = Math.max(motion, last[index].distanceTo(point))
+      last[index].copy(point)
+    })
+  }
+  const end = rey.body.translation()
+  if (process.env.REY_TRACE) console.log({ path, changes, misses, turn, travel, motion, start, end, normal })
+  expect(changes).toBe(0)
+  expect(misses).toBe(0)
+  expect(turn).toBeLessThan(path === 'across' ? .08 : .001)
+  expect(motion).toBeLessThan(path === 'pause' ? .001 : .1)
+  if (path === 'across') {
+    expect(travel).toBeCloseTo(Math.PI / 2, 1)
+    expect(end.z).toBeLessThan(0)
+    expect(normal.x).toBeGreaterThan(.99)
+  } else {
+    expect(Math.min(normal.x, normal.z)).toBeGreaterThan(.4)
+    if (path === 'up') expect(end.y).toBeGreaterThan(start.y)
+    else {
+      expect(new Vector3().copy(end).distanceTo(start)).toBeLessThan(.001)
+      input.brakes = true
+      tick()
+      expect(cliff.mode).toBeUndefined()
+      expect(normal.dot(rey.body.linvel())).toBeGreaterThan(0)
+    }
+  }
+})
+
+it('turns onto an inside wall, then releases when the wall ends', () => {
+  const { input, tick, cliff, world, rey } = scene()
+  const side = world.createCollider(RAPIER.ColliderDesc.cuboid(1, 20, 5)
+    .setTranslation(2, 20, 5).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+  world.step()
+  input.y = 1
+  tick(3)
+  input.y = 0
+  input.x = 1
+  for (let i = 0; i < 40; i++) {
+    tick()
+    expect(cliff.mode).toBe('crawl')
+  }
+  expect(cliff.normal.x).toBeLessThan(-.99)
+  expect(rey.body.translation().z).toBeGreaterThan(1)
+  world.removeCollider(side, true)
+  tick(2)
+  expect(cliff.mode).toBeUndefined()
+})
+
 it('releases at the base and lets Rey back away on foot', () => {
   const { input, tick, cliff } = scene(1.25)
   input.y = 1

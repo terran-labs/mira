@@ -209,7 +209,7 @@ export class VehicleShade implements System {
     const reset = () => {
       this.receivers = new WeakMap()
       this.step = 0
-      this.pad = land.materializationPoint?.().position.clone()
+      this.pad = land.data?.riftStart ? undefined : land.materializationPoint?.().position.clone()
       if (this.pad) this.pad.y = land.heightAt(this.pad.x, this.pad.z)
     }
     reset()

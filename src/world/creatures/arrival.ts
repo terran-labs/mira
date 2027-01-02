@@ -29,6 +29,7 @@ import type { TerrainData } from '../terrain/generate'
 import { SPAWN_FLAT_RADIUS } from '../terrain/generate'
 import { madeWorld } from '../terrain/madeGround'
 import { hash2, subSeed } from '../terrain/noise'
+import { glassWave } from '../terrain/obsidianBlades/direction'
 import { SceneryOccupancy, structuralOccupancy } from '../terrain/sceneryOccupancy'
 import type { HeightSampler } from '../terrain/sampler'
 import { materializationPointOf } from '../terrain/spawn'
@@ -136,7 +137,8 @@ export class Arrival {
     this.x = start.x
     this.z = start.z
     // The heading is an angle, and engines differ in its last bit. A plan may not, so it is rounded.
-    const hx = Math.round(-Math.sin(start.heading) * 1024), hz = Math.round(-Math.cos(start.heading) * 1024)
+    const heading = start.heading
+    const hx = Math.floor(.5 - glassWave(heading) * 1024), hz = Math.floor(.5 - glassWave(Math.PI / 2 - heading) * 1024)
     const long = Math.sqrt(hx * hx + hz * hz)
     this.hx = hx / long
     this.hz = hz / long

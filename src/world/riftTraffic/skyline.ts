@@ -26,13 +26,14 @@ export function skyHeight(ground: HeightSampler, heading: number, d: number, mar
 
 /** Town-local coordinates keep the relay in the existing solid batch.
  * Only choose a ridge in the same wrapped image as the town and pad. */
-export function skyline(ground: HeightSampler, plan: TrafficPlan, blocked: (x:number,z:number,r:number)=>boolean): Beacon | undefined {
+export function skyline(ground: HeightSampler, plan: TrafficPlan, blocked: (x:number,z:number,r:number)=>boolean,
+  heading = ground.data.riftStart?.heading): Beacon | undefined {
   const {riftStart:pad,size} = ground.data
-  if (!pad) return
+  if (!pad || heading === undefined) return
   const {town} = plan
   const tx = wrapDelta(pad.x,town.x,size), tz = wrapDelta(pad.z,town.z,size)
   const range = Math.hypot(tx,tz)
-  if (range && -(tx*Math.sin(pad.heading)+tz*Math.cos(pad.heading)) > .98*range) {
+  if (range && -(tx*Math.sin(heading)+tz*Math.cos(heading)) > .98*range) {
     const height = skyHeight(ground,Math.atan2(-tx,-tz),range,.07)-town.y
     if (height <= 210) return {x:0,z:0,height:Math.max(151,height)}
   }
@@ -40,7 +41,7 @@ export function skyline(ground: HeightSampler, plan: TrafficPlan, blocked: (x:nu
   // Prefer a ridge beyond the pad exit. Only widen the search when
   // the normal band has no clear site within the mast height limit.
   for (const [near,far,step] of [[144,272,16],[88,348,8]]) for (const angle of [-.08,.08,0,-.16,.16,-.21,.21]) {
-    const a=pad.heading+angle
+    const a=heading+angle
     for (let d=near;d<=far;d+=step) {
       const x=-d*Math.sin(a), z=-d*Math.cos(a)
       const u=x-tx, v=z-tz

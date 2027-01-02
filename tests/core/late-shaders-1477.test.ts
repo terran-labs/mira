@@ -94,6 +94,36 @@ it('keeps unseen wildlife out of the first second, then asks one shader at a tim
   await finish(e)
 })
 
+it.each([1, 2])('discovers both Ares graphs under cover when entry finishes on turn %i, spacing GPU requests in play (#1130)', async cutoff => {
+  const e = entry(), [coat, gloss, shade, shield] = e.hidden
+  coat.userData.coveredGraphGroup = gloss.userData.coveredGraphGroup = 'ares'
+  const reach = Object.assign(() => 100, { afterLanding: true })
+  for (const mesh of e.hidden) e.game.reaches.set(mesh, reach)
+  const discovery = vi.spyOn(e.batch, 'leaveMeshes')
+  let turns = 0
+  await e.run(async () => {
+    if (++turns === cutoff) { e.built.get(e.ground)!(); await e.settle() }
+  })
+  expect(discovery).toHaveBeenCalledTimes(1)
+  expect(discovery.mock.calls[0][0]).toEqual([coat, gloss])
+  expect([...e.game.distantMeshes.keys()]).toEqual([shade, shield])
+  expect([...e.built.keys()]).toEqual([e.ground])
+  e.game.drawsHeld = false
+  e.game.distantVisibleMs = 1000
+  const list = e.game.lateList
+  list.play()
+  expect([...e.built.keys()]).toEqual([e.ground, coat])
+  e.built.get(coat)!()
+  await e.settle()
+  list.presented(false)
+  list.pump()
+  expect(e.built.has(gloss)).toBe(false)
+  list.presented(false)
+  list.pump()
+  expect([...e.built.keys()]).toEqual([e.ground, coat, gloss])
+  await finish(e)
+})
+
 it('builds every late graph while the entry still waits for others, one a turn, and asks for no more shaders than the phone builds at a time (#1477)', async () => {
   const e = entry(), perTurn: number[] = [], before = unseenShaders.length
   await e.run(async () => { perTurn.push(e.built.size) })

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'
 import { currentSkyParams, skyAutoExposure, skyExposure, sunAmbient, sunIntensity, sunMoonIntensity, sunStarlight } from '../../src/world/sky/skyParams'
-import { sunNightSkyFill } from '../../shared/params'
-import { skyStarlightBrightness, skyStarlightNight } from '../../shared/previewParams'
+import { params, sunNightSkyFill } from '../../shared/params'
+import { skyMoonlight, skyStarlightBrightness, skyStarlightNight } from '../../shared/previewParams'
 import {
   MOON_RISE, autoExposure, diffuseSkyLevel, horizonColors, lowSunGrade, luminance,
   moonAmount, nightAmount, nightTint, sanitizeRGB, smoothstep, sunE, sunlightColor, type RGB, type Vec3,
@@ -12,9 +12,11 @@ import { nightAmbient } from '../../src/world/sky/airlessLighting'
 import {
   NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z,
   STARLIGHT_EXPOSED_TARGET, STARLIGHT_KEY_SHARE,
-  starlightAmbientFill, starlightKeyColor,
+  moonShadowShare, moonlightHere, moonlitHaze, moonlitShade, starlightAmbientFill, starlightKeyColor,
 } from '../../src/world/sky/starlightNight'
+import { fogLighting, lightValleyMist } from '../../src/world/weather/fog'
 import { atmosphereValue } from '../../src/world/weather/params'
+import { fireClearFillBoost, fireLowSunFillScale } from '../../src/world/weather/volcanicSky'
 import { sunShadowFade } from '../../src/world/lowSunShadow'
 import { auroraWeatherFade } from '../../src/world/sky/aurora'
 
@@ -29,6 +31,7 @@ function evaluateGroundAt(
   brightness: number,
   brightestMoon: number,
   celestial = true,
+  moonlight = 1,
 ): {
   exposed: number
   directGround: number
@@ -69,7 +72,7 @@ function evaluateGroundAt(
     direct = [sl[0] * k, sl[1] * k, sl[2] * k]
     directY = Math.max(0, sunY)
   } else if (starlightOn) {
-    direct = starlightKeyColor(moon, brightness, nightRefExp, sunNightSkyFill.value)
+    direct = starlightKeyColor(moon, brightness, nightRefExp, sunNightSkyFill.value, undefined, moonlight)
     directY = NIGHT_SKY_DIR_Y
   } else {
     const k = moon * sunMoonIntensity.value * (celestial ? brightestMoon : 1) * (2 - airVis)
@@ -82,10 +85,14 @@ function evaluateGroundAt(
     directY = NIGHT_SKY_DIR_Y
   }
 
+  const look = Math.round(Number(params.get('terrain.look')?.value ?? 2))
+  const fireVault = look === 0 && airVis > 0 ? airVis : 0
   const amb = Math.PI * sunAmbient.value
-  const fill = low * LOW_SUN_FILL * amb
-  // The night level scales the sky's own light by the night's share too (Environment.ts, #715).
-  const level = starlightOn ? 1 + (brightness - 1) * nightAmount(sunY) : 1
+  const fill = low * LOW_SUN_FILL * amb * (1 + (fireLowSunFillScale(look, sunY) - 1) * fireVault)
+  // The night level scales the sky's own light by the night's share too (Environment.ts, #715),
+  // and Fire's daytime clear fill boost matches Environment.ts's exact sky fill (#1695).
+  const clearBoost = 1 + (fireClearFillBoost(look, sunY) - 1) * fireVault
+  const level = (starlightOn ? (1 + (brightness - 1) * nightAmount(sunY)) * moonlitShade(moonlight, nightAmount(sunY)) : 1) * clearBoost
   const natHemi: RGB = [(z[0] * amb + m[0] * fill) * level, (z[1] * amb + m[1] * fill) * level, (z[2] * amb + m[2] * fill) * level]
   const directLum = luminance(direct)
   const directGround = directLum * directY
@@ -93,7 +100,7 @@ function evaluateGroundAt(
   let hemi: RGB
   if (starlightOn) {
     const natExposed = exposure * (directGround + luminance(natHemi))
-    const starAmb = starlightAmbientFill(sunY, airVis, brightness, exposure, natExposed, sunNightSkyFill.value)
+    const starAmb = starlightAmbientFill(sunY, airVis, brightness, exposure, natExposed, sunNightSkyFill.value, undefined, moonlight)
     hemi = [natHemi[0] + starAmb[0], natHemi[1] + starAmb[1], natHemi[2] + starAmb[2]]
   } else {
     const moonAmb = nightAmbient(starlight, moon, sunMoonIntensity.value, celestial ? brightestMoon : 1)
@@ -107,9 +114,24 @@ function evaluateGroundAt(
   const hemiLum = luminance(hemi)
   const exposed = exposure * (directGround + hemiLum)
   const sunFade = sunShadowFade(sunY)
-  const horizonShadowFade = starlightOn ? sunFade : Math.max(sunFade, moon * brightestMoon)
+  const horizonShadowFade = starlightOn ? Math.max(sunFade, moon * moonShadowShare(moonlight)) : Math.max(sunFade, moon * brightestMoon)
   return { exposed, directGround, hemiLum, exposure, directLum, horizonShadowFade }
 }
+
+describe('moonlit mist (#1844)', () => {
+  it('comes up with the moon, is gone by day and under plain starlight, and never adds to the night fog of Fire (#683)', () => {
+    expect(moonlitHaze(3.5, 1, 2)).toBeGreaterThan(1)
+    for (const look of [0, 5]) expect(moonlitHaze(3.5, 1, look)).toBe(1)
+    for (const look of [0, 1, 2, 3, 4, 5, 7, 8, 9]) { expect(moonlitHaze(3.5, 0, look)).toBe(1); expect(moonlitHaze(1, 1, look)).toBe(1) }
+    lightValleyMist({ r: 0.2, g: 0.3, b: 0.45 }, 1)
+    expect(fogLighting.moonMist.z).toBeGreaterThan(fogLighting.moonMist.x)
+    // It scatters the light on it and makes none of its own.
+    expect(fogLighting.moonMist.z).toBeLessThan(0.45 / Math.PI)
+    lightValleyMist({ r: 3, g: 3, b: 3 }, 0)
+    expect(fogLighting.moonMist.length()).toBe(0)
+    expect(fogLighting.moonUp).toBe(0)
+  })
+})
 
 describe('uniform starlight night and monotonic twilight handover (issue #659)', () => {
   it('enables uniform starlight night by default across channels (#680)', () => {
@@ -117,9 +139,9 @@ describe('uniform starlight night and monotonic twilight handover (issue #659)',
     // The night level is the owner's to tune (0.25 since 15 December 2026, #715): not pinned here.
     expect(skyStarlightBrightness.def.default).toBeGreaterThan(0)
     expect(Math.hypot(NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z)).toBeCloseTo(1, 6)
-    // #808 lowered the raking key to 19 deg (sin ~0.326) for crisp nocturnal cliff/snow relief.
+    // Low enough to rake rock and snow, high enough that a valley is not all in one ridge's shadow (#1844).
     expect(NIGHT_SKY_DIR_Y).toBeGreaterThan(0.25)
-    expect(NIGHT_SKY_DIR_Y).toBeLessThan(0.45)
+    expect(NIGHT_SKY_DIR_Y).toBeLessThan(0.75)
   })
 
   it('reproduces the legacy -2.6 deg blackout trough when off and eliminates it across worlds when on', () => {
@@ -151,7 +173,7 @@ describe('uniform starlight night and monotonic twilight handover (issue #659)',
           const cur = evaluateGroundAt(sunY, true, 1, 0)
           expect(Number.isFinite(cur.exposed), `${planet} ${deg} deg finite`).toBe(true)
           if (deg <= 5) minBelow5 = Math.min(minBelow5, cur.exposed)
-          // Smooth step-to-step change (no flashes or cliffs) and never rebounds upward as sun falls.
+          // Smooth step-to-step change (no flashes or cliffs) and never rebounds upward during dusk/twilight/night.
           expect(Math.abs(cur.exposed - prev), `${planet} step at ${deg} deg`).toBeLessThan(0.12)
           expect(cur.exposed - prev, `${planet} monotonic dusk at ${deg} deg`).toBeLessThan(0.015)
           prev = cur.exposed
@@ -218,20 +240,42 @@ describe('uniform starlight night and monotonic twilight handover (issue #659)',
     }
   })
 
+  it('lights the night by the moon: clear shadows, and a shade deeper than plain starlight leaves it (#1844)', () => {
+    try {
+      const level = skyStarlightBrightness.def.default
+      for (const planet of ['alpine', 'desert', 'swamp', 'ice', 'obsidian'] as const) {
+        applyPlanet(planet, 7)
+        const at = (moonlight: number) => evaluateGroundAt(Math.sin(-15 * Math.PI / 180), true, level, 0, true, moonlightHere(moonlight, atmosphereValue()))
+        const plain = at(1), moonlit = at(4)
+        expect(plain.horizonShadowFade, planet).toBe(0)
+        expect(moonlit.horizonShadowFade, planet).toBe(1)
+        expect(moonlit.exposed, planet).toBeGreaterThan(plain.exposed)
+        expect(moonlit.exposure * moonlit.hemiLum, `${planet} shade`).toBeLessThan(0.75 * plain.exposure * plain.hemiLum)
+      }
+      // Without air the night would outshine a low sun: it stays as it was.
+      expect(moonlightHere(7, 0)).toBe(1)
+      expect(moonlightHere(NaN, 1)).toBe(1)
+    } finally {
+      applyPlanet('volcanic', 1)
+    }
+  })
+
   it('keeps dusk monotonic with no trough at the shipped night level, whatever it is tuned to (#715)', () => {
     try {
-      for (const level of [skyStarlightBrightness.def.default, skyStarlightBrightness.def.min ?? 0.05]) {
-        for (const planet of ['alpine', 'archipelago', 'volcanic', 'obsidian', 'moon'] as const) {
+      for (const [level, moonlight] of [[skyStarlightBrightness.def.default, skyMoonlight.def.default], [skyStarlightBrightness.def.default, 1], [skyStarlightBrightness.def.min ?? 0.05, skyMoonlight.def.max ?? 1]]) {
+        for (const planet of ['alpine', 'archipelago', 'volcanic', 'obsidian', 'moon', 'swamp', 'ice'] as const) {
           applyPlanet(planet, 7)
-          const night = evaluateGroundAt(Math.sin(-15 * Math.PI / 180), true, level, 0).exposed
+          const strength = moonlightHere(moonlight, atmosphereValue())
+          const night = evaluateGroundAt(Math.sin(-15 * Math.PI / 180), true, level, 0, true, strength).exposed
           expect(night, `${planet} night at level ${level}`).toBeGreaterThan(0)
-          let prev = evaluateGroundAt(Math.sin(10 * Math.PI / 180), true, level, 0).exposed
+          let prev = evaluateGroundAt(Math.sin(10 * Math.PI / 180), true, level, 0, true, strength).exposed
           let least = Infinity
           for (let deg = 9.5; deg >= -15; deg -= 0.5) {
-            const cur = evaluateGroundAt(Math.sin(deg * Math.PI / 180), true, level, 0).exposed
+            const cur = evaluateGroundAt(Math.sin(deg * Math.PI / 180), true, level, 0, true, strength).exposed
             expect(Number.isFinite(cur), `${planet} ${deg} deg`).toBe(true)
-            // Never brighter again as the sun goes down (a dusk that rebounds reads as a flash).
-            expect(cur - prev, `${planet} level ${level} monotonic at ${deg} deg`).toBeLessThan(0.015)
+            // Never brighter again as the sun goes down through dusk/twilight/night (a dusk that rebounds reads as a flash).
+            // A hazy world's low sun is brightest near 6 deg by day: dusk begins under that.
+            if (deg < 5) expect(cur - prev, `${planet} level ${level} moonlight ${moonlight} monotonic at ${deg} deg`).toBeLessThan(0.015)
             least = Math.min(least, cur)
             prev = cur
           }

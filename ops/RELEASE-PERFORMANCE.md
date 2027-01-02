@@ -2,7 +2,7 @@
 
 Frame cost is reported for reference. Releases proceed regardless of the result or whether a measurement is available.
 
-The production tier (`ops/RELEASE.md`) runs `tools/quality-frame-cost.mjs` once and splits what it says (the owner, 24 December 2026, #1103). Its error verdict is a required check: an uncaught page error or a WebGL error at any of the six levels fails the tier, because nothing else there draws Low or Ultra. Its timings, the single-snapshot table below, are a report after the receipt and never fail anything. A measured table is saved beside the receipt as `../Syn3h-stable/tiers/<id>.json.frame-cost.md`, ready for `set-performance` below. A table taken while the one-minute load was above the machine's core count is reported as unmeasured, with both load readings, and no table is saved; the error verdict of that run stands. The production checks run on the M5 (`ops/RELEASE.md`), so the table is measured there. It names its CPU: compare it only with tables from the same machine, never with older ones taken on the release Mac.
+The production tier (`ops/RELEASE.md`) runs `tools/quality-frame-cost.mjs` once and splits what it says (the owner, 24 December 2026, #1103). Its error verdict is a required check: an uncaught page error or a WebGL error at any of the six levels fails the tier, because nothing else there draws Low or Ultra. Its timings, the single-snapshot table below, are a report after the receipt and never fail anything. A measured table is saved beside the receipt as `../Syn3h-stable/tiers/<id>.json.frame-cost.md`, ready for `set-performance` below. A table taken while the one-minute load was above the machine's core count is reported as unmeasured, with both load readings, and no table is saved; the error verdict of that run stands. The production checks run on Nexus with Chrome (`ops/RELEASE.md`), so the table is measured there. It names its CPU: compare it only with tables from the same machine, never with older ones taken on the release Mac or the M5.
 
 ## Paired release baseline (against the previous version)
 
@@ -50,6 +50,41 @@ tools/heavy.sh node tools/performance-check.mjs /tmp/mira-matrix --shard 2/3 --r
 tools/heavy.sh node tools/performance-check.mjs /tmp/mira-matrix --shard 3/3 --resume
 node tools/performance-check.mjs /tmp/mira-matrix --merge
 ```
+
+## Shader census
+
+At train assembly compare the eight worlds against the previous beta. Use saved traces first.
+Run the comparison in a Nexus job. Review flags before staging. They do not fail the train.
+
+```sh
+node tools/shader-census.mjs before/entry.jsonl after/entry.jsonl
+node tools/shader-census.mjs combined.jsonl --base m-beta-train-v26.12.3006 --head HEAD
+node tools/shader-census.mjs prod3007/report.json
+```
+
+A single file with A and B visits uses those groups. Otherwise a combined trace defaults to
+the newest local beta train tag and HEAD. Pass the exact commits when replaying an older pair.
+A Pixel round folder or its report joins visits by label and commit to `verified/entry.jsonl`
+and the adjacent `timings.jsonl`. A report alone gives timing deltas. Missing fields and
+missing worlds stay visible as `n/a`. Use matched devices, routes, graphics levels and seeds.
+
+If either trace is missing, run `node tools/shader-census.mjs --capture` in an ordinary
+Nexus capture job on each revision. Supply the same script with the queue's `--with` option
+for a revision that predates it. Each job writes `entry.jsonl` into its output folder.
+Each world gets a fresh Chrome context on WebGPU at Medium with seed 42 and a Buggy.
+The probe records render and compute requests through three seconds after first drive.
+Repeat noisy pairs in alternating order before attributing a slowdown to the change.
+
+Counts split at first reveal by request time, starting at Play. Late includes work behind
+cover. In view uses the game's CPU build counter and excludes covered work. Older traces
+without that counter report only the late requests. Request and Ready are
+median timestamps relative to Play within each visit. Drive is first playable time from
+navigation. Slowest measures request to completion. The tail is the completion gap between
+the last two pipelines requested before the late shaders or pipeline wait step.
+Names omit generated numeric suffixes. The table shows candidate medians and signed changes.
+Review extra builds in view (or late requests if unavailable), new names, precompile or drive increases over 300 ms,
+a new last shader with a tail over 200 ms and the largest shader slowdown over 200 ms.
+The census does not replace the strict in-view probe.
 
 ## World build time (`tools/world-build-report.ts`)
 

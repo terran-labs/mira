@@ -94,7 +94,7 @@ export class LedgeCatch {
   }
 
   step(dt: number, body: RAPIER.RigidBody, p: RAPIER.Vector, v: RAPIER.Vector, fx: number, fz: number,
-    gravity: number, mass: number, cancel: boolean, grounded: boolean) {
+    gravity: number, mass: number, cancel: boolean, grounded: boolean, pressed = false) {
     this.nearWall = false
     if (!Number.isFinite(p.x + p.y + p.z + v.x + v.y + v.z + dt + fx + fz + gravity + mass) ||
       dt <= 0 || dt > .1 || mass <= 0 || gravity <= 0) {
@@ -113,12 +113,12 @@ export class LedgeCatch {
     }
     const rey = this.owner, move = this.parkour
     if (rey?.isLocal && !rey.object.userData.autopilot) {
-      if (rey.isHoverboarding || rey.rig.object.parent !== rey.object ||
+      if (rey.isHoverboarding || rey.gliderDeployed || rey.rig.object.parent !== rey.object ||
         (cancel && !this.dry(p.x, p.y, p.z))) {
         this.reset()
         return false
       }
-      if (move.step(rey, dt, p, v, fx, fz, gravity, mass, grounded, cancel, this.forward, this.impulse)) {
+      if (move.step(rey, dt, p, v, fx, fz, gravity, mass, grounded, cancel, this.forward, this.impulse, pressed)) {
         if (move.jumped) {
           rey.jumps++
           this.jump(p)
@@ -135,7 +135,7 @@ export class LedgeCatch {
         return true
       }
     }
-    if (cancel) {
+    if (cancel || pressed || (rey && rey.input.y < -.25)) {
       // A press in the air stays buffered until the next landing.
       if (this.active) this.reset()
       this.armed = 0
@@ -161,6 +161,8 @@ export class LedgeCatch {
     if (!this.active) {
       this.startHeight = p.y - this.lip.y
       this.duration = this.startHeight > -.42 ? .42 : .90
+      if (rey) rey.airJumpReady = true
+      move.reset()
       move.state = 'ledge'
       this.active = true
     }

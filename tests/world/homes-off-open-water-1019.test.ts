@@ -3,14 +3,19 @@
  * bear stands on open water, the Yeti camp or a plant hangs over a crack, or a visit starts with its vehicle in the sea.
  */
 import { afterEach, expect, it } from 'vitest'
+import { PerspectiveCamera, Scene } from 'three/webgpu'
+import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { seaFloeMoored } from '../../shared/seaFloeParams'
 import { wrapDelta } from '../../shared/wrap'
+import type { Game } from '../../src/core/Game'
+import { drain } from '../../src/core/sliced'
 import { besideResidents } from '../../src/world/creatures/cast'
 import { leadsMoveBears } from '../../src/world/creatures/glacialFauna/habitat'
 import type { GlacialResidentsHandle } from '../../src/world/creatures/glacialFauna'
-import { iceWorldOf } from '../../src/world/creatures/iceFauna'
+import { createIceFauna, iceWorldOf } from '../../src/world/creatures/iceFauna'
 import { crossingPenguinAt, planLeadCrossings } from '../../src/world/creatures/iceFauna/leadPenguins'
 import { leadDepthAt, narwhalAt, narwhalShoreward, nextNarwhalBlow, nextNarwhalMeeting, planNarwhals } from '../../src/world/creatures/iceFauna/narwhals'
-import { planIce } from '../../src/world/creatures/iceFauna/plan'
+import { iceWays, planIce } from '../../src/world/creatures/iceFauna/plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt } from '../../src/world/creatures/iceFauna/pose'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { planResidents } from '../../src/world/creatures/glacialFauna/residents'
@@ -20,6 +25,10 @@ import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { NotingSampler } from '../../src/world/terrain/groundTiles'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { floeHomesSteps } from '../../src/world/terrain/floes/mount'
+import { onTongueWay } from '../../src/world/terrain/floes/plan'
+import { TONGUE } from '../../src/world/terrain/floes/shape'
+import { setSeaLeads } from '../../src/world/terrain/seaIce'
 import { emptyLeadPlan, iceTopAt, leadEdgeAt, leadPlanOf, LEAD_WATER_EPS, nearestLead, RAGGED_AMP } from '../../src/world/terrain/seaLeads'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { plantGround, plantGrottos } from '../../tools/lib/plantGround'
@@ -160,6 +169,57 @@ it('keeps the penguins, seals and foxes on solid ice and off the bears\' and the
   console.info('ice animals on frozen seas', JSON.stringify(lives))
   expect(wrong).toEqual([])
   expect(Math.min(...Object.values(lives)), 'every kind lives somewhere to be checked').toBeGreaterThan(LONG_SWEEPS ? 5 : 1)
+}, 240_000)
+
+/** The bug this catches (#1019): a seal rests in the only way onto a moored slab, and its shield turns the car aside at the tongue. */
+it('keeps seals and penguin routes off the approach to a moored slab on forty frozen seas', () => {
+  const wrong: string[] = []
+  let ways = 0
+  for (const seed of [canonicalSeed('ice'), 1, 4242, 373048, ...Array.from({ length: 36 }, (_, k) => 7919 * (k + 3))]) {
+    applyPlanet('ice', seed)
+    snapSeaLevel()
+    const data = sharedTerrain(seed, currentTerrainSettings()), sampler = new HeightSampler(data), keeper = new LeadKeeper()
+    keeper.sync(data, 1, true)
+    const leads = keeper.plan, ice = iceWorldOf(data, sampler, seaLevel(), undefined, leads), crossings = planLeadCrossings(ice, leads)
+    const { plan: floes } = drain(floeHomesSteps(leads, seed, data))
+    const bare = planIce(ice, crossings), plan = planIce(ice, crossings, undefined, [], floes)
+    // On seed 95028 a file used the approach. Foxes follow the penguins,
+    // so both routes can change when the original walk would block the driver.
+    const blocked = (files: typeof plan.files) => {
+      for (const { x, z, radius } of iceWays({ files, seals: [], foxes: [] })) {
+        if (onTongueWay(floes, x, z, radius)) return true
+      }
+      return false
+    }
+    expect(blocked(plan.files), `penguins on the approach, seed ${seed}`).toBe(false)
+    expect([plan.files.length, plan.foxes.length, plan.seals.length], `seed ${seed}`)
+      .toEqual([bare.files.length, bare.foxes.length, bare.seals.length])
+    if (!blocked(bare.files)) expect([plan.files, plan.foxes], `seed ${seed}`).toEqual([bare.files, bare.foxes])
+    for (const m of floes.moorings ?? []) {
+      ways++
+      // Forty metres of firm ice and the tongue, as wide as the tongue and a seal's shield.
+      for (const [i, { a, b }] of plan.seals.entries()) for (let u = 0; u <= 1; u += .1) {
+        const dx = wrapDelta(floes.homeX[m.tongue], a[0] + (b[0] - a[0]) * u, data.size), dz = wrapDelta(floes.homeZ[m.tongue], a[1] + (b[1] - a[1]) * u, data.size)
+        const out = dx * m.x + dz * m.z - TONGUE.hinge, side = dz * m.x - dx * m.z
+        if (out > -40 && out < 28 && Math.abs(side) < TONGUE.half + 1.1) { wrong.push(`seed ${seed}: seal ${i} ${out.toFixed(1)} m out, ${side.toFixed(1)} m aside`); break }
+      }
+    }
+    if (seed !== 190056) continue
+    // In the game too, which plans the slabs and the animals itself, and again when a host takes the slab away.
+    setSeaLeads(true, (x, z) => leadEdgeAt(leads, x, z), null, leads)
+    const fauna = createIceFauna({ data, sampler, game: { scene: new Scene(), camera: new PerspectiveCamera() } as unknown as Game }), moored = seaFloeMoored.value
+    try {
+      expect(fauna.plan()).toEqual(plan)
+      seaFloeMoored.value = 0
+      expect(fauna.plan()).toEqual(bare)
+    } finally {
+      seaFloeMoored.value = moored
+      fauna.dispose()
+      setSeaLeads(false, () => Infinity, null)
+    }
+  }
+  expect(ways, 'most basins have a moored slab').toBeGreaterThan(100)
+  expect(wrong).toEqual([])
 }, 240_000)
 
 /**

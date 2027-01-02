@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import { breathe, runBreathing, type SliceStep } from '../../core/sliced'
-import { loadMeshoptGlb } from '../skins/meshoptGlb'
+import { bakeMeshoptGeometry, loadMeshoptGlb } from '../skins/meshoptGlb'
 import { omegaAssetNode } from './omegaGlb'
 
 const groups = ['body', 'rear', 'cabin', 'tub', 'dash', 'steering'] as const
@@ -8,38 +8,6 @@ type Sculpt = Record<typeof groups[number], T.Group>
 
 const materials = new Map<string, T.MeshStandardMaterial>()
 const sources = new Map<string, Promise<Sculpt>>()
-
-/** Prepare a plain source geometry for the stock mount and its static draw packing. */
-function bakeGeometry(source: T.Mesh) {
-  const geometry = new T.BufferGeometry()
-  for (const name of ['position', 'normal', 'uv']) {
-    const attr = source.geometry.getAttribute(name)
-    if (!attr && name === 'uv') continue
-    if (!attr) throw new Error(`Omega mesh ${source.name} has no ${name}`)
-    // Read normalized quantized attributes before applying the glTF node's decode transform.
-    const values = new Float32Array(attr.count * attr.itemSize)
-    for (let i = 0; i < attr.count; i++) {
-      for (let component = 0; component < attr.itemSize; component++) {
-        values[i * attr.itemSize + component] = attr.getComponent(i, component)
-      }
-    }
-    geometry.setAttribute(name, new T.BufferAttribute(values, attr.itemSize))
-  }
-  const index = source.geometry.getIndex()
-  if (source.matrixWorld.determinant() < 0) {
-    const indices = Array.from({ length: index?.count ?? geometry.attributes.position.count },
-      (_, i) => index ? index.getX(i) : i)
-    for (let i = 0; i < indices.length; i += 3) {
-      const b = indices[i + 1]
-      indices[i + 1] = indices[i + 2]
-      indices[i + 2] = b
-    }
-    geometry.setIndex(indices)
-  } else {
-    geometry.setIndex(index?.clone() ?? null)
-  }
-  return geometry.applyMatrix4(source.matrixWorld)
-}
 
 /** Sorted by where each mesh belongs, with a pause after every mesh (#866). */
 function* sculptGroups(scene: T.Group): Generator<SliceStep, Sculpt> {
@@ -61,7 +29,7 @@ function* sculptGroups(scene: T.Group): Generator<SliceStep, Sculpt> {
       material = new T.MeshStandardMaterial({ name: key.role })
       materials.set(key.role, material)
     }
-    const mesh = new T.Mesh(bakeGeometry(node), material)
+    const mesh = new T.Mesh(bakeMeshoptGeometry(node), material)
     mesh.name = named.name
     sculpt[key.group as keyof Sculpt].add(mesh)
     yield

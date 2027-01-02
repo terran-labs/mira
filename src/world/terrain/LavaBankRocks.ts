@@ -3,8 +3,8 @@
  *
  * A lava river builds its own banks: where the flow slops over and cools it leaves low rounded
  * toes of rock lying along the edge, a levee a few hand-widths to knee high, and loose clinker
- * beyond it. Here they are one smooth welded blob, instanced: long and flat along the bank for a
- * levee lobe, small and round for clinker. They stand where the ground meets the lava's surface
+ * beyond it. Fire uses fractured glass for these same instances. Other worlds keep rounded basalt.
+ * They stand where the ground meets the lava's surface
  * (found from the heights, not from the river's planned width), sunk a little into the ground, in
  * uneven runs with gaps, and never on a road's ford. Their surface is the bank's own: the same
  * scorch, sintered contact, fissures and orange glow the ground beside them has (`bankGround`).
@@ -18,7 +18,7 @@
  * screen and handed over through `src/world/lod/lodTransitions.ts` (issue 1015).
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, cameraPosition, clamp, float, mix, normalWorld, positionWorld, time, vec3 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, clamp, float, mix, normalGeometry, normalWorld, positionWorld, smoothstep, time, uniform, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { qualityBudget, resolvedQualityProfile } from '../../core/quality'
@@ -251,6 +251,44 @@ export function bankStoneGeometry(detail: number): THREE.BufferGeometry {
   return g
 }
 
+/** Fire's bank stone. A long point, a thin broken edge and a scooped
+ * fracture on top. Both levels have the same silhouette. Only the fine
+ * stone has the narrow bevel between the cut sides and the smooth face. */
+export function bankShardGeometry(bevel: boolean): THREE.BufferGeometry {
+  const rim = [
+    [-.46, -.80], [.11, -1.04], [.84, -.5], [.93, -.13],
+    [.46, .72], [-.22, .99], [-.85, .35], [-.71, -.44],
+  ]
+  const positions: number[] = [], indices: number[] = []
+  const point = (x: number, y: number, z: number) => {
+    positions.push(x, y, z)
+    return positions.length / 3 - 1
+  }
+  const bottom = point(0, -.43, 0), centre = point(.09, .67, -.06)
+  const corners = rim.map(([x, z]) => {
+    const top = .77 - .29 * x - .18 * z
+    const foot = point(x * .83, -.4, z * .83)
+    const edge = [x, top - .13, z] as const
+    const lip = bevel ? point(x * .91, top, z * .91) : point(...edge)
+    return { foot, edge, lip }
+  })
+  // Split only the broken sides. The normal over the large glass face
+  // follows the hollow of the cut, continuous across the triangle fan.
+  for (let i = 0; i < corners.length; i++) {
+    const a = corners[i], b = corners[(i + 1) % corners.length]
+    indices.push(bottom, a.foot, b.foot, centre, b.lip, a.lip)
+    const l = point(...a.edge), r = point(...b.edge)
+    indices.push(a.foot, l, b.foot, b.foot, l, r)
+    if (bevel) indices.push(l, a.lip, r, r, a.lip, b.lip)
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  g.setIndex(indices)
+  g.computeVertexNormals()
+  g.computeBoundingSphere()
+  return g
+}
+
 /** The distance everything about a stone's level is measured against: its widest half, in metres. */
 const stoneRadius = (s: BankStone) => Math.max(s.sx, s.sy, s.sz)
 
@@ -279,6 +317,7 @@ export class LavaBankRocks {
   private banks: { bank: Bank; stones: BankStone[] }[] = []
   /** The two shapes of a stone, and how many stones their meshes hold. */
   private shapes?: THREE.BufferGeometry[]
+  private readonly glass = uniform(0)
   private room = 0
   /** Every stone, block by block, and its pose in the world. */
   private stones: BankStone[] = []
@@ -336,7 +375,13 @@ export class LavaBankRocks {
     })().toVar()
     const basalt = mix(vec3(0.014, 0.011, 0.01), vec3(0.075, 0.056, 0.046), broad.mul(broad).mul(0.75).add(fine.mul(0.25)))
     const rough = mix(float(0.42), float(0.88), fine.mul(0.6).add(broad.mul(0.4)))
-    const bank = bankGround(p, normalWorld, camDist, basalt, rough, time)
+    // The bank shader and both draw levels are shared. Only the exposed
+    // fracture polishes up. The broken sides collect the same ash as basalt.
+    const polish = smoothstep(.76, .96, normalGeometry.y).mul(this.glass)
+    // Fire's fractured banks meet the same dark, neutral rock as the
+    // ground. Keep the basalt variation and the existing lava response.
+    const core = basalt.mul(mix(vec3(1), vec3(.49, .62, .75), this.glass))
+    const bank = bankGround(p, normalWorld, camDist, core, mix(rough, float(.23), polish), time)
     material.colorNode = skipInNormalsPrePass(bank.colour, vec3(0.5))
     material.roughnessNode = skipInNormalsPrePass(bank.roughness, float(1))
     // A stone takes a little more of the lava's glow than open ground: it stands up into it.
@@ -409,11 +454,21 @@ export class LavaBankRocks {
       })
       yield
     }
-    if (planted.length > this.room) this.shapes ??= [3, 1].map(bankStoneGeometry)
+    const glass = !!ground.world?.fireRegions && ground.world.settings.look === 0
+    const changing = glass !== (this.glass.value > 0)
+    let shapes = changing ? undefined : this.shapes
+    if (planted.length && !shapes) {
+      shapes = glass ? [bankShardGeometry(true), bankShardGeometry(false)] : [3, 1].map(bankStoneGeometry)
+    }
     yield
     // From here on in one piece: the stones drawn are all the old ones or all the new.
-    if (planted.length > this.room || (!planted.length && !moved)) this.clear()
+    if (changing || planted.length > this.room || (!planted.length && !moved)) this.clear()
     else if (!moved) this.ring.leave()
+    if (changing) {
+      for (const old of this.shapes ?? []) old.dispose()
+      this.glass.value = glass ? 1 : 0
+    }
+    this.shapes = shapes
     this.size = ground.size
     this.banks = banks
     this.blocks = blocks

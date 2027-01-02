@@ -5,11 +5,12 @@ import { nextTask, type SliceStep } from '../../../core/sliced'
 import { resolveRoads } from '../roadLanding'
 import type { RAPIER } from '../../../core/physics'
 import type { Game } from '../../../core/Game'
+import type { WorldPerson } from '../../people'
 import { lodViewFactor } from '../../lod/lodTransitions'
 import type { HeightSampler } from '../../terrain/sampler'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import {
-  spaceBaseColliderSteps, buildGlassBuffer, mergedSolidBufferSteps, removeSpaceBaseCollider, translateSpaceBaseCollider,
+  spaceBaseColliderSteps, buildGlassBuffer, mergedSolidBufferSteps, removeSpaceBaseCollider, translateSpaceBaseCollider, setSpaceBaseEnabled,
 } from '../meshBuilder'
 import { gardenMaterial, startGardenPaint } from './alder'
 import { bounds, surveyPlots, type Plot } from './plots'
@@ -21,6 +22,7 @@ import { colonyRoads, localGround, roadSampler, routesFromPaths, type TownSite }
 export { townRoutes } from './roads'
 
 interface Site {
+  staged?: boolean
   game: Pick<Game, 'scene' | 'camera' | 'world' | 'arrivalView'>
   ground: HeightSampler
   plan: { town: TownSite; plots?: Plot[]; beacon?: Beacon }
@@ -87,7 +89,7 @@ function* townSteps(site: Site): Generator<SliceStep | 'paint', ReturnType<typeo
 
     // Build the collision shapes while the garden worker is still painting.
     yield 'task' as const
-    collider = yield* spaceBaseColliderSteps(site.game.world,near!,town,town.yaw)
+    collider = yield* spaceBaseColliderSteps(site.game.world,near!,town,town.yaw,!site.staged)
     yield 'task' as const
     while (paint.pending) yield 'paint' as const
     const result = mount(site,batches,collider,gardenMaterial(paint.levels),roads,roadHeight)
@@ -103,14 +105,15 @@ function* townSteps(site: Site): Generator<SliceStep | 'paint', ReturnType<typeo
 }
 
 function mount(
-  {game, ground, plan:{town}, materials}: Site, batches: Level[], collider: RAPIER.Collider,
+  {game, ground, plan:{town,beacon}, materials, staged}: Site, batches: Level[], collider: RAPIER.Collider,
   trees: ReturnType<typeof gardenMaterial>, roads: ReturnType<typeof routesFromPaths>,
   roadHeight: ReturnType<typeof roadSampler>,
 ) {
   const {scene, camera, world} = game
   const {size} = ground.data
   const root = new Group()
-  root.name = 'Spoke town'
+  root.name = 'Spoketown'
+  root.visible = !staged
   root.rotation.y = town.yaw
   const prepared: Mesh[] = []
   const alders: Mesh[] = []
@@ -152,7 +155,7 @@ function mount(
     const reach = 240 / lodViewFactor(Math.min(path.startFov,path.endFov))
     return away(path.top) <= reach + Math.hypot(path.top.x-path.end.x,path.top.z-path.end.z)
   }
-  const garden = new FarGroup('Spoke town alders', () => alders, away,
+  const garden = new FarGroup('Spoketown alders', () => alders, away,
     eye => away(eye) <= sight(), 'hidden', 240, { inSight, sight })
   let shown = -1
   function draw() {
@@ -168,7 +171,18 @@ function mount(
   fixedUpdate()
   draw()
   scene.add(root)
+  const c = Math.cos(town.yaw), s = Math.sin(town.yaw)
+  const mast = beacon && { x:town.x+c*beacon.x+s*beacon.z, z:town.z+c*beacon.z-s*beacon.x }
   return {
+    occupied(v: WorldPerson) {
+      const r = v.radius ?? 0
+      // The outer lots are at 98 m. The long entry can run beyond
+      // them, and the relay can stand on a separate wrapped ridge.
+      return (away(v) <= 114+r && v.y-r <= town.y+220)
+        || roads.entry.some(p => Math.abs(v.y-p.y) <= 4+r && wrapDistance(v.x,v.z,p.x,p.z,size) <= 12+r)
+        || !!(mast && wrapDistance(v.x,v.z,mast.x,mast.z,size) <= 8+r)
+    },
+    stand() { setSpaceBaseEnabled(collider,true); root.visible=true },
     roads, roadHeight, fixedUpdate, draw, meshes: () => prepared,
     farGroups: () => [garden],
     dispose() {

@@ -438,7 +438,10 @@ export class TAAUNode extends Node {
     const w = Math.max(1, renderWidth), h = Math.max(1, renderHeight)
     const x = jx - 0.5, y = jy - 0.5
     if (this.camera.setViewOffset) {
-      this.camera.setViewOffset(w, h, x, y, w, h)
+      // Three sets camera.aspect from the full view. The scaled target has rounded
+      // dimensions, so preserve the optical aspect and express jitter in that view.
+      const width = this.camera.aspect ? this.camera.aspect * h : w
+      this.camera.setViewOffset(width, h, x * width / w, y, width, h)
       // A positive view offset shifts the scene toward smaller top-left texture coordinates.
       this._sceneOffsetUv.value.set(-x / w, -y / h)
     }

@@ -31,8 +31,8 @@ export const MIRE_SPORE_VEIL = Object.freeze({
     flatten: 2.85,
     /** Gentle wave tearing across horizontal cloud shelves. */
     shear: 0.42,
-    /** Horizontal anisotropic stretch ratio across the horizon. */
-    stretch: 1.65,
+    /** How much wider than deep the clouds are drawn, along one fixed direction. 1.65 pulled the whole sky into a fan (#1835). */
+    stretch: 1,
     /** Layered horizontal shelf count carved through the 3D deck. */
     strataBands: 3.1,
     /** Pulls weather-map cloud kind toward flat stratus veils. */

@@ -179,6 +179,15 @@ export const voiceDuckHold = defineParam<number>({
   id: 'audio.voiceDuckHold', label: 'Voice dip: hold after speech (ms)', group: 'Audio', scope: 'client',
   default: 600, min: 100, max: 2000, step: 10, hidden: true,
 })
+/**
+ * Nearby speech is muffled while the listener is under a liquid and rings inside a cavern, as
+ * engines do (#868). On for everyone: the owner's choice, 1 January 2027. The Everyone
+ * channel stays clear whatever this says.
+ */
+export const voiceWorld = defineParam({
+  id: 'audio.voiceWorld', label: 'Nearby voices follow water and caves', group: 'Audio', scope: 'client',
+  default: true,
+})
 export const voiceRange = defineParam<number>({
   id: 'audio.voiceRange', label: 'Spatial voice range (m)', group: 'Audio', scope: 'client',
   default: 800, min: 100, max: 1600, step: 10,
@@ -293,6 +302,14 @@ export const params = {
 export const worldGravity = defineParam({
   id: 'world.gravity', label: 'Gravity (m/s²)', group: 'World', scope: 'world',
   default: 9.81, min: 0.81, max: 18.81, step: 0.01,
+})
+
+export const MARS_GRAVITY = 3.72
+export const MARS_ATMOSPHERE = 0.32
+/** Flight density relative to Earth. The Moon keeps its clear sky at every setting. */
+export const worldAtmosphere = defineParam({
+  id: 'world.atmosphere', label: 'Atmospheric Density', group: 'World', scope: 'world',
+  default: 1, min: 0, max: 3, step: 0.01,
 })
 
 // Stable numeric wire values. Links may also name the weather directly.

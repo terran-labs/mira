@@ -126,12 +126,36 @@ export function aerialHeightNow(): number {
 export const STORM_THICKEN = 0.6
 export const STORM_LIFT = 0.3
 
+// Pool the existing height haze lower at night. Scaling density and height
+// inversely keeps the vertical optical depth unchanged, with no second layer
+// or altitude cutoff. The sky, airAt and the arch all use this profile.
+export const valleyCompression = (moon: number): number => 1 + 0.32 * moon
+
 /** Shared by the scene fog, sky, clouds, headlight cones and volumetric fog. */
-export const fogLighting = { densityScale: 1, scatter: new THREE.Vector3() }
+export const fogLighting = {
+  densityScale: 1, compression: 1, scatter: new THREE.Vector3(),
+  /** The moon's light in a valley's mist (#1844), and how far the moon is up: 0 by day. */
+  moonMist: new THREE.Vector3(), moonUp: 0,
+}
+/**
+ * The share of the moonlight (its irradiance) that valley mist sends on to the eye: three times what light scattered once and
+ * evenly would give, for what the droplets pass on between them. Once alone did not show in pictures (#1844). Under a white
+ * surface's 1 / pi.
+ */
+export const MOON_MIST = 3 / (4 * Math.PI)
+/** How much more of a valley the mist fills in moonlight. */
+export const MOON_MIST_THICKER = 1.5
+/** Lights the valley mist by the moon: `key` its light on the land, `up` how far it is up. Environment calls it once the night's light is final. */
+export function lightValleyMist(key: { r: number; g: number; b: number }, up: number): void {
+  const share = Number.isFinite(up) ? Math.max(0, Math.min(1, up)) : 0
+  fogLighting.moonUp = share
+  fogLighting.moonMist.set(key.r, key.g, key.b).multiplyScalar(share * MOON_MIST)
+}
 let lastNightTintR = NaN, lastNightTintG = NaN, lastNightTintB = NaN
 let cachedNightR = 0, cachedNightG = 0, cachedNightB = 0
-/** `nightLevel` (#715) scales the night mist's radiance with the rest of the night's ambient; 1 leaves it. */
-export function updateFogLighting(night: number, nightLevel = 1): void {
+/** `nightLevel` (#715) scales the night mist's radiance with the rest of the night's ambient, and the moon's light with it (#1844); 1 leaves it. */
+export function updateFogLighting(night: number, nightLevel = 1, moon = 0): void {
+  fogLighting.compression = valleyCompression(moon)
   fogLighting.densityScale = fogDayDensity.value + (fogNightDensity.value - fogDayDensity.value) * night
   const rgb = fogLighting.scatter
   if (night <= 0) {
@@ -199,8 +223,8 @@ export function alpineValleyMistFactorCpu(
 export function hazeNow(out = { density: 0, height: 70, sea: 0 }): { density: number; height: number; sea: number } {
   const air = Math.max(0, atmosphereValue())
   const s = storminess.value
-  out.density = air > 0 ? hazeDensity.value * fogLighting.densityScale * air * (1 + STORM_THICKEN * s) : 0
-  out.height = hazeHeight.value * (1 + STORM_LIFT * s)
+  out.density = air > 0 ? hazeDensity.value * fogLighting.densityScale * fogLighting.compression * air * (1 + STORM_THICKEN * s) : 0
+  out.height = hazeHeight.value * (1 + STORM_LIFT * s) / fogLighting.compression
   out.sea = seaLevel()
   return out
 }
@@ -997,7 +1021,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // Strictly zero outside revision >= 1 Alpine worlds so other worlds skip the branch completely.
   const valleyMistVec = new THREE.Vector4(0, 0, 0, 1)
   const valleyMistU = live(valleyMistVec, (frame?: { camera?: THREE.Camera | null; renderId?: number }) => {
-    const strength = alpineValleyMistStrengthNow()
+    const strength = alpineValleyMistStrengthNow() * (1 + MOON_MIST_THICKER * fogLighting.moonUp)
     if (strength <= 1e-5) return valleyMistVec.set(0, 0, 0, 1)
     const h = readHaze(frame)
     const camY = frame?.camera ? frame.camera.matrixWorld.elements[13] : 0
@@ -1005,6 +1029,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const maxOpacity = Math.min(0.50, ALPINE_MIST_MAX_OPACITY * Math.min(1.6, strength))
     return valleyMistVec.set(ALPINE_MIST_DENSITY * strength, maxOpacity, ac, Math.exp(-ac))
   })
+  const moonMistU = live(fogLighting.moonMist, () => fogLighting.moonMist)
   // Zero-sampler analytic rolling marsh mist for Mire Bioluminescent Spore-Veil (#1321).
   // Strictly zero on all non-Mire worlds and when weather.mireSporeVeil === 0.
   const mireMist = MIRE_SPORE_VEIL.marshMist
@@ -1049,7 +1074,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         // sample outside the foreground bank and invert near-vs-far optical depth (#683).
         // Sample the surface first so perched upland valleys (`atPixel.g > 0`) raise the active
         // ceiling to their own top and skip any extra map lookup; only dry summits above the
-        // ceiling (`tActive < 0.999`) resample at the ceiling-exit point `pEndXZ`.
+        // ceiling resample at the ceiling-exit point `pEndXZ`.
         const atPixel = (open ? vec4(banks.atCamera, hereBridge) : mapAtXZ(pXZ)).toVar()
         let activeL: N = rayL
         let endY: N = y
@@ -1069,16 +1094,20 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
           activeL = rayL.mul(tActive).toVar() as N
           endY = cam.y.add(dyRay.mul(tActive)).toVar() as N
           pEndXZ = mix(camXZ, pXZ, tActive).toVar() as N
-          If(tActive.lessThan(0.999), () => {
+          If(tActive.lessThan(1), () => {
             atPixel.assign(mapAtXZ(pEndXZ))
           })
         }
+        // Dropping the midpoint on short rays changed the integral in a single
+        // pixel on slopes crossing 28 m. Only the quality setting chooses the
+        // sampling rule, as in bankDepthCpu. The sky still uses the camera tap.
+        const fullBank = banks.detail.greaterThan(1.5)
         if (useShaderF16(builder)) {
           enableF16(builder)
           const hasMid = float(0).toVar() as N
           const midVal = vec4(0, 0, 0, 0).toVar() as N
           if (!open) {
-            If(banks.detail.greaterThan(1.5).and(activeL.greaterThan(28)), () => {
+            If(fullBank, () => {
               hasMid.assign(1)
               midVal.assign(mapAtXZ(camXZ.add(pEndXZ).mul(0.5)))
             })
@@ -1130,7 +1159,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         if (open) {
           evalTwoEnd()
         } else {
-          If(banks.detail.greaterThan(1.5).and(activeL.greaterThan(28)), () => {
+          If(fullBank, () => {
             const mid = mapAtXZ(camXZ.add(pEndXZ).mul(0.5)).toVar()
             const yMid = cam.y.add(endY).mul(0.5).toVar() as N
             const lo1 = min(cam.y, yMid).toVar() as N, hi1 = max(cam.y, yMid).toVar() as N
@@ -1400,29 +1429,33 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // The land's composition (Balanced horizons, #559): the height haze and air eased by the shallow
   // haze damp, then the horizon veil on near-level sight lines (#607), then the fog banks. Written as
   // one transmit and in-scatter pair so water applies exactly the same air to its own surface (#631).
-  // 1 while the world has a sea and the camera is above it; the melt below reads nothing otherwise.
-  // The camera over the sea, once a frame: (1 while the world has a sea and the camera is above it,
-  // k = 1 + height over the sea / R, the sea horizon's dip angle). The melt below reads nothing at 0.
+  // Camera over the sea: depth coefficient h(1 + h/2R), k = 1 + h/R and horizon dip.
+  // A zero coefficient disables the melt when there is no sea or the eye is submerged.
   const seaCam = new THREE.Vector3()
   const seaHere = live(seaCam, (frame) => {
     const level = seaShieldLevel()
     const camY = frame?.camera ? frame.camera.matrixWorld.elements[13] : 0
     if (level === null || !(camY > level)) return seaCam.set(0, 1, 0)
-    const k = 1 + Math.max(camY - level, 0.05) * horizonState().invR
-    return seaCam.set(1, k, Math.acos(Math.min(1, 1 / k)))
+    const h = Math.max(camY - level, 0.05)
+    const k = 1 + h * horizonState().invR
+    return seaCam.set(h * (1 + k) * 0.5, k, Math.acos(Math.min(1, 1 / k)))
   })
   /** Height above the sea, metres, over which the open-water horizon melt fades out on what stands there. */
   const SEA_MELT_SHORE = { from: 3, to: 15 }
   const seaHorizonMelt = (rayDir: N | undefined, dist: N): N => {
     const out = float(0).toVar() as N
-    If(seaHere.x.greaterThan(0.5), () => {
+    If(seaHere.x.greaterThan(0), () => {
       const dir = (rayDir ?? (cameraWorldMatrix as N).mul(vec4(positionView, 0)).xyz.normalize()) as N
       // The ray's angle below level, mirrored about the horizon line for rays above it; then the sea's
       // grazing sine where such a ray meets it, exact on the sphere: (R + h) cos(angle) = R cos(grazing).
       const angle = asin(clamp(dir.y.negate(), -1, 1))
       const below = min(max(angle, seaHere.z.mul(2).sub(angle)), Math.PI / 2)
       const c = seaHere.y.mul(cos(below))
-      const grazing = max(float(1).sub(c.mul(c)), 0).sqrt()
+      // A hill can cut the ray short before it reaches the sea (#1728). By the cosine
+      // rule the sea at the fragment's range d has grazing sine ((R+h)²-R²-d²)/(2Rd).
+      // Bound the angular melt by that range. At a real sea hit the two sines agree.
+      const atDepth = seaHere.x.div(max(dist, 1e-3)).sub(dist.mul(curveStateNode.z).mul(0.5))
+      const grazing = max(max(float(1).sub(c.mul(c)), 0).sqrt(), atDepth)
       const width = horizonMeltWidth(vec3(0, sea, 0), cam).mul(horizonWaterUniform.w)
       const t = clamp(dist.sub(12).mul(1 / 68), 0, 1)
       out.assign(float(1).sub(smoothstep(0, width, grazing)).mul(t.mul(t).mul(float(3).sub(t.mul(2)))))
@@ -1483,7 +1516,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
           if (scatter) {
             // Distant valley mist (> 118 m) lies in sunlit open air across the lake, not inside a far cave mouth.
             const lum = dot(L.openSkyHorizonColor, vec3(0.2126, 0.7152, 0.0722))
-            const mistCol = mix(vec3(lum).mul(vec3(0.80, 0.93, 1.12)), L.openSkyHorizonColor, float(0.32)).mul(0.76)
+            const mistCol = mix(vec3(lum).mul(vec3(0.80, 0.93, 1.12)), L.openSkyHorizonColor, float(0.32)).mul(0.76).add(moonMistU)
             inscatter.assign(mix(inscatter, mistCol, mist))
           }
         })

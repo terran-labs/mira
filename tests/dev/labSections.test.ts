@@ -113,6 +113,9 @@ it.each(sections)('mounts %s from its navigation link', async (section) => {
     if (section === 'Hidden Gems') {
       expect(get('main').children[0]?.id).toBe('hidden-gems')
       expect(get('main').dataset.ready).toBe('true')
+    } else if (section === 'Shareable Links') {
+      expect(get('main').children[0]?.id).toBe('shareable-links')
+      expect(get('main').dataset.ready).toBe('true')
     } else if (section === 'Alpine') {
       const panel = get('main').children[0]
       expect(panel?.id).toBe('alpine-panel')

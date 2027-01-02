@@ -157,6 +157,7 @@ describe('ResumeSession.resetForWorldSwitch', () => {
     applyPlanet('alpine', 373048, { fresh: true, source: 'preset', resetWorld: true })
     params.set(botCount.def.id, 0, 'local')
     params.set(worldGravity.def.id, 3.5, 'local')
+    params.set('world.atmosphere', 0, 'local')
 
     const session = new ResumeSession({
       game: { input: { state: { special: false } } } as never,
@@ -176,6 +177,7 @@ describe('ResumeSession.resetForWorldSwitch', () => {
       expect(first.entrySeed).toBe(373048)
       expect(first.world['bots.count']).toBe(0)
       expect(first.world['world.gravity']).toBe(3.5)
+      expect(first.world['world.atmosphere']).toBe(0)
 
       // Switch in-SPA to public-moon: socket disconnects, planet resets, ResumeSession resets.
       room = 'public-moon'
@@ -199,7 +201,9 @@ describe('ResumeSession.resetForWorldSwitch', () => {
       expect(second.entrySeed).toBeNull()
       expect(second.world['bots.count']).toBeUndefined()
       expect(second.world['terrain.alpineRelief']).toBeUndefined()
-      expect(second.world['world.gravity']).toBe(planetById('moon')!.values['world.gravity'])
+      // A sparse save omits both settings once the Moon restores Earth defaults.
+      expect(second.world['world.gravity']).toBeUndefined()
+      expect(second.world['world.atmosphere']).toBeUndefined()
     } finally {
       session.dispose()
     }

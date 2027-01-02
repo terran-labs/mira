@@ -20,6 +20,8 @@ import {
 } from './mind/wildlifeSteer'
 import { wildlifeClearanceRay } from '../world/wildlifeRegistry'
 import { GROUND_PROFILE } from './pilot/ground'
+import { createCyberAirPilot } from './pilot/cyberAir'
+import { onRift } from './fleet'
 import type { DriveGoal, Navigator, Pilot } from './pilot/types'
 import { hashString, seededRandom } from './random'
 import { gameGear, intercept as interceptSkill, ramming, skill } from './skills'
@@ -239,10 +241,14 @@ export class BotBrain implements System {
   private duckClock = 0
   /** Backing away from the target: out of its way as it reverses, or out of its lap when it stops. */
   private backing = false
+  private readonly cyberAir?: ReturnType<typeof createCyberAirPilot>
   setPeers(vehicles: readonly Vehicle[]) { this.peers = vehicles }
   constructor(private readonly game: Game, private readonly terrain: BotTerrain, readonly vehicle: Vehicle, private localPlayer: Vehicle, readonly index = 0) {
     vehicle.isLocal = false
     vehicle.botDriven = true
+    if (vehicle.kind === 'cyber' && 'hasThrusters' in vehicle && vehicle.hasThrusters && onRift()) {
+      this.cyberAir = createCyberAirPilot(vehicle, terrain, index)
+    }
     this.lastPosition.copy(vehicle.body.translation())
     const golden = (index * 0.61803398875) % 1
     this.spreadSeed = golden - 0.5
@@ -560,7 +566,7 @@ export class BotBrain implements System {
   fixedUpdate(dt: number) {
     if (this.remote) { this.clearZorb(); this.gear?.cancel(); return }
     this.drive(dt)
-    if (!this.match && !this.raceGoal && !this.rescueControl && !this.clearing) {
+    if (!this.cyberAir?.flying && !this.match && !this.raceGoal && !this.rescueControl && !this.clearing) {
       this.leaveRoom(this.vehicle.input, this.targets)
       // A watcher can resume its approach after driving off another bot. Keep that spot clear too.
       if (this.directive?.kind === 'control' && this.directive.purpose === 'wildlife') this.leaveRoom(this.vehicle.input, this.peers)
@@ -1068,6 +1074,12 @@ export class BotBrain implements System {
     // VehicleBot.js:11 refreshes enemies every two seconds; invalid targets refresh immediately.
     if (this.targetTime >= 2 || !this.target?.body.isValid()) { this.selectTarget(); this.targetTime = 0 }
     const canDrive = p.canDrive.value, canMove = canDrive && p.topThrottle.value > 0
+    // Stay with a jump through changes of mood. Tows and orders take priority.
+    if (this.cyberAir?.step(dt, input, canMove && !this.directive && !this.holdRecovery &&
+      !this.clearing && !this.creatureGoal && !this.match && !this.raceGoal && !this.gear?.towing)) {
+      this.immobileTime = this.flippedTime = 0
+      return
+    }
     if (canMove && !this.rescueControl && this.driveOffRoof(input)) return
     const creature = this.creatureGoal
     if (creature && this.freeForCreature && this.encounterPilot) {

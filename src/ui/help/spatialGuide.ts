@@ -1,10 +1,13 @@
-import { keyFor } from './bindings'
+import type { VehicleKind } from '../../vehicles'
+import { keycapHtml, shortcutHtml } from '../keycap'
+import { KEYS, keyFor, keyLabel } from './bindings'
 
+// Keep the original key so returning touch players don't see the guide a second time.
 const WELCOME_KEY = 'mira.touch.welcome'
 
-/** Called once, after the first world reveal. Don't spend the first visit on autoplay. */
-export function welcomeOnEntry(touch: boolean, automatic: boolean, open: () => boolean): void {
-  if (!touch || automatic || navigator.webdriver) return
+/** A direct link can enter automatically. Only automated browsers skip the first reveal. */
+export function welcomeOnEntry(open: () => boolean): void {
+  if (navigator.webdriver) return
   try {
     if (localStorage.getItem(WELCOME_KEY) || localStorage.getItem('mira.touch.driven')) return
   } catch { /* Private browsing may deny storage. */ }
@@ -39,55 +42,115 @@ const tap = `<svg aria-hidden="true" viewBox="0 0 20 20">
   <circle cx="10" cy="10" r="4.2" stroke-opacity="0.76"/>
   <circle cx="10" cy="10" r="1.5" fill="currentColor" stroke="none"/>
   </svg>`
-const zoom = `<svg aria-hidden="true" viewBox="0 0 20 20">
-  <path d="M4.5 15.5L8.5 11.5M4.5 15.5H8M4.5 15.5V12"/>
-  <path d="M15.5 4.5L11.5 8.5M15.5 4.5H12M15.5 4.5V8"/>
-  </svg>`
-const horn = `<svg aria-hidden="true" viewBox="0 0 20 20">
-  <path d="M4.2 8.4H7.2L11 5.4V14.6L7.2 11.6H4.2A1 1 0 0 1 3.2 10.6V9.4A1 1 0 0 1 4.2 8.4Z"/>
-  <path d="M13.6 7.8A3.2 3.2 0 0 1 13.6 12.2"/>
-  <path d="M15.8 5.8A5.8 5.8 0 0 1 15.8 14.2" stroke-opacity="0.6"/>
-  </svg>`
-const wings = `<svg aria-hidden="true" viewBox="0 0 20 20">
-  <path d="M2.5 13.5C5.2 8.2 9.8 6.2 17.2 5.8C15.5 9.8 12.2 12.5 7.4 13.4"/>
-  <path d="M6.8 13.4C9.5 10.6 12.2 8.9 15.2 7.8" stroke-opacity="0.62"/>
-  </svg>`
-const jet = `<svg aria-hidden="true" viewBox="0 0 20 20">
-  <path d="M10 3.2L13 10.2L17 12.8L12.6 13.3L10 16.2L7.4 13.3L3 12.8L7 10.2Z"/>
-  </svg>`
-
 function half(icon: string, action: string, effect: string): string {
   return `<div class="guide-half">${icon}<strong>${action}</strong><span>${effect}</span></div>`
 }
 
-function gesture(icon: string, action: string, effect: string, alternate: string): string {
-  return `<div><span class="guide-icon">${icon}</span><strong>${action}</strong>${effect}<small>${alternate}</small></div>`
+export interface GuideVehicle {
+  kind: VehicleKind
+  config?: number
+  subMode?: 'dive' | 'sub' | null
+  zorbed?: boolean
+  /** Input.jumpOnSpace distinguishes Rey's parkour controls from the original board controls. */
+  jumpOnSpace?: boolean
 }
 
-function tip(icon: string, lead: string, detail: string): string {
-  return `<div><span class="guide-icon">${icon}</span><span><strong>${lead}</strong> · ${detail}</span></div>`
+const camera = 'M3 7.5h4l2-3h6l2 3h4a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1 M16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0'
+const bulb = 'M9 17c0-3.3-4-3.9-4-8a7 7 0 0 1 14 0c0 4.1-4 4.7-4 8Z M10 20h4 M11 22h2 M9 9a3 3 0 0 1 3-3'
+const mouse = 'M5 9a7 7 0 0 1 14 0v6a7 7 0 0 1-14 0z M12 6v4'
+const icon = (path: string) => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${path}"/></svg>`
+
+type Row = [label: string, control: string]
+
+function card(title: string, symbol: string, rows: Row[]): string {
+  return `<section><h3>${icon(symbol)}${title}</h3>${rows.map(([label, control]) =>
+    `<div><span>${label}</span><strong>${control}</strong></div>`).join('')}</section>`
 }
 
-export function spatialGuide(touch: boolean, leftHanded: boolean, welcome: boolean): string {
+// Only show actions this vehicle actually has. Each pair names the key and its on-screen counterpart.
+type Action = [key: string, button: string, effect: string]
+
+function actions({ kind, config = 0, subMode, zorbed, jumpOnSpace }: GuideVehicle): Action[] {
+  const space = keyFor('special'), shift = keyFor('brake')
+  if (zorbed) return [[space, 'HOP', 'Hop'], ['Z', 'ZORB', 'Leave the ball']]
+  if (kind === 'rey') return jumpOnSpace
+    ? [[shift, '', 'Sprint'], [space, 'JUMP', 'Jump'], ['Z', 'BOARD', 'Hoverboard']]
+    : [['Q E', '', 'Sidestep'], [shift, 'BRAKE', 'Jump'], [space, 'BOARD', 'Hoverboard']]
+  if (kind === 'jet') return [[keyFor('jetUp'), 'THR +', 'Lift off'], [keyFor('jetDown'), 'THR −', 'Descend'], [space, 'MODE', 'Flight mode']]
+  if (kind === 'hovercraft' && subMode === 'sub') return [['E', '↑', 'Surface'], ['Q', '↓', 'Dive'], [space, 'MODE', 'Hover']]
+  const brake: Action = [shift, 'BRAKE', 'Brake']
+  const ball: Action = ['Z', 'ZORB', 'Zorb']
+  if (kind === 'tank' || (kind === 'cyber' && config !== 0)) {
+    return kind === 'cyber' && config === 2 ? [brake, ['Q E', '', 'Crab walk'], ball] : [brake, ball]
+  }
+  if (kind === 'cyber') return [brake, [space, 'THRUST', 'Lift'], ball]
+  if (kind === 'omega') return [brake, [space, 'ROOF', 'Toggle roof'], ball]
+  if (kind === 'hovercraft') return [brake, subMode === 'dive' ? [space, 'MODE', 'Dive'] : [space, 'HOP', 'Hop'], ball]
+  return [brake, [space, 'WINGS', 'Wings'], ball]
+}
+
+function movement(vehicle: GuideVehicle): string {
+  if (vehicle.zorbed) return 'Roll and steer'
+  if (vehicle.kind === 'rey') return 'Move Rey'
+  if (vehicle.kind === 'jet') return 'Pitch and bank'
+  return 'Drive and steer'
+}
+
+function cluster(index: 0 | 1): string {
+  const directions = [KEYS.forward, KEYS.left, KEYS.back, KEYS.right]
+  return `<span class="guide-cluster">${directions.map(keys => keycapHtml(keyLabel(keys[index]))).join('')}</span>`
+}
+
+function desktopGuide(vehicle: GuideVehicle): string {
+  const rey = vehicle.kind === 'rey' && !vehicle.zorbed
+  const parkour = rey && vehicle.jumpOnSpace
+  const shortcuts = actions(vehicle).map(([key, , effect]) => `<span>${shortcutHtml(key)} ${effect}</span>`).join('')
+  const view: Row[] = [
+    ['Look around', 'Click, then move the mouse'],
+    parkour ? ['Ride mode', 'Right click'] : ['Cycle cameras', keycapHtml('C')],
+    ['Zoom', 'Scroll'],
+  ]
+  const tips: Row[] = [
+    rey ? ['Glide', `Hold ${keycapHtml(parkour ? 'Space' : 'Shift')} in the air`] : ['Sound the horn', keycapHtml(keyFor('horn'))],
+    parkour ? ['Slide', `Hold ${keycapHtml('C')} as you run`] : ['Quick Ride Scope', `Hold ${keycapHtml('T')}`],
+    ['Switch vehicles', keycapHtml('V')],
+  ]
+  return `<div class="guide-keyboard">
+    <div>
+      <div class="guide-movement">${cluster(0)} or ${cluster(1)}</div>
+      <h3>${movement(vehicle)}</h3>
+    </div>
+    <div class="guide-actions">${shortcuts}</div>
+  </div>
+  <div class="guide-cards">${card('Camera', camera, view)}${card('Tips &amp; Extras', bulb, tips)}</div>`
+}
+
+function touchGuide(vehicle: GuideVehicle, leftHanded: boolean): string {
   const driveSide = leftHanded ? 'right' : 'left'
   const lookSide = leftHanded ? 'left' : 'right'
-  const drive = half(stick, touch ? `Touch &amp; drag ${driveSide} side` : 'W A S D or arrow keys', touch ? 'to drive' : 'to drive and steer')
-  const camera = half(look, touch ? `Drag ${lookSide} side` : 'Click and move the mouse', 'to look around')
-  return `<div class="guide-halves">${touch && leftHanded ? camera + drive : drive + camera}</div>
-    <div class="guide-cards">
-      <section class="guide-camera">
-        <h3>${touch ? `On the ${lookSide} side` : 'Camera'}</h3>
-        <div>${touch
-          ? gesture(tap, 'Double-tap', 'Ride mode', 'or two-finger tap') + gesture(zoom, 'Pinch', 'Zoom camera', 'or two-finger slide')
-          : gesture(tap, 'Press C', 'Cycle cameras', 'Right-click for Ride') + gesture(zoom, 'Hold T', 'Quick Ride Scope', 'Scroll to zoom')}
-        </div>
-      </section>
-      <section class="guide-tips">
-        <h3>Tips &amp; extras</h3>
-        ${tip(horn, touch ? 'Tap your vehicle' : 'Press ' + keyFor('horn'), 'Honk the horn')}
-        ${tip(wings, 'Buggy wings', touch ? 'Tap <kbd>WINGS</kbd> to glide off a jump' : 'Press <kbd>Space</kbd> to glide off a jump')}
-        ${tip(jet, 'Jet throttle', touch ? 'Hold <kbd>THR +</kbd> to lift, <kbd>MODE</kbd> to cruise' : 'Hold <kbd>E</kbd> to lift, <kbd>Space</kbd> to cruise')}
-      </section>
-    </div>
-    <div class="guide-prompt">${touch ? 'Tap' : 'Click'} anywhere to ${welcome ? 'start driving' : 'return'}</div>`
+  const drive = half(stick, `Drag on the ${driveSide}`, movement(vehicle))
+  const orbit = half(look, `Drag on the ${lookSide}`, 'Look around')
+  const buttons = actions(vehicle).filter(([, button]) => button).map(([, button, effect]) =>
+    `<span><b class="liquid-glass glass-round">${button}</b>${effect}</span>`).join('')
+  const view: Row[] = [
+    ['Ride mode', `Tap twice on the ${lookSide}`],
+    ['Zoom in', 'Spread two fingers'],
+    ['Zoom out', 'Pinch two fingers'],
+  ]
+  const rey = vehicle.kind === 'rey' && !vehicle.zorbed
+  const tips: Row[] = rey && vehicle.jumpOnSpace
+    ? [['Sprint', 'Push the stick fully'], ['Glide', 'Hold JUMP in the air'], ['Slide', 'Hold TUCK as you run']]
+    : [rey ? ['Glide', 'Hold BRAKE in the air'] : ['Sound the horn', 'Tap your vehicle'],
+      ['Switch gear', 'Tap a gear in the rack'],
+      vehicle.zorbed ? ['Hop', 'Tap HOP'] : ['Use gear', 'Tap TAG']]
+  return `<div class="guide-touch">
+    <div class="guide-halves">${leftHanded ? orbit + drive : drive + orbit}</div>
+    <div class="guide-actions">${buttons}</div>
+  </div>
+  <div class="guide-cards">${card('Tips &amp; Extras', bulb, tips)}${card(leftHanded ? 'Camera' : 'On the Right Side', camera, view)}</div>`
+}
+
+export function spatialGuide(touch: boolean, leftHanded: boolean, vehicle: GuideVehicle = { kind: 'buggy' }): string {
+  return `<div class="guide-prompt">${touch ? tap + 'Tap' : icon(mouse) + 'Click'} anywhere to play</div>
+    ${touch ? touchGuide(vehicle, leftHanded) : desktopGuide(vehicle)}`
 }

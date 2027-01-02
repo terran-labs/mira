@@ -65,6 +65,7 @@ function flight() {
     startReturn: vi.fn(),
   })
   const shell = Object.assign(Object.create(Shell.prototype), {
+    roomInput: { value: 'party' },
     game: { holdDraws: false }, ground: { staged: false }, overlay: Object.assign(new EventTarget(), { inert: false, style: { removeProperty: vi.fn() } }),
     audio: loadingAudio(), element: { classList: { add: vi.fn(), remove: vi.fn() } }, galaxy, abort: new AbortController(),
     descentPose: vi.fn(() => vi.fn()), waitForEntryWorld: vi.fn(async () => {}),
@@ -99,6 +100,33 @@ it.each([false, true])('warms the canyon flight over the same spot it reveals (c
   expect(covered).toEqual(camera.position)
   expect(covered.x).toBeGreaterThan(x)
   expect(shell.game.arrivalView).toBeUndefined()
+})
+
+it('launches one Fire dive after selection and keeps the player under cover until the first world is ready', async () => {
+  const { shell, galaxy } = flight()
+  vi.stubGlobal('window', {})
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  galaxy.options.worlds = [{ id: 'volcanic' }]
+  const dive = vi.spyOn(galaxy, 'descend').mockResolvedValue(true)
+  let resume!: () => void
+  const choose = vi.fn(), join = vi.fn()
+  Object.assign(shell, {
+    galaxyWorlds: galaxy.options.worlds, stopAttract: vi.fn(), unlockAudio: vi.fn(), requestEntryCursor: vi.fn(),
+    deferEntry: (enter: () => void) => { resume = enter; return true },
+    chooseFirstWorld: choose, firstFlight: vi.fn(), changesWorld: () => false, canSwitchPublicPlanet: () => false,
+    begin: () => { shell.started = true }, onPlay: join,
+  })
+  shell.tapWorld('volcanic')
+  expect(choose).toHaveBeenCalledBefore(dive)
+  expect(shell.firstFlight).toHaveBeenCalledWith(dive.mock.results[0].value)
+  await vi.runAllTimersAsync()
+  expect(join).not.toHaveBeenCalled()
+  expect(shell.game.holdDraws).toBe(true)
+  resume()
+  await vi.runAllTimersAsync()
+  expect(dive).toHaveBeenCalledOnce()
+  expect(join).toHaveBeenCalledOnce()
+  expect(shell.game.holdDraws).toBe(false)
 })
 
 it('gives a deferred cinematic flight the first loading hold for its warp', async () => {

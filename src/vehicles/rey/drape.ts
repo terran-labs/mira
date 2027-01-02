@@ -3,13 +3,31 @@ import * as T from 'three/webgpu'
 import { retire } from '../../core/retire'
 import type { ReyPoseInput, ReyRig } from './ReyRig'
 import { boardDeckHeight, REY_BOARD_LENGTH, REY_BOARD_WIDTH } from './boardContact'
+import { riderContact } from '../../world/npcContact'
+import type { Vector3 } from 'three/webgpu'
 import { REY_REST_HEIGHT, reyCapeDrag, reyTailWave } from './params'
 
 const LINEN = '#eee0c8'
 const COLLAR = { y: 0.451, z: 0.005, radiusX: 0.119, radiusZ: 0.113, halfArc: 2.13 }
+// Each return rolls into a recessed flex ring. The next shell grows out
+// of that same loop, so there are no independent pieces to part or clash.
+// Stations are fractions of the posed centreline, including in the carve.
+type Station = readonly [distance: number, build: number, finish: 'seal' | 'shell' | 'lip' | 'skin']
+// Keep the entire return on the body side of halfway, even when the
+// coarse tip spans a bend with a shorter chord than the collision spine.
+const CUFF_END = .485
+const sleeve: Station[] = [
+  [0, 0, 'seal'], [.041, .010, 'lip'], [.060, .012, 'shell'], [.127, .010, 'shell'],
+  [.139, .003, 'seal'], [.154, .010, 'shell'], [.232, .010, 'shell'],
+  [.244, .002, 'seal'], [.259, .009, 'shell'], [.331, .009, 'shell'],
+  [.344, .002, 'seal'], [.360, .008, 'shell'], [.424, .008, 'shell'],
+  [.437, .002, 'seal'], [.452, .008, 'lip'], [.473, .008, 'lip'],
+  [CUFF_END, 0, 'skin'], [.60, 0, 'skin'], [.72, 0, 'skin'], [.82, 0, 'skin'], [.92, 0, 'skin'],
+]
+const midSleeve = [0, 2, 7, 15, 16, 18, 19].map(i => sleeve[i])
 const DETAIL = [
-  { width: 26, shoulder: 6, drop: 11, rings: 11, sides: 10 },
-  { width: 12, shoulder: 3, drop: 6, rings: 6, sides: 6 },
+  { width: 26, shoulder: 6, drop: 9, rings: sleeve.length, sides: 10, stations: sleeve },
+  { width: 12, shoulder: 3, drop: 6, rings: midSleeve.length, sides: 6, stations: midSleeve },
 ] as const
 
 // Odd grids share the exact centre hem when changing detail.
@@ -20,6 +38,8 @@ const GRAVITY_ACCEL = 9.81
 const MAX_LOCAL_RADIUS = 1.66
 
 const { clamp, lerp, smoothstep } = T.MathUtils
+// Ease the taper through the cuff so the exposed half keeps its volume.
+const tailRadius = (t: number) => .065 * (1 - t) ** (1.18 - .18 * smoothstep(t, .32, .72))
 const dropProgress = (row: number, drop: number) => row === drop ? 1 : .974 * row / (drop - 1)
 const CAPE_FOLDS = DETAIL.map(({ width, shoulder, drop }) => {
   const columns = width + 1
@@ -127,6 +147,7 @@ export class ReyDrape {
     pitch: new Spring(), sweep: new Spring(), fall: 0, trail: 0,
   }))
   private readonly spine = Array.from({ length: LINKS + 1 }, () => new T.Vector3())
+  private readonly arcLength = new Float32Array(LINKS + 1)
   private readonly spineTorso = Array.from({ length: LINKS + 1 }, () => new T.Vector3())
   private readonly capsules = Array.from({ length: LINKS + 8 }, () => ({
     start: new T.Vector3(), axis: new T.Vector3(), min: new T.Vector3(), max: new T.Vector3(),
@@ -138,6 +159,7 @@ export class ReyDrape {
   private readonly boardToTorso = new T.Matrix4()
   private readonly torsoToBoard = new T.Matrix4()
   private boardContact = false
+  private cushion?: Readonly<Vector3>
   private deckSide = 1
   private readonly ground = { point: new T.Vector3(), normal: new T.Vector3() }
   private readonly local = new T.Matrix4()
@@ -169,6 +191,7 @@ export class ReyDrape {
   private breezePhase = 0
 
   private rest = 0
+  private restingDrop = 0
   private tailPhase = 0
   private phase = 0
   private lift = 0
@@ -251,9 +274,17 @@ export class ReyDrape {
       sample.b *= 0.78
       this.color.setXYZ(i, sample.r, sample.g, sample.b)
     }
+    const shell = new T.Color(body)
+    const titanium = new T.Color(trim ?? 0xb1a89a).multiplyScalar(.64)
+    const seal = new T.Color(0x263544), lip = new T.Color(0xd79949)
     for (let i = this.tailStart; i < this.color.count; i++) {
-      const underside = Math.max(0, -Math.sin((i - this.tailStart) % sides / sides * Math.PI * 2))
-      sample.copy(skin).lerp(linen, 0.24 * underside)
+      const ring = Math.floor((i - this.tailStart) / sides)
+      const finish = this.detail.stations[ring]?.[2] ?? 'skin'
+      const dorsal = Math.sin((i - this.tailStart) % sides / sides * Math.PI * 2)
+      if (finish === 'skin') sample.copy(skin).lerp(linen, .24 * Math.max(0, -dorsal))
+      else if (finish === 'seal') sample.copy(seal)
+      else if (finish === 'lip') sample.copy(lip)
+      else sample.copy(dorsal < -.65 ? seal : dorsal < 0 ? titanium : shell)
       this.color.setXYZ(i, sample.r, sample.g, sample.b)
     }
     this.color.needsUpdate = true
@@ -396,6 +427,7 @@ export class ReyDrape {
     this.groundNormalTorso.copy(this.ground.normal).transformDirection(this.invTorsoWorld).normalize()
 
     this.writeTail(speed, board, glide, safeTail, safeLift, bounded(flick, -1, 1), free)
+    this.cushion = p.cushion
     this.prepareContacts(p, seat)
     this.writeCape(
       p, speed, forward, lateral, vertical, safeGather, loose, clearance,
@@ -477,7 +509,7 @@ export class ReyDrape {
     }
     if (!seat) return
     for (let ring = 0; ring <= rings; ring++) {
-      const t = ring / rings, start = this.tailStart + ring * sides
+      const t = this.detail.stations[ring]?.[0] ?? 1, start = this.tailStart + ring * sides
       const count = ring === rings ? 1 : sides
       const weight = T.MathUtils.smoothstep(seat, .34 * t, .68 + .32 * t)
       this.point.set(0, 0, 0)
@@ -598,7 +630,16 @@ export class ReyDrape {
     const air = this.air.set(-lateral, -vertical, forward)
       .applyQuaternion(this.frameRotation.setFromRotationMatrix(this.torsoMatrix).invert())
     if (transferring) air.copy(frame).negate()
-    air.add(this.windTorso).addScaledVector(this.gravity, -hearth * (3.4 + .7 * Math.sin(this.breezePhase * 2)))
+    air.add(this.windTorso)
+    // Seated behind the ring of coats, the linen is below the camp wind.
+    // Keep a little convection at the hem without lifting it like a wing.
+    if (hearth) {
+      const speed = air.length()
+      if (speed > .85) air.multiplyScalar(lerp(1, .85 / speed, hearth))
+      air.addScaledVector(this.gravity, -hearth * (.38 + .14 * Math.sin(this.breezePhase * 2)))
+    }
+    const lift = riderContact(this.rig.object)?.lift ?? 0
+    if (lift) air.z += lift * (9 + 2 * Math.sin(this.breezePhase * 3))
     if (this.wing > 0) {
       // He sinks under a board held a forearm above his head. The air that would lift the
       // cape into his raised arms meets the deck first, and what reaches the cloth runs
@@ -779,7 +820,9 @@ export class ReyDrape {
     this.tailCapsule = this.capsuleCount
     if (!seat) {
       for (let i = 0; i < LINKS; i++) {
-        this.capsule(this.spineTorso[i], this.spineTorso[i + 1], .065 * (1 - i / LINKS) ** 1.18 + .052)
+        // Leave the same linen clearance over the raised shell as over bare skin.
+        const jacket = this.arcLength[i] <= CUFF_END * this.arcLength[LINKS] ? .012 : 0
+        this.capsule(this.spineTorso[i], this.spineTorso[i + 1], tailRadius(i / LINKS) + jacket + .052)
       }
     }
     const board = p.clothBoard ?? this.rig.boardAnchor
@@ -812,6 +855,14 @@ export class ReyDrape {
       v.z = Math.max(v.z, lerp(-.12, .118, center) + .052 * center * smoothstep(v.y, -.36, .04))
       if (v.y > .39 && Math.abs(v.x) < .16) v.z = Math.max(v.z, .132)
     }
+    // Also project the final pleats. A simulation-only constraint lets
+    // the binding cut through the welt between neighbouring particles.
+    if (this.cushion) {
+      const q = this.separation.copy(v).applyMatrix4(this.torsoWorld)
+      const r = Math.hypot(q.x - this.cushion.x, q.z - this.cushion.z)
+      const support = this.cushion.y + .415 - .09 * smoothstep(r, .55, .69) - .292 * smoothstep(r, .713, .83)
+      if (q.y < support) v.copy(q.setY(support)).applyMatrix4(this.invTorsoWorld)
+    }
     if (!this.boardContact) return
     const q = this.separation.copy(v).applyMatrix4(this.torsoToBoard)
     const along = clamp(2 * q.z / REY_BOARD_LENGTH, -1, 1)
@@ -829,6 +880,16 @@ export class ReyDrape {
     const maxDev = lerp(.16, .004, cab)
     for (let i = n * 3; i < n * n * 3; i += 3) {
       const v = this.point.fromArray(pos, i)
+      // Braking can flip the hem over the shoulder seam. As the rider settles,
+      // restore a downward hang along each thread before resolving body contacts.
+      // Keep lateral swing and leave the cloth free on the board and in the air.
+      if (this.restingDrop > 0) {
+        const pin = i % (n * 3), row = Math.floor(i / (n * 3))
+        const length = row * this.segV[pin / 3]
+        const drop = this.cross.subVectors(v, this.separation.fromArray(pos, pin)).dot(this.gravity)
+        const minimum = length * lerp(-1, .45, this.restingDrop)
+        if (drop < minimum) v.addScaledVector(this.gravity, minimum - drop)
+      }
       this.project(v)
       if (!seat && (!transferring || gather < .25)) {
         const gap = this.cross.subVectors(v, this.groundPointTorso).dot(this.groundNormalTorso)
@@ -939,6 +1000,7 @@ export class ReyDrape {
       band.trail = trail
     }
     const rest = this.rest * loose
+    this.restingDrop = p.grounded && !p.swimming && !seat && !hearth ? rest : 0
     // Tension draws the two forward folds back before the shoulders turn.
     // Leave the collar stitches fixed. Resolve the air stream in the same
     // torso frame so it cannot drag a loose row back through the rider.
@@ -1107,41 +1169,41 @@ export class ReyDrape {
         cubic(rootY, -.27, tipY - .047, tipY, t), cubic(rootZ, .174, tipZ - .17, tipZ, t))
         .lerp(this.spine[link], loose).applyMatrix4(this.local)
     }
-    // Per-ring perpendicular frame keeps a round cross-section through turns.
+    // Use the collision spine itself. A frame transported down its length
+    // keeps the ceramic backs facing out as the sweep changes direction.
+    const chain = this.spineTorso, arc = this.arcLength
+    for (let i = 1; i <= LINKS; i++) arc[i] = arc[i - 1] + chain[i].distanceTo(chain[i - 1])
+    this.cross.set(1, 0, 0).transformDirection(this.local)
+    let link = 0
     for (let ring = 0; ring < rings; ring++) {
-      // Concentrate the existing rings around the free curl at rest.
-      const fraction = ring / rings
-      const t = fraction + .26 * loose * this.rest * fraction * (1 - fraction)
-      const s = 1 - t
-      const n = t * LINKS, i = Math.floor(n)
-      const center = this.point.lerpVectors(this.spine[i], this.spine[i + 1], n - i)
-      const x = lerp(cubic(0, 0, midX, tipX, t), center.x, loose)
-      const y = lerp(cubic(rootY, -0.27, tipY - 0.047, tipY, t), center.y, loose)
-      const z = lerp(cubic(rootZ, 0.174, tipZ - 0.17, tipZ, t), center.z, loose)
-      this.tangent.set(
-        2 * s * t * midX + t * t * (tipX - midX),
-        -0.227 * s * s + 2 * s * t * (tipY + 0.223) + 0.047 * t * t,
-        0.059 * s * s + 2 * s * t * (tipZ - 0.344) + 0.17 * t * t,
-      ).normalize()
-      if (loose) {
-        this.cross.subVectors(this.spine[i + 1], this.spine[Math.max(0, i - 1)]).normalize()
-        this.tangent.lerp(this.cross, loose).normalize()
-      }
-      this.cross.set(1, 0, 0).addScaledVector(this.tangent, -this.tangent.x).normalize()
+      const [t, build] = this.detail.stations[ring]
+      const distance = t * arc[LINKS]
+      while (link < LINKS - 1 && arc[link + 1] < distance) link++
+      const f = (distance - arc[link]) / Math.max(1e-6, arc[link + 1] - arc[link])
+      const a = chain[link], b = chain[link + 1]
+      this.tangent.subVectors(b, chain[Math.max(0, link - 1)]).normalize()
+      this.up.subVectors(chain[Math.min(LINKS, link + 2)], a).normalize()
+      this.tangent.lerp(this.up, f).normalize()
+      this.cross.addScaledVector(this.tangent, -this.tangent.dot(this.cross)).normalize()
       this.up.crossVectors(this.tangent, this.cross)
-      const radius = 0.065 * (1 - t) ** 1.18
+      const { x, y, z } = this.point.lerpVectors(a, b, f)
+      const radius = tailRadius(t)
       for (let side = 0; side < sides; side++) {
-        const a = side * Math.PI * 2 / sides
-        const across = radius * Math.cos(a)
-        const above = 0.89 * radius * Math.sin(a)
-        this.write(this.tailStart + ring * sides + side, frame,
-          x + this.cross.x * across + this.up.x * above,
-          y + this.cross.y * across + this.up.y * above,
-          z + this.cross.z * across + this.up.z * above)
+        const angle = side * Math.PI * 2 / sides
+        const dorsal = Math.sin(angle)
+        const outer = radius + build * (.45 + .55 * smoothstep(dorsal, -.8, .3))
+        const across = outer * Math.cos(angle), above = .89 * outer * dorsal
+        // Sweep the overlapping lips back over the dorsal ridge, leaving
+        // the underside free to compress. Both edges of each flexure sweep together.
+        const lip = .012 * dorsal * smoothstep(t, .06, .14) * (1 - smoothstep(t, .36, .452))
+        this.write(this.tailStart + ring * sides + side, this.torsoMatrix,
+          x + this.cross.x * across + this.up.x * above + this.tangent.x * lip,
+          y + this.cross.y * across + this.up.y * above + this.tangent.y * lip,
+          z + this.cross.z * across + this.up.z * above + this.tangent.z * lip)
       }
     }
-    const tip = this.spine[LINKS]
-    this.write(this.position.count - 1, frame, lerp(tipX, tip.x, loose), lerp(tipY, tip.y, loose), lerp(tipZ, tip.z, loose))
+    const tip = chain[LINKS]
+    this.write(this.position.count - 1, this.torsoMatrix, tip.x, tip.y, tip.z)
   }
 
   private write(index: number, matrix: T.Matrix4, x: number, y: number, z: number): void {
