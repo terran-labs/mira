@@ -31,6 +31,7 @@ import { GroundTiles } from '../../terrain/groundTiles'
 import { alpineRevision } from '../../terrain/settings'
 import { hasAlpineFaunaHabitat, hasGlacialBasin } from '../../terrain/worldTraits'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
+import { builtHeight } from '../builtHeight'
 import type { CastFamily, CastMember } from '../cast'
 import { memberOf, type Whereabouts } from '../meet'
 import { planFlightSteps, SEAT, type FlightPath, type FlightPlan, type FlightSpec, type FlightWorld, type Perch } from '../flight/plan'
@@ -43,7 +44,7 @@ import { faunaFrameOf, type WorldFaunaContext } from '../worldFauna'
 import { worldVehicles } from '../../people'
 import { activeCompany, showCompany } from '../iceFauna/activeCompany'
 import type { Way } from '../ways'
-import { HawkCompany, type HawkLand } from './hawkCompany'
+import { HAWK_COMPANY, HawkCompany, type HawkLand } from './hawkCompany'
 import { alpineAirSteps } from './ridge'
 import { RAPTOR_BONES } from './birds/raptor'
 import { goldenEagle } from './birds/goldenEagle'
@@ -297,14 +298,17 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   // The hawk in company. Its legs are laid on the land as it was made; only whoever it goes with looks at the land as it is.
   const company = new HawkCompany()
   let asMade: HawkLand, asItIs: HawkLand | undefined
-  const landOf = (world: FlightWorld): HawkLand => ({
-    size: size > 0 && Number.isFinite(size) ? size : 0, canopy: world.canopy, clear: world.clear,
-    surface: (x, z) => Math.max(world.ground(x, z), world.water?.(x, z) ?? -Infinity),
-  })
+  const landOf = (world: FlightWorld, data: TerrainData): HawkLand => {
+    const built = builtHeight(data, HAWK_COMPANY.berth)
+    return {
+      size: size > 0 && Number.isFinite(size) ? size : 0, canopy: world.canopy, clear: world.clear, built,
+      surface: (x, z) => Math.max(world.ground(x, z), world.water?.(x, z) ?? -Infinity, built(x, z)),
+    }
+  }
   function lands() {
     const first = asItWasMade(ctx)
-    asMade = landOf(skyWorld(first))
-    asItIs = first === ctx && !ctx.unbuilt ? undefined : landOf(skyWorld(ctx))
+    asMade = landOf(skyWorld(first), first.data)
+    asItIs = first === ctx && !ctx.unbuilt ? undefined : landOf(skyWorld(ctx), ctx.data)
   }
   lands()
   // A world with no lookout to begin with has soaring birds. A pair displaced from its last rock stays away.

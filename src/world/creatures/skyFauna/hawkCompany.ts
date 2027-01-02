@@ -43,6 +43,8 @@ export const HAWK_COMPANY = {
   ahead: 34, beside: 10,
   /** Height over open ground there, and the least it keeps on the way. */
   high: 7, low: 4.5, spare: .5,
+  /** How far to the side of a base, an arch or a ramp it keeps. Nearer than this it flies over the top. */
+  berth: 5,
   /** Open means no trunk or rock within this. Elsewhere it keeps over the trees, as on its round. */
   open: 8,
   speed: 12, push: 10,
@@ -110,6 +112,8 @@ export interface HawkLand {
   /** Ground or water, whichever is higher, as the world was made. */
   surface(x: number, z: number): number
   clear?(x: number, z: number, radius: number): boolean
+  /** How high what the game has built there reaches, -Infinity where nothing stands. `surface` counts it too. */
+  built?(x: number, z: number): number
   canopy: number
 }
 
@@ -226,9 +230,10 @@ const RUN = COMPANY.play
 /** How far from its guest it hangs on each of its ways. */
 const reach = (cue: number) => cue === COMPANY.rest ? C.beside : cue === RUN ? C.farAhead : cue === COMPANY.follow ? C.onward : C.ahead
 
-/** The clear air the hawk needs under it: a little over open ground, its round's own clearance over trees. */
+/** The clear air the hawk needs under it: a little over open ground and over what is built, its round's own clearance over trees. */
 function need(land: HawkLand, round: FlightPath, x: number, z: number): number {
   if (land.clear?.(x, z, C.open) === false) return requiredClearance(land.canopy, round.perches, x, z)
+  if (land.built && land.built(x, z) > -Infinity) return C.low
   let near = Infinity
   for (const p of round.perches) near = Math.min(near, gap(p, { x, z }))
   return C.low * ease(near / 25)
@@ -613,6 +618,8 @@ function gazeAt(leg: HawkLeg, f: FlightPose, t: number, out: { yaw: number; weig
   out.weight = hanging * facing * near
 }
 
+/** A deck this far over the guest's feet hides the hawk above it, metres. */
+const OVERHEAD = 3
 /** The ways it tries, degrees from the guest's own. Off to the side is no help to somebody who walks on. */
 const WAYS = [0, 20, -20, 40, -40, 65, -65, 100, -100] as const, ONWARD = WAYS.slice(0, 7)
 
@@ -871,8 +878,11 @@ export class HawkCompany {
     const ways = leaving ? [0] : (cue === COMPANY.follow || cue === COMPANY.guide || cue === RUN ? ONWARD : WAYS).map(turn => {
       const h = heading + turn * Math.PI / 180, dx = -Math.sin(h), dz = -Math.cos(h)
       let cost = Math.abs(turn) / 30
-      // Open air between the two of them: under trees the guest would lose sight of it.
-      for (let s = far; s > 2; s -= 8) if (land.clear?.(pos.x + dx * (s + ahead), pos.z + dz * (s + ahead), C.open) === false) cost += s === far ? 5 : 1
+      // Open air between the two of them: under trees or a deck the guest would lose sight of it.
+      for (let s = far; s > 2; s -= 8) {
+        const x = pos.x + dx * (s + ahead), z = pos.z + dz * (s + ahead)
+        if (land.clear?.(x, z, C.open) === false || (land.built && land.built(x, z) > rey.y + OVERHEAD)) cost += s === far ? 5 : 1
+      }
       return { turn, cost }
     }).sort((p, q) => p.cost - q.cost || p.turn - q.turn).map(w => w.turn)
     const end = Math.min(start + MOST, prior ? prior.since + COMPANY_SECONDS : Infinity) - .01
