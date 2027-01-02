@@ -14,10 +14,7 @@ import { DESCRIPTIONS } from '../../src/ui/inspector/descriptions'
 import { buildTree, type PropertyDef } from '../../src/ui/inspector/model'
 import type { Terrain } from '../../src/world/Terrain'
 import { setDayClock } from '../../src/world/sky/dayCycle'
-import { generateTerrain } from '../../src/world/terrain/generate'
-import { HeightSampler } from '../../src/world/terrain/sampler'
-import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
-import { createAlpineFauna } from '../../src/world/creatures/worldFauna'
+import { deerWorld, valleyAnimals } from '../world/deerWorld'
 import { activeWhaleSharks, setActiveWhaleSharks } from '../../src/world/water/whaleSharks/active'
 import {
   forEachWildlifeMark,
@@ -178,18 +175,15 @@ describe('world-agnostic wildlife mark registry and cluster deduplication (#799)
 })
 
 describe('Alpine deer live minimap integration and cleanup (#799)', () => {
-  it('publishes live deer marks even when far away or at zero draw distance, clusters the family, and cleans up on dispose', () => {
-    const terrain = generateTerrain(373048, {
-      ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1, alpineRelief: 4,
-    })
-    const sampler = new HeightSampler(terrain)
+  it('publishes live deer marks even when far away or at zero draw distance, clusters the family, and cleans up on dispose', async () => {
+    const valley = await deerWorld(373048)
     const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
     let now = 1_800_000_000
     setDayClock(() => now)
 
     const prevRange = faunaRange.value
     const beforeCount = wildlifeMarkSourceCount()
-    const animals = createAlpineFauna({ scene, camera } as Game, (x, z) => sampler.heightAt(x, z), () => 0.04, true)
+    const animals = valleyAnimals({ scene, camera } as Game, valley)
     try {
       expect(wildlifeMarkSourceCount()).toBe(beforeCount + 1)
 
@@ -204,18 +198,18 @@ describe('Alpine deer live minimap integration and cleanup (#799)', () => {
 
       // Close-knit Alpine deer family collapses into one crisp herd icon on the minimap.
       const clustered = new WildlifeMarks()
-      clustered.update(terrain.size, true)
+      clustered.update(valley.size, true)
       expect(clustered.count).toBe(1)
       expect(clustered.points[0]!.kind).toBe('deer')
       expect(clustered.points[0]!.members).toBe(3)
 
       // Move camera far away (> 150 m) and zero out mesh draw range: marks stay live on the map clock.
-      camera.position.set(400, 10, 400)
+      camera.position.set(raw[0].x + 400, 10, raw[0].z + 400)
       params.set(faunaRange.def.id, 0)
       now += 15
       animals.update(15)
       const farMarks = new WildlifeMarks()
-      farMarks.update(terrain.size, true)
+      farMarks.update(valley.size, true)
       expect(farMarks.count).toBe(1)
       expect(Number.isFinite(farMarks.points[0]!.x)).toBe(true)
       expect(Number.isFinite(farMarks.points[0]!.z)).toBe(true)
@@ -227,7 +221,7 @@ describe('Alpine deer live minimap integration and cleanup (#799)', () => {
     // World switch / dispose leaves zero stale wildlife sources or marks.
     expect(wildlifeMarkSourceCount()).toBe(beforeCount)
     const afterDispose = new WildlifeMarks()
-    afterDispose.update(terrain.size, true)
+    afterDispose.update(valley.size, true)
     expect(afterDispose.count).toBe(0)
   })
 })

@@ -11,10 +11,7 @@ import { acquireZorbShieldShared, releaseZorbShieldShared } from '../../src/vehi
 import { DISTURBANCE_LASER, emitDisturbance } from '../../src/world/disturbance'
 import { setVehicleDeflector, setWorldPeople, setWorldVehicles, type WorldPerson } from '../../src/world/people'
 import { setDayClock } from '../../src/world/sky/dayCycle'
-import { generateTerrain } from '../../src/world/terrain/generate'
-import { HeightSampler } from '../../src/world/terrain/sampler'
-import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
-import { createAlpineFauna } from '../../src/world/creatures/worldFauna'
+import { deerWorld, valleyAnimals } from './deerWorld'
 
 afterEach(() => {
   setDayClock(() => Date.now() / 1000)
@@ -140,15 +137,12 @@ it('stands down when an animal has an active natural defensive state', () => {
   expect(state.pulseSeq).toBe(0)
 })
 
-it('pulses luminously on physical contact and laser hits in Alpine fauna, then rapidly fades completely invisible', () => {
-  const terrain = generateTerrain(373048, {
-    ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1, alpineRelief: 4,
-  })
-  const sampler = new HeightSampler(terrain)
+it('pulses luminously on physical contact and laser hits in Alpine fauna, then rapidly fades completely invisible', async () => {
+  const valley = await deerWorld(373048)
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
   let now = 1_800_000_000
   setDayClock(() => now)
-  const animals = createAlpineFauna({ scene, camera } as Game, (x, z) => sampler.heightAt(x, z), () => 0.04, true)
+  const animals = valleyAnimals({ scene, camera } as Game, valley)
   let seconds = 0
   const tick = (span: number) => { for (let t = 0; t < span; t += 0.05) { seconds += 0.05; now += 0.05; animals.update(seconds) } }
 
@@ -288,15 +282,12 @@ it('intercepts a live mid-air laser bolt on the entry side of the tight shell fa
   expect(absorbCreatureShieldShot(state, doe, 0.8, 0.9, 3.0, 120, 0, 0, 1 / 60, 21)).toBe(false)
 })
 
-it('fully encompasses every shielded land and freshwater species including buck antlers, raised heads, ears, and tails with zero protruding vertices (#797)', () => {
-  const terrain = generateTerrain(373048, {
-    ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1, alpineRelief: 4,
-  })
-  const sampler = new HeightSampler(terrain)
+it('fully encompasses every shielded land and freshwater species including buck antlers, raised heads, ears, and tails with zero protruding vertices (#797)', async () => {
+  const valley = await deerWorld(373048)
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
   let now = 1_800_000_000
   setDayClock(() => now)
-  const animals = createAlpineFauna({ scene, camera } as Game, (x, z) => sampler.heightAt(x, z), () => 0.04, true)
+  const animals = valleyAnimals({ scene, camera } as Game, valley)
   const speciesNames = [
     'Mule deer buck', 'Mule deer doe', 'Spotted fawn',
     'Cottontail', 'Young cottontail', 'Chipmunk', 'Beaver on the bank', 'Swimming beaver',
