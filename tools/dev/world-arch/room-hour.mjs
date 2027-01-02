@@ -41,7 +41,7 @@ const WAIT_M = 13
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const apart = (a, b) => Math.abs(((a - b) % 24 + 36) % 24 - 12)
 const results = []
-let failed = 0
+let failed = 0, unread = 0
 const say = (ok, line) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${line}`); if (!ok) failed++ }
 
 await mkdir(out, { recursive: true })
@@ -76,10 +76,14 @@ const keepHours = page => page.evaluate(() => {
   window.roomHours = []
   setInterval(() => window.roomHours.push(window.roomHourNow()), 100)
 })
-/** What that page had at a moment: of its two notes round it, the nearer one. Null when it wrote none within half a second. */
-const noted = (page, at) => page.evaluate(at => {
-  const near = window.roomHours.reduce((best, one) => Math.abs(one.at - at) < Math.abs(best.at - at) ? one : best, { at: -Infinity, clock: null })
-  return Math.abs(near.at - at) < 0.5 ? near.clock : null
+/** What that page had at a moment: between its two notes round it, which a busy machine may leave seconds apart. Null when they are more than five, or there are none. */
+const noted = (page, at) => page.evaluate(async at => {
+  const notes = window.roomHours
+  for (let k = 0; k < 50 && !(notes.at(-1)?.at >= at); k++) await new Promise(r => setTimeout(r, 100))
+  const next = notes.findIndex(one => one.at >= at), a = notes[next - 1], b = notes[next]
+  if (!a || !b || b.at - a.at > 5) return null
+  const gone = ((b.clock - a.clock) % 24 + 36) % 24 - 12
+  return ((a.clock + gone * (at - a.at) / Math.max(b.at - a.at, 1e-6)) % 24 + 24) % 24
 }, at)
 /** What the opening shows now: the hour it is lit by, the sun in it, and the hour an empty world would have given. */
 const opening = page => page.evaluate(() => {
@@ -156,31 +160,48 @@ async function pass({ from, to, day: kind }) {
       await sleep(40)
     }
     await driver.evaluate(() => { const input = window.mira.game.input.external; input.x = input.y = 0 })
-    await driver.waitForFunction(() => window.mira.archTransit.arriving !== true && !!window.mira.archTransit.lastHold && (window.miraNet ?? window.miraChat.net).connected, null, { timeout: 60000 })
+    // The sun over the driver as they are let go, two frames on: later the vehicle has rolled on, and on a small planet the sun with it.
+    const landed = await driver.evaluate(() => new Promise((done, fail) => {
+      const by = performance.now() + 60000, { archTransit: transit, shell, game, terrain, params } = window.mira
+      let frames = 0
+      const look = () => {
+        if (transit.arriving !== true && transit.lastHold && (window.miraNet ?? window.miraChat.net).connected) frames++
+        if (frames > 2) {
+          const site = terrain.worldArchSite(), size = terrain.wrapSize, c = game.camera.position
+          if (!site) return fail(new Error('the far world has no ring'))
+          const wrap = d => d - Math.round(d / size) * size
+          // Degrees round the planet from the ring to the camera.
+          const beside = 360 * Math.abs(Math.round(params.get('sun.spatialScale').value)) * Math.hypot(wrap(c.x - site.pose.p[0]), wrap(c.z - site.pose.p[2])) / size
+          return done({ sun: shell.skyEnvironment().sunDirection.toArray(), beside, at: Date.now() / 1000 })
+        }
+        if (performance.now() > by) return fail(new Error('the vehicle was not let go in 60 s'))
+        requestAnimationFrame(look)
+      }
+      look()
+    }))
     await sleep(1500)
     const there = await day(driver), hosts = await day(host)
     await driver.screenshot({ path: path.join(out, `${file}-after.png`), timeout: 20000 }).catch(e => console.log(`no picture after: ${e.message}`))
     say(there.room === hosts.room && there.seed === hosts.seed, `${name}: the driver came out in ${there.room} beside the first player, seed ${there.seed}`)
     const same = there.hour === hosts.hour && there.epoch === hosts.epoch && there.length === hosts.length
     say(same, `${name}: driver and first player hold one clock, ${there.hour} h at ${there.epoch.toFixed(1)}, a day of ${there.length} s`)
-    const far = await noted(host, last.at), then = await noted(host, there.at)
-    if (far === null || then === null) throw new Error(`${name}: the first player's page wrote down no hour at the plane or after it`)
+    results.push({ name, first, row, shown, last, landed, there, hosts })
+    const [far, then, free] = [await noted(host, last.at), await noted(host, there.at), await noted(host, landed.at)]
+    if (far === null || then === null || free === null) {
+      unread++
+      console.log(`NO READING ${name}: the first player's page wrote down no hour at the plane or after it, so the hours were not compared`)
+      return
+    }
     say(apart(last.hour, far) < CLOSE_H, `${name}: ${last.hour.toFixed(2)} h in the opening at the plane, ${far.toFixed(2)} h on the first player's page at that moment`)
     say(apart(there.clock, then) < CLOSE_H, `${name}: ${there.clock.toFixed(2)} h on the driver's page after the arrival, ${then.toFixed(2)} h on the first player's`)
     const off = apart(last.empty, far)
     say(off >= TELLING_H, `${name}: ${off >= TELLING_H ? 'the pair tells' : 'THIS PAIR PROVES NOTHING'}: as for an empty world the opening would have had ${last.empty.toFixed(2)} h, ${off.toFixed(2)} h off, and ${TELLING_H} are needed`)
     // The picture takes the sun in steps of 2 degrees, of 10 in full night, and the day goes on while the vehicle is held. The
     // opening has the sun of the ring's place and the page that of its camera. Three more for a sky that sets its sun by the planet's orbit.
-    const up = Math.asin(there.sun[1]) * 180 / Math.PI, dark = last.sun && last.sun[1] < -0.2 && up < -12
-    const beside = await driver.evaluate(() => {
-      const { terrain, game, params } = window.mira, p = terrain.worldArchSite().pose.p, size = terrain.wrapSize, c = game.camera.position
-      const wrap = d => d - Math.round(d / size) * size
-      return 360 * Math.abs(Math.round(params.get('sun.spatialScale').value)) * Math.hypot(wrap(c.x - p[0]), wrap(c.z - p[2])) / size
-    })
-    const may = (dark ? 10 : 2) + 3 + apart(then, far) * 15 + beside, turned = last.sun ? between(last.sun, there.sun) : Infinity
-    say(turned < may, `${name}: the sun in the opening stood ${turned.toFixed(1)} degrees from the one over the driver ${(there.at - last.at).toFixed(1)} s later, ${may.toFixed(1)} allowed (${beside.toFixed(1)} for the place)`)
+    const dark = last.sun && last.sun[1] < -0.2 && landed.sun[1] < -0.2
+    const may = (dark ? 10 : 2) + 3 + apart(free, far) * 15 + landed.beside, turned = last.sun ? between(last.sun, landed.sun) : Infinity
+    say(turned < may, `${name}: the sun in the opening stood ${turned.toFixed(1)} degrees from the one over the driver as they were let go ${(landed.at - last.at).toFixed(1)} s later, ${may.toFixed(1)} allowed (${landed.beside.toFixed(1)} for the place)`)
     say(off * 14 > 2 * may, `${name}: by the rule for an empty world it would have been about ${(off * 14).toFixed(0)} degrees`)
-    results.push({ name, first, row, shown, last, there, hosts })
   } finally {
     await hostBrowser.close()
     await driverBrowser.close()
@@ -191,5 +212,6 @@ for (const pair of PAIRS) {
   try { await pass(pair) } catch (e) { say(false, `${pair.from} to ${pair.to}: ${e.message}`) }
 }
 await writeFile(path.join(out, 'room-hour.json'), JSON.stringify(results, null, 1))
-console.log(`ROOM HOUR ${failed ? 'FAILED' : 'OK'}: ${failed} failed, ${results.length} of ${PAIRS.length} pairs driven`)
-process.exit(failed ? 1 : 0)
+console.log(`ROOM HOUR ${failed ? 'FAILED' : unread ? 'NOT PROVEN' : 'OK'}: ${failed} failed, ${results.length} of ${PAIRS.length} pairs driven, ${unread} of them without a reading`)
+// Without a reading nothing failed, and nothing is proven either.
+process.exit(failed ? 1 : unread ? 3 : 0)

@@ -102,8 +102,10 @@ export class ArchPreviews {
         slot = publicSeat(null, rows)
         after = page.next !== null && page.next > after ? page.next : null
       }
+      // By this page's clock. The server's stands in the answer, and a page's may be minutes off.
+      const until = Date.now() + summary.ttlMs
       const take = (): void => {
-        this.until = summary.generatedAt + summary.ttlMs
+        this.until = until
         const { previews } = this.seats
         if ('byRecipe' in summary) previews.update(summary)
         else if ('addresses' in summary) for (const address of summary.addresses) {

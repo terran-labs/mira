@@ -26,8 +26,8 @@ beforeEach(() => {
 })
 afterEach(() => { params.applySnapshot(before, 'preset'); vi.useRealTimers() })
 
-/** A public world in the real room, reported to the real directory, and a ring elsewhere that shows it. */
-function farWorld(recipe: RecipeId) {
+/** A public world in the real room, reported to the real directory, and a ring elsewhere that shows it. `behind`: how late the driver's own clock is, ms. */
+function farWorld(recipe: RecipeId, behind = 0) {
   vi.useFakeTimers({ now: 1_767_312_345_000 })
   const room = new Room('public-' + recipe, { now: Date.now }), registry = new RoomRegistry()
   const reporter = new PresenceReporter(async r => {
@@ -60,7 +60,10 @@ function farWorld(recipe: RecipeId) {
   const seats = new ArchSeats(new PublicPreviews(), () => null)
   let shown: ArchDestination | undefined
   const ring = new ArchPreviews(seats, planet => { shown = planet },
-    async () => JSON.parse(JSON.stringify(registry.publicDirectory(new URLSearchParams(), Date.now(), MAX_ROOM_PLAYERS))) as PublicRoomSummary)
+    async () => {
+      const summary = JSON.parse(JSON.stringify(registry.publicDirectory(new URLSearchParams(), Date.now(), MAX_ROOM_PLAYERS))) as PublicRoomSummary
+      return { ...summary, generatedAt: summary.generatedAt + behind }
+    })
   const look = async () => { ring.select(recipe); await vi.advanceTimersByTimeAsync(0) }
   const near = (on: boolean) => ring.approach(on)
   const goingIn = (on: boolean) => ring.reserve(on)
@@ -92,8 +95,13 @@ it.each([
   expect(pictured!).toBeCloseTo(far.found(far.join(3).world), 1)
 })
 
-it('follows an hour somebody in the far world sets, with nobody coming or going', async () => {
-  const far = farWorld('ares'), host = far.join(11.25)
+it.each([
+  ['', 0],
+  [', on a page whose clock is ten minutes late', 600_000],
+  // More milliseconds than a timer can wait.
+  [', on a page whose clock is a month late', 30 * 86_400_000],
+])('follows an hour somebody in the far world sets, with nobody coming or going%s', async (_name, behind) => {
+  const far = farWorld('ares', behind), host = far.join(11.25)
   await far.look()
   far.near(true)
   await far.stay(host.peer, 60)
