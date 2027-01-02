@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { params, worldSeed } from '../../shared/params'
+import { RECIPE_IDS } from '../../shared/recipes'
 import { EntryWorld, savedWorldUsesPrivateRoom } from '../../src/core/entryWorld'
 import { PublicPreviews } from '../../src/core/publicWorlds'
 import { DEFAULT_ROOM } from '../../src/core/roomAddress'
@@ -116,8 +117,10 @@ describe('saved world private room routing (#2120)', () => {
     const storage = makeMemoryStorage()
     const store = new SavedWorldStore(() => params.all().map(p => p.def), () => storage)
     const base = params.snapshot('world')
-    const first = store.save({ ...base, 'terrain.look': 2, 'world.seed': 111111 }).entry
-    const second = store.save({ ...base, 'terrain.look': 1, 'world.seed': 222222 }).entry
+    const tropicLook = RECIPE_IDS.indexOf('archipelago')
+    const desertLook = RECIPE_IDS.indexOf('desert')
+    const first = store.save({ ...base, 'terrain.look': tropicLook, 'world.seed': 111111 }).entry
+    const second = store.save({ ...base, 'terrain.look': desertLook, 'world.seed': 222222 }).entry
 
     const returnToWorld = vi.fn()
     const switchedRooms: string[] = []
@@ -195,7 +198,7 @@ describe('saved world private room routing (#2120)', () => {
     const prevSnapshot = params.snapshot('world')
     const storage = makeMemoryStorage()
     const store = new SavedWorldStore(() => params.all().map(p => p.def), () => storage)
-    const entry = store.save({ ...params.snapshot('world'), 'terrain.look': 2, 'world.seed': 333333 }).entry
+    const entry = store.save({ ...params.snapshot('world'), 'terrain.look': RECIPE_IDS.indexOf('archipelago'), 'world.seed': 333333 }).entry
 
     const returnToWorld = vi.fn()
     const onSwitchSavedWorld = vi.fn((applyWorld: () => void) => { applyWorld(); return true })
@@ -431,12 +434,13 @@ describe('saved world Delete control and 12-save cap (#2121)', () => {
     const storage = makeMemoryStorage()
     const store = new SavedWorldStore(() => params.all().map(p => p.def), () => storage)
     const base = params.snapshot('world')
+    const tropicLook = RECIPE_IDS.indexOf('archipelago')
     const entries: SavedWorld[] = []
     for (let i = 1; i <= SAVED_WORLDS_MAX; i++) {
-      entries.push(store.save({ ...base, 'terrain.look': 2, 'world.seed': 1000 + i }).entry)
+      entries.push(store.save({ ...base, 'terrain.look': tropicLook, 'world.seed': 1000 + i }).entry)
     }
     expect(store.read().entries).toHaveLength(SAVED_WORLDS_MAX)
-    expect(() => store.save({ ...base, 'terrain.look': 2, 'world.seed': 9999 })).toThrow(/Twelve worlds are saved/)
+    expect(() => store.save({ ...base, 'terrain.look': tropicLook, 'world.seed': 9999 })).toThrow(/Twelve worlds are saved/)
 
     let openedDest: BiomeBannerDestination | undefined
     const refreshSavedWorlds = vi.fn()
@@ -461,7 +465,7 @@ describe('saved world Delete control and 12-save cap (#2121)', () => {
     expect(store.read().entries).toHaveLength(SAVED_WORLDS_MAX - 1)
     expect(store.read().entries.some(e => e.id === doomed.id)).toBe(false)
 
-    const thirteenth = store.save({ ...base, 'terrain.look': 2, 'world.seed': 9999 })
+    const thirteenth = store.save({ ...base, 'terrain.look': tropicLook, 'world.seed': 9999 })
     expect(thirteenth.duplicate).toBe(false)
     expect(store.read().entries).toHaveLength(SAVED_WORLDS_MAX)
   })
