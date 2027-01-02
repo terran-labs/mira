@@ -52,6 +52,7 @@ import {
   buildRearHArmWeb,
   buildRearSteerActuator,
   buildSteerKnuckleArm,
+  buildUpperControlArm,
 } from './cyberLinkageShapes'
 
 /** Per build: the well's inner wall (half width, m), rest hub height over drawing ground, drawing ground, and knuckle inset. */
@@ -339,7 +340,7 @@ export class CyberLinkages {
     const rearHArmLegBatch = addBatch(buildRearHArmLeg(), rearCount * 2)
     const frontBridgeBatch = addBatch(buildFrontStrutBridge(LINK_SURFACE.forgedAlum), frontCount)
     const rearHArmWebBatch = addBatch(buildRearHArmWeb(), rearCount)
-    const upperArmBatch = addBatch(buildForgedControlArm(LINK_SURFACE.forgedAlum), n * 2)
+    const upperArmBatch = addBatch(buildUpperControlArm(LINK_SURFACE.forgedAlum), n * 2)
     const knuckleBatch = addBatch(buildCastKnuckleUpright(), n)
     const steerArmBatch = addBatch(buildSteerKnuckleArm(), n)
     const subframeBatch = addBatch(buildGigacastingBeam(), this.axleCount * CYBER_SUBFRAME_ARMS_PER_AXLE)
