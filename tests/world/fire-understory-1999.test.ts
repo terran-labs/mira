@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest'
+import { fireRoot, LAYER_SEED_STEP } from '../../src/world/terrain/fireFlora/drifts'
+import { phash2 } from '../../src/world/terrain/noise'
 import { FLORA, type Ground, type Plant } from '../../src/world/terrain/flora'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -45,4 +47,61 @@ it('keeps low Fire cover on dry soil and out of launch paths', () => {
     expect(grow(-104)).toBe(0)
     expect(grow(-104 + size)).toBe(0)
   }
+})
+
+it('keeps the same Fire roots across the seam and never puts a different plant in a crown centre', () => {
+  const data = {
+    size: 2048, fireCountry: { corridors: [] }, resolution: 513, cell: 4,
+    heights: new Float32Array(513 * 513), fireSoil: new Uint8Array(513 * 513), settings: { kind: 0, look: 0 },
+  } as unknown as TerrainData
+  const layers = FLORA[0].layers(0, false, new HeightSampler(data)).filter(l => l.fireFloor)
+  const radii = layers.map(layer => layerShapes(layer).map(({ geometry, close, far }) => {
+    let radius = 0
+    for (const form of [geometry, close, far]) {
+      if (!form) continue
+      const p = form.getAttribute('position')
+      for (let i = 0; i < p.count; i++) radius = Math.max(radius, Math.hypot(p.getX(i), p.getZ(i)))
+    }
+    return radius
+  }))
+  const roots = (x: number, z: number, amount: number) => {
+    const result: { x: number; z: number; species: number; radius: number }[] = []
+    const kind = (_x: number, _z: number, h: number) => h % 5
+    for (const small of [false, true]) {
+      const n = small ? 5 : 1, seed = small ? 51 + LAYER_SEED_STEP : 51
+      for (let u = 0; u < n; u++) for (let v = 0; v < n; v++) {
+        const cx = x * n + u, cz = z * n + v
+        const cells = data.size / 4 * n, h = phash2(cx, cz, seed, cells)
+        const root = {} as Ground
+        if (!fireRoot(cx, cz, seed, cells, h, amount, small, 1, kind, root)) continue
+        const shape = root.fireShape!, species = small ? [0, 4, 3][shape] : shape
+        result.push({ x: root.x, z: root.z, species, radius: radii[Number(small)][shape] * root.fireScale! })
+      }
+    }
+    return result
+  }
+  const group = roots(-1, 0, 1)
+  expect(group.length).toBeGreaterThan(0)
+  const image = roots(511, -512, 1)
+  expect(image.length).toBe(group.length)
+  for (const [i, r] of image.entries()) {
+    expect(r.x).toBeCloseTo(group[i].x + data.size, 8)
+    expect(r.z).toBeCloseTo(group[i].z - data.size, 8)
+    expect(r.species).toBe(group[i].species)
+    expect(r.radius).toBe(group[i].radius)
+  }
+  const all = []
+  for (let x = -4; x < 4; x++) for (let z = -4; z < 4; z++) {
+    const full = roots(x, z, 1)
+    expect(full).toEqual(expect.arrayContaining(roots(x, z, .19)))
+    all.push(...full)
+  }
+  let closest = Infinity
+  for (const [i, a] of all.entries()) for (let j = 0; j < i; j++) {
+    const b = all[j]
+    if (a.species === b.species) continue
+    closest = Math.min(closest, Math.hypot(a.x - b.x, a.z - b.z) / (a.radius + b.radius))
+  }
+  expect(Number.isFinite(closest)).toBe(true)
+  expect(closest).toBeGreaterThanOrEqual(.6)
 })

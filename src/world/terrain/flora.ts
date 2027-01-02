@@ -70,8 +70,9 @@ export interface Ground {
    * Worked out only for layers that ask for it (LayerSpec.pockets); 0 for the rest.
    */
   pocket: number
-  /** Same-kind neighbours on Fire share a choice before their roots move. */
-  firePair?: number
+  /** Shape and age chosen with the other members of this Fire drift. */
+  fireShape?: number
+  fireScale?: number
 }
 
 export interface Plant {
@@ -131,8 +132,9 @@ export interface LayerSpec {
    */
   undergrowth?: boolean
   /** Fire keeps its low plants standing past the usual thinning distance. */
-  fireFloor?: boolean
-  /** Species on the small grid, sampled before choosing a closer neighbour. */
+  fireFloor?: 'stand' | 'drift'
+  fireDensity?: number
+  /** The dominant plant of a drift, chosen at its centre. */
   fireKind?(x: number, z: number, h: number): number
   /**
    * Several kinds of plant on one grid: `grow` picks one per cell by setting `Plant.shape`.
@@ -1813,8 +1815,6 @@ function ember(c: Ground, h: number, out: Plant): void {
 /** Wild Fire groundcover follows the warm edges of lava flows. */
 export const FIRE_BANK_FLOW = 0.32
 
-export const fireFloorScale = (h: number) => .86 + .2 * unit(h, 2)
-
 /** Both grids take their roots from the same dry soil. The broad grid
  * carries groups across the valley. The small ferns fill the foreground. */
 function fireUnderstory(sampler: HeightSampler): LayerSpec[] {
@@ -1846,60 +1846,59 @@ function fireUnderstory(sampler: HeightSampler): LayerSpec[] {
       mark({ x: p.x - p.dx * 16 - p.dz * v, z: p.z - p.dz * 16 + p.dx * v }, 14, 'shade')
     }
   }
-  function smallPlant(pick: number, shade: boolean, rosette: boolean) {
-    const moss = shade ? .45 : .14
-    return pick < moss ? 1 : pick < moss + (rosette ? .36 : .12) ? 2 : 0
-  }
+  // Pick the species once at the parent, even when the finer layer is
+  // planted first. Never use the order in which cells enter the view.
   function fireKind(x: number, z: number, h: number) {
-    let shade = false, rosette = false
+    let shade = false, foot = false, bank = false, cycad = false, rosette = false
     for (const p of habitat.candidates(x, z)) {
-      if (p.category !== 'shade' && p.category !== 'rosette') continue
       const dx = wrapDelta(x, p.x, data.size), dz = wrapDelta(z, p.z, data.size)
-      if (dx * dx + dz * dz >= p.radius * p.radius) continue
-      if (p.category === 'shade') shade = true
-      else rosette = true
+      const d2 = dx * dx + dz * dz
+      if (d2 >= p.radius * p.radius) continue
+      if (p.category === 'shade') {
+        shade = true
+        if (d2 < 7) foot = true
+      }
+      if (p.category === 'bank' && p.y !== undefined && Math.abs(p.y - sampler.heightAt(x, z)) < 5) bank = true
+      if (p.category === 'cycad') cycad = true
+      if (p.category === 'rosette') rosette = true
     }
-    return smallPlant(unit(h, 12), shade, rosette)
+    const pick = unit(hash2(h, 17, data.seed), 0)
+    if (pick < (foot ? .8 : shade ? .33 : bank ? .27 : .06)) return 4
+    // Low, sheltered hollows collect moss even without a tree overhead.
+    if (pick < .22) {
+      const y = sampler.heightAt(x, z)
+      if (y < 30 && sampler.heightAt(x + 6, z) + sampler.heightAt(x - 6, z)
+        + sampler.heightAt(x, z + 6) + sampler.heightAt(x, z - 6) > 4 * y + 1) return 4
+    }
+    if (pick > (rosette ? .93 : .986)) return 3
+    if (bank && pick < .7) return 1
+    if (pick > (cycad ? .76 : .94)) return 2
+    return 0
   }
   function layer(small: boolean, plants: ReturnType<typeof groundFern>[]): LayerSpec {
     const shapes = plants.map(({ geometry, middle, far }) =>
       ({ geometry: middle, close: geometry, far: small ? undefined : far }))
     return {
-      n: small ? 48 : 120, spacing: small ? .8 : 4,
+      n: small ? 64 : 120, spacing: small ? .8 : 4,
       geometry: shapes[0].geometry, far: shapes[0].far, shapes, share: small ? .56 : .45,
-      ownRockRule: true, undergrowth: true, fireFloor: true, stands: 'leaves',
-      fireKind: small ? fireKind : undefined,
+      ownRockRule: true, undergrowth: true, fireFloor: small ? 'drift' : 'stand', stands: 'leaves',
+      fireKind, fireDensity: density,
       clumps: false, patch: false, region: false, flow: false,
-      maxRoll22: density,
       grow(c, h, out) {
         const soil = field.at(c.x, c.z)
         if (soil <= 0) return
         const up = sampler.normalAt(c.x, c.z, normal).y
-        if (unit(h, 22) >= density * greenCover(soil, up, c.y, 'B')) return
+        if (unit(h, 22) >= greenCover(soil, up, c.y, 'B')) return
         for (const lane of lanes) {
           if (touchesLaunch(lane, c.x, c.z, 1.2, data.size)) return
         }
-        let bank = false, shade = false, cycad = false, rosette = false
         for (const p of habitat.candidates(c.x, c.z)) {
+          if (p.category !== 'stem') continue
           const dx = wrapDelta(c.x, p.x, data.size), dz = wrapDelta(c.z, p.z, data.size)
-          if (dx * dx + dz * dz >= p.radius * p.radius) continue
-          if (p.category === 'stem') return
-          if (p.category === 'shade') shade = true
-          if (p.category === 'bank' && p.y !== undefined && Math.abs(p.y - c.y) < 5) bank = true
-          if (p.category === 'cycad') cycad = true
-          if (p.category === 'rosette') rosette = true
+          if (dx * dx + dz * dz < p.radius * p.radius) return
         }
-        const pick = unit(h, 12)
-        if (small) {
-          out.shape = c.firePair ?? smallPlant(pick, shade, rosette)
-        } else {
-          const reeds = bank ? .5 : .04
-          const young = reeds + (cycad ? .24 : .07)
-          const crown = young + (rosette ? .21 : .06)
-          out.shape = pick < reeds ? 1 : pick < young ? 2 : pick < crown ? 3
-            : pick < crown + (shade ? .32 : .07) ? 4 : 0
-        }
-        out.scale = fireFloorScale(h)
+        out.shape = c.fireShape ?? 0
+        out.scale = c.fireScale ?? 1
         const cool = unit(h, 8), tint = .87 + .2 * unit(h, 1)
         out.r = tint * (1.06 - .18 * cool)
         out.g = tint

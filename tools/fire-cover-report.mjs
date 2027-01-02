@@ -75,7 +75,28 @@ function rootSpacing(layers, x, z) {
   // Do not bias the percentiles with missing neighbours beyond the disc.
   const gaps = roots.filter(r => r.distance < 21).map(r => r.nearest).sort((a, b) => a - b)
   const nearestCm = [.1,.5,.9].map(p => Math.round(100 * gaps[Math.floor(p * gaps.length)]))
-  return { roots: roots.length, mixed, same, tooClose, nearestCm }
+  // Estimate plan coverage by the measured crown discs, never by their
+  // summed areas. Count bare gaps once. This is an upper bound on leaf area.
+  const cells = new Map()
+  for (const root of roots) {
+    const key = Math.floor((x + root.dx) / 4) + '/' + Math.floor((z + root.dz) / 4)
+    if (!cells.has(key)) cells.set(key, [])
+    cells.get(key).push(root)
+  }
+  const groups = [...cells.values()].filter(g => g.length >= 5 && g.every(r => r.distance < 21))
+  const cover = groups.map(g => {
+    const minX = Math.min(...g.map(r => r.dx - r.radius)), maxX = Math.max(...g.map(r => r.dx + r.radius))
+    const minZ = Math.min(...g.map(r => r.dz - r.radius)), maxZ = Math.max(...g.map(r => r.dz + r.radius))
+    let hit = 0, total = 0
+    for (let x = minX + .05; x < maxX; x += .1) for (let z = minZ + .05; z < maxZ; z += .1) {
+      total++
+      if (g.some(r => (x-r.dx)**2 + (z-r.dz)**2 <= r.radius**2)) hit++
+    }
+    return Math.round(100 * hit / total)
+  }).sort((a,b) => a-b)
+  return { roots: roots.length, mixed, same, tooClose, nearestCm,
+    near12: roots.filter(r => r.distance <= 12).length, groups: groups.length,
+    maxGroup: Math.max(0,...groups.map(g => g.length)), medianDiscCover: cover[cover.length >> 1] }
 }
 applyPlanet('volcanic', seed)
 snapSeaLevel()
@@ -114,13 +135,18 @@ for (const [profile, level] of [['mobile', 2], ['desktop', 2], ['desktop', 3], [
     cover.update()
     const layers = cover.layers.filter(l => l.spec.fireFloor)
     assert.equal(layers.length, 2)
-    let triangles = 0
+    let triangles = 0, submitted12 = 0, front12 = 0
     for (const layer of layers) for (const forms of layer.batches) {
       for (const batch of [forms.close, forms.near, forms.far]) {
         if (!batch?.drawn) continue
         const g = batch.shape, height = plantTop(g)
         triangles += batch.drawn * (g.index?.count ?? g.attributes.position.count) / 3
         for (let j = 0; j < batch.drawn; j++) {
+          const dx = batch.originArr[j * 3] - x, dz = batch.originArr[j * 3 + 2] - z
+          if (dx * dx + dz * dz <= 144) {
+            submitted12++
+            if (Math.abs(dx) < dz) front12++
+          }
           if (batch === forms.far) nearest = Math.min(nearest,
             Math.hypot(batch.originArr[j * 3] - x, batch.originArr[j * 3 + 2] - z))
           tallest = Math.max(tallest, height * batch.paramArr[j * 4 + 1])
@@ -130,7 +156,7 @@ for (const [profile, level] of [['mobile', 2], ['desktop', 2], ['desktop', 3], [
     counts.push(triangles)
     if (grove) {
       const spacing = rootSpacing(layers, x, z)
-      console.log(JSON.stringify({ seed, profile, level, x, z, triangles, ...spacing }))
+      console.log(JSON.stringify({ seed, profile, level, x, z, triangles, submitted12, front12, ...spacing }))
       assert.equal(spacing.tooClose, 0)
     }
   }

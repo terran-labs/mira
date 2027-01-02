@@ -52,7 +52,8 @@ import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
 import { markStaticCurveTree } from '../curve'
-import { FLORA, fireFloorScale, floraForLook, type Ground, type LayerSpec, type Plant, type PlantShape, matchFarShape, setTint, unit } from './flora'
+import { fireRoot, LAYER_SEED_STEP } from './fireFlora/drifts'
+import { FLORA, floraForLook, type Ground, type LayerSpec, type Plant, type PlantShape, matchFarShape, setTint, unit } from './flora'
 import { lavaSurfaceAt, riverProfileAt } from './lava'
 import { BANK_RISE, RIVER_MARGIN } from '../water/riverBed'
 import { bankAllowsPlant, bankMarginNow } from './lavaBanks'
@@ -589,59 +590,12 @@ const fireReach = uniform(1).setGroup(renderGroup)
 const fireInvReach = uniform(1).setGroup(renderGroup)
 const FIRE_STEP = 3.2
 const FIRE_SMALL_STEP = 2
-const LAYER_SEED_STEP = 1013
-const fireCorner = (roll: number) => 1 + Math.min(3, Math.floor(4 * roll))
-
-// Each 4 m cell carries one broad plant at an interior corner of the
-// 5 by 5 small cells. Reconstruct that corner from the preceding layer
-// even if it hasn't scrolled into view yet. Reserve 60% of each crown
-// radius in units of the small cell. Hand planting can reroll the scale.
-function fireRoot(cx: number, cz: number, seed: number, cells: number, h: number, spec: LayerSpec, painted: boolean, out: Ground) {
-  const kind = spec.fireKind
-  out.firePair = undefined
-  if (!kind) {
-    out.x = .2 * fireCorner(unit(h, 0))
-    out.z = .2 * fireCorner(unit(h, 10))
-    return
-  }
-  const i = Math.floor(cx / 5), j = Math.floor(cz / 5)
-  const parent = phash2(i, j, seed - LAYER_SEED_STEP, cells / 5)
-  const dx = cx - 5 * i - fireCorner(unit(parent, 0))
-  const dz = cz - 5 * j - fireCorner(unit(parent, 10))
-  // Round up from the widest small crown at any level of detail.
-  const r = (.6 / spec.spacing) * .46 * (painted ? 1.06 : fireFloorScale(h))
-  out.x = r + (1 - 2 * r) * unit(h, 0)
-  out.z = r + (1 - 2 * r) * unit(h, 10)
-  // Match disjoint pairs in a two by two block. Only ferns with ferns
-  // or moss with moss can share a closer edge. Decide from cell centres
-  // on both sides so arrival order and graphics quality never matter.
-  const block = phash2(Math.floor(cx / 2), Math.floor(cz / 2), seed + 103, cells / 2)
-  if (!painted && (block & 1)) {
-    const xAxis = !!(block & 2)
-    const step = ((xAxis ? cx : cz) & 1) ? -1 : 1
-    const px = cx + (xAxis ? step : 0), pz = cz + (xAxis ? 0 : step)
-    const type = kind((cx + .5) * spec.spacing, (cz + .5) * spec.spacing, h)
-    if ((type === 0 || type === 1) && type === kind((px + .5) * spec.spacing, (pz + .5) * spec.spacing, phash2(px, pz, seed, cells))) {
-      out.firePair = type
-      const edge = (.4 / spec.spacing) * (type === 0 ? .46 : .32) * fireFloorScale(h)
-      if (xAxis) out.x = step > 0 ? 1 - edge : edge
-      else out.z = step > 0 ? 1 - edge : edge
-    }
-  }
-  if ((dx === -1 || dx === 0) && (dz === -1 || dz === 0)) {
-    // Move just the adjacent four away from the shared corner.
-    const large = (.6 / spec.spacing) * .64 * (painted ? 1.06 : fireFloorScale(parent))
-    const side = (r + large) * Math.SQRT1_2
-    out.x = dx ? Math.min(out.x, 1 - side) : Math.max(out.x, side)
-    out.z = dz ? Math.min(out.z, 1 - side) : Math.max(out.z, side)
-  }
-}
 // Standing colour is complete 1.2 fade bands in from the end of the plant.
 const FIRE_FIRST_END = .6 * .95 + 1.2 * .2
 const FIRE_END_SPAN = .95 - FIRE_FIRST_END
 
 export function fireFloorReach(reach: number, mobile: boolean): number {
-  return mobile ? Math.min(reach * .6, .27) : Math.min(.8, reach * Math.min(1, .2 + reach))
+  return mobile ? Math.min(reach * .6, .27) : Math.min(.8, reach * Math.min(1, .18 + reach))
 }
 const hermite = (x: GroundNode, e0: number | GroundNode, invSpan: number | GroundNode): THREE.Node<'float'> => {
   const t = (e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan)).clamp(0, 1).toVar()
@@ -898,7 +852,7 @@ const PLANT_FLOATS = 16
 /** Floats per shape vertex in the merged shape buffer: position, colour and aShape, a vec4 each. */
 const SHAPE_FLOATS = 12
 
-export interface CoverEntry { batch: Batch; shape: THREE.BufferGeometry; reach: number; stands?: LayerSpec['stands']; fireFloor?: boolean }
+export interface CoverEntry { batch: Batch; shape: THREE.BufferGeometry; reach: number; stands?: LayerSpec['stands']; fireFloor?: LayerSpec['fireFloor'] }
 
 /**
  * Every plant batch of a world in one draw call instead of one per shape: 12 to 17 draws a frame
@@ -1015,8 +969,11 @@ export class MergedCover {
     const plant = uint(rowData.y).add(plantInRow).mul(4).toVar()
     const vertex = uint(rowData.w).add(rel.sub(plantInRow.mul(per))).mul(3).toVar()
     const reachRow = reachNode.element(found).toVar()
-    const range = this.fireRows ? mix(reachScale, fireReach, reachRow.z) : reachScale
-    const inverse = this.fireRows ? mix(invReachScale, fireInvReach, reachRow.z) : invReachScale
+    // Only the wide grid uses the distant-clump limit. The small
+    // neighbours keep the regular reach, including on phones.
+    const broad = this.fireRows ? reachRow.z.equal(1) : null
+    const range = broad ? broad.select(fireReach, reachScale) : reachScale
+    const inverse = broad ? broad.select(fireInvReach, invReachScale) : invReachScale
     const inputs: CoverInputs = {
       origin: plantNode.element(plant).xyz as unknown as CoverV3,
       param: plantNode.element(plant.add(1)) as unknown as CoverV4,
@@ -1031,7 +988,7 @@ export class MergedCover {
       // On Fire the third column selects the floor's reach and fade.
       // The far reciprocal follows directly from the fifth-width band.
       invFarReach: inverse.mul(this.fireRows ? reachRow.y.mul(1 / (5 * .47)) : reachRow.z) as unknown as CoverF,
-      ...(this.fireRows ? { floor: reachRow.z as unknown as CoverF } : {}),
+      ...(this.fireRows ? { floor: reachRow.z.min(1) as unknown as CoverF } : {}),
       // Only a world with plants that stand asks: every other world's shader text is what it was.
       ...(entries.some((e) => e.stands) ? { stands: reachRow.w as unknown as CoverF } : {}),
     }
@@ -1070,7 +1027,7 @@ export class MergedCover {
     shapeArr.fill(0)
     entries.forEach(({ batch, shape: g, reach, stands }, i) => {
       this.reaches[i] = reach
-      if (this.fireRows) this.fireRows[i] = entries[i].fireFloor ? 1 : 0
+      if (this.fireRows) this.fireRows[i] = entries[i].fireFloor === 'drift' ? 2 : entries[i].fireFloor ? 1 : 0
       this.stands[i] = standing(stands)
       batch.merged = (b) => this.take(i, b)
       const index = g.index, pos = g.getAttribute('position'), col = g.getAttribute('color'), sh = g.getAttribute('aShape')
@@ -1927,7 +1884,7 @@ class Layer {
     // left out: the corners of the square treadmill on every device, and the outer ring
     // on the levels that draw a shorter distance.
     const floor = this.spec.fireFloor
-    const radius = this.spec.n * this.spec.spacing * .5 * (floor ? fireReach.value : reachScale.value)
+    const radius = this.spec.n * this.spec.spacing * .5 * (floor === 'stand' ? fireReach.value : reachScale.value)
     const slack = floor ? (this.hasFar ? FIRE_STEP : FIRE_SMALL_STEP) : this.margin
     const far = radius * .95 + slack
     const full = radius * FIRE_FIRST_END + slack
@@ -2486,16 +2443,17 @@ class Layer {
   ): boolean | number {
     const cells = this.cells
     // Early-reject sparse cells (flowers, motes) before hashing position/yaw or sampling terrain.
-    if (!(amount > 0) || unit(phash2(cx, cz, this.seed + 3, cells), 3) > amount) return false
+    const floor = this.spec.fireFloor
+    if (!(amount > 0) || (!floor && unit(phash2(cx, cz, this.seed + 3, cells), 3) > amount)) return false
     const data = this.sampler.data
     const { spacing } = this.spec
     const h = phash2(cx, cz, this.seed, cells)
     const paintable = !!data.scatter?.length && this.kind !== 'motes', unlucky = this.maxRoll22 < 1 && unit(h, 22) > this.maxRoll22
     if (unlucky && !paintable) return false
-    const floor = this.spec.fireFloor
-    if (floor) fireRoot(cx, cz, this.seed, cells, h, this.spec, paintable, this.ground)
-    const x = (cx + (floor ? this.ground.x : 0.1 + 0.8 * unit(h, 0))) * spacing
-    const z = (cz + (floor ? this.ground.z : 0.1 + 0.8 * unit(h, 10))) * spacing
+    if (floor && !fireRoot(cx, cz, this.seed, cells, h, amount, floor === 'drift',
+      this.spec.fireDensity!, this.spec.fireKind!, this.ground)) return false
+    const x = floor ? this.ground.x : (cx + (0.1 + 0.8 * unit(h, 0))) * spacing
+    const z = floor ? this.ground.z : (cz + (0.1 + 0.8 * unit(h, 10))) * spacing
     // Painted by hand (#542, scatter.ts): read before the layer's own odds turn the cell away, or a sown one would never get its tries.
     const painted = paintable ? floraAt(data.scatter, data.size, x, z, this.floraHere) : undefined
     if (painted?.clear) return false
@@ -2948,8 +2906,8 @@ export function narrows(come: GroundNode, stands: GroundNode): GroundNode {
 }
 
 /** One layer's batches drawn by instancing: plant data per instance, the shape per vertex, the reach as constants. */
-function attributeInputs(reach: number, stands?: LayerSpec['stands'], floor = false): CoverInputs {
-  const range = floor ? fireReach : reachScale, inverse = floor ? fireInvReach : invReachScale
+function attributeInputs(reach: number, stands?: LayerSpec['stands'], floor?: LayerSpec['fireFloor']): CoverInputs {
+  const range = floor === 'stand' ? fireReach : reachScale, inverse = floor === 'stand' ? fireInvReach : invReachScale
   return {
     origin: attribute<'vec3'>('aOrigin', 'vec3'),
     param: attribute<'vec4'>('aParam', 'vec4'),
@@ -2968,7 +2926,7 @@ function attributeInputs(reach: number, stands?: LayerSpec['stands'], floor = fa
   }
 }
 
-function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: THREE.Texture | null = null, stands?: LayerSpec['stands'], floor = false): THREE.MeshStandardNodeMaterial {
+function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: THREE.Texture | null = null, stands?: LayerSpec['stands'], floor?: LayerSpec['fireFloor']): THREE.MeshStandardNodeMaterial {
   // A layer's reach and the way its plants stand are both part of its shader.
   return coverMaterialFrom(attributeInputs(reach, stands, floor), look, coverMap, `:to${reach}${stands ? `:${stands}` : ''}${floor ? ':ferns' : ''}`)
 }
