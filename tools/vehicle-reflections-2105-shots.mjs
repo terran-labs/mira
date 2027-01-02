@@ -44,7 +44,7 @@ const MODE_LABELS = {
 
 const SCENE_SPECS = {
   mire: {
-    planet: 'mire',
+    planet: 'swamp',
     seed: 462129,
     // Match owner's Fenmoena Mire dusk screenshot (Player XYZ -228.2, 16.9, 832.4; Camera -223.0, 19.1, 832.2; sunY ~0.022).
     hour: 17.37,
@@ -180,11 +180,20 @@ try {
         const errors = []
         page.on('pageerror', e => errors.push(e.message))
         page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
+        await page.routeWebSocket(/\/ws/, socket => socket.close())
 
         const room = `r2105-${sceneKey}-${vehicle}-m${mode}-${Date.now().toString(36)}`
         const url = `${baseUrl}?planet=${spec.planet}&seed=${spec.seed}&vehicle=${vehicle}&vehicleReflections=${mode}&gfx=4&freeze=1&autoplay=1&daydream=0&room=${room}`
         await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 180000 })
-        await page.waitForFunction(() => window.mira?.shell?.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
+        await page.waitForFunction(
+          () => window.mira?.shell?.playing
+            && !window.mira.shell.transitioning
+            && window.mira.game.tick > 10
+            && window.mira.player?.object.visible === true
+            && !window.mira.materialize?.isMaterializing?.(window.mira.player),
+          null,
+          { timeout: 240000 },
+        )
 
         await page.evaluate(installHelpers)
         await page.evaluate(({ hour }) => {
@@ -199,11 +208,18 @@ try {
           window.hideUi()
         }, { hour: spec.hour })
 
-        // Place vehicle & let suspension settle (>= 1 s preroll per AGENTS.md filming rules).
+        // Place vehicle & let suspension + local probe settle (>= 1 s preroll per AGENTS.md filming rules).
         await page.evaluate(sp => window.poseVehicleAndCamera(sp), spec)
-        await ticks(page, 80)
+        await ticks(page, 90)
         const pose = await page.evaluate(sp => window.aimHeroCamera(sp), spec)
         await ticks(page, 40)
+        if (mode >= 2) {
+          await page.waitForFunction(
+            () => (window.mira.game.scene.userData.vehicleReflectionProbe?.fullRefreshes ?? 0) >= 2,
+            null,
+            { timeout: 60000 },
+          )
+        }
 
         // Install GPU build counter AFTER covered entry & preroll settle so we strictly verify 0 builds in view.
         await page.evaluate(() => {
