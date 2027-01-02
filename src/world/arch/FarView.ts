@@ -73,6 +73,7 @@ import {
 import { KALRAITH_OBSIDIAN_COLORS, KALRAITH_OBSIDIAN_GLOSS, LOOK_KALRAITH } from '../terrain/regionalGeology'
 import { skyNoise } from '../sky/AlienSkyMesh'
 import { fireGalaxyNode } from '../sky/fireGalaxy'
+import { fireStarNode } from '../sky/fireStar'
 import { galacticSkyNode } from '../sky/galacticSky'
 import { FIRE_COSMIC_VAULT } from '../weather/volcanicSky'
 import { SUN_DISC_COS, SUN_DISC_EDGE } from '../sky/marsSky'
@@ -2185,6 +2186,11 @@ export class FarView {
     // The sun's disc, the game's own size (AlienSkyMesh.ts). Its glow is the sky model's own.
     const disc = clamp(dot(dir, this.uOpenSun).sub(SUN_DISC_COS).mul(SUN_DISC_EDGE), 0, 1).mul(40)
     const sky: N = read.rgb.add(this.uOpenDisc.mul(disc).mul(planets.past)).toVar()
+    // Fire's living star, the game's own (#1994), in place of that disc, and only for Fire.
+    If(this.uGalaxy.greaterThan(0.001), () => {
+      const star = fireStarNode(skyNoise, this.uTime, dir, this.uOpenSun, dot(dir, this.uOpenSun), true)
+      sky.assign(sky.mul(mix(float(1), star.clear, planets.past)).add(star.body.add(star.air).mul(min(this.uGalaxy, 1)).mul(smoothstep(-0.02, 0.02, dir.y)).mul(planets.past)))
+    })
     // Fire's violet galactic clouds, the game's own (#1813): too fine for the sky's table, so they are worked out here, and only for Fire.
     const gas: N = smoothstep(FIRE_COSMIC_VAULT.nebulaLo, FIRE_COSMIC_VAULT.nebulaHi, dir.y).mul(this.uGalaxy).toVar()
     If(gas.greaterThan(0.001), () => { sky.addAssign(fireGalaxyNode(skyNoise, dir, resolvedQualityProfile() === 'mobile').mul(gas).mul(planets.past)) })
