@@ -12,6 +12,7 @@ import * as THREE from 'three/webgpu'
 import { initPhysics } from '../../src/core/physics'
 import { diagnosticReport } from '../../src/core/diagnosticReport'
 import type { PerformanceSnapshot } from '../../src/core/performance'
+import { buildLadder } from '../../src/core/quality'
 import {
   beginVehicleShell,
   getVehicleShellSnapshot,
@@ -72,34 +73,29 @@ function deferredSkin(): { skin: MockVehicleSkin; resolve: () => void; reject: (
 }
 
 function makeSnapshot(): PerformanceSnapshot {
+  const base = buildLadder(3)[0]
   return {
-    level: 4,
-    levelName: 'Cinematic',
-    auto: false,
-    fps: 60,
-    frameMs: 16.6,
-    p95Ms: 18,
-    drawCalls: 120,
-    triangles: 100000,
-    targetFps: 60,
-    frameCapHz: 60,
-    displayRefreshHz: 60,
+    visible: true,
+    quality: { ...base, level: 4, rung: 0, rungs: 4, auto: false, targetFps: 60 },
+    levelPinned: false,
+    qualityReason: 'start',
+    qualityChanges: 0,
+    qualityLevelChanges: 0,
+    history: [],
+    recommendation: null,
     environment: {
       backend: 'webgpu',
-      backendReason: null,
-      adapter: 'test',
-      adapterVendor: null,
-      adapterArchitecture: null,
-      memoryGB: null,
+      backendReason: 'webgpu',
+      adapter: 'apple metal-3',
+      adapterVendor: 'apple',
+      adapterArchitecture: 'apple-gpu',
+      memoryGB: 16,
       maxTextureSize: 8192,
       fallbackReason: null,
       deviceLost: null,
     },
-    diagnosticsVisible: false,
-    recommendation: null,
-    history: [],
-    frameBudgetMs: 16.6,
-  } as unknown as PerformanceSnapshot
+    displayHz: 60,
+  }
 }
 
 describe('shell retry backoff schedule (#2085)', () => {
