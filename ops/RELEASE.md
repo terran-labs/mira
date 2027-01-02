@@ -9,6 +9,16 @@ builds." It applies to every release after v26.11.2500.
 it was used by v26.11.2606 on 26 November 2026. Every later version needs the owner's own
 words again, for that version.
 
+## Assemble the beta train
+
+Fetch origin. Factory and peer lanes submit thin PRs against rolling `beta`. A stack declares its open parent with `Depends-On: #<pr>`. Follow [the stage rules](PROTOCOL.md#3-unshipped-work-tracking) and [Pico operations](../.claude/skills/mira-pico-factory/local-operations.md) to sync the latest Nexus receipts and run the strict audit.
+
+Build the train from `node tools/pr-pipeline-audit.mjs -t -j`. Check the exact heads, linked issues, receipts or exemptions and dependency order against the accepted register. The merge check compares each head with its target. Trial merge the whole sequence privately to catch conflicts between PRs. Regenerate the manifest if any head or base changes. Never assemble from a list pasted in chat.
+
+After verifying the deployed version and commit at `https://beta.mira.cc/`, the Release Operator fast-forwards `origin/beta` to the verified record. Never force it. Review `node tools/reconcile-beta-shipped.mjs -v <version>` before applying. Close shipped PRs first. GitHub rejects a base change when a PR has no commits left to merge. Retarget only remaining children whose base reached beta.
+
+GitHub closes linked issues automatically only on the default branch, `main`. A beta merge leaves them open. Reconciliation marks open linked issues `stage:on-beta`. Triage verifies and closes each finished issue explicitly under Rules below. Never use `Closes #<n>` for partial work. Repeat it for each finished issue on promotion to `main`.
+
 ## Checks by stage
 
 Agreed with the owner on 26 November 2026, after measuring that browser checks and the
@@ -25,7 +35,8 @@ shared heavy slots, not the unit suite, were what made releases slow.
   `node tools/release-tiers.mjs browser-core --commit <commit> --result <file>`.
   `tools/release.sh --beta` prints that line under `BETA OK` and does not run it on the release
   machine, which stays free of heavy work (#1050), unless `MIRA_BROWSER_CORE_ON_MAC` names a
-  reason; then it runs after `BETA OK` is printed, never before. Run it on the M5 (below) and put
+  reason; then it runs after `BETA OK` is printed, never before. Run it on Nexus with Chrome
+  (below) and put
   the result at `../Syn3h-stable/tiers/browser-core-<commit>.json` on the release machine. A
   failure never takes a live beta down. A result is saved only from a checkout with no changed
   tracked files: a runner sets `MIRA_BROWSER_CHECKS_SERVER` and `MIRA_CHECK_OUT` instead of
@@ -44,12 +55,12 @@ shared heavy slots, not the unit suite, were what made releases slow.
   -- 'node tools/release-tiers.mjs sweeps --commit <commit> --result
   "$HOME/mira-queue/suites/sweeps-<commit>.json"'`. The operator sends the result line to the
   coordinator and puts the result file at `../Syn3h-stable/tiers/sweeps-<commit>.json` on the
-  release machine (and beside the receipt on the M5 when the tier runs after them). It never
+  release machine (and beside the receipt on Nexus when the tier runs after them). It never
   blocks the beta. `--base` keeps the job from being skipped as stale: the release's record
   commit moves the branch a minute after the beta, and a later beta's sweeps would otherwise
   replace it. At a promotion the tier states whether the sweeps ran and passed on that exact
   build, in one line that begins `LONG SWEEPS:`; not run or failed reads `NOT PASSED ON THIS
-  BUILD`. It prints that line whether it reads the M5's receipt or runs the checks itself, from
+  BUILD`. It prints that line whether it reads Nexus's receipt or runs the checks itself, from
   the result file beside the receipt, else from a real pass in the receipt. A receipt that says
   there were none is asked again on the release machine, and a commit git cannot read counts as
   not passed. That line shows and does not refuse. `MIRA_SWEEPS_REQUIRED=1` makes it a refusal
@@ -103,11 +114,11 @@ shared heavy slots, not the unit suite, were what made releases slow.
   `ops/RELEASE-PERFORMANCE.md`), the long sweeps' saved result, which is only read, and the
   cave drive sweep's (`tools/cave-drive-report.ts`: every wheeled vehicle into every cave mouth
   on 14 worlds, #720, from the frozen release's commit), which is read as well. That sweep is
-  minutes of physics and runs on Nexus, never on the machine that runs the tier (the M5) and
-  never on the release Mac (#1050): queue it before the promotion with `python3 ~/mira-runner/nexus-queue.py add --base --by <thread id> run <commit> cave-drive-report
-  --limit 1200 -- 'bash "$HOME/mira-runner/nexus-cave.sh"'`, then pull
-  `~/mira-queue/suites/cave-drive-report-<commit>.json` to `../Syn3h-stable/nexus-suites/`
-  beside the checkout that runs the tier, which is on the M5 (or name the file with
+  minutes of physics and runs on Nexus through the queue, never on the release Mac (#1050):
+  queue it before the promotion with `python3 ~/mira-runner/nexus-queue.py add --base --by <thread id> run <commit> cave-drive-report
+  --limit 1200 -- 'bash "$HOME/mira-runner/nexus-cave.sh"'`, then place
+  `~/mira-queue/suites/cave-drive-report-<commit>.json` in `../Syn3h-stable/nexus-suites/`
+  beside the checkout that runs the tier on Nexus (or name the file with
   `--nexus-cave` or `MIRA_NEXUS_CAVE_REPORT`). The tier prints these lines
   itself when it finds no report. Each prints one line under the tier summary. `NOTE` means it is
   clean. `LOOK` means somebody reads it before promoting: a vehicle stopped short of a mouth,
@@ -153,17 +164,20 @@ rollback stay on the Mac.
 Run it directly. It waits for no slot, no load gate and no hold, and behind `tools/heavy.sh` it is not
 refused and does not wait either (`tools/heavy.test.py` runs these two lines).
 
-**Production checks always run on the M5.** The owner, 24 December 2026: "Production checks
-always run on your M5." WebKit crashes on Nexus, and nothing heavy runs on the release Mac
-(#1050). So the core browser result and the production tier's checks are produced on the M5
+**Production checks run on Nexus with Chrome.** Per the owner's standing guidance (1 January
+2027, `#2027`), the M5 is a transient personal machine and nothing heavy runs on the release Mac
+(`#1050`), so Nexus with installed Chrome is the canonical host for frozen production verification
+checks (superseding the 24 December 2026 M5 default). WebKit crashes on Nexus, so Nexus runs the
+Chrome production verification checks; WebKit-only checks remain optional on a Mac with WebKit when
+explicitly needed. The core browser result and the production tier's checks are produced on Nexus
 and carried to the release machine:
 
-1. On the M5, at the beta's commit:
+1. On Nexus (with Chrome), at the beta's commit:
    `node tools/release-tiers.mjs browser-core --commit <commit> --result <file>`.
-2. On the M5, on a copy of the frozen build, with the fingerprint `release.sh --beta` printed:
+2. On Nexus (with Chrome), on a copy of the frozen build, with the fingerprint `release.sh --beta` printed:
    `node tools/release-tiers.mjs production --frozen <copy> --fingerprint <fingerprint> --receipt <tiers>/<id>.json`,
    with the core browser result (and the sweeps result, when there is one) in the same `<tiers>`
-   folder, and the cave driving report from Nexus carried to `../Syn3h-stable/nexus-suites/`
+   folder, and the cave driving report from Nexus in `../Syn3h-stable/nexus-suites/`
    there or named with `--nexus-cave`; without it that line reads `LOOK`. Read its `LOOK` lines there, ahead of the promotion.
 3. Carry `<id>.json`, and `<id>.json.frame-cost.md` when there is one, to
    `../Syn3h-stable/tiers/` on the release machine.
@@ -175,10 +189,10 @@ nothing changed, and prints these lines. `MIRA_PRODUCTION_TIER_ON_MAC=<reason>` 
 the release machine instead, at the same early place, prints the reason, and needs the
 coordinator's word each time. A
 direct release (`MIRA_DIRECT_RELEASE`) is always an override: it freezes a new build in the same
-run, so no receipt from the M5 can exist for it, and it is refused at the start without the same
+run, so no receipt from Nexus can exist for it, and it is refused at the start without the same
 named reason, which needs the coordinator's word each time.
 `MIRA_TIER_FORCE=1` on a promotion that reads a receipt is refused in words: a new receipt is
-made on the M5. `MIRA_SKIP_TIER=1` is refused on a promotion and on a direct release (the
+made on Nexus. `MIRA_SKIP_TIER=1` is refused on a promotion and on a direct release (the
 coordinator, 24 December 2026): it would ship with no receipt. It stays for a beta, whose suite
 ran on Nexus on the exact commit, on the coordinator's word. The only way past the receipt is
 `MIRA_PRODUCTION_TIER_ON_MAC=<reason>`.
@@ -194,7 +208,7 @@ Ending 0 does not mean the promotion will pass: a promotion also checks the secr
 the version and the notes.
 
 **A receipt describes bytes, not a claim.** The fingerprint is given to the tier on the command
-line. The M5 cannot recompute it: the fingerprint bundles the Worker with the release
+line. Nexus cannot recompute it: the fingerprint bundles the Worker with the release
 checkout's `node_modules`, which a frozen copy only links to, so on another machine it fails or
 differs for no fault. Do not replace the content hash with it. So the tier hashes what it tests, one sha256 over every file of the frozen copy
 outside `node_modules` and top-level dot folders (a link is hashed by where it points; a Finder `.DS_Store` is passed over except inside `dist`, where it would be deployed), before the first check and again before the receipt,
@@ -254,10 +268,10 @@ removed the first variable and stopped a tier at 2,700 s that believed it had 7,
 - **A beta stops before freezing** unless a Nexus suite pass for the exact commit has been copied
   to the Mac (`../Syn3h-stable/nexus-suites/suite-<commit>.json`). Queue the suite on Nexus and
   pull its result before starting `tools/ship.sh --beta`; the refusal prints the lines.
-- **A promotion stops before anything moves** unless the M5's receipt for the frozen build is in
-  `../Syn3h-stable/tiers/<id>.json`. Run the core browser checks and the production checks on the
-  M5 ahead of the promotion and carry the receipt over ("Production checks always run on the
-  M5", above); the refusal prints the lines.
+- **A promotion stops before anything moves** unless Nexus's receipt for the frozen build is in
+  `../Syn3h-stable/tiers/<id>.json`. Run the core browser checks and the production checks on
+  Nexus with Chrome ahead of the promotion and carry the receipt over ("Production checks run on
+  Nexus with Chrome", above); the refusal prints the lines.
 
 1. **Beta.** The train is the exact tree the shared preview has shown (`ops/DECISIONS.md`, 24 December 2026, `#761`).
    During assembly, compare the [shader census](RELEASE-PERFORMANCE.md#shader-census) with the last beta.

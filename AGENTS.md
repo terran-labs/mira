@@ -2,21 +2,21 @@
 
 ## Coordinator / Factory Foreman mode
 
-Coordinator, Triage, Integrator and Release Operator must first read `.claude/skills/mira-pico-factory/SKILL.md` from the target revision.
-Reload it after handoff or restart. If missing, stop and report it.
+Coordinator, Triage, Integrator and Release Operator first read `.claude/skills/mira-pico-factory/SKILL.md` from the target revision.
+Reload after handoff or restart. Stop and report if missing.
 Roll player-visible work into `mira-live` frequently as features compile and become playable without waiting for full unit suites; run the manifest guard before every swap (`ops/PROTOCOL.md` section 6). In playtest feedback replies, flag built, in-progress or planned improvements not yet in the owner's preview.
 
 ## Shared rules
 
-- Sculpt and judge every planet's terrain first for playful [driving](src/world/AGENTS.md#driving) (especially the buggy): flowing launch-and-catch landforms over noise or dead-end walls (`src/world/AGENTS.md#playful-terrain-drivability-north-star`).
-- Work in an isolated worktree. Use GitHub issues as the only backlog. Name branches by issue and label work on push. Record owner feedback before building. Use Global Question Cards (`update_questions`, `audience: "owner"`) for owner decisions. Get explicit approval before changing standing rules. Coordinate shared changes.
+- Sculpt and judge every planet's terrain first for playful [driving](src/world/AGENTS.md#driving) (buggy launches and catches over noise or dead-end walls; `src/world/AGENTS.md#playful-terrain-drivability-north-star`).
+- Work in an isolated worktree; track work only in GitHub issues. Name branches by issue, label on push, target `origin/beta` with thin PRs (including peer tips) and declare stacks with `Depends-On: #<pr>` (`ops/PROTOCOL.md` section 3). Record owner feedback before building; use Global Question Cards (`update_questions`, `audience: "owner"`) for owner decisions; get approval before changing standing rules; coordinate shared changes.
 - Require explicit owner approval each time for production, staging crowd tests, repository images, studio site changes and rewriting pushed history. Promote only the exact approved beta. Keep channel defaults identical.
 - Share the one managed preview; never start your own. Queue suites, builds and captures on Nexus (and M5 Max for portable full suites when eligible); follow `ops/PROTOCOL.md` sections 4 and 6 for jobs, safety, secrets and recorded PIDs.
 - Generate assets by default; load only owner-approved exceptions by name. Keep reference meshes in `/tmp/` (never commit or cite). Expose tuning in `shared/params.ts`.
 - Only Omega and Cyber may load Meshopt GLBs, under cover, never on first load or in the lobby (#1025, #1833). Cap each at 250 KiB gzip and 400 KiB raw. Follow the vehicle guide for topology and Studio checks.
 - Keep play nonviolent. Never move, reset or respawn a player because of where they drove. Preserve saved poses.
 - Keep diagnostic switches in production forever; register each new device gate in `src/core/fieldSwitches.ts` (read once, default no-op, shown in Diagnostics).
-- Test player invariants (`docs/TEST-STANDARD.md`), report tuning separately, drive full-suite time toward `< 5 min` and justify blocking tests `> 10 s`. Low/medium-risk PRs graduate to `ready-to-merge` on `typecheck`, `check:rules`, affected tests and visual proof when relevant, riding the beta train's combined full suite (bisect if red); require pre-merge full suites only for high-risk shared core, physics, networking/server or worldgen. Drive physics against `main`; boot Workers for networking. Fix or delete failures same day.
+- Test player invariants (`docs/TEST-STANDARD.md`), report tuning separately, drive full-suite time toward `< 5 min` and justify blocking tests `> 10 s`. Low/medium-risk PRs graduate to `ready-to-merge` on `typecheck`, `check:rules`, affected tests and visual proof when relevant, riding the beta train's combined full suite (bisect if red); require pre-merge full suites only for high-risk shared core, physics, networking/server or worldgen. Drive physics against `main`; boot Workers for networking. Fix or delete failures that day; carry no known failures.
 - Report only verified results; distinguish proposed, built, tested, accepted, beta and live, and correct errors immediately.
 - Start GitHub issues, comments and PR bodies with `(AI Generated)` and a blank line. Omit it from release notes and internal messages. Never use em dashes, en dashes or double hyphens in prose.
 

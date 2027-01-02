@@ -2,13 +2,12 @@ import * as T from 'three/webgpu'
 import { float, length, mix, smoothstep } from 'three/tsl'
 
 /**
- * Default inner frame-relative radius (0 = centre, 1 = mid-edge, sqrt(2) = corner) for the
- * Ride-view central dissolve vignette (#653, #1689: doubled from 0.33 to 0.66 so more of the
- * foreground vehicle clears near camera centre while outer fenders/wheels still frame the view).
+ * Frame-relative radius (0 = centre, 1 = mid-edge, sqrt(2) = corner).
+ * Roughly twice the original 0.33 window area, with room for the fenders to reappear (#1805).
  */
-export const RIDE_VIGNETTE_INNER_DEFAULT = 0.66
+export const RIDE_VIGNETTE_INNER_DEFAULT = 0.46
 /** Smooth feathering band width in frame-relative radius units (keeps edge transition soft). */
-export const RIDE_VIGNETTE_FEATHER = 0.66
+export const RIDE_VIGNETTE_FEATHER = 0.42
 /** Default outer frame-relative radius where the vignette reaches edgeClear. */
 export const RIDE_VIGNETTE_OUTER_DEFAULT = RIDE_VIGNETTE_INNER_DEFAULT + RIDE_VIGNETTE_FEATHER
 
@@ -59,7 +58,7 @@ export interface RideOverlayState {
   centreClear: number
   /** Radial vignette transparency at frame edge (0..1), already ramped smoothly from 100%. */
   edgeClear: number
-  /** Radial vignette inner full-clear radius in frame-relative units (0..1, default 0.66). */
+  /** Radial vignette inner full-clear radius in frame-relative units (0..1). */
   vignetteInner: number
   /** Contour colour in linear/sRGB perceptual space (scaled by invExposure in PostChain). */
   readonly contourColor: T.Color

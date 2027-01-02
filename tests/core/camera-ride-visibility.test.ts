@@ -68,39 +68,38 @@ describe('ride vehicle visibility and isolated outer contour (#653)', () => {
     expect(rideVignetteClear(80, 25, 75)).toEqual({ centre: 0.25, edge: 0.75 })
   })
 
-  it('doubles the central clear vignette radius to ~2x with smooth feathering and propagates camera.rideVignetteSize to hull and inline fade (#1689)', () => {
-    const inner = rideVignetteSize.def.default / 100
+  it('roughly doubles the clear area and restores the hull before the frame edge (#1805)', () => {
+    const { default: size, step } = rideVignetteSize.def
+    const inner = size / 100
+    // Area scales with radius squared. Allow one slider step from twice the original area.
+    expect(Math.abs(inner - 0.33 * Math.SQRT2)).toBeLessThan(step! / 100)
     expect(inner).toBeCloseTo(RIDE_VIGNETTE_INNER_DEFAULT, 6)
-    expect(inner).toBeGreaterThanOrEqual(0.6)
-    expect(RIDE_VIGNETTE_OUTER_DEFAULT).toBeCloseTo(inner + RIDE_VIGNETTE_FEATHER, 6)
+    expect(RIDE_VIGNETTE_OUTER_DEFAULT).toBeLessThan(1)
 
-    const { solid } = rideVisibilityMix(80)
-    const { centre, edge } = rideVignetteClear(80)
+    const visibility = rideVehicleVisibility.def.default
+    const { solid } = rideVisibilityMix(visibility)
+    const { centre, edge } = rideVignetteClear(visibility)
+    const opacity = (radius: number) => rideVignetteOpacity(radius, solid, centre, edge)
+    const clear = solid * (1 - centre)
+    const rim = solid * (1 - edge)
+    expect(opacity(0)).toBeCloseTo(clear, 6)
+    expect(opacity(inner)).toBeCloseTo(clear, 6)
+    expect(opacity(inner + RIDE_VIGNETTE_FEATHER / 2)).toBeCloseTo((clear + rim) / 2, 6)
+    expect(opacity(RIDE_VIGNETTE_OUTER_DEFAULT)).toBeCloseTo(rim, 6)
+    expect(opacity(1)).toBeCloseTo(rim, 6)
 
-    // Entire expanded central window (up to inner = 0.66) stays cleared at centreClear,
-    // doubling the prior 0.33 radius sightline while feathering smoothly out to outer = 1.32.
-    const atCentre = rideVignetteOpacity(0, solid, centre, edge, inner)
-    const atOldEdge = rideVignetteOpacity(0.58, solid, centre, edge, inner)
-    const atInner = rideVignetteOpacity(inner, solid, centre, edge, inner)
-    const atMidFeather = rideVignetteOpacity(inner + RIDE_VIGNETTE_FEATHER * 0.5, solid, centre, edge, inner)
-    const atOuter = rideVignetteOpacity(RIDE_VIGNETTE_OUTER_DEFAULT, solid, centre, edge, inner)
-    expect(atOldEdge).toBeCloseTo(atCentre, 6)
-    expect(atInner).toBeCloseTo(atCentre, 6)
-    expect(atMidFeather).toBeGreaterThan(atInner + 0.2)
-    expect(atMidFeather).toBeLessThan(atOuter - 0.2)
-    expect(atOuter).toBeCloseTo(solid * (1 - edge), 6)
-
-    // Monotonic, smooth feathering across the entire radial span with no hard step jump.
-    let prev = atCentre
-    for (let i = 1; i <= 140; i++) {
-      const r = i * 0.01
-      const cur = rideVignetteOpacity(r, solid, centre, edge, inner)
-      expect(cur).toBeGreaterThanOrEqual(prev - 1e-12)
-      expect(cur - prev).toBeLessThan(0.03)
+    // Smoothstep's maximum slope is 1.5 across the normalized feather.
+    const samples = 100
+    let prev = opacity(inner)
+    for (let i = 1; i <= samples; i++) {
+      const cur = opacity(inner + RIDE_VIGNETTE_FEATHER * i / samples)
+      expect(cur).toBeGreaterThanOrEqual(prev)
+      expect(cur - prev).toBeLessThanOrEqual(1.5 * (rim - clear) / samples)
       prev = cur
     }
+  })
 
-    // Live parameter propagates to both RIDE_HULL_LAYER overlay state and inline transparent rideFade.w.
+  it('applies the default and live camera slider to the hull and inline fade together (#1689)', () => {
     const hull = new Mesh(new BoxGeometry(), new MeshStandardNodeMaterial({ color: 0x336699 }))
     const glassMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false })
     applyInlineRideFade(glassMat, 'alpha')
@@ -109,15 +108,13 @@ describe('ride vehicle visibility and isolated outer contour (#653)', () => {
     const look = new RideVehicleLook()
     look.select({ object: root, colors: { accent: 0x49e6ff, body: 0x112231 } })
     try {
-      params.set(rideVignetteSize.def.id, 66)
-      look.apply(80)
-      expect(rideOverlayState.vignetteInner).toBeCloseTo(0.66, 6)
-      expect((glass.userData.rideFade as { w: number }).w).toBeCloseTo(0.66, 6)
-
-      params.set(rideVignetteSize.def.id, 50)
-      look.apply(80)
-      expect(rideOverlayState.vignetteInner).toBeCloseTo(0.5, 6)
-      expect((glass.userData.rideFade as { w: number }).w).toBeCloseTo(0.5, 6)
+      const { id, default: size, step } = rideVignetteSize.def
+      for (const percent of [size, size + step!]) {
+        params.set(id, percent)
+        look.apply(rideVehicleVisibility.def.default)
+        expect(rideOverlayState.vignetteInner).toBeCloseTo(percent / 100, 6)
+        expect((glass.userData.rideFade as { w: number }).w).toBeCloseTo(percent / 100, 6)
+      }
     } finally {
       look.dispose()
       hull.geometry.dispose()
