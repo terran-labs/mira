@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { faunaDetail, faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
+import { faunaDetail, faunaRange, faunaShield } from '../../../../shared/faunaParams'
 import { defineParam, worldLavaAltitude } from '../../../../shared/params'
 import { nearestImage } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
@@ -7,14 +7,14 @@ import { retire } from '../../../core/retire'
 import { orTakenBack, type SliceStep } from '../../../core/sliced'
 import { markStaticCurveTree, overHorizon } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
-import { deflectVehicle, worldPeople, worldVehicles } from '../../people'
+import { worldPeople, worldVehicles } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import {
   absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState,
-  createShieldBounce, stepCreatureShield,
 } from '../shield'
+import { createTinyEvadeState, stepTinyFlyerEvade, stepTinyGroundEvade } from '../tinyYield'
 import { CreatureShieldVisual } from '../shieldVisual'
 import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch, HORIZON_ROOM, shieldBetween } from '../worldFauna/batch'
@@ -115,7 +115,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
 
   // Fit the shared shield to each rig over its range of motion. Its pulse is
   // independent of the animal, including for a visitor passing out of view.
-  const fitted = (rig: typeof rigs[number]) => {
+  const fitted = (rig: typeof rigs[number], i: number) => {
     const { root, role, frame, model } = rig
     type Look = Frame['look']
     const extended: Partial<Look>[] = role === 'owl' ? [{ bob: 1 }, { stretchLeft: 1 }, { stretchRight: 1 }]
@@ -131,14 +131,14 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     // A perched owl keeps a narrow shield. It widens as the wings open, and not before.
     const spread = role === 'owl' ? fit([{ open: 1 }, ...[-1, 0, 1].map(flap => ({ flight: 1, flap }))]) : undefined
     root.userData.shieldBounds = bounds
-    const actor = { x: 0, y: 0, z: 0, radius: bounds.radius, naturalEscape: false }
+    const actor = { x: 0, y: 0, z: 0, radius: bounds.radius, naturalEscape: true }
     const open = spread && (() => { shieldBetween(folded,spread,frame.look.open,bounds); actor.radius = bounds.radius })
     const visual = new CreatureShieldVisual(scene)
     visuals.push(visual)
-    return { ...rig, bounds, actor, open, shield: createCreatureShieldState(), visual }
+    return { ...rig, bounds, actor, open, evade: createTinyEvadeState(i), shield: createCreatureShieldState(), visual }
   }
   const animals: ReturnType<typeof fitted>[] = []
-  for (const rig of rigs) { animals.push(fitted(rig)); yield }
+  for (const [i, rig] of rigs.entries()) { animals.push(fitted(rig, i)); yield }
   let disposed = false, warming = false
   function* warmMeshes() {
     if (disposed) return
@@ -152,8 +152,6 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   const cover = { precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, dispose() {} }
   game.add?.(cover,'Drylands wildlife warm-up')
 
-  const bounce = createShieldBounce()
-  const cooldowns = new Map<number,number>()
   let last = 0, shown = NaN, dt = 0, active = false
   const unhear = onDisturbance((x,y,z,radius,_,kind) => {
     if (!active || kind !== DISTURBANCE_LASER || game.isPaused || !faunaShield.value) return
@@ -172,8 +170,30 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     const vehicles = worldVehicles()
     moment.visitors = vehicles.length ? vehicles : worldPeople()
     active = site.floor > worldLavaAltitude.value + .5
-    for (const { frame, role, root, model, head, bounds, actor, open } of animals) {
+    for (const { frame, role, root, model, head, bounds, actor, open, evade } of animals) {
       drylandPose(site,role,moment,frame)
+      if (role === 'owl') {
+        stepTinyFlyerEvade(evade, frame.x, frame.y, frame.z, vehicles, dt, moment.size)
+        frame.x += evade.ox
+        frame.y += evade.oy
+        frame.z += evade.oz
+        if (evade.flare > 0.01) {
+          frame.look.open = Math.max(frame.look.open, Math.min(1, evade.flare * 1.4))
+          frame.look.flight = Math.max(frame.look.flight, evade.flare)
+          frame.look.flap = Math.sin(2 * Math.PI * 6 * shown) * Math.min(1, evade.flare * 1.5)
+        }
+      } else if (role === 'jerboa' || role === 'fox') {
+        stepTinyGroundEvade(evade, frame.x, frame.y, frame.z, vehicles, dt, moment.size, 'dart')
+        if (Math.abs(evade.ox) + Math.abs(evade.oz) > 1e-4) {
+          const liftAboveGround = frame.y - moment.ground(frame.x, frame.z)
+          frame.x += evade.ox
+          frame.z += evade.oz
+          frame.y = moment.ground(frame.x, frame.z) + liftAboveGround
+        }
+      } else {
+        stepTinyGroundEvade(evade, frame.x, frame.y, frame.z, vehicles, dt, moment.size, 'duck')
+        frame.y += evade.oy
+      }
       root.position.set(frame.x,frame.y,frame.z)
       root.rotation.y = frame.yaw
       model.pose(frame.look)
@@ -185,12 +205,6 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     }
     if (active && faunaShield.value && dt>0) {
       forEachActiveShot(scan)
-      for (const a of animals) {
-        if (stepCreatureShield(a.shield,a.actor,vehicles,last,faunaShieldBounce.value,bounce,undefined,cooldowns,moment.size)) {
-          deflectVehicle(bounce.vehicleId,bounce.vx,bounce.vy,bounce.vz,bounce.wx,bounce.wy,bounce.wz)
-        }
-      }
-      if (cooldowns.size > 16) for (const [id,at] of cooldowns) if (last-at > 10) cooldowns.delete(id)
     }
   }
 
@@ -244,7 +258,6 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     unhear()
     game.remove?.(cover)
     for (const a of animals) a.visual.dispose()
-    cooldowns.clear()
     batch.dispose()
     banks?.dispose()
     palette.dispose()

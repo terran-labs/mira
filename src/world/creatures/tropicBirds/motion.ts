@@ -86,7 +86,7 @@ function glance(root: Group, a: number, people: readonly WorldPerson[], size: nu
  * `pose` moves its joints, and is asked only for a bird that is drawn. */
 export interface Resident {
   place(shore: Shore, t: number, size: number): boolean
-  pose(shore: Shore, t: number, size: number, people: readonly WorldPerson[]): void
+  pose(shore: Shore, t: number, size: number, people: readonly WorldPerson[], evade?: number): void
   /** Metres it still stands over its place while it comes in from above. Only on the page it comes in on. */
   entry?: { over: number }
 }
@@ -145,9 +145,16 @@ export function tern(coat: Coat) {
       stand(root, shore.perch, -model.perch.y)
       return true
     },
-    pose(shore: Shore, t: number, size: number, people: readonly WorldPerson[]) {
+    pose(shore: Shore, t: number, size: number, people: readonly WorldPerson[], evade = 0) {
       const s = mod(t, 17)
-      p.preen = smooth(s, 5, 6.4) * (1 - smooth(s, 8, 9.4))
+      const flare = evade > 0.01 ? Math.min(1, evade) : 0
+      p.onSand = flare <= 0
+      p.spread = flare > 0 ? Math.min(1, flare * 1.5) : 0
+      p.level = flare
+      p.legs = 1 - flare
+      p.grip = 1 - flare
+      p.flap = flare > 0 ? Math.sin(t * turn * 3.8) * Math.min(1, flare * 1.4) : 0
+      p.preen = flare > 0 ? 0 : smooth(s, 5, 6.4) * (1 - smooth(s, 8, 9.4))
       p.headPitch = .04 + .06 * Math.sin(2.2 * t)
       p.headYaw = .24 * Math.sin(1.2 * t) + glance(root, shore.perch.heading, people, size)
       model.pose(p, t)

@@ -18,6 +18,7 @@ import { registerWildlifeSource } from '../../wildlifeRegistry'
 import type { CastMember } from '../cast'
 import { allOf, homeSteps, keepsHome, type Grounds, type Home, type HomeRecipe } from '../home'
 import { newShielded, SeaFields, type SeaFrame } from '../seaFauna/family'
+import { createTinyEvadeState, stepTinyFlyerEvade } from '../tinyYield'
 import { isTropicSea } from '../seaFauna/world'
 import type { WorldFaunaContext } from '../worldFauna'
 import { keepsake } from '../keepsakes'
@@ -128,11 +129,15 @@ function create(ctx: WorldFaunaContext) {
   scene.add(group)
   markStaticCurveTree(group)
   const fields = new SeaFields(scene, size, mobile)
-  function resident(b: Bird, bounds: ShieldEllipsoid, sails: number, moves: boolean) {
+  function resident(b: Bird, bounds: ShieldEllipsoid, sails: number, moves: boolean, index: number) {
     b.root.userData.shieldBounds = bounds
     const { place, pose, entry }: Resident = b
+    const yields = b.kind === 'lagoon-tern' || b.kind === 'frigatebird'
     return {
       ...b, place, pose, entry, bounds, centre: new Vector3(), field: newShielded(), standingY: 0,
+      baseX: 0, baseZ: 0,
+      yields,
+      evade: yields ? createTinyEvadeState(index) : undefined,
       /** This beach has room for it. */
       here: false,
       /** It has come in on this page (`introduce`, `enter`). */
@@ -189,7 +194,7 @@ function create(ctx: WorldFaunaContext) {
       const bounds = fits.get(shape) ?? batch.fitEllipsoid(b.root, b.fit, .025)!
       fits.set(shape, bounds)
       // A large bird high in the sky must not blink out there: it is drawn until it is this wide, metres a point.
-      family.push(resident(b, bounds, i > 2 * couples ? b.model.span / 8 : 0, i > 2 * couples))
+      family.push(resident(b, bounds, i > 2 * couples ? b.model.span / 8 : 0, i > 2 * couples, i))
     }
     markStaticCurveTree(group)
     residents = family
@@ -222,6 +227,8 @@ function create(ctx: WorldFaunaContext) {
   function put(b: typeof residents[number], p: Shore) {
     b.here = b.place(p, frame.t, size)
     if (!b.here) return
+    b.baseX = b.root.position.x
+    b.baseZ = b.root.position.z
     b.standingY = b.root.position.y
     const { offsetX, offsetY } = b.bounds
     b.centre.set(offsetX, offsetY, 0).applyQuaternion(b.root.quaternion).add(b.root.position)
@@ -365,17 +372,24 @@ function create(ctx: WorldFaunaContext) {
         continue
       }
       const at = root.position
-      at.x = nearestImage(at.x, eye.x, size)
-      at.z = nearestImage(at.z, eye.z, size)
+      if (b.yields && b.evade) {
+        stepTinyFlyerEvade(b.evade, b.baseX, b.standingY, b.baseZ, frame.vehicles, frame.dt, size)
+        at.x = nearestImage(b.baseX + b.evade.ox, eye.x, size)
+        at.z = nearestImage(b.baseZ + b.evade.oz, eye.z, size)
+      } else {
+        at.x = nearestImage(b.baseX, eye.x, size)
+        at.z = nearestImage(b.baseZ, eye.z, size)
+      }
       const d = at.distanceTo(eye)
       const maxD = b.sails ? b.sails * sailFactor : standReach
       root.visible = d < maxD
       const level = d < model.near * scale ? 0 : d < model.mid * scale ? 1 : 2
       root.userData.level = level
-      if (root.visible && b.posed !== frame.t) {
+      const evadeFlare = b.evade?.flare ?? 0
+      if (root.visible && (b.posed !== frame.t || evadeFlare > 0.01)) {
         // Near and middle birds pose every frame (120 Hz); far LOD 2 silhouettes (> 45 m) pose at 30 Hz.
-        if (level < 2 || !Number.isFinite(b.posed) || Math.abs(frame.t - b.posed) >= 1 / 30) {
-          b.pose(p!, frame.t, size, frame.people)
+        if (level < 2 || evadeFlare > 0.01 || !Number.isFinite(b.posed) || Math.abs(frame.t - b.posed) >= 1 / 30) {
+          b.pose(p!, frame.t, size, frame.people, evadeFlare)
           b.posed = frame.t
         }
       }
@@ -391,9 +405,13 @@ function create(ctx: WorldFaunaContext) {
         }
         sand = b.sand
       }
-      at.y = b.standingY + sand
-      fields.sync(b.field, b.bounds, nearestImage(centre.x, eye.x, size), centre.y + sand,
-        nearestImage(centre.z, eye.z, size), root.rotation.y, frame, !root.visible)
+      at.y = b.standingY + sand + (b.evade?.oy ?? 0)
+      if (!b.yields) {
+        fields.sync(b.field, b.bounds, nearestImage(centre.x, eye.x, size), centre.y + sand,
+          nearestImage(centre.z, eye.z, size), root.rotation.y, frame, !root.visible)
+      } else {
+        fields.release(b.field)
+      }
     }
     batch.sync()
   }

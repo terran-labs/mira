@@ -383,12 +383,24 @@ export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
       ride(pad,u)
       // A leaf lifting over a bonnet carries its passenger. Only a drop
       // deeper than the frog's usual hop calls for the other lip.
+      // Proactively hop across to the other leaf when a vehicle closes in.
       if (hop && (u===0 || u===1)) {
         const leaf = pad.leaves[2+u]
+        let evade = false
         if (leaf.tilt.w!==1) {
           const drop = rippleRest(pad,u,touch).y-root.position.y
-          if (drop>HOP_HEIGHT) hop.dip(frame.now,round,root.position.x,root.position.z,frame.size)
+          if (drop>HOP_HEIGHT) evade = true
         }
+        if (!evade && frame.vehicles) {
+          for (let k=0;k<frame.vehicles.length;k++) {
+            const v = frame.vehicles[k]
+            if (!Number.isFinite(v.x+v.y+v.z)) continue
+            const dx = wrapDelta(v.x,root.position.x,frame.size), dz = wrapDelta(v.z,root.position.z,frame.size)
+            const r = (v.hull ?? v.radius ?? 1.5) + 3.2
+            if (Math.abs(v.y-root.position.y) < r && dx*dx+dz*dz < r*r) { evade = true; break }
+          }
+        }
+        if (evade) hop.dip(frame.now,round,root.position.x,root.position.z,frame.size)
       }
     } else if (bank && plant) {
       root.position.lerpVectors(bank.start,bank.end,u)
@@ -436,7 +448,19 @@ export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
     }
     root.userData.contact = 1-rise(height,0,.018)
     p.leap = back>0 ? back : out
-    p.crouch = bout(t,2.5,4,.42)+bout(t,12.5,14,.42)
+    let duck = 0
+    if (plant && frame.vehicles) {
+      for (let k=0;k<frame.vehicles.length;k++) {
+        const v = frame.vehicles[k]
+        if (!Number.isFinite(v.x+v.y+v.z)) continue
+        const dx = wrapDelta(v.x,root.position.x,frame.size), dz = wrapDelta(v.z,root.position.z,frame.size)
+        const r = (v.hull ?? v.radius ?? 1.5) + 3.2
+        if (Math.abs(v.y-root.position.y) >= r) continue
+        const d = Math.hypot(dx,dz)
+        if (d < r) duck = Math.max(duck, ease(1 - d / r))
+      }
+    }
+    p.crouch = Math.max(bout(t,2.5,4,.42)+bout(t,12.5,14,.42), duck * .85)
     p.cling = steep ? 1 : 0
     const beat = mod(frame.t-slot*4/3,12)
     const night = pad ? chorus(frame.now,pad.p.x,frame.size) : frame.night

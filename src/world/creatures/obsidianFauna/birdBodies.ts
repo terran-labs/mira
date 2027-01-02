@@ -90,7 +90,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
   const top = new T.Group(), batch = new FaunaBatch()
   top.name = 'Fire glass birds'
   top.visible = false
-  const citizens: { root:T.Group; bounds:ShieldEllipsoid; flyer:boolean; light:ReturnType<typeof fireLightFor>; animate(t:number):void }[] = []
+  const citizens: { root:T.Group; bounds:ShieldEllipsoid; flyer:boolean; yields:boolean; light:ReturnType<typeof fireLightFor>; animate(t:number):void }[] = []
   const films: {mesh:T.SkinnedMesh; root:T.Group; order:(left:boolean)=>void}[] = []
   const lamps = new Map<T.Group,T.Object3D>()
   let guards: ReturnType<typeof guardBodies> | undefined
@@ -154,7 +154,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
         const rest = newEmberlingFrame().look
         const bounds = batch.fitEllipsoid(root,[-1,0,1].map(turn => () =>
           model.pose({...rest,headYaw:turn,neck:1,crest:1,arms:1,tailYaw:.72*turn},0)),.025)!
-        citizens.push({root,bounds,flyer:false,light:reflect(root,.34*member.spec.scale),animate(t) {
+        citizens.push({root,bounds,flyer:false,yields:false,light:reflect(root,.34*member.spec.scale),animate(t) {
           applyCreaturePose(model.rig,member,body)
           model.pose(frame.look,t+i*2.4)
           const heat = .16+.17*(1+Math.sin(.84*t+i))+.38*bank.warmth*body.look
@@ -174,7 +174,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
         const spread = batch.fitEllipsoid(root,[-1,0,1].map(flap => () =>
           model.pose({...rest,legs:0,grip:0,spread:1,flap},0)),.04)!
         const bounds = {...folded}
-        citizens.push({root,bounds,flyer:true,light:reflect(root,0),animate(t) {
+        citizens.push({root,bounds,flyer:true,yields:true,light:reflect(root,0),animate(t) {
           model.pose(f.pose,t)
           root.rotation.set(f.roll,-Math.atan2(f.hz,f.hx),f.pitch,'YZX')
           const grip = -model.perch.x*GLIDER_SIZE*f.pose.grip
@@ -237,7 +237,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
     for (let i=0;i<citizens.length;i++) {
       const bird = citizens[i]
       const walking = frames.walkers[i]
-      guards.actors[i].naturalEscape = bird.flyer ? frames.wings[i-frames.walkers.length].airborne
+      guards.actors[i].naturalEscape = bird.flyer ? true
         : !walking.body.feet[0].stance && !walking.body.feet[1].stance
       bird.animate(time)
       const {root,flyer} = bird

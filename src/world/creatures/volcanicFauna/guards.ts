@@ -13,6 +13,8 @@ export interface Resident {
   root: THREE.Group
   bounds: ShieldEllipsoid
   moth: boolean
+  /** Tiny creatures yield and scatter out of vehicles' way instead of bouncing them. */
+  yields?: boolean
 }
 
 export function guardResidents(game: Game, residents: Resident[], size: number, mobile: boolean, looks: () => number) {
@@ -30,10 +32,10 @@ export function guardResidents(game: Game, residents: Resident[], size: number, 
 
 /** The same contact field protects the singer. It maintains its own
  * wildlife entry so Search can find its home before the first frame. */
-export function guardBodies(game: Game, residents: Pick<Resident, 'bounds' | 'root'>[], size: number, mobile: boolean) {
-  const shields = residents.map(({ root, bounds }) => {
-    const actor: ShieldActor = { x: 0, y: 0, z: 0, radius: bounds.radius, naturalEscape: false }
-    return { root, bounds, actor, state: createCreatureShieldState(), pulse: 0,
+export function guardBodies(game: Game, residents: (Pick<Resident, 'bounds' | 'root'> & { yields?: boolean })[], size: number, mobile: boolean) {
+  const shields = residents.map(({ root, bounds, yields }) => {
+    const actor: ShieldActor = { x: 0, y: 0, z: 0, radius: bounds.radius, naturalEscape: Boolean(yields) }
+    return { root, bounds, actor, yields: Boolean(yields), state: createCreatureShieldState(), pulse: 0,
       visual: undefined as CreatureShieldVisual | undefined }
   })
   const bounce = createShieldBounce(), cooldown = new Map<number, number>()
@@ -42,27 +44,28 @@ export function guardBodies(game: Game, residents: Pick<Resident, 'bounds' | 'ro
   let now = 0, step = 0, warmed: CreatureShieldVisual | undefined
   const unhear = onDisturbance((x, y, z, radius, _source, kind) => {
     if (!faunaShield.value || game.isPaused || kind !== DISTURBANCE_LASER) return
-    for (const { root, state, actor } of shields) {
-      if (root.visible) absorbCreatureShieldLaser(state, actor, x, y, z, radius, now, size)
+    for (const { root, state, actor, yields } of shields) {
+      if (root.visible && !yields) absorbCreatureShieldLaser(state, actor, x, y, z, radius, now, size)
     }
   })
   const shot = (x: number, y: number, z: number, vx: number, vy: number, vz: number) => {
-    for (const { root, state, actor } of shields) {
-      if (root.visible) absorbCreatureShieldShot(state, actor, x, y, z, vx, vy, vz, step, now, size)
+    for (const { root, state, actor, yields } of shields) {
+      if (root.visible && !yields) absorbCreatureShieldShot(state, actor, x, y, z, vx, vy, vz, step, now, size)
     }
   }
   function update(dt: number, seconds: number, vehicles: readonly WorldPerson[], tile: THREE.Vector3) {
     now = seconds
     step = dt
-    for (const { root, actor, bounds } of shields) {
+    for (const { root, actor, bounds, yields } of shields) {
       actor.x = root.position.x + bounds.offsetX * Math.cos(root.rotation.y)
       actor.z = root.position.z - bounds.offsetX * Math.sin(root.rotation.y)
       actor.y = root.position.y + bounds.offsetY
+      if (yields) actor.naturalEscape = true
     }
     if (faunaShield.value && dt > 0) forEachActiveShot(shot)
     for (const field of shields) {
-      const { root, actor, bounds, state } = field
-      if (root.visible && !actor.naturalEscape && faunaShield.value && dt > 0) {
+      const { root, actor, bounds, state, yields } = field
+      if (!yields && root.visible && !actor.naturalEscape && faunaShield.value && dt > 0) {
         if (stepCreatureShield(state, actor, vehicles, now, faunaShieldBounce.value, bounce, undefined, cooldown, size)) {
           deflectVehicle(bounce.vehicleId, bounce.vx, bounce.vy, bounce.vz, bounce.wx, bounce.wy, bounce.wz)
         }
